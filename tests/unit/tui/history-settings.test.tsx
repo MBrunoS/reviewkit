@@ -142,16 +142,16 @@ describe.each(SIZES)('settings and doctor at $columns×$rows', (size) => {
     }
     // A path has no spaces to wrap at: it is cut across rows.
     expect(paneText(frames.settings).replace(/ /g, '')).toContain('/home/reviewer/.config/reviewkit/settings.json')
-    expect(frames.settings).toMatch(/✓ nearby\s+runs/)
-    expect(frames.settings).toMatch(/· mutation\s+off: turned off/)
+    expect(frames.settings).toMatch(/✓ Nearby\s+runs/)
+    expect(frames.settings).toMatch(/· Mutation\s+off: turned off/)
     expect(paneText(frames.settingsEnd)).toContain('reviewkit settings set --json')
     expect(frames.doctorRunning).toContain('Running reviewkit doctor')
     expect(frames.doctor).toMatch(/✗ gh\s+gh 2\.60\.0, not logged in/)
     expect(frames.doctor).toContain('run `gh auth login`')
     expect(paneText(frames.doctor)).toContain('1 problem to fix before a review')
     expect(frames.help).toContain('Keys: Settings and doctor')
-    // esc goes back to the report it was opened from.
-    expect(await press(KEY.escape)).toContain('Request changes')
+    // esc goes to the sidebar; without one (under 80 columns), back to the report it was opened from.
+    expect(await press(KEY.escape)).toContain(size.columns >= 80 ? ' NAV ' : 'Request changes')
     app.unmount()
   })
 })
@@ -159,21 +159,23 @@ describe.each(SIZES)('settings and doctor at $columns×$rows', (size) => {
 describe('moving between the screens', () => {
   const size = SIZES[0]
 
-  it('reaches history and settings from each other and from the report, and esc goes back', async () => {
+  it('reaches history and settings from each other and from the report, and esc goes to the sidebar', async () => {
     const { app, press } = open(size)
     await settle()
     expect(await press('r')).toContain('reviewkit  history')
     expect(await press('s')).toContain('Optional stages')
-    // esc from settings: back to history, which still marks the report it came from.
-    const history = await press(KEY.escape)
+    // esc from settings: the sidebar; esc again: back to settings.
+    expect(await press(KEY.escape)).toContain(' NAV ')
+    expect(await press(KEY.escape)).toContain('Optional stages')
+    // r: history, which still marks the report it came from.
+    const history = await press('r')
     expect(history).toContain('reviewkit  history')
     expect(history).toContain('(open)')
-    expect(await press('s', 'r')).toContain('reviewkit  history')
     // And from history back to the report.
-    expect(await press(KEY.escape)).toContain('Request changes')
-    // In the report esc folds an open row first, then goes to history.
+    expect(await press(KEY.enter)).toContain('Request changes')
+    // In the report esc leaves the details pane first, then goes to the sidebar.
     expect(await press(KEY.enter, KEY.escape)).toContain('Request changes')
-    expect(await press(KEY.escape)).toContain('reviewkit  history')
+    expect(await press(KEY.escape)).toContain(' NAV ')
     app.unmount()
   })
 
@@ -209,7 +211,7 @@ describe('moving between the screens', () => {
     const start = await press('?')
     expect(start).toContain('Keys: Start a review')
     expect(start).not.toMatch(/f\s+finding file/)
-    expect(await press('?')).toContain('new review  ›  step')
+    expect(await press('?')).toContain('What do you want to review?')
     await press(KEY.escape, 's')
     expect(await press('?')).toContain('Keys: Settings and doctor')
     expect(await press('q')).toContain('Optional stages')
@@ -244,7 +246,8 @@ describe('the doctor', () => {
     expect(await press('2', 'c')).toContain('Running reviewkit doctor')
     expect(setup.doctor).toHaveBeenCalledTimes(2)
     expect(signals[1].aborted).toBe(false)
-    await press(KEY.escape)
+    // Leaving the screen (r: history) stops it.
+    await press('r')
     expect(signals[1].aborted).toBe(true)
     app.unmount()
   })

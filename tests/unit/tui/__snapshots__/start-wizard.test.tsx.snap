@@ -1,673 +1,729 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 advanced 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-╭─ Start a review · step 4/4 · confirm ────────────────────╮
-│ ✓ target ── ✓ purpose ── ✓ level ── ● confirm            │
-│ range origin/main..HEAD · code review · Deep             │
-│ range 2a09f57964d9..321d0c841384: 2 files, 8 lines chan… │
-│ Deep: ~1.5M tokens · a rough guess                       │
-│                                                          │
-│   Start the review                                       │
-│ › ▾ Advanced                                             │
-│     Exclude              none                            │
-│     Full review          unavailable                     │
-│     A run already going  stop and say so (default)       │
-│                                                          │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD --deep   │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+  New review   step 5 of 5
+  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+  Ready to start
+
+  Target    range origin/main..HEAD
+  Purpose   code review
+  Change    2 files, 8 lines
+  Level     Deep · ~1.5M tokens · a rough guess
+
+     Start the review
+   › ▾ Advanced
+       Exclude                                       none
+       Full review                            unavailable
+       A run already going      stop and say so (default)
+
+  ────────────────────────────────────────────────────────
+  $ reviewkit run start --range origin/main..HEAD --deep
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 confirm 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-╭─ Start a review · step 4/4 · confirm ────────────────────╮
-│ ✓ target ── ✓ purpose ── ✓ level ── ● confirm            │
-│ range origin/main..HEAD · code review · Deep             │
-│ range 2a09f57964d9..321d0c841384: 2 files, 8 lines chan… │
-│ Deep: ~1.5M tokens · a rough guess                       │
-│                                                          │
-│ › Start the review                                       │
-│     Runs the command below, then says how to hand the    │
-│     run to your agent.                                   │
-│   ▸ Advanced        exclude files, full review, a run a… │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD --deep   │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+  New review   step 5 of 5
+  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+  Ready to start
+
+  Target    range origin/main..HEAD
+  Purpose   code review
+  Change    2 files, 8 lines
+  Level     Deep · ~1.5M tokens · a rough guess
+
+   › Start the review
+       Runs the command below, then says how to hand the
+       run to your agent.
+     ▸ Advanced  exclude files, full review, a run alrea…
+
+  ────────────────────────────────────────────────────────
+  $ reviewkit run start --range origin/main..HEAD --deep
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 deep 1`] = `
-"◆ reviewkit  new review  ›  step 3/4 · level
-╭─ Start a review · step 3/4 · level ──────────────────────╮
-│ ✓ target ── ✓ purpose ── ● level ── ○ confirm            │
-│ range origin/main..HEAD · code review                    │
-│ range 2a09f57964d9..321d0c841384: 2 files, 8 lines chan… │
-│                                                          │
-│   Automatic → Lite  ~59k tokens · a rough guess          │
-│   Lite              ~59k tokens · a rough guess          │
-│   Standard          ~659k tokens · a rough guess         │
-│ › Deep              ~1.5M tokens · a rough guess         │
-│   Ultra             ~1.8M tokens · a rough guess · asks… │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD          │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+  New review   step 4 of 5
+  ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
+
+  How deep should it go?
+  range origin/main..HEAD · code review · 2 files, 8 line…
+
+     Automatic → Lite         ~59k tokens · a rough guess
+     Lite                     ~59k tokens · a rough guess
+     Standard                ~659k tokens · a rough guess
+   › Deep                    ~1.5M tokens · a rough guess
+     Ultra      ~1.8M tokens · a rough guess · asks first
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 done 1`] = `
-"◆ reviewkit  new review  ›  started
-╭─ Start a review · started ───────────────────────────────╮
-│ ✓ target ── ✓ purpose ── ✓ level ── ✓ confirm            │
-│ range origin/main..HEAD · code review · Deep             │
-│ ✓ Started run range-2a09f57964d9-321d0c841384-1          │
-│ Run range-2a09f57964d9-321d0c841384-1 is set up, and     │
-│ nothing reviews it yet: an agent session does the        │
-│ review. In the repository, ask your agent to resume      │
-│ it:                                                      │
-│     Claude Code: /reviewkit:review resume run            │
-│     range-2a09f57964d9-321d0c841384-1 (/review with a    │
-│     manual install)                                      │
-│     Codex: $review resume run                            │
-│     range-2a09f57964d9-321d0c841384-1                    │
-│ Run progress follows it here while the agent works. To   │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD --deep   │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+  New review   step 5 of 5
+  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ✓ Confirm
+
+  ✓ Started run range-2a09f57964d9-321d0c841384-1
+  range origin/main..HEAD · code review · Deep
+
+  Run range-2a09f57964d9-321d0c841384-1 is set up, and
+  nothing reviews it yet: an agent session does the
+  review. In the repository, ask your agent to resume it:
+      Claude Code: /reviewkit:review resume run
+      range-2a09f57964d9-321d0c841384-1 (/review with a
+      manual install)
+      Codex: $review resume run
+      range-2a09f57964d9-321d0c841384-1
+  Run progress follows it here while the agent works. To
+  cancel it instead: reviewkit run cancel
+  range-2a09f57964d9-321d0c841384-1
+
  DONE  enter follow its progress · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 excludePrompt 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-╭─ Start a review · step 4/4 · confirm ────────────────────╮
-│ ✓ target ── ✓ purpose ── ✓ level ── ● confirm            │
-│ range origin/main..HEAD · code review · Deep             │
-│ range 2a09f57964d9..321d0c841384: 2 files, 8 lines chan… │
-│ Deep: ~1.5M tokens · a rough guess                       │
-│                                                          │
-│   Start the review                                       │
-│   ▾ Advanced                                             │
-│ ›   Exclude              none                            │
-│     enter adds a glob; x removes the last. Added to the  │
-│     project's own exclude, for this run only.            │
-│     Full review          unavailable                     │
-│     A run already going  stop and say so (default)       │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD --deep   │
-╰──────────────────────────────────────────────────────────╯
- TYPE  Leave out files matching (a glob such as vendor/**):…"
+"◆ reviewkit  new review
+  New review   step 5 of 5
+  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+  Ready to start
+
+  Target    range origin/main..HEAD
+  Purpose   code review
+  Change    2 files, 8 lines
+  Level     Deep · ~1.5M tokens · a rough guess
+
+   ›   Exclude                                       none
+       enter adds a glob; x removes the last. Added to
+
+  Leave out files matching (a glob such as vendor/**)
+  ›
+
+  ────────────────────────────────────────────────────────
+  $ reviewkit run start --range origin/main..HEAD --deep
+ TYPE  enter ok · esc cancel"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 excluded 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-╭─ Start a review · step 4/4 · confirm ────────────────────╮
-│ ✓ target ── ✓ purpose ── ✓ level ── ● confirm            │
-│ range origin/main..HEAD · code review · Deep             │
-│ range 2a09f57964d9..321d0c841384: 1 file, 6 lines chang… │
-│ Deep: ~1.5M tokens · a rough guess                       │
-│                                                          │
-│   Start the review                                       │
-│   ▾ Advanced                                             │
-│ ›   Exclude              src/list.ts                     │
-│     enter adds a glob; x removes the last. Added to the  │
-│     project's own exclude, for this run only.            │
-│     Full review          unavailable                     │
-│     A run already going  stop and say so (default)       │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD --deep - │
-│ -exclude src/list.ts                                     │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+  New review   step 5 of 5
+  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+  Ready to start
+
+  Target    range origin/main..HEAD
+  Purpose   code review
+  Change    1 file, 6 lines, 1 excluded
+  Level     Deep · ~1.5M tokens · a rough guess
+
+   ›   Exclude                                src/list.ts
+       enter adds a glob; x removes the last. Added to
+       the project's own exclude, for this run only.
+       Full review                            unavailable
+
+  ────────────────────────────────────────────────────────
+  $ reviewkit run start --range origin/main..HEAD --deep -
+  -exclude src/list.ts
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 full 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-╭─ Start a review · step 4/4 · confirm ────────────────────╮
-│ ✓ target ── ✓ purpose ── ✓ level ── ● confirm            │
-│ range origin/main..HEAD · code review · Deep             │
-│ Deep: ~1.5M tokens · a rough guess                       │
-│                                                          │
-│   Start the review                                       │
-│   ▾ Advanced                                             │
-│     Exclude              src/list.ts                     │
-│ ›   Full review          unavailable                     │
-│     Unavailable: commits, ranges and uncommitted work    │
-│     are always reviewed whole                            │
-│     A reviewed PR gets only the commits since its last   │
-│     finished review; --full reviews all of it again.     │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD --deep - │
-│ -exclude src/list.ts                                     │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+  New review   step 5 of 5
+  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+  Ready to start
+
+  Target    range origin/main..HEAD
+  Purpose   code review
+  Change    1 file, 6 lines, 1 excluded
+  Level     Deep · ~1.5M tokens · a rough guess
+
+   ›   Full review                            unavailable
+       Unavailable: commits, ranges and uncommitted work
+       are always reviewed whole
+       A reviewed PR gets only the commits since its last
+
+  ────────────────────────────────────────────────────────
+  $ reviewkit run start --range origin/main..HEAD --deep -
+  -exclude src/list.ts
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 level 1`] = `
-"◆ reviewkit  new review  ›  step 3/4 · level
-╭─ Start a review · step 3/4 · level ──────────────────────╮
-│ ✓ target ── ✓ purpose ── ● level ── ○ confirm            │
-│ range origin/main..HEAD · code review                    │
-│ range 2a09f57964d9..321d0c841384: 2 files, 8 lines chan… │
-│                                                          │
-│ › Automatic → Lite  ~59k tokens · a rough guess          │
-│     Why: 2 change regions in 2 files, 8 non-trivial      │
-│     lines.                                               │
-│   Lite              ~59k tokens · a rough guess          │
-│   Standard          ~659k tokens · a rough guess         │
-│   Deep              ~1.5M tokens · a rough guess         │
-│   Ultra             ~1.8M tokens · a rough guess · asks… │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD          │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+  New review   step 4 of 5
+  ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
+
+  How deep should it go?
+  range origin/main..HEAD · code review · 2 files, 8 line…
+
+   › Automatic → Lite         ~59k tokens · a rough guess
+       Why: 2 change regions in 2 files, 8 non-trivial
+       lines.
+     Lite                     ~59k tokens · a rough guess
+     Standard                ~659k tokens · a rough guess
+     Deep                    ~1.5M tokens · a rough guess
+     Ultra      ~1.8M tokens · a rough guess · asks first
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 looking 1`] = `
-"◆ reviewkit  new review  ›  step 1/4 · target
-╭─ Start a review · step 1/4 · target ─────────────────────╮
-│ ● target ── ○ purpose ── ○ level ── ○ confirm            │
-│ What to review, code review or QA, and how deep.         │
-│ › Looking for what to review… git and gh, in the backgr… │
-│     Unavailable: still looking: the branch's open PR,    │
-│     else uncommitted work, else its commits              │
-│   A pull request…                                        │
-│   One commit…                                            │
-│   A range of commits…                                    │
-│   Uncommitted work                                       │
-│   Only what is staged                                    │
-│                                                          │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start                                    │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+  New review   step 1 of 5
+  ● What ── ○ Which ── ○ Purpose ── ○ Level ── ○ Confirm
+
+  What do you want to review?
+
+   › A pull request                              looking…
+       Its description, linked issues and review threads
+       come with it.
+     Commits                                     looking…
+     Uncommitted work                            looking…
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 purpose 1`] = `
-"◆ reviewkit  new review  ›  step 2/4 · purpose
-╭─ Start a review · step 2/4 · purpose ────────────────────╮
-│ ✓ target ── ● purpose ── ○ level ── ○ confirm            │
-│ range origin/main..HEAD · code review                    │
-│ › Code review                                            │
-│     Problems in the code: findings ready to paste as PR  │
-│     comments.                                            │
-│   QA            unavailable                              │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD          │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+  New review   step 3 of 5
+  ✓ What ── ✓ Which ── ● Purpose ── ○ Level ── ○ Confirm
+
+  Code review, or QA?
+  range origin/main..HEAD
+
+   › Code review
+       Problems in the code: findings ready to paste as
+       PR comments.
+     QA                                       unavailable
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 qaUnavailable 1`] = `
-"◆ reviewkit  new review  ›  step 2/4 · purpose
-╭─ Start a review · step 2/4 · purpose ────────────────────╮
-│ ✓ target ── ● purpose ── ○ level ── ○ confirm            │
-│ range origin/main..HEAD · code review                    │
-│   Code review                                            │
-│ › QA            unavailable                              │
-│     Unavailable: --qa needs a "## Running the app"       │
-│     section in .reviewkit/project.md: QA tries the       │
-│     change in a running copy of the app, and that        │
-│     section says how to start one. Add it                │
-│     (docs/running-the-app.md shows what goes in it), or  │
-│     review the code instead without --qa.                │
-│     Plans test cases, tries the riskiest on a private    │
-│     copy of the app, and leaves a checklist for what     │
-│     only a person can check. No code review.             │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start --range origin/main..HEAD          │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+  New review   step 3 of 5
+  ✓ What ── ✓ Which ── ● Purpose ── ○ Level ── ○ Confirm
+
+  Code review, or QA?
+  range origin/main..HEAD
+
+     Code review
+   › QA                                       unavailable
+       Unavailable: --qa needs a "## Running the app"
+       section in .reviewkit/project.md: QA tries the
+       change in a running copy of the app, and that
+       section says how to start one. Add it
+       (docs/running-the-app.md shows what goes in it),
+       or review the code instead without --qa.
+       Plans test cases, tries the riskiest on a private
+       copy of the app, and leaves a checklist for what
+       only a person can check. No code review.
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 target 1`] = `
-"◆ reviewkit  new review  ›  step 1/4 · target
-╭─ Start a review · step 1/4 · target ─────────────────────╮
-│ ● target ── ○ purpose ── ○ level ── ○ confirm            │
-│ What to review, code review or QA, and how deep.         │
-│ › range 2a09f57964d9..321d0c841384 (found)               │
-│     no open PR for this branch and no uncommitted        │
-│     changes, so reviewing its 2 commits since            │
-│     origin/main.                                         │
-│   A pull request…                                        │
-│   One commit…                                            │
-│   A range of commits…                                    │
-│   Uncommitted work                                       │
-│   Only what is staged                                    │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
-╭─ The command it runs ────────────────────────────────────╮
-│ $ reviewkit run start                                    │
-╰──────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+
+  New review   step 2 of 5
+  ✓ What ── ● Which ── ○ Purpose ── ○ Level ── ○ Confirm
+
+  Which commits?
+
+   › The whole branch: origin/main..HEAD (found)
+       Every commit on this branch that its base lacks.
+     A commit, by name…
+     A range, by name…
+
+
+
+
+ START  j/k move · enter choose · esc back · ? help · q quit"
+`;
+
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 what 1`] = `
+"◆ reviewkit  new review
+
+
+
+
+  New review   step 1 of 5
+  ● What ── ○ Which ── ○ Purpose ── ○ Level ── ○ Confirm
+
+  What do you want to review?
+
+   › A pull request                             by number
+       Its description, linked issues and review threads
+       come with it.
+     Commits (found)                              by name
+     Uncommitted work
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 advanced 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-  ⌂ │╭─ Start a review · step 4/4 · confirm ───────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ✓ purpose ── ✓ level ── ● confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review · Deep                                                │
-  ◉ ││ range 2a09f57964d9..321d0c841384: 2 files, 8 lines changed                                  │
-  ↺ ││ Deep: ~1.5M tokens · a rough guess                                                          │
-  ⚙ ││                                                                                             │
-    ││   Start the review                                                                          │
-    ││ › ▾ Advanced                                                                                │
-    ││     Exclude              none                                                               │
-    ││     Full review          unavailable                                                        │
-    ││     A run already going  stop and say so (default)                                          │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD --deep                                      │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+              New review   step 5 of 5
+              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+              Ready to start
+
+              Target    range origin/main..HEAD
+              Purpose   code review
+              Change    2 files, 8 lines
+              Level     Deep · ~1.5M tokens · a rough guess
+
+
+                 Start the review
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               › ▾ Advanced
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                   Exclude                                                       none
+
+                   Full review                                            unavailable
+
+                   A run already going                      stop and say so (default)
+
+
+              ────────────────────────────────────────────────────────────────────────
+              $ reviewkit run start --range origin/main..HEAD --deep
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 confirm 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-  ⌂ │╭─ Start a review · step 4/4 · confirm ───────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ✓ purpose ── ✓ level ── ● confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review · Deep                                                │
-  ◉ ││ range 2a09f57964d9..321d0c841384: 2 files, 8 lines changed                                  │
-  ↺ ││ Deep: ~1.5M tokens · a rough guess                                                          │
-  ⚙ ││                                                                                             │
-    ││ › Start the review                                                                          │
-    ││     Runs the command below, then says how to hand the run to your agent.                    │
-    ││   ▸ Advanced        exclude files, full review, a run already going                         │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD --deep                                      │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+              New review   step 5 of 5
+              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+              Ready to start
+
+              Target    range origin/main..HEAD
+              Purpose   code review
+              Change    2 files, 8 lines
+              Level     Deep · ~1.5M tokens · a rough guess
+
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               › Start the review
+                   Runs the command below, then says how to hand the run to your
+                   agent.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                 ▸ Advanced           exclude files, full review, a run already going
+
+
+              ────────────────────────────────────────────────────────────────────────
+              $ reviewkit run start --range origin/main..HEAD --deep
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 deep 1`] = `
-"◆ reviewkit  new review  ›  step 3/4 · level
-  ⌂ │╭─ Start a review · step 3/4 · level ─────────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ✓ purpose ── ● level ── ○ confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review                                                       │
-  ◉ ││ range 2a09f57964d9..321d0c841384: 2 files, 8 lines changed                                  │
-  ↺ ││                                                                                             │
-  ⚙ ││   Automatic → Lite  ~59k tokens · a rough guess                                             │
-    ││   Lite              ~59k tokens · a rough guess                                             │
-    ││   Standard          ~659k tokens · a rough guess                                            │
-    ││ › Deep              ~1.5M tokens · a rough guess                                            │
-    ││   Ultra             ~1.8M tokens · a rough guess · asks first                               │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+
+
+              New review   step 4 of 5
+              ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
+
+              How deep should it go?
+              range origin/main..HEAD · code review · 2 files, 8 lines changed
+
+
+                 Automatic → Lite                         ~59k tokens · a rough guess
+
+                 Lite                                     ~59k tokens · a rough guess
+
+                 Standard                                ~659k tokens · a rough guess
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               › Deep                                    ~1.5M tokens · a rough guess
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                 Ultra                      ~1.8M tokens · a rough guess · asks first
+
+
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 done 1`] = `
-"◆ reviewkit  new review  ›  started
-  ⌂ │╭─ Start a review · started ──────────────────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ✓ purpose ── ✓ level ── ✓ confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review · Deep                                                │
-  ◉ ││ ✓ Started run range-2a09f57964d9-321d0c841384-1                                             │
-  ↺ ││ Run range-2a09f57964d9-321d0c841384-1 is set up, and nothing reviews it yet: an agent       │
-  ⚙ ││ session does the review. In the repository, ask your agent to resume it:                    │
-    ││     Claude Code: /reviewkit:review resume run range-2a09f57964d9-321d0c841384-1 (/review    │
-    ││     with a manual install)                                                                  │
-    ││     Codex: $review resume run range-2a09f57964d9-321d0c841384-1                             │
-    ││ Run progress follows it here while the agent works. To cancel it instead: reviewkit run     │
-    ││ cancel range-2a09f57964d9-321d0c841384-1                                                    │
-    ││                                                                                             │
-    ││ range 2a09f57964d9..321d0c841384 → run range-2a09f57964d9-321d0c841384-1, workspace         │
-    ││ .review/range-2a09f57964d9-321d0c841384/runs/1                                              │
-    ││ Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md)     │
-    ││ Review level: deep (--deep override (automatic: lite, 2 change regions in 2 files, 8        │
-    ││ non-trivial lines))                                                                         │
-    ││ Explanation: in a background explainer                                                      │
-    ││ Estimated input: ~1,509,000 tokens (rough guess: no past review at this level to compare;   │
-    ││ no per-stage history from Deep full review(s) here yet)                                     │
-    ││ Token counts are estimates, and they count cached re-reads at full size, though those       │
-    ││ cost much less.                                                                             │
-    ││ source/config/docs: 2 files, 8 lines changed                                                │
-    ││ tests: 0 files, 0 lines                                                                     │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD --deep                                      │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+              New review   step 5 of 5
+              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ✓ Confirm
+
+              ✓ Started run range-2a09f57964d9-321d0c841384-1
+              range origin/main..HEAD · code review · Deep
+
+              Run range-2a09f57964d9-321d0c841384-1 is set up, and nothing reviews it
+              yet: an agent session does the review. In the repository, ask your agent
+              to resume it:
+                  Claude Code: /reviewkit:review resume run
+                  range-2a09f57964d9-321d0c841384-1 (/review with a manual install)
+                  Codex: $review resume run range-2a09f57964d9-321d0c841384-1
+              Run progress follows it here while the agent works. To cancel it
+              instead: reviewkit run cancel range-2a09f57964d9-321d0c841384-1
+
+              range 2a09f57964d9..321d0c841384 → run
+              range-2a09f57964d9-321d0c841384-1, workspace
+              .review/range-2a09f57964d9-321d0c841384/runs/1
+              Skipped from the start: execute (no "Running the app" section in
+              .reviewkit/project.md)
+              Review level: deep (--deep override (automatic: lite, 2 change regions
+              in 2 files, 8 non-trivial lines))
+              Explanation: in a background explainer
+              Estimated input: ~1,509,000 tokens (rough guess: no past review at this
+              level to compare; no per-stage history from Deep full review(s) here
+              yet)
+              Token counts are estimates, and they count cached re-reads at full size,
+              though those cost much less.
  DONE  enter follow its progress · j/k scroll · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 excludePrompt 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-  ⌂ │╭─ Start a review · step 4/4 · confirm ───────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ✓ purpose ── ✓ level ── ● confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review · Deep                                                │
-  ◉ ││ range 2a09f57964d9..321d0c841384: 2 files, 8 lines changed                                  │
-  ↺ ││ Deep: ~1.5M tokens · a rough guess                                                          │
-  ⚙ ││                                                                                             │
-    ││   Start the review                                                                          │
-    ││   ▾ Advanced                                                                                │
-    ││ ›   Exclude              none                                                               │
-    ││     enter adds a glob; x removes the last. Added to the project's own exclude, for this run │
-    ││     only.                                                                                   │
-    ││     Full review          unavailable                                                        │
-    ││     A run already going  stop and say so (default)                                          │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD --deep                                      │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- TYPE  Leave out files matching (a glob such as vendor/**):    enter ok · esc cancel"
+"◆ reviewkit  new review
+              New review   step 5 of 5
+              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+              Ready to start
+
+              Target    range origin/main..HEAD
+              Purpose   code review
+              Change    2 files, 8 lines
+              Level     Deep · ~1.5M tokens · a rough guess
+
+
+                 Start the review
+
+                 ▾ Advanced
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               ›   Exclude                                                       none
+                   enter adds a glob; x removes the last. Added to the project's own
+                   exclude, for this run only.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                   Full review                                            unavailable
+
+                   A run already going                      stop and say so (default)
+
+              Leave out files matching (a glob such as vendor/**)
+              ›
+
+              ────────────────────────────────────────────────────────────────────────
+              $ reviewkit run start --range origin/main..HEAD --deep
+ TYPE  enter ok · esc cancel"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 excluded 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-  ⌂ │╭─ Start a review · step 4/4 · confirm ───────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ✓ purpose ── ✓ level ── ● confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review · Deep                                                │
-  ◉ ││ range 2a09f57964d9..321d0c841384: 1 file, 6 lines changed, 1 excluded                       │
-  ↺ ││ Deep: ~1.5M tokens · a rough guess                                                          │
-  ⚙ ││                                                                                             │
-    ││   Start the review                                                                          │
-    ││   ▾ Advanced                                                                                │
-    ││ ›   Exclude              src/list.ts                                                        │
-    ││     enter adds a glob; x removes the last. Added to the project's own exclude, for this run │
-    ││     only.                                                                                   │
-    ││     Full review          unavailable                                                        │
-    ││     A run already going  stop and say so (default)                                          │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD --deep --exclude src/list.ts                │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+              New review   step 5 of 5
+              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+              Ready to start
+
+              Target    range origin/main..HEAD
+              Purpose   code review
+              Change    1 file, 6 lines, 1 excluded
+              Level     Deep · ~1.5M tokens · a rough guess
+
+
+                 Start the review
+
+                 ▾ Advanced
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               ›   Exclude                                                src/list.ts
+                   enter adds a glob; x removes the last. Added to the project's own
+                   exclude, for this run only.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                   Full review                                            unavailable
+
+                   A run already going                      stop and say so (default)
+
+
+              ────────────────────────────────────────────────────────────────────────
+              $ reviewkit run start --range origin/main..HEAD --deep --exclude src/lis
+              t.ts
  START  j/k move · enter choose · esc back · x remove · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 full 1`] = `
-"◆ reviewkit  new review  ›  step 4/4 · confirm
-  ⌂ │╭─ Start a review · step 4/4 · confirm ───────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ✓ purpose ── ✓ level ── ● confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review · Deep                                                │
-  ◉ ││ range 2a09f57964d9..321d0c841384: 1 file, 6 lines changed, 1 excluded                       │
-  ↺ ││ Deep: ~1.5M tokens · a rough guess                                                          │
-  ⚙ ││                                                                                             │
-    ││   Start the review                                                                          │
-    ││   ▾ Advanced                                                                                │
-    ││     Exclude              src/list.ts                                                        │
-    ││ ›   Full review          unavailable                                                        │
-    ││     Unavailable: commits, ranges and uncommitted work are always reviewed whole             │
-    ││     A reviewed PR gets only the commits since its last finished review; --full reviews all  │
-    ││     of it again.                                                                            │
-    ││     A run already going  stop and say so (default)                                          │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD --deep --exclude src/list.ts                │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+              New review   step 5 of 5
+              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
+
+              Ready to start
+
+              Target    range origin/main..HEAD
+              Purpose   code review
+              Change    1 file, 6 lines, 1 excluded
+              Level     Deep · ~1.5M tokens · a rough guess
+
+
+                 Start the review
+
+                 ▾ Advanced
+
+                   Exclude                                                src/list.ts
+
+               ›   Full review                                            unavailable
+                   Unavailable: commits, ranges and uncommitted work are always
+                   reviewed whole
+                   A reviewed PR gets only the commits since its last finished
+                   review; --full reviews all of it again.
+
+                   A run already going                      stop and say so (default)
+
+              ────────────────────────────────────────────────────────────────────────
+              $ reviewkit run start --range origin/main..HEAD --deep --exclude src/lis
+              t.ts
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 level 1`] = `
-"◆ reviewkit  new review  ›  step 3/4 · level
-  ⌂ │╭─ Start a review · step 3/4 · level ─────────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ✓ purpose ── ● level ── ○ confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review                                                       │
-  ◉ ││ range 2a09f57964d9..321d0c841384: 2 files, 8 lines changed                                  │
-  ↺ ││                                                                                             │
-  ⚙ ││ › Automatic → Lite  ~59k tokens · a rough guess                                             │
-    ││     Why: 2 change regions in 2 files, 8 non-trivial lines.                                  │
-    ││   Lite              ~59k tokens · a rough guess                                             │
-    ││   Standard          ~659k tokens · a rough guess                                            │
-    ││   Deep              ~1.5M tokens · a rough guess                                            │
-    ││   Ultra             ~1.8M tokens · a rough guess · asks first                               │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+
+              New review   step 4 of 5
+              ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
+
+              How deep should it go?
+              range origin/main..HEAD · code review · 2 files, 8 lines changed
+
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               › Automatic → Lite                         ~59k tokens · a rough guess
+                   Why: 2 change regions in 2 files, 8 non-trivial lines.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                 Lite                                     ~59k tokens · a rough guess
+
+                 Standard                                ~659k tokens · a rough guess
+
+                 Deep                                    ~1.5M tokens · a rough guess
+
+                 Ultra                      ~1.8M tokens · a rough guess · asks first
+
+
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 looking 1`] = `
-"◆ reviewkit  new review  ›  step 1/4 · target
-  ⌂ │╭─ Start a review · step 1/4 · target ────────────────────────────────────────────────────────╮
-▌ ▶ ││ ● target ── ○ purpose ── ○ level ── ○ confirm                                               │
-  ▤ ││ What to review, code review or QA, and how deep.                                            │
-  ◉ ││ › Looking for what to review… git and gh, in the background                                 │
-  ↺ ││     Unavailable: still looking: the branch's open PR, else uncommitted work, else its       │
-  ⚙ ││     commits                                                                                 │
-    ││   A pull request…                                                                           │
-    ││   One commit…                                                                               │
-    ││   A range of commits…                                                                       │
-    ││   Uncommitted work                                                                          │
-    ││   Only what is staged                                                                       │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start                                                                       │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+
+
+
+
+              New review   step 1 of 5
+              ● What ── ○ Which ── ○ Purpose ── ○ Level ── ○ Confirm
+
+              What do you want to review?
+
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               › A pull request                                              looking…
+                   Its description, linked issues and review threads come with it.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                 Commits                                                     looking…
+
+                 Uncommitted work                                            looking…
+
+
+
+
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 purpose 1`] = `
-"◆ reviewkit  new review  ›  step 2/4 · purpose
-  ⌂ │╭─ Start a review · step 2/4 · purpose ───────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ● purpose ── ○ level ── ○ confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review                                                       │
-  ◉ ││ › Code review                                                                               │
-  ↺ ││     Problems in the code: findings ready to paste as PR comments.                           │
-  ⚙ ││   QA            unavailable                                                                 │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+
+
+
+
+              New review   step 3 of 5
+              ✓ What ── ✓ Which ── ● Purpose ── ○ Level ── ○ Confirm
+
+              Code review, or QA?
+              range origin/main..HEAD
+
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               › Code review
+                   Problems in the code: findings ready to paste as PR comments.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                 QA                                                       unavailable
+
+
+
+
+
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 qaUnavailable 1`] = `
-"◆ reviewkit  new review  ›  step 2/4 · purpose
-  ⌂ │╭─ Start a review · step 2/4 · purpose ───────────────────────────────────────────────────────╮
-▌ ▶ ││ ✓ target ── ● purpose ── ○ level ── ○ confirm                                               │
-  ▤ ││ range origin/main..HEAD · code review                                                       │
-  ◉ ││   Code review                                                                               │
-  ↺ ││ › QA            unavailable                                                                 │
-  ⚙ ││     Unavailable: --qa needs a "## Running the app" section in .reviewkit/project.md: QA     │
-    ││     tries the change in a running copy of the app, and that section says how to start one.  │
-    ││     Add it (docs/running-the-app.md shows what goes in it), or review the code instead      │
-    ││     without --qa.                                                                           │
-    ││     Plans test cases, tries the riskiest on a private copy of the app, and leaves a         │
-    ││     checklist for what only a person can check. No code review.                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start --range origin/main..HEAD                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+
+              New review   step 3 of 5
+              ✓ What ── ✓ Which ── ● Purpose ── ○ Level ── ○ Confirm
+
+              Code review, or QA?
+              range origin/main..HEAD
+
+
+                 Code review
+
+               › QA                                                       unavailable
+                   Unavailable: --qa needs a "## Running the app" section in
+                   .reviewkit/project.md: QA tries the change in a running copy of
+                   the app, and that section says how to start one. Add it
+                   (docs/running-the-app.md shows what goes in it), or review the
+                   code instead without --qa.
+                   Plans test cases, tries the riskiest on a private copy of the app,
+                   and leaves a checklist for what only a person can check. No code
+                   review.
+
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;
 
 exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 target 1`] = `
-"◆ reviewkit  new review  ›  step 1/4 · target
-  ⌂ │╭─ Start a review · step 1/4 · target ────────────────────────────────────────────────────────╮
-▌ ▶ ││ ● target ── ○ purpose ── ○ level ── ○ confirm                                               │
-  ▤ ││ What to review, code review or QA, and how deep.                                            │
-  ◉ ││ › range 2a09f57964d9..321d0c841384 (found)                                                  │
-  ↺ ││     no open PR for this branch and no uncommitted changes, so reviewing its 2 commits since │
-  ⚙ ││     origin/main.                                                                            │
-    ││   A pull request…                                                                           │
-    ││   One commit…                                                                               │
-    ││   A range of commits…                                                                       │
-    ││   Uncommitted work                                                                          │
-    ││   Only what is staged                                                                       │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    │╭─ The command it runs ───────────────────────────────────────────────────────────────────────╮
-    ││ $ reviewkit run start                                                                       │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  new review
+
+
+
+
+
+
+
+
+
+
+              New review   step 2 of 5
+              ✓ What ── ● Which ── ○ Purpose ── ○ Level ── ○ Confirm
+
+              Which commits?
+
+               › The whole branch: origin/main..HEAD (found)
+                   Every commit on this branch that its base lacks.
+                 A commit, by name…
+                 A range, by name…
+
+
+
+
+
+
+
+
+
+ START  j/k move · enter choose · esc back · space mark a range end · ? help · q quit"
+`;
+
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 what 1`] = `
+"◆ reviewkit  new review
+
+
+
+
+
+
+
+
+              New review   step 1 of 5
+              ● What ── ○ Which ── ○ Purpose ── ○ Level ── ○ Confirm
+
+              What do you want to review?
+
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               › A pull request                                             by number
+                   Its description, linked issues and review threads come with it.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                 Commits (found)                                              by name
+
+                 Uncommitted work
+
+
+
+
+
+
+
+
  START  j/k move · enter choose · esc back · ? help · q quit"
 `;

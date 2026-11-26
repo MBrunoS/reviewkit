@@ -7,7 +7,7 @@
  */
 import { useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
-import { runLevelText } from '../history'
+import { runLevelText, shortRun } from '../history'
 import { matches } from '../model'
 import type { RunSummary } from '../source'
 import { ACCENT, C, GLYPH, MUTED, STAGE_GLYPH, TONE } from '../theme'
@@ -52,7 +52,6 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
 
   useInput((input, key) => {
     if (help) return
-    if (key.tab && !filtering && hasNav) return focusNav()
     if (filtering) {
       if (key.return || key.escape) { if (key.escape) setFilter(''); return setFiltering(false) }
       const next = edited(filter, input, key)
@@ -61,7 +60,7 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
     }
     if (input === 'q') return exit()
     if (input === '?') return setHelp(true)
-    if (key.escape) return filter ? setFilter('') : onBack?.()
+    if (key.escape) return filter ? setFilter('') : hasNav ? focusNav() : onBack?.()
     if (input === '/') return setFiltering(true)
     if (input === 'n' && onNew) return onNew()
     if (input === 's' && onSettings) return onSettings()
@@ -75,11 +74,12 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
 
   const body = shellBody(width, height, hasNav)
   const inner = body.width - PANE_X
-  const idWidth = Math.max(4, ...runs.map((run) => run.id.length)) + 2
+  const idWidth = Math.max(4, ...runs.map((run) => shortRun(run.id).length)) + 2
+  const subjectWidth = Math.max(7, ...runs.map((run) => shortRun(run.subject).length)) + 2
   const labelWidth = Math.max(12, ...runs.map((run) => runLevelText(run).length + 1))
   const header: Row = {
     key: 'header',
-    node: <Text color={MUTED} bold>{'  '}{'RUN'.padEnd(idWidth)}{'TARGET'.padEnd(11)}{inner >= HEAD_FROM ? 'HEAD'.padEnd(13) : ''}{'LEVEL'.padEnd(labelWidth)}{inner >= 50 ? 'STATE' : ''}</Text>,
+    node: <Text color={MUTED} bold>{'  '}{'RUN'.padEnd(idWidth)}{'TARGET'.padEnd(subjectWidth)}{inner >= HEAD_FROM ? 'HEAD'.padEnd(13) : ''}{'LEVEL'.padEnd(labelWidth)}{inner >= 50 ? 'STATE' : ''}</Text>,
   }
   const rows: Row[] = shown.length
     ? shown.map((run, i) => ({
@@ -88,8 +88,8 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
       fg: i === at && active ? C.selectedFg : undefined,
       node: (
         <Text>
-          <Text color={i === at && !active ? ACCENT : undefined} bold={i === at}>{i === at ? `${GLYPH.cursor} ` : '  '}{run.id.padEnd(idWidth)}</Text>
-          {run.subject.padEnd(10)} {inner >= HEAD_FROM ? <Text color={i === at && active ? undefined : MUTED}>{run.head.slice(0, 12).padEnd(13)}</Text> : null}{runLevelText(run).padEnd(labelWidth)}
+          <Text color={i === at && !active ? ACCENT : undefined} bold={i === at}>{i === at ? `${GLYPH.cursor} ` : '  '}{shortRun(run.id).padEnd(idWidth)}</Text>
+          {shortRun(run.subject).padEnd(subjectWidth)}{inner >= HEAD_FROM ? <Text color={i === at && active ? undefined : MUTED}>{run.head.slice(0, 12).padEnd(13)}</Text> : null}{runLevelText(run).padEnd(labelWidth)}
           {run.state === 'finished'
             ? <Text color={i === at && active ? undefined : MUTED}>{inner >= 50 ? `${when(run.finishedAt)}  ` : ''}{!run.codeFindings ? '' : `${run.findings} finding${run.findings === 1 ? '' : 's'}`}</Text>
             : <Text color={run.state === 'active' || run.state === 'preparing' ? C.info : TONE.warn}>{run.state === 'active' || run.state === 'preparing' ? STAGE_GLYPH.running : '!'} {run.state === 'active' ? 'running' : run.state}{inner >= 50 ? <Text color={MUTED}>{`  since ${when(run.createdAt)}`}</Text> : null}</Text>}
@@ -100,16 +100,13 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
     : [{ key: 'empty', node: <Text color={MUTED}>{runs.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? 'n starts one here, or ' : 'Start one with '}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.`}</Text> }]
 
   const selected = shown[at]
-  const opens = selected ? (selected.state === 'finished' ? 'enter opens its report' : 'enter follows its progress') : ''
-  const summary = `${going ? `${going} still going · ` : ''}${runs.length - going} finished · newest first · as \`reviewkit status\` lists them`
+  const summary = `${going ? `${going} still going · ` : ''}${runs.length - going} finished · newest first`
   const listHeight = Math.max(1, body.height - PANE_Y - 2)
   return (
     <Shell
       width={width}
       height={height}
       crumb="history"
-      headerRight={width >= 60 && opens ? <Text color={MUTED}>{opens}</Text> : undefined}
-      headerRightWidth={width >= 60 ? opens.length : 0}
       mode={filtering ? 'FILTER' : 'BROWSE'}
       keys={HELP.picker}
       hide={hide}

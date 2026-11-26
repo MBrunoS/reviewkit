@@ -1,15 +1,15 @@
 /**
  * The report browser (#124): the verdict first, then the findings, the
- * reading guide and, for a QA run, the hand-off. Wide enough, the selected
- * row's details sit in a pane beside the list; narrower, enter expands it in
- * place. `f` and `d` record the reviewer's decision through the same function
+ * reading guide and, for a QA run, the hand-off, as tabs over the list. Tall
+ * enough, the selected row's details sit in a pane under the list; shorter,
+ * enter expands it in place. `f` and `d` record the reviewer's decision through the same function
  * as `finding file|dismiss`; `y` and `Y` copy findings as Markdown.
  */
 import { useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { checkoutFile, openInEditor } from '../editor'
 import { copyText, type Copied } from '../clipboard'
-import { findingMarkdown, findingsMarkdown, layoutOf, orderedFindings, safeText, subjectText, verdictOf, type Review } from '../model'
+import { findingMarkdown, findingsMarkdown, layoutOf, orderedFindings, safeText, subjectText, titleOf, verdictOf, wrap, type Review } from '../model'
 import type { OpenedRun, ReviewSource } from '../source'
 import { ACCENT, C, MUTED, riskTone, TONE } from '../theme'
 import { detailRows, layout, type Section } from '../components/List'
@@ -54,8 +54,8 @@ type Mode =
   | { name: 'kind'; findingId: string }
   | { name: 'reason'; findingId: string; action: 'file' | 'dismiss'; kind?: string; ask: string; text: string }
 
-/** The body is wide enough for the list and the selected row's details side by side. */
-export const DETAIL_FROM = 100
+/** The body's rows from which the selected row's details get a pane under the list. */
+export const DETAIL_FROM = 22
 
 function tabsOf(review: Review | undefined): string[] {
   if (!review) return ['Report']
@@ -116,11 +116,11 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   const [busy, setBusy] = useState(false)
 
   const body = shellBody(width, height, hasNav)
-  const split = body.width >= DETAIL_FROM
-  const listWidth = split ? Math.floor(body.width * 0.46) : body.width
-  const detailWidth = body.width - listWidth
-  const listInner = listWidth - PANE_X
-  const bodyHeight = Math.max(1, body.height - PANE_Y)
+  const split = body.height >= DETAIL_FROM
+  const detailHeight = split ? Math.max(7, Math.min(14, Math.floor(body.height * 0.4))) : 0
+  const listHeight = body.height - detailHeight
+  const listInner = body.width - PANE_X
+  const bodyHeight = Math.max(1, listHeight - PANE_Y)
   const tabName = tabs[tab]
   const sections = opened.review ? sectionsOf(tabName, opened, listInner) : []
   const inline = expanded && !split
@@ -205,13 +205,10 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
     if (input === 's' && onSettings) return onSettings()
     if (input === 'y') return copyOne()
     if (input === 'Y') return copyAll()
-    // tab moves through the panes, then to the sidebar; shift-tab back.
-    if (key.tab && key.shift) return pane === 'detail' ? setPane('list') : hasNav ? focusNav() : undefined
-    if (key.tab) return split && pane === 'list' ? setPane('detail') : hasNav ? (setPane('list'), focusNav()) : switchTo(tab + 1)
-    if (split && (input === 'l' || key.rightArrow)) return setPane('detail')
-    if (split && (input === 'h' || key.leftArrow)) return setPane('list')
-    if (!split && (input === 'l' || key.rightArrow)) return switchTo(tab + 1)
-    if (!split && (input === 'h' || key.leftArrow)) return switchTo(tab - 1)
+    // tab moves between the list and the details pane. Left and right are the tabs.
+    if (key.tab) return split ? setPane(pane === 'list' ? 'detail' : 'list') : undefined
+    if (input === 'l' || key.rightArrow) return switchTo(tab + 1)
+    if (input === 'h' || key.leftArrow) return switchTo(tab - 1)
     if (input === ']') return switchTo(tab + 1)
     if (input === '[') return switchTo(tab - 1)
     if (/^[1-9]$/.test(input) && Number(input) <= tabs.length) return switchTo(Number(input) - 1)
@@ -232,7 +229,8 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
       if (filter) return setFilter('')
       if (pane === 'detail') return setPane('list')
       if (expanded && !split) return setExpanded(false)
-      return (onBack ?? onPick)()
+      // Nothing left to undo: the sidebar, or back where you came from without one.
+      return hasNav ? focusNav() : (onBack ?? onPick)()
     }
     if (input === 'e' || input === 'o') return void openEditor()
     if ((input === 'f' || input === 'd') && onFinding) {
@@ -248,11 +246,16 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   const listRows: Row[] = rows.length ? rows : [{ key: 'empty', node: <Text color={MUTED}>{emptyText(tabName, opened, filter)}</Text> }]
   const focus = !ranges.length ? ([0, 0] as const) : ranges[cursor]
 
-  const detailInner = detailWidth - PANE_X
-  const details = split && selected ? detailRows(selected.id, selected.details(), detailInner, 0) : []
+  const detailInner = listInner
+  // The fix is a row like the others, in green.
+  const all = split && selected ? selected.details() : []
+  const details = split && selected ? detailRows(selected.id, all, detailInner, 0) : []
   const detailShown: Row[] = details.length ? details : [{ key: 'none', node: <Text color={MUTED}>{rows.length ? 'Select a row to see its details.' : ''}</Text> }]
-  const maxTop = Math.max(0, detailShown.length - bodyHeight)
+  const detailRoom = Math.max(1, detailHeight - PANE_Y)
+  const maxTop = Math.max(0, detailShown.length - detailRoom)
   const top = Math.min(detailTop, maxTop)
+  // The pane is short: its title row says when there is more, and which way.
+  const more = maxTop ? `${top ? '↑ ' : ''}${top < maxTop ? `↓ ${detailShown.length - detailRoom - top} more` : ''}`.trim() : ''
 
   const statusLeft = (() => {
     if (mode.name === 'filter') return <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse>{' '}</Text><Text color={MUTED}>  enter keep · esc clear</Text></Text>
@@ -280,7 +283,16 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
   ]
 
   // The verdict's own line, the first thing in the list pane, so it reads before the findings.
-  const verdictRow: Row[] = verdict ? [{ key: 'verdict', node: <Text bold color={TONE[verdict.tone]}>{verdict.tone === 'bad' ? '✗' : verdict.tone === 'warn' ? '!' : '✓'} {verdict.text}</Text> }, { key: 'verdict-gap', node: <Text> </Text> }] : []
+  // Wrapped, not cut: the verdict in its colour, then the counts and the risk under it in the muted tone.
+  const verdictRow: Row[] = verdict ? [
+    ...wrapParts(verdict.text.split(' · '), Math.max(10, listInner - 2)).map((text, i): Row => ({
+      key: `verdict:${i}`,
+      node: i === 0
+        ? <Text><Text bold color={TONE[verdict.tone]}>{verdict.tone === 'bad' ? '✗' : verdict.tone === 'warn' ? '!' : '✓'} {text.split(' · ')[0]}</Text><Text color={MUTED}>{text.includes(' · ') ? ` · ${text.split(' · ').slice(1).join(' · ')}` : ''}</Text></Text>
+        : <Text color={MUTED}>{'  '}{text}</Text>,
+    })),
+    { key: 'verdict-gap', node: <Text> </Text> },
+  ] : []
   const allRows = [...verdictRow, ...listRows]
   const shift = verdictRow.length
   const listFocus: readonly [number, number] = [focus[0] === 0 ? 0 : focus[0] + shift, focus[1] + shift]
@@ -292,7 +304,6 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
       crumb={crumb}
       headerRight={headerRight}
       headerRightWidth={headerRightWidth}
-      sub={{ heading: 'Report', entries: tabs.map((t) => ({ label: t, count: countOf(t, review) })), active: tab, pick: switchTo }}
       mode={mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' ? 'DECIDE' : 'BROWSE'}
       keys={tabName === 'Findings' ? HELP.findings : HELP.other}
       hide={hide}
@@ -302,16 +313,33 @@ export function ReportBrowser({ opened, source, width, height, onPick, onBack, o
       commands={commands}
       typing={mode.name !== 'browse'}
     >
-      <Box flexDirection="row" width={body.width} height={body.height}>
-        <Pane title={`${tabName}${countOf(tabName, review) !== undefined ? ` · ${countOf(tabName, review)}` : ''}${filter ? `  /${filter}` : ''}`} width={listWidth} height={body.height} focused={active && pane === 'list'}>
+      <Box flexDirection="column" width={body.width} height={body.height}>
+        <Pane tabs={tabs.map((t) => ({ label: t, count: countOf(t, review) }))} active={tab} right={filter ? `/${filter}` : undefined} width={body.width} height={listHeight} focused={active && pane === 'list'}>
           <Viewport rows={allRows} focus={listFocus} height={bodyHeight} width={listInner} />
         </Pane>
         {split ? (
-          <Pane title={selected && tabName === 'Findings' ? (review?.findings.find((f) => f.findingId === selected.id)?.title ?? 'Details') : 'Details'} width={detailWidth} height={body.height} focused={active && pane === 'detail'}>
-            <Viewport rows={detailShown.slice(top)} focus={[0, 0]} height={bodyHeight} width={detailInner} />
+          <Pane title={selected && tabName === 'Findings' ? (titleOfId(review, selected.id) ?? 'Details') : 'Details'} right={more || undefined} width={body.width} height={detailHeight} focused={active && pane === 'detail'}>
+            <Viewport rows={detailShown.slice(top)} focus={[0, 0]} height={Math.min(detailRoom, Math.max(1, detailShown.length - top))} width={detailInner} />
           </Pane>
         ) : null}
       </Box>
     </Shell>
   )
+}
+
+/** `parts` joined with ` · `, wrapped between parts (a part longer than a line is word-wrapped), so no line starts with a separator. */
+function wrapParts(parts: string[], width: number): string[] {
+  const lines: string[] = []
+  for (const part of parts) {
+    const last = lines.length - 1
+    if (last >= 0 && lines[last].length + 3 + part.length <= width) lines[last] += ` · ${part}`
+    else lines.push(...wrap(part, width))
+  }
+  return lines
+}
+
+/** The title of the finding `id`, as its row names it. */
+const titleOfId = (review: Review | undefined, id: string): string | undefined => {
+  const finding = review?.findings.find((f) => f.findingId === id)
+  return finding && titleOf(finding)
 }

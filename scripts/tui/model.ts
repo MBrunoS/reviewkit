@@ -182,3 +182,16 @@ export function findingsMarkdown(review: Review, marks: ReadonlyMap<string, Mark
   if (!review.findings.length) out.push('', 'No findings.')
   return `${out.join('\n')}\n`
 }
+
+/**
+ * A name as a label: words from camelCase, the first capitalized.
+ * `verifyFindings` → `Verify findings`, `claude` → `Claude`. Names of commands
+ * (`git`, `gh`) stay as they are typed.
+ */
+export function labelOf(name: string): string {
+  if (COMMAND_NAMES.has(name) || /^[A-Z]/.test(name)) return name
+  const words = name.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`)
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+const COMMAND_NAMES = new Set(['git', 'gh', 'node', 'npm', 'pnpm'])

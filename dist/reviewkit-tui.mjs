@@ -244,9 +244,9 @@ var require_react_production = __commonJS({
     }
     function mapChildren(children, func, context) {
       if (null == children) return children;
-      var result = [], count = 0;
+      var result = [], count2 = 0;
       mapIntoArray(children, result, "", "", function(child) {
-        return func.call(context, child, count++);
+        return func.call(context, child, count2++);
       });
       return result;
     }
@@ -10669,9 +10669,9 @@ function changeSignals(changes) {
   let regions = 0;
   let capped = 0;
   for (const { hunks } of changes.open) {
-    const count = hunks.length ? changeRegions(hunks) : 1;
-    if (count > REGION_CAP) capped++;
-    regions += Math.min(count, REGION_CAP);
+    const count2 = hunks.length ? changeRegions(hunks) : 1;
+    if (count2 > REGION_CAP) capped++;
+    regions += Math.min(count2, REGION_CAP);
   }
   return {
     files: changes.open.length,
@@ -10724,15 +10724,15 @@ function chooseDepth(signals, paths, patterns, override, renames = [], units = [
   return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
 }
 function renameLabel(group) {
-  const shown = group.substitutions.slice(0, 2).map(({ from, to }) => `\`${from} \u2192 ${to}\``).join(", ");
+  const shown2 = group.substitutions.slice(0, 2).map(({ from, to }) => `\`${from} \u2192 ${to}\``).join(", ");
   const more = group.substitutions.length - 2;
-  return more > 0 ? `${shown} and ${more} more` : shown;
+  return more > 0 ? `${shown2} and ${more} more` : shown2;
 }
 function renameReason(renames) {
   const collapsed = renames.filter((group) => !group.boundary);
-  const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(", ");
+  const shown2 = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(", ");
   const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : "";
-  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown}${more}`;
+  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown2}${more}`;
 }
 function sizeNote(diffBytes, history) {
   const sizes = history.map((sample) => sample.diffBytes);
@@ -10940,11 +10940,11 @@ var init_target = __esm({
 });
 
 // scripts/review/runs.ts
-function refusal(run, stages, action, stage) {
-  if (run === "finished") return "this run is finished. Start a new run to review again";
-  if (run === "abandoned") return "this run was abandoned";
-  if (run === "preparing") return "this run is still preparing its workspace";
-  if (run === "interrupted") return "this run was interrupted; resume it before continuing";
+function refusal(run2, stages, action, stage) {
+  if (run2 === "finished") return "this run is finished. Start a new run to review again";
+  if (run2 === "abandoned") return "this run was abandoned";
+  if (run2 === "preparing") return "this run is still preparing its workspace";
+  if (run2 === "interrupted") return "this run was interrupted; resume it before continuing";
   const state = (s) => stages.find((row) => row.stage === s)?.state ?? defaultState(s);
   const current = state(stage);
   switch (action) {
@@ -10963,12 +10963,12 @@ function refusal(run, stages, action, stage) {
       return current === "pending" || current === "failed" || current === "skipped" ? null : `${stage} is ${current}; only a pending or failed stage can be skipped`;
   }
 }
-function nextStages(run, stages) {
+function nextStages(run2, stages) {
   const state = (s) => stages.find((row) => row.stage === s)?.state ?? defaultState(s);
   const done = STAGES.every((s) => satisfied(state(s)));
-  if (run !== "active") return { ready: [], running: [], done };
+  if (run2 !== "active") return { ready: [], running: [], done };
   return {
-    ready: STAGES.filter((s) => refusal(run, stages, "begin", s) === null),
+    ready: STAGES.filter((s) => refusal(run2, stages, "begin", s) === null),
     running: STAGES.filter((s) => state(s) === "running"),
     done
   };
@@ -13199,20 +13199,20 @@ var require_resolve = __commonJS({
       return false;
     }
     function countKeys(schema) {
-      let count = 0;
+      let count2 = 0;
       for (const key in schema) {
         if (key === "$ref")
           return Infinity;
-        count++;
+        count2++;
         if (SIMPLE_INLINED.has(key))
           continue;
         if (typeof schema[key] == "object") {
-          (0, util_1.eachItem)(schema[key], (sch) => count += countKeys(sch));
+          (0, util_1.eachItem)(schema[key], (sch) => count2 += countKeys(sch));
         }
-        if (count === Infinity)
+        if (count2 === Infinity)
           return Infinity;
       }
-      return count;
+      return count2;
     }
     function getFullPath(resolver, id = "", normalize) {
       if (normalize !== false)
@@ -14850,7 +14850,7 @@ var require_fast_uri = __commonJS({
         normalizeString(uri, options);
       } else if (typeof uri === "object") {
         uri = /** @type {T} */
-        parse(serialize(uri, options), options);
+        parse2(serialize(uri, options), options);
       }
       return uri;
     }
@@ -14893,8 +14893,8 @@ var require_fast_uri = __commonJS({
     function resolveComponent(base, relative3, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
-        base = parse(serialize(base, options), options);
-        relative3 = parse(serialize(relative3, options), options);
+        base = parse2(serialize(base, options), options);
+        relative3 = parse2(serialize(relative3, options), options);
       }
       options = options || {};
       if (!options.tolerant && relative3.scheme) {
@@ -15212,7 +15212,7 @@ var require_fast_uri = __commonJS({
       }
       return { parsed, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme };
     }
-    function parse(uri, opts) {
+    function parse2(uri, opts) {
       return parseWithStatus(uri, opts).parsed;
     }
     function normalizeString(uri, opts) {
@@ -15249,7 +15249,7 @@ var require_fast_uri = __commonJS({
       resolveComponent,
       equal,
       serialize,
-      parse
+      parse: parse2
     };
     module.exports = fastUri;
     module.exports.default = fastUri;
@@ -16750,8 +16750,8 @@ var require_contains = __commonJS({
         cxt.result(valid, () => cxt.reset());
         function validateItemsWithCount() {
           const schValid = gen.name("_valid");
-          const count = gen.let("count", 0);
-          validateItems(schValid, () => gen.if(schValid, () => checkLimits(count)));
+          const count2 = gen.let("count", 0);
+          validateItems(schValid, () => gen.if(schValid, () => checkLimits(count2)));
         }
         function validateItems(_valid, block) {
           gen.forRange("i", 0, len, (i) => {
@@ -16764,16 +16764,16 @@ var require_contains = __commonJS({
             block();
           });
         }
-        function checkLimits(count) {
-          gen.code((0, codegen_1._)`${count}++`);
+        function checkLimits(count2) {
+          gen.code((0, codegen_1._)`${count2}++`);
           if (max === void 0) {
-            gen.if((0, codegen_1._)`${count} >= ${min}`, () => gen.assign(valid, true).break());
+            gen.if((0, codegen_1._)`${count2} >= ${min}`, () => gen.assign(valid, true).break());
           } else {
-            gen.if((0, codegen_1._)`${count} > ${max}`, () => gen.assign(valid, false).break());
+            gen.if((0, codegen_1._)`${count2} > ${max}`, () => gen.assign(valid, false).break());
             if (min === 1)
               gen.assign(valid, true);
             else
-              gen.if((0, codegen_1._)`${count} >= ${min}`, () => gen.assign(valid, true));
+              gen.if((0, codegen_1._)`${count2} >= ${min}`, () => gen.assign(valid, true));
           }
         }
       }
@@ -19463,15 +19463,15 @@ var init_paths = __esm({
 });
 
 // scripts/review/evidence.ts
-function evidenceOf(db, run) {
+function evidenceOf(db, run2) {
   const rows = allRows(db.prepare(
     `SELECT e.evidence_id, r.id AS run_id, e.stage, e.test, e.record FROM evidence e JOIN runs r ON r.key = e.run
      WHERE e.run = ? ORDER BY e.rowid`
-  ), run);
+  ), run2);
   return rows.map((row) => ({ evidenceId: row.evidence_id, run: row.run_id, stage: row.stage, test: row.test === 1, record: JSON.parse(row.record) }));
 }
-function uncheckedOf(db, run) {
-  return evidenceOf(db, run).flatMap(({ stage, record: record3 }) => record3.kind === "unchecked" && !record3.resolved ? [{ stage, what: record3.what, reason: record3.reason, required: record3.required }] : []);
+function uncheckedOf(db, run2) {
+  return evidenceOf(db, run2).flatMap(({ stage, record: record3 }) => record3.kind === "unchecked" && !record3.resolved ? [{ stage, what: record3.what, reason: record3.reason, required: record3.required }] : []);
 }
 var init_evidence = __esm({
   "scripts/review/evidence.ts"() {
@@ -19684,11 +19684,11 @@ function manualCheckProblems(value) {
     return problems;
   });
 }
-function checklistMarkdown(title, checks2) {
+function checklistMarkdown(title3, checks2) {
   const problems = manualCheckProblems(checks2);
   if (problems.length) throw new Error(problems.join("\n"));
   return [
-    `# Manual testing: ${plain(title)}`,
+    `# Manual testing: ${plain(title3)}`,
     "Preparation: use your own dev setup unless the hand-off below records a prepared environment. No app has been started by this checklist.",
     "Record pass, fail or skip in Result and observations in Notes. Chat results take precedence. Staging checks run only after deployment with the reviewer\u2019s authorization.",
     ...checks2.map((check2) => [
@@ -19814,7 +19814,7 @@ var init_package = __esm({
 
 // scripts/review/delivery.ts
 function countLine(counts) {
-  const n = (count, one) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  const n = (count2, one) => `${count2} ${one}${count2 === 1 ? "" : "s"}`;
   return `${n(counts.Blocker, "blocker")} \xB7 ${counts["Should fix"]} should fix \xB7 ${n(counts["Test improvement"], "test improvement")} \xB7 ${n(counts["Follow-up"], "follow-up")}`;
 }
 function verdictLine(review) {
@@ -19908,12 +19908,12 @@ function summaryMarkdown(content, subject, local) {
 ${content.summaryNotes}` : "");
 }
 function completeReview(record3) {
-  const { review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide } = record3;
+  const { review, title: title3, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide } = record3;
   const content = prose.trivial ? { summary: [], changes: [], changesLabel: "Explained by" } : parseSummary(prose.summary ?? "", review.subject);
   return {
     ...review,
     specVersion: "0.7",
-    title,
+    title: title3,
     summary: content.summary,
     changes: content.changes,
     readingGuide: (readingGuide ?? []).map((entry) => ({ ...entry, ...prose.focusReasons?.[entry.path] ? { why: prose.focusReasons[entry.path] } : {} })),
@@ -20059,11 +20059,11 @@ function modelName(model) {
 function knownSourceModels(models) {
   return Array.isArray(models) && models.length > 0 && models.every(knownModel);
 }
-function verificationCandidate(run, finding, details, allFindings = false) {
+function verificationCandidate(run2, finding, details, allFindings = false) {
   const { sourceModels, what, evidenceKind } = details ?? {};
   if (!allFindings && finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
   const kind = evidenceKind ?? (finding.category === "Blocker" ? "proof" : "claim");
-  const fingerprint2 = createHash3("sha256").update(JSON.stringify([run.id, run.base, run.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
+  const fingerprint2 = createHash3("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
   return { ...finding, what, sourceModels, fingerprint: fingerprint2, ...allFindings ? { evidenceKind: kind } : {} };
 }
 function independent(model, candidate) {
@@ -20141,16 +20141,17 @@ var init_verification = __esm({
 import { chmodSync, existsSync as existsSync3, linkSync, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync4, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { dirname, isAbsolute as isAbsolute2, join as join4 } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 function verificationModels(settings, host) {
   const { verify, nearby, explain, explainDeep } = settings.models[host];
   return [.../* @__PURE__ */ new Set([verify, nearby, explain, explainDeep])].filter(knownModel);
 }
-function runVerifyStage(run, current = loadSettings) {
-  const pinned = run.config ?? current();
+function runVerifyStage(run2, current = loadSettings) {
+  const pinned = run2.config ?? current();
   return verifySetting(pinned.stages.verifyFindings, pinned.subagents);
 }
-function runVerificationModels(run, host, current = loadSettings) {
-  return verificationModels(run.config ?? current(), host);
+function runVerificationModels(run2, host, current = loadSettings) {
+  return verificationModels(run2.config ?? current(), host);
 }
 function verifySetting(on, subagents) {
   return !on ? { run: false, reason: SETTINGS_OFF } : subagents ? { run: true } : { run: false, reason: "subagents are off" };
@@ -20226,22 +20227,22 @@ function mergeBudget(budget, partial, strict) {
         else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`);
       }
     } else if (key === "limits" && isObject(value)) {
-      for (const [limit, count] of withQuickAsLite(value)) {
-        if (LIMIT_KEYS.includes(limit) && limitCount(count)) {
-          budget.limits[limit] = count;
+      for (const [limit, count2] of withQuickAsLite(value)) {
+        if (LIMIT_KEYS.includes(limit) && limitCount(count2)) {
+          budget.limits[limit] = count2;
           const standard = budget.limits.standard;
           const builtIn = DEFAULT_SETTINGS.budget.limits.standard?.[limit];
           if (standard && builtIn !== void 0 && standard[limit] === builtIn) {
             const { [limit]: _, ...rest } = standard;
             budget.limits.standard = rest;
           }
-        } else if (isLevel(limit) && (count === null || isObject(count))) {
-          if (count === null) {
+        } else if (isLevel(limit) && (count2 === null || isObject(count2))) {
+          if (count2 === null) {
             clear(budget.limits, limit, defaults.limits);
             continue;
           }
           const own = { ...budget.limits[limit] };
-          for (const [name, n] of Object.entries(count)) {
+          for (const [name, n] of Object.entries(count2)) {
             if (!LIMIT_KEYS.includes(name)) {
               if (strict) throw new Error(`invalid budget limit: ${limit}.${name}`);
             } else if (n === null) clear(own, name, defaults.limits[limit]);
@@ -20267,22 +20268,51 @@ function loadSettings(env3 = process.env) {
   if (!isObject(parsed)) throw new Error(`${file}: settings must be a JSON object`);
   return mergeSettings(parsed, false);
 }
+function saveSettings(file, settings, replace) {
+  const target = replace ? realpathSync(file) : file;
+  const mode = replace ? statSync(target).mode & 511 : 384;
+  mkdirSync2(dirname(target), { recursive: true });
+  const temp = mkdtempSync(join4(dirname(target), ".settings-"));
+  const draft = join4(temp, "settings.json");
+  try {
+    writeFileSync(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
+    chmodSync(draft, mode);
+    if (replace) renameSync(draft, target);
+    else linkSync(draft, target);
+    return true;
+  } catch (error) {
+    if (!replace && error.code === "EEXIST" && existsSync3(file)) return false;
+    throw error;
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+function setupSettings(env3 = process.env, { settings, dryRun = false } = {}) {
+  const file = settingsPath(env3);
+  if (!existsSync3(file)) {
+    if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
+  }
+  const current = loadSettings(env3);
+  if (!settings || isDeepStrictEqual(current, settings)) return "unchanged";
+  if (!dryRun) saveSettings(file, settings, true);
+  return "updated";
+}
 function mutationSetting(stages) {
   if (!stages?.mutation) return { run: false, reason: SETTINGS_OFF };
   if (!stages.revertCheck) return { run: false, reason: "requires the revert check" };
   return { run: true };
 }
-function mutationStage(run) {
-  if (!profileOf(run).additions) return { run: false, reason: "only Ultra runs mutation checks" };
-  if (run.mode === "headless") return { run: false, reason: "headless review does not run PR code" };
-  if (kindOf(run.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
-  return mutationSetting(run.config?.stages);
+function mutationStage(run2) {
+  if (!profileOf(run2).additions) return { run: false, reason: "only Ultra runs mutation checks" };
+  if (run2.mode === "headless") return { run: false, reason: "headless review does not run PR code" };
+  if (kindOf(run2.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
+  return mutationSetting(run2.config?.stages);
 }
-function secondExplainStage(run, host = run.config?.host) {
-  const config = run.config;
-  if (!profileOf(run).additions || !config?.stages.secondExplain) return { run: false };
+function secondExplainStage(run2, host = run2.config?.host) {
+  const config = run2.config;
+  if (!profileOf(run2).additions || !config?.stages.secondExplain) return { run: false };
   if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
-  if (run.mode === "headless" && host === "codex") return { run: false, reason: "headless Codex cannot dispatch a distinct explainer model" };
+  if (run2.mode === "headless" && host === "codex") return { run: false, reason: "headless Codex cannot dispatch a distinct explainer model" };
   if (host) {
     const { explain, explainDeep } = config.models[host];
     if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
@@ -20291,9 +20321,9 @@ function secondExplainStage(run, host = run.config?.host) {
   }
   return { run: true };
 }
-function ultraVerification(run, host) {
-  const config = run.config;
-  if (!profileOf(run).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run.mode === "headless" && host === "codex") return void 0;
+function ultraVerification(run2, host) {
+  const config = run2.config;
+  if (!profileOf(run2).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run2.mode === "headless" && host === "codex") return void 0;
   const model = config.models[host]?.verifyUltra;
   return knownModel(model) ? { model } : void 0;
 }
@@ -20317,6 +20347,39 @@ function effectiveStages(settings, projectRunsApp2) {
     execute: appOnly(settings.stages.execute),
     handoff: settings.stages.handoff ? { run: true } : { run: false, reason: off }
   };
+}
+function asLite(value) {
+  return value && Object.fromEntries(withQuickAsLite(value));
+}
+function mergeLimits(current, patch) {
+  const merged = { ...current };
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (!isLevel(key) || !isObject(value)) {
+      merged[key] = value;
+      continue;
+    }
+    const own = current[key] === null ? Object.fromEntries(Object.keys(DEFAULT_SETTINGS.budget.limits[key] ?? {}).map((name) => [name, null])) : current[key];
+    merged[key] = { ...own, ...value };
+  }
+  return merged;
+}
+function applySettingsPatch(patch, env3 = process.env) {
+  mergeSettings(patch);
+  const current = loadSettings(env3);
+  const next = mergeSettings({
+    ...current,
+    ...patch,
+    retention: { ...current.retention, ...patch.retention },
+    budget: {
+      ...current.budget,
+      ...patch.budget,
+      tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
+      limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits))
+    },
+    stages: { ...current.stages, ...patch.stages },
+    models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } }
+  });
+  return setupSettings(env3, { settings: next });
 }
 function settingsInForce(env3 = process.env, root = currentRoot()) {
   const settings = loadSettings(env3);
@@ -20462,12 +20525,12 @@ function assess(input) {
     action
   };
 }
-function budgetRowOf(db, run) {
-  return db.prepare("SELECT tokens, decision, used FROM run_budgets WHERE run = ?").get(run);
+function budgetRowOf(db, run2) {
+  return db.prepare("SELECT tokens, decision, used FROM run_budgets WHERE run = ?").get(run2);
 }
-function budgetNote(db, run) {
-  const row = budgetRowOf(db, run.key);
-  const tokens2 = tokensOf(db, run);
+function budgetNote(db, run2) {
+  const row = budgetRowOf(db, run2.key);
+  const tokens2 = tokensOf(db, run2);
   if (!row || tokens2 === null || row.decision === null && (row.used === null || row.used < tokens2)) return "";
   const used = row.used === null ? "usage unmeasured" : `~${formatTokens(row.used)} of ${formatTokens(tokens2)} input tokens`;
   const what = row.decision === "finish" ? "optional work stopped" : row.decision === "continue" ? "continued past it" : "spent";
@@ -20484,17 +20547,17 @@ var init_budget = __esm({
     init_usage();
     OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
     ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
-    tokensOf = (db, run) => {
-      const row = budgetRowOf(db, run.key);
-      return row ? row.tokens : run.config?.budget?.tokens ?? null;
+    tokensOf = (db, run2) => {
+      const row = budgetRowOf(db, run2.key);
+      return row ? row.tokens : run2.config?.budget?.tokens ?? null;
     };
   }
 });
 
 // scripts/review/ultra-lenses.ts
-function enabledLenses(run) {
-  const settings = run.config?.stages;
-  return profileOf(run).additions ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
+function enabledLenses(run2) {
+  const settings = run2.config?.stages;
+  return profileOf(run2).additions ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
 }
 var ULTRA_LENSES;
 var init_ultra_lenses = __esm({
@@ -20510,9 +20573,9 @@ var init_ultra_lenses = __esm({
 });
 
 // scripts/review/fast-approval.ts
-function fastApprovalInput(run) {
-  if (!runReportProfile(run).fastApproval || !isPrTarget(run.target) || run.config?.routing?.source !== "automatic" || run.config.routing.automatic !== run.level) return void 0;
-  return run.config.fastApproval;
+function fastApprovalInput(run2) {
+  if (!runReportProfile(run2).fastApproval || !isPrTarget(run2.target) || run2.config?.routing?.source !== "automatic" || run2.config.routing.automatic !== run2.level) return void 0;
+  return run2.config.fastApproval;
 }
 function fastApprovalChecks(value) {
   if (!isRecord(value) || value.claims !== "checked" && value.claims !== "unchecked" || value.risk !== "clear" && value.risk !== "found" || value.removedBehaviour !== "clear" && value.removedBehaviour !== "found" || !Array.isArray(value.testCoverage)) return void 0;
@@ -20550,8 +20613,8 @@ function fastApprovalOf(input, rawChecks, findings, unchecked) {
   if (!allChangesCovered(input, checks2)) reasons.push("uncovered-change");
   return { outcome: reasons.length ? "closer-look" : "ready", reasons };
 }
-function fastApprovalForRun(run, prose, findings, unchecked) {
-  const input = fastApprovalInput(run);
+function fastApprovalForRun(run2, prose, findings, unchecked) {
+  const input = fastApprovalInput(run2);
   if (input === void 0) return void 0;
   return fastApprovalOf({ ...input, riskySignal: input.riskySignal || Boolean(prose?.header) }, prose?.liteChecks, findings, unchecked);
 }
@@ -20636,12 +20699,12 @@ function nonFindingEntries(text2) {
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2);
   const errors = [];
   const entries = [];
-  for (const [i, { level, title, index }] of headings.entries()) {
+  for (const [i, { level, title: title3, index }] of headings.entries()) {
     if (level !== 2) continue;
     const body = lines.slice(index + 1, headings[i + 1]?.index ?? lines.length).join("\n").trim();
-    if (!body) errors.push(`"${title}": say under the heading why it isn't a problem here`);
-    if (entries.some((entry) => entry.heading === title)) errors.push(`"${title}": duplicate entry; each heading names one entry`);
-    entries.push({ heading: title, body });
+    if (!body) errors.push(`"${title3}": say under the heading why it isn't a problem here`);
+    if (entries.some((entry) => entry.heading === title3)) errors.push(`"${title3}": duplicate entry; each heading names one entry`);
+    entries.push({ heading: title3, body });
   }
   if (text2.trim() && !entries.length) errors.push("add one level-two heading (## \u2026) per entry");
   return { entries, errors };
@@ -20702,13 +20765,13 @@ function renderComments(data, { pr, boundary, limit }) {
       const line = thread.line ?? thread.originalLine;
       const where = `\`${oneLine(thread.path)}${line ? `:${line}` : ""}\``;
       const state = [thread.isResolved ? "resolved" : "open", ...thread.isOutdated ? ["outdated: the line has changed since"] : []].join(", ");
-      const count = thread.first.totalCount;
+      const count2 = thread.first.totalCount;
       return [
         `## Thread ${i + 1}: ${where} \xB7 ${state}`,
-        `${first.url} \xB7 ${who(first)} \xB7 ${count} comment${count === 1 ? "" : "s"}`,
+        `${first.url} \xB7 ${who(first)} \xB7 ${count2} comment${count2 === 1 ? "" : "s"}`,
         "",
         block(first),
-        ...count > 1 && latest && latest.url !== first.url && !isBot(latest.author) ? ["", `Latest reply, ${who(latest)}:`, "", block(latest)] : []
+        ...count2 > 1 && latest && latest.url !== first.url && !isBot(latest.author) ? ["", `Latest reply, ${who(latest)}:`, "", block(latest)] : []
       ].join("\n");
     }),
     ...comments.map((comment, i) => [`## Comment ${i + 1}: no location`, `${comment.url} \xB7 ${who(comment)}`, "", block(comment)].join("\n"))
@@ -20856,13 +20919,13 @@ function inlineNote(stages) {
   const inline = stages.filter((row) => row.inlineReason);
   return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain3(row.inlineReason)})`).join(", ")}` : "";
 }
-function mutationNote(run, ws, profile) {
+function mutationNote(run2, ws, profile) {
   if (!profile.ultraNotes) return "";
-  const stage = mutationStage(run);
+  const stage = mutationStage(run2);
   if (!stage.run) return `Mutation check: skipped (${stage.reason ?? "disabled"})`;
   try {
     const result = JSON.parse(readFileSync7(join6(ws, "mutation-check.json"), "utf8"));
-    if (result.base === run.base && result.head === run.head && !result.failed) {
+    if (result.base === run2.base && result.head === run2.head && !result.failed) {
       if (result.applicable === false) return "Mutation check: no eligible test or mutation ran";
       const { ran, skippedByCap, skippedByTime, verdicts } = result;
       const isCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -20905,7 +20968,7 @@ function location(review, { path, startLine, endLine }, local) {
   return `[${plain3(path)}:${startLine}${range}](${review.subject.origin ?? GITHUB_ORIGIN}/${review.subject.repository}/blob/${review.subject.head}/${encoded}#L${startLine}${urlRange})`;
 }
 function codeSpan(text2) {
-  const fence = "`".repeat(Math.max(0, ...Array.from(text2.matchAll(/`+/g), ([run]) => run.length)) + 1);
+  const fence = "`".repeat(Math.max(0, ...Array.from(text2.matchAll(/`+/g), ([run2]) => run2.length)) + 1);
   return text2.includes("`") ? `${fence} ${text2} ${fence}` : `${fence}${text2}${fence}`;
 }
 function localHeadNote(kind, head) {
@@ -20936,10 +20999,10 @@ function settledSources(ws, target, subject) {
 }
 function exclusionNote(exclude) {
   if (!exclude?.files.length) return void 0;
-  const count = exclude.files.length;
-  return `${count} ${count === 1 ? "file" : "files"} excluded from the diffs (${plain3(exclude.patterns.join(", "))}).`;
+  const count2 = exclude.files.length;
+  return `${count2} ${count2 === 1 ? "file" : "files"} excluded from the diffs (${plain3(exclude.patterns.join(", "))}).`;
 }
-function render2({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }) {
+function render2({ review, title: title3, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }) {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (exclusions ? ` ${exclusions}` : "") + (review.mode === "headless" ? ` ${HEADLESS_NOTE}.` : "") + "\n";
   }
@@ -20948,7 +21011,7 @@ function render2({ review, title, prose, stageNotes, scopeUnknown, exclusions, l
   const asks = counts["Should fix"];
   const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
   const countLine2 = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
-  const heading2 = `# Review: ${subjectLabel(review.subject)}, ${plain3(title)}
+  const heading2 = `# Review: ${subjectLabel(review.subject)}, ${plain3(title3)}
 **${countLine2}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
   const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
@@ -21085,11 +21148,11 @@ function publish(ws, report, review, checklist) {
     for (const [file] of files) rmSync2(join6(ws, file + suffix), { force: true });
   }
 }
-function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verificationInput: host }) {
+function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, final, verificationInput: host }) {
   const values = { final, "verification-input": host !== void 0 };
-  const profile = runReportProfile(run);
+  const profile = runReportProfile(run2);
   const { origin, repository } = subject;
-  const findings = findingsOf(db, run.key);
+  const findings = findingsOf(db, run2.key);
   const explainFile = join6(ws, "explain.md");
   const explain = existsSync5(explainFile) ? readFileSync7(explainFile, "utf8") : void 0;
   const removals = removedBehaviourVerdicts(explain ?? "");
@@ -21114,19 +21177,19 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
       throw new Error(`report-prose.json: details.${finding.findingId}.raisedAs may only be "Blocker", on a Should fix demoted for want of proof`);
     }
   }
-  const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run.target, subject));
+  const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run2.target, subject));
   if (settledIssues.length) throw new Error(settledIssues.join("\n"));
-  const selectedHost = run.config?.host ?? host;
+  const selectedHost = run2.config?.host ?? host;
   const hosts = selectedHost ? [selectedHost] : ["claude", "codex"];
-  const strongModels = hosts.flatMap((selectedHost2) => ultraVerification(run, selectedHost2)?.model ?? []);
+  const strongModels = hosts.flatMap((selectedHost2) => ultraVerification(run2, selectedHost2)?.model ?? []);
   const allFindings = strongModels.length > 0;
   const claims = allFindings ? findings : findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(profile.verificationScope, prose.details?.[finding.findingId]));
-  const candidates = claims.flatMap((finding) => verificationCandidate(run, finding, prose.details?.[finding.findingId], allFindings) ?? []);
-  const verifyStage = prose.trivial ? void 0 : profile.verifierOff !== void 0 ? { run: false, reason: profile.verifierOff } : allFindings ? { run: true } : runVerifyStage(run);
+  const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId], allFindings) ?? []);
+  const verifyStage = prose.trivial ? void 0 : profile.verifierOff !== void 0 ? { run: false, reason: profile.verifierOff } : allFindings ? { run: true } : runVerifyStage(run2);
   if (values["verification-input"]) {
     if (!verifyStage?.run || allFindings && selectedHost !== host) return JSON.stringify({ model: null, candidates: [] });
-    const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run, host), candidates);
-    const citations2 = checkCitations(run.root, run.head, batch.candidates);
+    const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run2, host), candidates);
+    const citations2 = checkCitations(run2.root, run2.head, batch.candidates);
     const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join6(ws, file)).filter((file) => existsSync5(file));
     return JSON.stringify({
       model: batch.model,
@@ -21147,10 +21210,10 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
   const notRun = hasModelResult || !claims.length ? void 0 : verifyStage && !verifyStage.run ? verifyStage.reason ?? "off" : "no verifier result was recorded";
   const excluded = hasModelResult || notRun && verifyStage?.run ? verificationExclusions(claims.length, candidates, verifierModel) : void 0;
   const hasExclusions = excluded !== void 0 && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0);
-  const citations = citationsOf(run);
-  const saved = reviewRecordOf(db, run.key);
-  const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run.head ? { localHead: run.head } : {};
-  const drift = scopeFinding(run.scope, repository, run.pr, origin);
+  const citations = citationsOf(run2);
+  const saved = reviewRecordOf(db, run2.key);
+  const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run2.head ? { localHead: run2.head } : {};
+  const drift = scopeFinding(run2.scope, repository, run2.pr, origin);
   const exportedFindings = findings.map(({ evidence, ...f }) => {
     const details = prose.details?.[f.findingId];
     const kind = details?.evidenceKind ?? (f.category === "Blocker" ? "proof" : "claim");
@@ -21162,33 +21225,33 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
       ...details?.sourceStages !== void 0 ? { sourceStages: details.sourceStages } : {},
       // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
       ...details?.removedBehaviour !== void 0 ? { removedBehaviour: details.removedBehaviour } : {},
-      evidence: kind === "red-green" ? { kind, text: evidence, base: run.base, head: run.head } : { kind, text: evidence }
+      evidence: kind === "red-green" ? { kind, text: evidence, base: run2.base, head: run2.head } : { kind, text: evidence }
     };
   });
   if (drift) exportedFindings.unshift(drift);
-  const unchecked = uncheckedOf(db, run.key);
-  const fastApproval = fastApprovalForRun(run, prose, exportedFindings, unchecked.length > 0);
-  const stages = stagesOf(db, run.key);
+  const unchecked = uncheckedOf(db, run2.key);
+  const fastApproval = fastApprovalForRun(run2, prose, exportedFindings, unchecked.length > 0);
+  const stages = stagesOf(db, run2.key);
   const secondExplain = stages.find((row) => row.stage === "second-explain" && row.state === "done");
   if (prose.explainerDisagreements !== void 0 !== Boolean(secondExplain)) {
     throw new Error("report-prose.json: supply explainerDisagreements (an empty array if the explanations agree) only when the second explainer completed");
   }
   const skippedStages = stages.filter((row) => row.state === "skipped");
-  const budgetRow = budgetRowOf(db, run.key);
-  const budgetTokens = tokensOf(db, run);
+  const budgetRow = budgetRowOf(db, run2.key);
+  const budgetTokens = tokensOf(db, run2);
   const review = {
     specVersion: "0.6",
-    reviewId: run.id,
-    ...run.incremental && run.previous ? { supersedes: run.previous } : {},
+    reviewId: run2.id,
+    ...run2.incremental && run2.previous ? { supersedes: run2.previous } : {},
     phase: values.final ? "final" : "draft",
-    mode: values.final ? "interactive" : run.mode,
-    confirmedBy: run.mode === "headless" && !values.final ? void 0 : prose.confirmedBy,
+    mode: values.final ? "interactive" : run2.mode,
+    confirmedBy: run2.mode === "headless" && !values.final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
-      kind: SUBJECT_KINDS[kindOf(run.target)],
-      ...isPrTarget(run.target) ? { pullRequest: run.pr } : {},
-      base: run.base,
-      head: run.head,
+      kind: SUBJECT_KINDS[kindOf(run2.target)],
+      ...isPrTarget(run2.target) ? { pullRequest: run2.pr } : {},
+      base: run2.base,
+      head: run2.head,
       ...origin === GITHUB_ORIGIN ? {} : { origin }
     },
     verdict: { ...verdictOf(exportedFindings), ...fastApproval ? { fastApproval } : {}, producedBy: { tool: "reviewkit", version: package_default.version, models: prose.models } },
@@ -21202,8 +21265,8 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
       ...hasExclusions ? { excluded } : {}
     },
     provenance: prose.provenance ?? {},
-    ...run.scope ? { scope: run.scope } : {},
-    ...isStoredLevel(run.level) ? { level: run.level } : {},
+    ...run2.scope ? { scope: run2.scope } : {},
+    ...isStoredLevel(run2.level) ? { level: run2.level } : {},
     coverage: {
       complete: !unchecked.some((item) => item.required),
       unchecked,
@@ -21211,17 +21274,17 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
       ...budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}
     }
   };
-  checkCitations(run.root, run.head, findings);
+  checkCitations(run2.root, run2.head, findings);
   const skipped = skippedStages;
   const stageNotes = [
-    local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run.target)], run.head) : "",
-    run.scope === null ? SCOPE_UNKNOWN : run.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
-    mutationNote(run, ws, profile),
-    profile.ultraNotes && run.config?.stages.higherLimits && stages.some((row) => row.stage === "plan" && row.state === "done") ? "Ultra: higher investigation limits enabled" : "",
-    profile.ultraNotes && run.config?.stages.fullCallChains && stages.some((row) => row.stage === "explain" && row.state === "done") ? "Ultra: full call-chain analysis" : "",
-    profile.ultraNotes && run.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === "audit" && row.state === "done") ? "Ultra: medium-risk condition variants considered" : "",
+    local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run2.target)], run2.head) : "",
+    run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
+    mutationNote(run2, ws, profile),
+    profile.ultraNotes && run2.config?.stages.higherLimits && stages.some((row) => row.stage === "plan" && row.state === "done") ? "Ultra: higher investigation limits enabled" : "",
+    profile.ultraNotes && run2.config?.stages.fullCallChains && stages.some((row) => row.stage === "explain" && row.state === "done") ? "Ultra: full call-chain analysis" : "",
+    profile.ultraNotes && run2.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === "audit" && row.state === "done") ? "Ultra: medium-risk condition variants considered" : "",
     secondExplain ? `Second explainer: ran on ${plain3(secondExplain.model ?? "unknown model")}` : "",
-    stages.some(({ stage, state }) => stage === "lenses" && state === "done") ? `Ultra lenses: ${enabledLenses(run).join(", ")}` : "",
+    stages.some(({ stage, state }) => stage === "lenses" && state === "done") ? `Ultra lenses: ${enabledLenses(run2).join(", ")}` : "",
     removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
     profile.leftOut ? profile.leftOut : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain3(s.reason ?? "")})`).join(", ")}` : "",
     profile.scopeNote && !prose.trivial ? profile.scopeNote : "",
@@ -21231,7 +21294,7 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
       audit: readIfThere(join6(ws, "audit.md"))
     })) ?? "" : "",
     inlineNote(stages),
-    budgetNote(db, run),
+    budgetNote(db, run2),
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain3(item.what)).join("; ")})` : "",
     unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain3(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
     allFindings && verifierModel === null ? "Stronger verification: skipped (no finding had an independent stronger model)" : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain3(verifierModel)}, ${refuted} refuted` : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `${allFindings ? "Stronger" : "Independent"} verification: not run (${plain3(notRun)})` : "",
@@ -21240,12 +21303,12 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
       ...excluded.modelOverlap === void 0 ? [] : [`${excluded.modelOverlap} with model overlap`]
     ].join(", ")}` : ""
   ];
-  const exclusions = exclusionNote(run.config?.exclude);
+  const exclusions = exclusionNote(run2.config?.exclude);
   const meta = readMeta(ws);
   const mechanical = mechanicalSection(meta?.mechanical);
   const files = meta?.readingFiles ?? (saved && "prose" in saved && !meta ? saved.readingGuide : void 0) ?? (() => {
     try {
-      return readingFiles(run.root, run.base, run.head, projectConfigOf(run), readIfThere(join6(ws, "project.md")) ?? "", run.config?.exclude?.files);
+      return readingFiles(run2.root, run2.base, run2.head, projectConfigOf(run2), readIfThere(join6(ws, "project.md")) ?? "", run2.config?.exclude?.files);
     } catch {
       return void 0;
     }
@@ -21254,7 +21317,7 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
     mechanical: meta?.mechanical,
     findings: exportedFindings,
     concerns: [
-      ...(run.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
+      ...(run2.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
       ...guideConcerns(explain ?? "", ["Not explained by the intent", "Open questions", "Needs Deep"]),
       ...guideConcerns(readIfThere(join6(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
     ],
@@ -21266,8 +21329,8 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
     if (dropped.length) console.warn(`warning: dropped focusReasons for ${dropped.map((path) => JSON.stringify(path)).join(", ")}: no longer under Read closely`);
     prose.focusReasons = reasons;
   }
-  const record3 = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, readingGuide, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
-  const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`);
+  const record3 = { review, title: title3, prose, stageNotes, scopeUnknown: run2.scope === null, readingGuide, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
+  const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title3}`);
   validateRenderInputs(record3);
   const viewOptions = {
     final: values.final === true,
@@ -21287,8 +21350,8 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
   const issues = prose.trivial ? [] : markdownProblems(ws, report, viewOptions);
   if (issues.length) throw new Error(issues.join("\n"));
   publish(ws, report, review, checklist);
-  recordArtifacts(db, run, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
-  saveReviewRecord(db, run.key, record3);
+  recordArtifacts(db, run2, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
+  saveReviewRecord(db, run2.key, record3);
   return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
 }
 function checklistFor(ws, prose, saved, label) {
@@ -21347,7 +21410,7 @@ var init_report = __esm({
     excerpt = (text2) => text2.trim().replace(/\s+/g, " ");
     LOCATIONS_SHOWN = 10;
     locations = (at2) => at2.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at2.length > LOCATIONS_SHOWN ? ` and ${at2.length - LOCATIONS_SHOWN} more` : "");
-    renameName = ({ substitutions }) => substitutions.slice(0, 3).map(({ from, to, count }) => `${codeSpan(`${from} \u2192 ${to}`)}${substitutions.length > 1 ? ` (${count})` : ""}`).join(", ") + (substitutions.length > 3 ? ` and ${substitutions.length - 3} more` : "");
+    renameName = ({ substitutions }) => substitutions.slice(0, 3).map(({ from, to, count: count2 }) => `${codeSpan(`${from} \u2192 ${to}`)}${substitutions.length > 1 ? ` (${count2})` : ""}`).join(", ") + (substitutions.length > 3 ? ` and ${substitutions.length - 3} more` : "");
     CODE_REVIEW_REPORT = {
       renderRun: renderCodeReviewRun,
       render: renderCodeReview,
@@ -21413,10 +21476,10 @@ function removedBehaviourVerdicts(explain) {
 }
 function fastApprovalMarkdownProblems(report, expected) {
   const lines = report.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const shown = lines.filter((line) => FAST_APPROVAL_HEADING.test(line));
-  if (!expected) return shown.length ? ["unexpected Lite fast-approval line"] : [];
+  const shown2 = lines.filter((line) => FAST_APPROVAL_HEADING.test(line));
+  if (!expected) return shown2.length ? ["unexpected Lite fast-approval line"] : [];
   const verdictIndex = lines.findIndex((line) => /^\*\*\d+ blockers? · \d+ should fix/.test(line));
-  if (shown.length !== 1 || shown[0] !== fastApprovalLine(expected) || verdictIndex < 0 || lines[verdictIndex + 1] !== shown[0]) {
+  if (shown2.length !== 1 || shown2[0] !== fastApprovalLine(expected) || verdictIndex < 0 || lines[verdictIndex + 1] !== shown2[0]) {
     return ["the Lite fast-approval line does not agree with the recorded checks, findings or signals"];
   }
   return [];
@@ -21565,14 +21628,14 @@ function isPublished(root, commit) {
     return false;
   }
 }
-function citationsOf(run) {
-  const kind = kindOf(run.target);
+function citationsOf(run2) {
+  const kind = kindOf(run2.target);
   if (kind === "pr") return {};
-  return { localHead: run.head, refuseLinks: kind === "uncommitted" || !isPublished(run.root, run.head) };
+  return { localHead: run2.head, refuseLinks: kind === "uncommitted" || !isPublished(run2.root, run2.head) };
 }
-function codeReportProblems({ report, exported, ws, values, run, ...opts }) {
+function codeReportProblems({ report, exported, ws, values, run: run2, ...opts }) {
   const problems = exported && exported.specVersion === "0.7" && report !== renderReview(exported) ? ["report.md differs from the rendered view of review.json"] : [];
-  return problems.concat(values.trivial ? report.trim() ? fastApprovalMarkdownProblems(report, opts.fastApproval) : ["report.md is empty"] : markdownProblems(ws, report, { final: values.final === true, ...opts, ...citationsOf(run) }));
+  return problems.concat(values.trivial ? report.trim() ? fastApprovalMarkdownProblems(report, opts.fastApproval) : ["report.md is empty"] : markdownProblems(ws, report, { final: values.final === true, ...opts, ...citationsOf(run2) }));
 }
 var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, LOCAL_LOCATION, atCommit, REMOVED_VERDICTS, isGap, isTrivialReport;
 var init_check_report = __esm({
@@ -21603,7 +21666,7 @@ var init_check_report = __esm({
 });
 
 // scripts/review/check-review.ts
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function subjectLabel({ kind, pullRequest, base, head }) {
   switch (kind ?? "pullRequest") {
     case "pullRequest":
@@ -21642,7 +21705,7 @@ function reviewProblems(input) {
     if (!["0.6", "0.7", "0.8"].includes(input.specVersion) || !profile.fastApproval || subject.kind !== "pullRequest") {
       problems.push("verdict.fastApproval requires a Lite pull request review");
     }
-    if (!isDeepStrictEqual(ordered, reasons) || outcome === "ready" !== (reasons.length === 0) || reasons.includes("blocker") !== findings.some(({ category }) => category === "Blocker") || reasons.includes("should-fix") !== findings.some(({ category }) => category === "Should fix") || outcome === "ready" && (input.coverage?.unchecked.length || input.coverage?.complete === false)) {
+    if (!isDeepStrictEqual2(ordered, reasons) || outcome === "ready" !== (reasons.length === 0) || reasons.includes("blocker") !== findings.some(({ category }) => category === "Blocker") || reasons.includes("should-fix") !== findings.some(({ category }) => category === "Should fix") || outcome === "ready" && (input.coverage?.unchecked.length || input.coverage?.complete === false)) {
       problems.push("verdict.fastApproval does not agree with findings or coverage");
     }
   }
@@ -21673,7 +21736,7 @@ function reviewProblems(input) {
       const known = claims.filter((f) => knownSourceModels(f.sourceModels));
       const overlap = model === void 0 ? void 0 : model === null ? known.length : known.filter((f) => !independent(model, f)).length;
       const scoped = profile.verificationScope === "demoted-blockers";
-      const agrees = (count, all) => scoped ? count === void 0 === (all === void 0) && (count ?? 0) <= (all ?? 0) : count === all;
+      const agrees = (count2, all) => scoped ? count2 === void 0 === (all === void 0) && (count2 ?? 0) <= (all ?? 0) : count2 === all;
       if (!agrees(excluded.unknownAttribution, claims.length - known.length) || !agrees(excluded.modelOverlap, overlap)) {
         problems.push("verification exclusions do not agree with findings");
       }
@@ -21774,8 +21837,8 @@ var init_check_review = __esm({
 import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
 import { existsSync as existsSync7, mkdirSync as mkdirSync3, readFileSync as readFileSync9, readlinkSync } from "node:fs";
 import { dirname as dirname2, join as join8 } from "node:path";
-function projectConfigOf(run) {
-  return run.config?.project ? mergeConfig(run.config.project) : loadConfig(run.root);
+function projectConfigOf(run2) {
+  return run2.config?.project ? mergeConfig(run2.config.project) : loadConfig(run2.root);
 }
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
@@ -21793,28 +21856,28 @@ function reviewRecords(db) {
     CREATE INDEX run_baselines ON runs (repo, previous) WHERE previous IS NOT NULL;
   `);
   for (const row of db.prepare("SELECT * FROM runs WHERE state = 'finished'").iterate()) {
-    const run = toRun(row);
-    const record3 = readLegacyReview(run);
-    if (record3.review || record3.markdown !== void 0) saveReviewRecord(db, run.key, record3);
+    const run2 = toRun(row);
+    const record3 = readLegacyReview(run2);
+    if (record3.review || record3.markdown !== void 0) saveReviewRecord(db, run2.key, record3);
   }
 }
-function readLegacyReview(run) {
-  const ws = join8(run.root, run.workspace);
+function readLegacyReview(run2) {
+  const ws = join8(run2.root, run2.workspace);
   let review;
   let markdown;
   try {
     const parsed = JSON.parse(readFileSync9(join8(ws, "review.json"), "utf8"));
-    if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run.pr && parsed.subject.head === run.head && parsed.subject.base === run.base) review = parsed;
+    if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run2.pr && parsed.subject.head === run2.head && parsed.subject.base === run2.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
-      console.warn(`reviewkit: could not import review.json for run ${run.id}: ${error.message}`);
+      console.warn(`reviewkit: could not import review.json for run ${run2.id}: ${error.message}`);
     }
   }
   try {
     markdown = readFileSync9(join8(ws, "report.md"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") {
-      console.warn(`reviewkit: could not import report.md for run ${run.id}: ${error.message}`);
+      console.warn(`reviewkit: could not import report.md for run ${run2.id}: ${error.message}`);
     }
   }
   return { review, markdown };
@@ -21994,8 +22057,8 @@ function getRun(db, repo, id) {
   const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
   return row && toRun(row);
 }
-function stagesOf(db, run) {
-  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run);
+function stagesOf(db, run2) {
+  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run2);
   return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
     const r = rows.find((row) => row.stage === stage);
     return {
@@ -22015,8 +22078,8 @@ function stagesOf(db, run) {
 function reportDone(db, key) {
   return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
 }
-function recordArtifacts(db, run, files) {
-  recordArtifactHashes(db, run, hashArtifacts(join8(run.root, run.workspace), files));
+function recordArtifacts(db, run2, files) {
+  recordArtifactHashes(db, run2, hashArtifacts(join8(run2.root, run2.workspace), files));
 }
 function hashArtifacts(directory, files) {
   return files.flatMap((path) => {
@@ -22024,9 +22087,9 @@ function hashArtifacts(directory, files) {
     return existsSync7(file) ? [{ path, sha256: sha256(file) }] : [];
   });
 }
-function recordArtifactHashes(db, run, artifacts) {
+function recordArtifactHashes(db, run2, artifacts) {
   const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
-  for (const artifact of artifacts) save2.run(run.key, artifact.path, artifact.sha256);
+  for (const artifact of artifacts) save2.run(run2.key, artifact.path, artifact.sha256);
 }
 function lastFinished(db, repo, pr) {
   const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
@@ -22079,22 +22142,22 @@ function finishedRuns(db, repo) {
   `), repo);
   return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }));
 }
-function runDetails(db, run, stages) {
-  const expired = run.state === "active" && leaseExpired(run);
-  const state = expired ? "interrupted" : run.state;
-  const draft = run.mode === "headless" && run.headlessLeaseUntil === void 0 && !run.coordinatorSession && reportDone(db, run.key);
+function runDetails(db, run2, stages) {
+  const expired = run2.state === "active" && leaseExpired(run2);
+  const state = expired ? "interrupted" : run2.state;
+  const draft = run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && !run2.coordinatorSession && reportDone(db, run2.key);
   const stopped = state === "abandoned" || state === "interrupted";
-  const activity = state !== "active" ? void 0 : draft ? "draft" : run.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
+  const activity = state !== "active" ? void 0 : draft ? "draft" : run2.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
   return {
     state,
     activity,
-    coordinatorSession: run.coordinatorSession,
-    waitingFor: state === "active" ? run.waitingFor : void 0,
-    disposition: expired ? "interrupted" : stopped ? run.disposition : void 0,
-    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run.dispositionDetail : void 0,
-    dispositionAt: expired ? new Date(run.headlessLeaseUntil).toISOString() : stopped ? run.dispositionAt : void 0,
-    replacedBy: run.replacedBy,
-    finishedAt: run.finishedAt
+    coordinatorSession: run2.coordinatorSession,
+    waitingFor: state === "active" ? run2.waitingFor : void 0,
+    disposition: expired ? "interrupted" : stopped ? run2.disposition : void 0,
+    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run2.dispositionDetail : void 0,
+    dispositionAt: expired ? new Date(run2.headlessLeaseUntil).toISOString() : stopped ? run2.dispositionAt : void 0,
+    replacedBy: run2.replacedBy,
+    finishedAt: run2.finishedAt
   };
 }
 function activeRuns(db, repo) {
@@ -22254,7 +22317,7 @@ CREATE TABLE run_sequences (
     });
     Refused = class extends Error {
     };
-    leaseExpired = (run) => run.headlessLeaseUntil !== void 0 && run.headlessLeaseUntil <= Date.now();
+    leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
     sha256 = (path) => createHash4("sha256").update(readFileSync9(path)).digest("hex");
   }
 });
@@ -22319,9 +22382,9 @@ function snapshot(finding) {
   const models = "sourceModels" in finding && Array.isArray(finding.sourceModels) ? [...finding.sourceModels] : [];
   return "path" in finding && finding.path ? { findingId: finding.findingId, rule: finding.rule, path: finding.path, startLine: finding.startLine, endLine: finding.endLine, quote: finding.quote, models } : { findingId: finding.findingId, rule: finding.rule, evidence, models };
 }
-function runFindings(db, run) {
-  const review = reviewRecordOf(db, run)?.review;
-  return review ? review.findings.map(snapshot) : findingsOf(db, run).map(snapshot);
+function runFindings(db, run2) {
+  const review = reviewRecordOf(db, run2)?.review;
+  return review ? review.findings.map(snapshot) : findingsOf(db, run2).map(snapshot);
 }
 function statusRows(db, where, ...params) {
   return allRows(db.prepare(`
@@ -22330,13 +22393,13 @@ function statusRows(db, where, ...params) {
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
   `), ...params);
 }
-function earlierRuns(db, run) {
+function earlierRuns(db, run2) {
   return allRows(db.prepare(
     `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} ORDER BY seq DESC`
-  ), run.repo, run.pr, run.seq);
+  ), run2.repo, run2.pr, run2.seq);
 }
-function ledger(db, run) {
-  const earlier = earlierRuns(db, run);
+function ledger(db, run2) {
+  const earlier = earlierRuns(db, run2);
   if (!earlier.length) return [];
   if (!earlier.some(({ tracked }) => tracked)) {
     const last = earlier[0];
@@ -22351,7 +22414,7 @@ function ledger(db, run) {
   }
   const heads = new Map(earlier.map(({ id, head }) => [id, head]));
   const tracks = /* @__PURE__ */ new Map();
-  for (const row of statusRows(db, "r.repo = ? AND r.pr = ? AND r.seq < ?", run.repo, run.pr, run.seq)) {
+  for (const row of statusRows(db, "r.repo = ? AND r.pr = ? AND r.seq < ?", run2.repo, run2.pr, run2.seq)) {
     tracks.set(row.track, {
       ...fromRow(row),
       track: row.track,
@@ -22365,17 +22428,17 @@ function ledger(db, run) {
   }
   return [...tracks.values()];
 }
-function baselineFindings(db, run) {
+function baselineFindings(db, run2) {
   const strip = ({ head: _head, track: _track, fingerprint: _print, ...finding }) => finding;
-  const entries = ledger(db, run);
+  const entries = ledger(db, run2);
   return {
     open: entries.filter(({ status }) => OPEN.includes(status)).map(strip),
     dismissed: entries.filter(({ status }) => status === "dismissed").map(strip)
   };
 }
-function save(db, run, kind, status, finding, track, reason, dismissalKind) {
+function save(db, run2, kind, status, finding, track, reason, dismissalKind) {
   insert(db).run(
-    run.key,
+    run2.key,
     finding.findingId,
     kind,
     status,
@@ -22393,38 +22456,38 @@ function save(db, run, kind, status, finding, track, reason, dismissalKind) {
     (/* @__PURE__ */ new Date()).toISOString()
   );
 }
-function decisionsOf(db, run) {
-  return allRows(db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id"), run.id, run.pr, run.repo, run.key);
+function decisionsOf(db, run2) {
+  return allRows(db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id"), run2.id, run2.pr, run2.repo, run2.key);
 }
-function recordLifecycle(db, run) {
-  if (!countsAsReview(run)) return;
+function recordLifecycle(db, run2) {
+  if (!countsAsReview(run2)) return;
   transaction(db, () => {
-    const final = runFindings(db, run.key);
-    const decided = decisionsOf(db, run);
+    const final = runFindings(db, run2.key);
+    const decided = decisionsOf(db, run2);
     const ids = new Set(final.map(({ findingId }) => findingId));
     const raised = [...final, ...decided.filter((row) => !ids.has(row.finding_id)).map(fromRow)];
-    const candidates = ledger(db, run).filter(({ status }) => status !== "resolved");
+    const candidates = ledger(db, run2).filter(({ status }) => status !== "resolved");
     const { matched, added, removed } = matchFindings(candidates, raised);
-    db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'lifecycle'").run(run.key);
+    db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'lifecycle'").run(run2.key);
     const tracks = /* @__PURE__ */ new Map();
     for (const { before, after } of matched) {
-      save(db, run, "lifecycle", "still there", after, before.track);
+      save(db, run2, "lifecycle", "still there", after, before.track);
       tracks.set(after.findingId, before.track);
     }
     for (const finding of added) {
-      save(db, run, "lifecycle", "new", finding, finding.findingId);
+      save(db, run2, "lifecycle", "new", finding, finding.findingId);
       tracks.set(finding.findingId, finding.findingId);
     }
     for (const entry of removed) {
-      if (entry.status === "dismissed" || entry.head === run.head) continue;
-      save(db, run, "lifecycle", "resolved", entry, entry.track);
+      if (entry.status === "dismissed" || entry.head === run2.head) continue;
+      save(db, run2, "lifecycle", "resolved", entry, entry.track);
     }
     const current = new Map(final.map((f) => [f.findingId, f]));
     for (const row of decided) {
-      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = ? AND finding_id = ?").run(run.key, "decision", row.finding_id);
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = ? AND finding_id = ?").run(run2.key, "decision", row.finding_id);
       save(
         db,
-        run,
+        run2,
         "decision",
         row.status,
         current.get(row.finding_id) ?? fromRow(row),
@@ -22433,38 +22496,38 @@ function recordLifecycle(db, run) {
         row.dismissal_kind
       );
     }
-    db.prepare("UPDATE runs SET findings_tracked_at = ? WHERE key = ?").run((/* @__PURE__ */ new Date()).toISOString(), run.key);
+    db.prepare("UPDATE runs SET findings_tracked_at = ? WHERE key = ?").run((/* @__PURE__ */ new Date()).toISOString(), run2.key);
   });
 }
-function recordDecision(db, run, findingIds, status, reason, kind) {
+function recordDecision(db, run2, findingIds, status, reason, kind) {
   if (status === "filed" && kind !== void 0) throw new Refused("--kind is only for finding dismiss");
   const problem = status === "dismissed" ? dismissalProblem(kind, reason) : void 0;
   if (problem) throw new Refused(problem);
   const dismissalKind = status === "dismissed" ? kind : null;
   transaction(db, () => {
-    const current = db.prepare("SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?").get(run.key);
-    if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run.id} is ${current?.state ?? "missing"}`);
+    const current = db.prepare("SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?").get(run2.key);
+    if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run2.id} is ${current?.state ?? "missing"}`);
     if (current.state === "active" && current.headless_lease_until !== null) throw new Refused("headless Phase A cannot file or dismiss findings; the reviewer does at finish");
-    if (current.state === "active" && !reportDone(db, run.key)) {
-      throw new Refused(`run ${run.id} has no completed report yet; file or dismiss findings at finish`);
+    if (current.state === "active" && !reportDone(db, run2.key)) {
+      throw new Refused(`run ${run2.id} has no completed report yet; file or dismiss findings at finish`);
     }
-    const known = new Map([...findingsOf(db, run.key).map(snapshot), ...runFindings(db, run.key)].map((f) => [f.findingId, f]));
+    const known = new Map([...findingsOf(db, run2.key).map(snapshot), ...runFindings(db, run2.key)].map((f) => [f.findingId, f]));
     const missing = findingIds.find((id) => !known.has(id));
-    if (missing) throw new Refused(`no finding ${missing} in run ${run.id}`);
+    if (missing) throw new Refused(`no finding ${missing} in run ${run2.id}`);
     const lifecycleTrack = db.prepare("SELECT track FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND finding_id = ? AND status <> 'resolved'");
     for (const id of new Set(findingIds)) {
-      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run.key, id);
-      const track = current.findings_tracked_at ? lifecycleTrack.get(run.key, id)?.track ?? id : null;
-      save(db, run, "decision", status, known.get(id), track, reason, dismissalKind);
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run2.key, id);
+      const track = current.findings_tracked_at ? lifecycleTrack.get(run2.key, id)?.track ?? id : null;
+      save(db, run2, "decision", status, known.get(id), track, reason, dismissalKind);
     }
   });
 }
-function runStatus(db, run) {
-  const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run.key).findings_tracked_at !== null;
-  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? ORDER BY id"), run.key);
+function runStatus(db, run2) {
+  const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run2.key).findings_tracked_at !== null;
+  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? ORDER BY id"), run2.key);
   const lifecycle = new Map(rows.filter((r) => r.kind === "lifecycle" && r.status !== "resolved").map((r) => [r.finding_id, r.status]));
   const decision = new Map(rows.filter((r) => r.kind === "decision").map((r) => [r.finding_id, r]));
-  const findings = runFindings(db, run.key).map((f) => ({
+  const findings = runFindings(db, run2.key).map((f) => ({
     ...f,
     status: tracked ? lifecycle.get(f.findingId) ?? "unknown" : "unknown",
     decision: decision.get(f.findingId)?.status ?? null,
@@ -22472,11 +22535,11 @@ function runStatus(db, run) {
     ...decision.has(f.findingId) && kindOf2(decision.get(f.findingId)) ? { dismissalKind: kindOf2(decision.get(f.findingId)) } : {}
   }));
   const resolved = rows.filter((r) => r.kind === "lifecycle" && r.status === "resolved").map(fromRow);
-  return { run: run.id, tracked, findings, resolved };
+  return { run: run2.id, tracked, findings, resolved };
 }
-function withdrawnFindings(db, run) {
-  const final = new Set(runFindings(db, run.key).map(({ findingId }) => findingId));
-  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id"), run.key);
+function withdrawnFindings(db, run2) {
+  const final = new Set(runFindings(db, run2.key).map(({ findingId }) => findingId));
+  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id"), run2.key);
   const decisions = new Map(rows.filter((r) => r.kind === "decision").map((r) => [r.finding_id, r]));
   return rows.filter((r) => r.kind === "lifecycle" && r.status !== "resolved" && !final.has(r.finding_id)).map((r) => {
     const decision = decisions.get(r.finding_id);
@@ -22490,8 +22553,8 @@ function withdrawnFindings(db, run) {
     };
   });
 }
-function runTracks(db, run) {
-  const rows = allRows(db.prepare("SELECT finding_id, status, track, rule FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND track IS NOT NULL ORDER BY id"), run.key);
+function runTracks(db, run2) {
+  const rows = allRows(db.prepare("SELECT finding_id, status, track, rule FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND track IS NOT NULL ORDER BY id"), run2.key);
   const tracks = /* @__PURE__ */ new Map();
   const resolved = [];
   for (const row of rows) {
@@ -22526,7 +22589,7 @@ function findingStats(db, filter) {
   }
   const byRule = /* @__PURE__ */ new Map();
   const byModel = /* @__PURE__ */ new Map();
-  const count = (rule, models, add) => {
+  const count2 = (rule, models, add) => {
     for (const [table, keys] of [[byRule, [rule]], [byModel, models.length ? models : ["unknown"]]]) {
       for (const key of keys) {
         const counts = table.get(key) ?? zero();
@@ -22536,14 +22599,14 @@ function findingStats(db, filter) {
     }
   };
   for (const { rule, models, decision, dismissalKind, resolved } of tracks.values()) {
-    count(rule, models, (c) => {
+    count2(rule, models, (c) => {
       c.findings++;
       if (decision) c[decision]++;
       if (dismissalKind) c.dismissedByKind[dismissalKind]++;
       if (resolved) c.resolved++;
     });
   }
-  for (const { rule, models } of unknown.values()) count(rule, models, (c) => {
+  for (const { rule, models } of unknown.values()) count2(rule, models, (c) => {
     c.unknown++;
   });
   const rows = (table, name) => [...table].sort(([a], [b]) => a.localeCompare(b)).map(([key, counts]) => ({ [name]: key, ...counts }));
@@ -22664,20 +22727,20 @@ var init_lifecycle = __esm({
 });
 
 // scripts/review/findings.ts
-function findingsOf(db, run) {
+function findingsOf(db, run2) {
   return allRows(db.prepare(
     `SELECT finding_id AS findingId, category, risk, path, start_line AS startLine, end_line AS endLine, quote, rule, evidence
      FROM findings WHERE run = ? ORDER BY rowid`
-  ), run);
+  ), run2);
 }
-async function decideFindings(db, { run, repo, root }, ids, action, reason, kind) {
+async function decideFindings(db, { run: run2, repo, root }, ids, action, reason, kind) {
   const { nonFindingSuggestions: nonFindingSuggestions2, recordDecision: recordDecision2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
   const decision = DECIDE[action];
-  recordDecision2(db, run, ids, decision, reason, kind);
-  const recorded = `run ${run.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${decision}${kind ? ` (${kind})` : ""}`;
+  recordDecision2(db, run2, ids, decision, reason, kind);
+  const recorded = `run ${run2.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${decision}${kind ? ` (${kind})` : ""}`;
   if (decision !== "dismissed") return { recorded, suggestions: [] };
   const { nonFindingHeadings: nonFindingHeadings2 } = await Promise.resolve().then(() => (init_settled(), settled_exports));
-  const suggestions = nonFindingSuggestions2(db, repo, { headings: nonFindingHeadings2(root), pending: run }).filter(({ dismissals }) => dismissals.some((d) => d.run === run.id && ids.includes(d.findingId))).map(({ entry }) => entry);
+  const suggestions = nonFindingSuggestions2(db, repo, { headings: nonFindingHeadings2(root), pending: run2 }).filter(({ dismissals }) => dismissals.some((d) => d.run === run2.id && ids.includes(d.findingId))).map(({ entry }) => entry);
   return { recorded, suggestions };
 }
 var CATEGORIES, RISKS, FINDING_STAGES, DECIDE;
@@ -23016,8 +23079,8 @@ function outcomeOf(item, checks2) {
 }
 function testingOutcome(review) {
   const all = cases(review);
-  const count = (outcome) => all.filter((item) => outcomeOf(item, checks(review)) === outcome).length;
-  return `${all.length} ${all.length === 1 ? "case" : "cases"} \xB7 ${count("failed")} failed \xB7 ${count("worked")} worked \xB7 ${count("unclear")} couldn't tell \xB7 ${count("person")} left for a person \xB7 ${count("untested")} not tested`;
+  const count2 = (outcome) => all.filter((item) => outcomeOf(item, checks(review)) === outcome).length;
+  return `${all.length} ${all.length === 1 ? "case" : "cases"} \xB7 ${count2("failed")} failed \xB7 ${count2("worked")} worked \xB7 ${count2("unclear")} couldn't tell \xB7 ${count2("person")} left for a person \xB7 ${count2("untested")} not tested`;
 }
 function checksLine(review) {
   const all = checks(review);
@@ -23074,7 +23137,7 @@ ${presentation.stageNotes.filter(Boolean).join("\n\n")}` : void 0,
 function testingCloseout(review, reportPath, command) {
   const all = byRisk(cases(review));
   const manual = checks(review);
-  const named = (label, risk, title) => `- ${label} [${risk}]: ${singleLine2(title)}`;
+  const named = (label, risk, title3) => `- ${label} [${risk}]: ${singleLine2(title3)}`;
   return [
     `${TESTING_NAME} of ${subjectLabel(review.subject)}: ${testingOutcome(review)}`,
     ...all.filter((item) => ["failed", "unclear"].includes(outcomeOf(item, manual))).map((item) => named(OUTCOME_WORDS[outcomeOf(item, manual)], item.risk, item.title)),
@@ -23140,11 +23203,11 @@ function testingReportProblems(report, review) {
   if (report !== renderTestingReview(review)) problems.push("report.md differs from the rendered view of review.json");
   return problems;
 }
-function renderTestingRun(db, run, ws, { subject, title, prose, final, verificationInput }) {
+function renderTestingRun(db, run2, ws, { subject, title: title3, prose, final, verificationInput }) {
   if (verificationInput !== void 0) return JSON.stringify({ model: null, candidates: [] });
   const extra2 = TESTING_ONLY_FIELDS.filter((field) => prose[field] !== void 0);
   if (extra2.length) throw new Error(`report-prose.json: a testing report has no ${extra2.join(", ")}; write summary, cases and manualChecks`);
-  if (findingsOf(db, run.key).length) throw new Error("a testing run records no findings; remove them");
+  if (findingsOf(db, run2.key).length) throw new Error("a testing run records no findings; remove them");
   const summary = [...(prose.summary ?? "").matchAll(/^- (.+)$/gm)].map((match) => match[1].trim());
   if (!summary.length || (prose.summary ?? "").split(/\r?\n/).some((line) => line.trim() && !/^- /.test(line))) {
     throw new Error('report-prose.json: summary must be "- " bullets saying what the change should do, in plain words');
@@ -23164,33 +23227,33 @@ function renderTestingRun(db, run, ws, { subject, title, prose, final, verificat
     }
   }
   const { origin, repository } = subject;
-  const saved = reviewRecordOf(db, run.key);
-  const citations = citationsOf(run);
-  const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run.head ? { localHead: run.head } : {};
-  const unchecked = uncheckedOf(db, run.key);
-  const stages = stagesOf(db, run.key);
-  const budgetRow = budgetRowOf(db, run.key);
-  const budgetTokens = tokensOf(db, run);
+  const saved = reviewRecordOf(db, run2.key);
+  const citations = citationsOf(run2);
+  const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run2.head ? { localHead: run2.head } : {};
+  const unchecked = uncheckedOf(db, run2.key);
+  const stages = stagesOf(db, run2.key);
+  const budgetRow = budgetRowOf(db, run2.key);
+  const budgetTokens = tokensOf(db, run2);
   const review = {
     specVersion: "0.8",
     purpose: "testing",
-    reviewId: run.id,
+    reviewId: run2.id,
     phase: final ? "final" : "draft",
-    mode: final ? "interactive" : run.mode,
-    confirmedBy: run.mode === "headless" && !final ? void 0 : prose.confirmedBy,
+    mode: final ? "interactive" : run2.mode,
+    confirmedBy: run2.mode === "headless" && !final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
-      kind: SUBJECT_KINDS[kindOf(run.target)],
-      ...isPrTarget(run.target) ? { pullRequest: run.pr } : {},
-      base: run.base,
-      head: run.head,
+      kind: SUBJECT_KINDS[kindOf(run2.target)],
+      ...isPrTarget(run2.target) ? { pullRequest: run2.pr } : {},
+      base: run2.base,
+      head: run2.head,
       ...origin === GITHUB_ORIGIN ? {} : { origin }
     },
     verdict: { ...verdictOf([]), producedBy: { tool: "reviewkit", version: package_default.version, models: prose.models } },
     findings: [],
     verification: { checked: 0, refuted: 0 },
     provenance: prose.provenance ?? {},
-    ...isStoredLevel(run.level) ? { level: run.level } : {},
+    ...isStoredLevel(run2.level) ? { level: run2.level } : {},
     coverage: {
       complete: !unchecked.some((item) => item.required),
       unchecked,
@@ -23199,15 +23262,15 @@ function renderTestingRun(db, run, ws, { subject, title, prose, final, verificat
     }
   };
   const stageNotes = [
-    local.localHead ? `Tested at ${short(run.head)}, which was not on GitHub when this report was first rendered.` : "",
+    local.localHead ? `Tested at ${short(run2.head)}, which was not on GitHub when this report was first rendered.` : "",
     inlineNote(stages),
-    budgetNote(db, run),
+    budgetNote(db, run2),
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain3(item.what)).join("; ")})` : "",
     unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain3(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : ""
   ].filter(Boolean);
-  const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`);
+  const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title3}`);
   Object.assign(review, {
-    title,
+    title: title3,
     summary,
     changes: [],
     readingGuide: [],
@@ -23228,8 +23291,8 @@ function renderTestingRun(db, run, ws, { subject, title, prose, final, verificat
   const issues = testingReportProblems(report, review);
   if (issues.length) throw new Error(issues.join("\n"));
   publish(ws, report, review, checklist);
-  recordArtifacts(db, run, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
-  saveReviewRecord(db, run.key, { review, title, prose, stageNotes, scopeUnknown: false, ...local });
+  recordArtifacts(db, run2, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
+  saveReviewRecord(db, run2.key, { review, title: title3, prose, stageNotes, scopeUnknown: false, ...local });
   return "rendered report.md and review.json";
 }
 var OUTCOME_WORDS, RISKS2, plain4, singleLine2, cases, checks, byRisk, TESTING_ONLY_FIELDS, TESTING_REPORT;
@@ -23552,11 +23615,11 @@ var init_profiles = __esm({
       return profile;
     };
     purposeNamed = (name) => name && purposes.has(name) ? name : DEFAULT_PURPOSE;
-    purposeOf = (run) => purposeNamed(run.config?.purpose);
-    profileOf = (run) => cached(purposeOf(run), isStoredLevel(run.level) ? run.level : void 0);
-    countsAsReview = (run) => definition(purposeOf(run)).history.countsAsReview;
+    purposeOf = (run2) => purposeNamed(run2.config?.purpose);
+    profileOf = (run2) => cached(purposeOf(run2), isStoredLevel(run2.level) ? run2.level : void 0);
+    countsAsReview = (run2) => definition(purposeOf(run2)).history.countsAsReview;
     reportProfile = (purpose, level) => cached(purpose, level !== void 0 && isStoredLevel(level) ? level : void 0).report;
-    runReportProfile = (run) => reportProfile(purposeOf(run), run.level);
+    runReportProfile = (run2) => reportProfile(purposeOf(run2), run2.level);
     reviewReportProfile = (review) => reportProfile(purposeNamed(review.purpose), review.level);
   }
 });
@@ -23820,10 +23883,10 @@ var cursorMove = (x, y) => {
   }
   return returnValue;
 };
-var cursorUp = (count = 1) => ESC + count + "A";
-var cursorDown = (count = 1) => ESC + count + "B";
-var cursorForward = (count = 1) => ESC + count + "C";
-var cursorBackward = (count = 1) => ESC + count + "D";
+var cursorUp = (count2 = 1) => ESC + count2 + "A";
+var cursorDown = (count2 = 1) => ESC + count2 + "B";
+var cursorForward = (count2 = 1) => ESC + count2 + "C";
+var cursorBackward = (count2 = 1) => ESC + count2 + "D";
 var cursorLeft = ESC + "G";
 var cursorSavePosition = isTerminalApp ? "\x1B7" : ESC + "s";
 var cursorRestorePosition = isTerminalApp ? "\x1B8" : ESC + "u";
@@ -23832,12 +23895,12 @@ var cursorNextLine = ESC + "E";
 var cursorPrevLine = ESC + "F";
 var cursorHide = ESC + "?25l";
 var cursorShow = ESC + "?25h";
-var eraseLines = (count) => {
+var eraseLines = (count2) => {
   let clear2 = "";
-  for (let i = 0; i < count; i++) {
-    clear2 += eraseLine + (i < count - 1 ? cursorUp() : "");
+  for (let i = 0; i < count2; i++) {
+    clear2 += eraseLine + (i < count2 - 1 ? cursorUp() : "");
   }
-  if (count) {
+  if (count2) {
     clear2 += cursorLeft;
   }
   return clear2;
@@ -26760,8 +26823,8 @@ var QuickLRU = class extends Map {
     }
     this.#maxSize = newSize;
   }
-  evict(count = 1) {
-    const requested = Number(count);
+  evict(count2 = 1) {
+    const requested = Number(count2);
     if (!requested || requested <= 0) {
       return;
     }
@@ -29290,7 +29353,7 @@ var hostConfig = {
 var reconciler_default = (0, import_react_reconciler.default)(hostConfig);
 
 // node_modules/.pnpm/indent-string@5.0.0/node_modules/indent-string/index.js
-function indentString(string, count = 1, options = {}) {
+function indentString(string, count2 = 1, options = {}) {
   const {
     indent = " ",
     includeEmptyLines = false
@@ -29300,14 +29363,14 @@ function indentString(string, count = 1, options = {}) {
       `Expected \`input\` to be a \`string\`, got \`${typeof string}\``
     );
   }
-  if (typeof count !== "number") {
+  if (typeof count2 !== "number") {
     throw new TypeError(
-      `Expected \`count\` to be a \`number\`, got \`${typeof count}\``
+      `Expected \`count\` to be a \`number\`, got \`${typeof count2}\``
     );
   }
-  if (count < 0) {
+  if (count2 < 0) {
     throw new RangeError(
-      `Expected \`count\` to be at least 0, got \`${count}\``
+      `Expected \`count\` to be at least 0, got \`${count2}\``
     );
   }
   if (typeof indent !== "string") {
@@ -29315,11 +29378,11 @@ function indentString(string, count = 1, options = {}) {
       `Expected \`options.indent\` to be a \`string\`, got \`${typeof indent}\``
     );
   }
-  if (count === 0) {
+  if (count2 === 0) {
     return string;
   }
   const regex2 = includeEmptyLines ? /^/gm : /^(?!\s*$)/gm;
-  return string.replace(regex2, indent.repeat(count));
+  return string.replace(regex2, indent.repeat(count2));
 }
 
 // node_modules/.pnpm/ink@8.0.0_@types+react@19.3.3_react@19.3.1/node_modules/ink/build/get-max-width.js
@@ -33564,6 +33627,12 @@ function findingsMarkdown(review, marks = /* @__PURE__ */ new Map()) {
   return `${out.join("\n")}
 `;
 }
+function labelOf(name) {
+  if (COMMAND_NAMES.has(name) || /^[A-Z]/.test(name)) return name;
+  const words = name.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`);
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+var COMMAND_NAMES = /* @__PURE__ */ new Set(["git", "gh", "node", "npm", "pnpm"]);
 
 // scripts/tui/source.ts
 init_budget();
@@ -33582,12 +33651,12 @@ init_profiles();
 import { existsSync as existsSync8, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync10, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join9 } from "node:path";
 var REVERT_LOCK = "revert-check.lock";
-function revertOff(run, settingOn) {
-  const off = profileOf(run).noRevertCheck;
+function revertOff(run2, settingOn) {
+  const off = profileOf(run2).noRevertCheck;
   if (off) return off;
-  if (run.mode === "headless") return "headless review does not run PR code";
-  if (kindOf(run.target) === "uncommitted") return UNCOMMITTED_REVERT;
-  if (!(run.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
+  if (run2.mode === "headless") return "headless review does not run PR code";
+  if (kindOf(run2.target) === "uncommitted") return UNCOMMITTED_REVERT;
+  if (!(run2.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
 }
 function pidAlive(pid) {
@@ -33737,23 +33806,23 @@ function runGroup(command, args, { cwd: cwd2, env: env3, signal, timeoutMs, maxB
 }
 
 // scripts/tui/source.ts
-function labelOf(run) {
-  const { label, codeFindings } = profileOf(run);
+function labelOf2(run2) {
+  const { label, codeFindings } = profileOf(run2);
   return { ...label ? { label } : {}, codeFindings };
 }
-function summaryOf(run) {
+function summaryOf(run2) {
   return {
-    id: run.id,
-    head: run.head,
-    state: run.state === "active" && leaseExpired(run) ? "interrupted" : run.state,
-    pr: run.pr,
-    target: run.target,
-    subject: run.pr > 0 ? `PR #${run.pr}` : run.target,
-    level: run.level,
-    ...labelOf(run),
-    createdAt: run.createdAt,
-    finishedAt: run.finishedAt,
-    findings: run.findingCount ?? 0
+    id: run2.id,
+    head: run2.head,
+    state: run2.state === "active" && leaseExpired(run2) ? "interrupted" : run2.state,
+    pr: run2.pr,
+    target: run2.target,
+    subject: run2.pr > 0 ? `PR #${run2.pr}` : run2.target,
+    level: run2.level,
+    ...labelOf2(run2),
+    createdAt: run2.createdAt,
+    finishedAt: run2.finishedAt,
+    findings: run2.findingCount ?? 0
   };
 }
 function profileNote(profile, stage) {
@@ -33761,10 +33830,10 @@ function profileNote(profile, stage) {
   if (profile.executeOnDemand && stage === "execute") return "only for an untested high-risk case";
   return void 0;
 }
-function revertOf(run, stages, settingOn) {
-  const off = revertOff(run, settingOn);
+function revertOf(run2, stages, settingOn) {
+  const off = revertOff(run2, settingOn);
   if (off) return { state: "off", text: off };
-  const ws = join10(run.root, run.workspace);
+  const ws = join10(run2.root, run2.workspace);
   try {
     if (liveJob(ws)) return { state: "running", text: "the PR's tests, with its source reverted" };
     const file = join10(ws, "revert-check.json");
@@ -33776,7 +33845,7 @@ function revertOf(run, stages, settingOn) {
     }
   } catch {
   }
-  if (run.state !== "active" && run.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
+  if (run2.state !== "active" && run2.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
   const audit = stages.find((s) => s.stage === "audit")?.state;
   if (audit === "pending" || audit === "failed") return { state: "waiting", text: "starts before the audit" };
   return { state: "not run", text: audit === "skipped" ? "no audit in this run" : `the audit is ${audit ?? "absent"}` };
@@ -33788,13 +33857,13 @@ function revertSetting() {
     return DEFAULT_SETTINGS.stages.revertCheck;
   }
 }
-function progressOf(db, run, measured, settingOn) {
-  const stages = stagesOf(db, run.key);
-  const details = runDetails(db, run, stages);
+function progressOf(db, run2, measured, settingOn) {
+  const stages = stagesOf(db, run2.key);
+  const details = runDetails(db, run2, stages);
   const next = nextStages(details.state, stages);
   const going = details.state === "active" || details.state === "preparing";
   const satisfied2 = (stage) => ["done", "skipped"].includes(stages.find((s) => s.stage === stage)?.state ?? (stage === "second-explain" || stage === "lenses" ? "skipped" : "pending"));
-  const profile = profileOf(run);
+  const profile = profileOf(run2);
   const views = stages.map((row2) => ({
     stage: row2.stage,
     state: row2.state,
@@ -33807,29 +33876,29 @@ function progressOf(db, run, measured, settingOn) {
     ready: (row2.state === "pending" || row2.state === "failed") && next.ready.includes(row2.stage),
     ...profileNote(profile, row2.stage) ? { note: profileNote(profile, row2.stage) } : {}
   }));
-  const row = budgetRowOf(db, run.key);
-  const tokens2 = tokensOf(db, run);
+  const row = budgetRowOf(db, run2.key);
+  const tokens2 = tokensOf(db, run2);
   const fresh = measured ?? null;
-  const used = tokens2 !== null && run.state === "active" ? fresh : fresh ?? row?.used ?? null;
+  const used = tokens2 !== null && run2.state === "active" ? fresh : fresh ?? row?.used ?? null;
   const { status } = assess({
     tokens: tokens2,
     used,
     decision: row?.decision ?? null,
-    mode: run.mode,
-    policy: run.config?.budget?.headless ?? "skip-optional",
+    mode: run2.mode,
+    policy: run2.config?.budget?.headless ?? "skip-optional",
     stages
   });
   return {
-    run: summaryOf(run),
+    run: summaryOf(run2),
     state: details.state,
-    mode: run.mode,
+    mode: run2.mode,
     ...details.activity ? { activity: details.activity } : {},
     ...details.waitingFor ? { waitingFor: details.waitingFor } : {},
     ...details.disposition ? { disposition: details.disposition } : {},
     ...details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {},
     ...details.dispositionAt ? { dispositionAt: details.dispositionAt } : {},
-    createdAt: run.createdAt,
-    finishedAt: run.finishedAt,
+    createdAt: run2.createdAt,
+    finishedAt: run2.finishedAt,
     stages: views,
     budget: {
       tokens: status.tokens,
@@ -33841,22 +33910,22 @@ function progressOf(db, run, measured, settingOn) {
       checkpoint: status.decisionRequired,
       optionalPending: status.optionalPending
     },
-    revert: revertOf(run, stages, settingOn)
+    revert: revertOf(run2, stages, settingOn)
   };
 }
-function reviewOfRun(db, run) {
-  const stored = reviewRecordOf(db, run.key)?.review;
+function reviewOfRun(db, run2) {
+  const stored = reviewRecordOf(db, run2.key)?.review;
   if (stored?.findings) return stored;
-  const file = join10(run.root, run.workspace, "review.json");
+  const file = join10(run2.root, run2.workspace, "review.json");
   if (!existsSync9(file)) return void 0;
   let review;
   try {
     review = JSON.parse(readFileSync11(file, "utf8"));
   } catch (error) {
-    throw new Error(`reviewkit ui: run ${run.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run.id} --show\` prints its report`);
+    throw new Error(`reviewkit ui: run ${run2.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run2.id} --show\` prints its report`);
   }
   const problems = reviewProblems(review);
-  if (problems.length) throw new Error(`reviewkit ui: run ${run.id}'s review.json isn't a valid review: ${problems[0]}`);
+  if (problems.length) throw new Error(`reviewkit ui: run ${run2.id}'s review.json isn't a valid review: ${problems[0]}`);
   return review;
 }
 function cliBundle(from = dirname3(fileURLToPath2(import.meta.url))) {
@@ -33882,24 +33951,31 @@ function measureInChild(root, id, active, signal, { bundle = cliBundle(), timeou
     }
     const gaps = out.collection?.gaps ?? [];
     if (active && out.collection?.fromRecord) return { used: null, gaps: ["Only a saved usage record was found; the live host logs are missing or incomplete.", ...gaps] };
-    return { used: out.total ? inputOf(out.total.tokens) : null, gaps };
+    const stages = {};
+    for (const row of out.rows ?? []) {
+      const entry = stages[row.stage] ??= { tokens: 0, calls: 0, models: [] };
+      entry.tokens += inputOf(row.tokens);
+      entry.calls += row.calls;
+      if (row.model && !entry.models.includes(row.model)) entry.models.push(row.model);
+    }
+    return { used: out.total ? inputOf(out.total.tokens) : null, gaps, stages };
   });
 }
 function openSource(root = repoRoot()) {
   const { db, repo } = openRepoDb(root);
   const settingOn = revertSetting();
   const known = (id) => {
-    const run = getRun(db, repo, id);
-    if (!run) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
-    return run;
+    const run2 = getRun(db, repo, id);
+    if (!run2) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
+    return run2;
   };
   const finished = (id) => {
-    const run = getRun(db, repo, id);
-    if (!run) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
-    if (run.state !== "finished") {
-      throw new Error(`reviewkit ui: run ${id} is ${run.state}; the report browser opens finished reviews (\`reviewkit status ${id}\` shows where it is)`);
+    const run2 = getRun(db, repo, id);
+    if (!run2) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
+    if (run2.state !== "finished") {
+      throw new Error(`reviewkit ui: run ${id} is ${run2.state}; the report browser opens finished reviews (\`reviewkit status ${id}\` shows where it is)`);
     }
-    return run;
+    return run2;
   };
   return {
     root,
@@ -33907,17 +33983,17 @@ function openSource(root = repoRoot()) {
     active: () => activeRuns(db, repo).map(summaryOf),
     progress: (id, used) => progressOf(db, known(id), used, settingOn),
     measure: async (id, signal) => {
-      const run = known(id);
-      return measureInChild(root, id, run.state === "active", signal);
+      const run2 = known(id);
+      return measureInChild(root, id, run2.state === "active", signal);
     },
     open(id) {
-      const run = finished(id);
-      const review = reviewOfRun(db, run);
+      const run2 = finished(id);
+      const review = reviewOfRun(db, run2);
       const marks = /* @__PURE__ */ new Map();
-      for (const f of runStatus(db, run).findings) {
+      for (const f of runStatus(db, run2).findings) {
         if (f.decision === "filed" || f.decision === "dismissed") marks.set(f.findingId, { decision: f.decision, ...f.dismissalKind ? { kind: f.dismissalKind } : {}, ...f.reason ? { reason: f.reason } : {} });
       }
-      return { run: summaryOf(run), review, marks };
+      return { run: summaryOf(run2), review, marks };
     },
     async decide(id, findingIds, decision, reason, kind) {
       const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind);
@@ -33931,12 +34007,12 @@ function initialRun(recent, arg, active = []) {
   if (parseRunId(arg)) return arg;
   const newest = (keep2) => [...active, ...recent].filter(keep2).sort((a, b) => (parseRunId(b.id)?.seq ?? 0) - (parseRunId(a.id)?.seq ?? 0))[0]?.id;
   if (/^[1-9]\d*$/.test(arg)) {
-    const found = newest((run) => run.pr === Number(arg));
+    const found = newest((run2) => run2.pr === Number(arg));
     if (!found) throw new Error(`reviewkit ui: PR #${arg} has no review here; \`reviewkit status ${arg}\` lists its runs`);
     return found;
   }
   if (isTargetKey(arg)) {
-    const found = newest((run) => run.target === arg);
+    const found = newest((run2) => run2.target === arg);
     if (!found) throw new Error(`reviewkit ui: ${arg} has no review here; \`reviewkit status ${arg}\` lists its runs`);
     return found;
   }
@@ -33984,7 +34060,8 @@ function safeSource(source) {
 var import_react40 = __toESM(require_react(), 1);
 
 // scripts/tui/history.ts
-var runLevelText = (run) => [run.level, run.label].filter(Boolean).join(" ");
+var runLevelText = (run2) => [run2.level, run2.label].filter(Boolean).join(" ");
+var shortRun = (text2) => text2.replace(/^range-([0-9a-f]{7})[0-9a-f]*-([0-9a-f]{7})[0-9a-f]*/, "$1..$2");
 
 // scripts/tui/theme.ts
 function colorMode(env3 = process.env) {
@@ -33995,34 +34072,48 @@ function colorMode(env3 = process.env) {
 }
 var PALETTES = {
   truecolor: {
-    accent: "#4f7ff0",
-    muted: "#858ca8",
-    brand: "#9a6bf0",
-    border: "#7d84a0",
-    borderFocus: "#4f7ff0",
-    selectedBg: "#3d5fc4",
+    accent: "#b18cff",
+    muted: "#8b84a6",
+    brand: "#b18cff",
+    border: "#4a4266",
+    borderFocus: "#b18cff",
+    selectedBg: "#5b3fa8",
     selectedFg: "#ffffff",
-    onAccent: "#ffffff",
-    tone: { bad: "#e5484d", warn: "#d08b1c", good: "#3f9f4f" },
-    badgeBg: { bad: "#d93b45", warn: "#e3a33b", good: "#3f9f4f", neutral: "#6b7394", info: "#2b8fc0" },
-    badgeFg: { bad: "#ffffff", warn: "#1a1b26", good: "#ffffff", neutral: "#ffffff", info: "#ffffff" },
-    info: "#2b95c4"
+    pillBg: "#3a2e66",
+    selectedMuted: "#d6c9ff",
+    onAccent: "#15121f",
+    tone: { bad: "#ff6b8b", warn: "#f5b85f", good: "#5fd4a0" },
+    badgeBg: { bad: "#ff6b8b", warn: "#f5b85f", good: "#5fd4a0", neutral: "#5a5278", info: "#82aaff" },
+    badgeFg: { bad: "#15121f", warn: "#15121f", good: "#15121f", neutral: "#ffffff", info: "#15121f" },
+    info: "#82aaff"
   },
   "16": {
-    accent: "cyan",
+    accent: "magenta",
     muted: "gray",
     brand: "magenta",
     border: "gray",
-    borderFocus: "cyan",
-    selectedBg: "blue",
+    borderFocus: "magenta",
+    selectedBg: "magenta",
     selectedFg: "whiteBright",
-    onAccent: "black",
+    selectedMuted: "white",
+    onAccent: "whiteBright",
     tone: { bad: "red", warn: "yellow", good: "green" },
-    badgeBg: { bad: "red", warn: "yellow", good: "green", neutral: "gray", info: "cyan" },
-    badgeFg: { bad: "whiteBright", warn: "black", good: "black", neutral: "whiteBright", info: "black" },
-    info: "cyan"
+    badgeBg: { bad: "red", warn: "yellow", good: "green", neutral: "gray", info: "blue" },
+    badgeFg: { bad: "whiteBright", warn: "black", good: "black", neutral: "whiteBright", info: "whiteBright" },
+    info: "blue"
   }
 };
+var GRADIENT = ["#b18cff", "#ff7ab2"];
+var SCREEN = { background: "#15121f", foreground: "#e4def5" };
+var screenColors = {
+  set: `\x1B]11;${SCREEN.background}\x07\x1B]10;${SCREEN.foreground}\x07`,
+  reset: "\x1B]111\x07\x1B]110\x07"
+};
+function mix(from, to, t) {
+  const parse2 = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const [a, b] = [parse2(from), parse2(to)];
+  return `#${a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, "0")).join("")}`;
+}
 var PLAIN = Boolean(process.env.NO_COLOR) || process.env.FORCE_COLOR === "0";
 var MODE = colorMode();
 var C = PALETTES[MODE];
@@ -34048,13 +34139,76 @@ var CHECK_GLYPH = { fail: "\u2717", pass: "\u2713", pending: " ", skip: "-" };
 var STAGE_GLYPH = { pending: "\xB7", running: "\u25B6", done: "\u2713", skipped: "-", failed: "\u2717" };
 var NAV_ICON = { home: "\u2302", start: "\u25B6", report: "\u25A4", progress: "\u25C9", history: "\u21BA", settings: "\u2699" };
 
+// scripts/tui/components/Shell.tsx
+var import_react39 = __toESM(require_react(), 1);
+
+// scripts/tui/components/Help.tsx
+var import_react37 = __toESM(require_react(), 1);
+
 // scripts/tui/components/Pane.tsx
 var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
 var PANE_X = 4;
 var PANE_Y = 2;
-function Pane({ title, width, height, focused, children }) {
+function Pane({ title: title3, tabs, active = 0, right, width, height, focused, boxed, children }) {
+  if (boxed) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BoxedPane, { title: title3, width, height, focused, children });
+  const inner = Math.max(1, width - PANE_X);
+  const side = right ? truncate(right, Math.max(0, Math.floor(inner / 3))) : "";
+  const room = Math.max(1, inner - (side ? side.length + 2 : 0));
+  const strip = tabs?.length ? tabStrip(tabs, active, room) : void 0;
+  const label = strip ? "" : truncate(title3 ?? "", room);
+  const [from, to] = strip ? strip.under : focused ? [0, inner] : [0, 0];
+  const heavy = strip && focused ? C.accent : strip ? C.muted : C.accent;
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Box_default, { flexDirection: "column", width, height, flexShrink: 0, paddingX: 2, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Box_default, { height: 1, width: inner, flexShrink: 0, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { wrap: "truncate-end", children: strip ? strip.parts.map((part, i) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: part.active ? focused ? C.accent : void 0 : C.muted, bold: part.active, children: part.text }, i)) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: focused ? C.accent : C.muted, bold: focused, children: label }) }),
+      side ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: C.muted, children: side }) : null
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Box_default, { height: 1, width: inner, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: C.border, children: "\u2500".repeat(from) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: heavy, children: "\u2501".repeat(Math.max(0, to - from)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: C.border, children: "\u2500".repeat(Math.max(0, inner - to)) })
+    ] }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Box_default, { flexDirection: "column", width: inner, height: Math.max(1, height - PANE_Y), overflow: "hidden", children })
+  ] });
+}
+var TAB_GAP = "   ";
+function tabStrip(tabs, active, width) {
+  const text2 = (tab) => `${tab.label}${tab.count !== void 0 ? ` ${tab.count}` : ""}`;
+  const at2 = Math.max(0, Math.min(active, tabs.length - 1));
+  let first = at2;
+  let last = at2;
+  const span = (a, b) => tabs.slice(a, b + 1).reduce((n, tab) => n + text2(tab).length, 0) + (b - a) * TAB_GAP.length + (a > 0 ? 2 : 0) + (b < tabs.length - 1 ? 2 : 0);
+  for (let grew = true; grew; ) {
+    grew = false;
+    if (last + 1 < tabs.length && span(first, last + 1) <= width) {
+      last++;
+      grew = true;
+    }
+    if (first > 0 && span(first - 1, last) <= width) {
+      first--;
+      grew = true;
+    }
+  }
+  const parts = [];
+  let column = 0;
+  let under = [0, 0];
+  const push = (part, isActive = false) => {
+    parts.push({ text: part, active: isActive });
+    column += part.length;
+  };
+  if (first > 0) push("\u2039 ");
+  for (let i = first; i <= last; i++) {
+    if (i > first) push(TAB_GAP);
+    const label = i === at2 ? truncate(text2(tabs[i]), Math.max(1, width - column - (last < tabs.length - 1 ? 2 : 0))) : text2(tabs[i]);
+    if (i === at2) under = [column, column + label.length];
+    push(label, i === at2);
+  }
+  if (last < tabs.length - 1) push(" \u203A");
+  return { parts, under };
+}
+function BoxedPane({ title: title3, width, height, focused, children }) {
   const color = focused ? C.borderFocus : C.border;
-  const label = title ? ` ${title.slice(0, Math.max(0, width - 6))} ` : "";
+  const label = title3 ? ` ${title3.slice(0, Math.max(0, width - 6))} ` : "";
   const rest = Math.max(0, width - 3 - label.length);
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Box_default, { flexDirection: "column", width, height, flexShrink: 0, children: [
     /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(Box_default, { height: 1, width, flexShrink: 0, children: [
@@ -34105,12 +34259,11 @@ function Chip({ children }) {
     " "
   ] });
 }
-
-// scripts/tui/components/Shell.tsx
-var import_react39 = __toESM(require_react(), 1);
-
-// scripts/tui/components/Help.tsx
-var import_react37 = __toESM(require_react(), 1);
+function HalfRow({ width, above, below }) {
+  if (PLAIN || !above && !below || width <= 0) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { children: " " });
+  if (above) return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: above, backgroundColor: below, children: "\u2580".repeat(width) });
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Text, { color: below, children: "\u2584".repeat(width) });
+}
 
 // scripts/tui/components/Viewport.tsx
 var import_react36 = __toESM(require_react(), 1);
@@ -34140,41 +34293,46 @@ var SCREEN_NAMES = {
   settings: "Settings and doctor"
 };
 var HELP = {
-  home: ["j/k move", "enter open", "1-5 jump", "tab sidebar", "ctrl-p commands", "n new review", "s settings"],
-  findings: ["j/k move", "enter details", "y copy", "Y copy all", "f file", "d dismiss", "e editor", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
-  other: ["j/k move", "enter details", "1-3 tabs", "e editor", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
+  home: ["j/k move", "enter open", "1-5 jump", "ctrl-p commands", "n new review", "s settings"],
+  findings: ["j/k move", "h/l tabs", "enter details", "y copy", "Y copy all", "f file", "d dismiss", "e editor", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
+  other: ["j/k move", "enter details", "h/l tabs", "e editor", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
   picker: ["j/k move", "enter open", "n new review", "s settings", "/ filter", "esc back"],
-  progress: ["r history", "j/k scroll", "s settings", "esc back", "updates every second"],
-  progressDone: ["enter open the report", "r history", "s settings", "esc back"],
-  settings: ["j/k scroll", "h/l switch", "c check again", "tab sidebar", "r history", "esc back"],
+  progress: ["j/k move", "r history", "s settings", "esc back", "updates every second"],
+  progressDone: ["enter open the report", "j/k move", "r history", "s settings", "esc back"],
+  settings: ["j/k scroll", "h/l switch", "c check again", "r history", "esc back"],
+  settingsEdit: ["j/k move", "space change", "enter edit", "ctrl-s save", "u undo", "h/l switch", "esc back"],
   // esc back before the step's own keys, so a narrow footer keeps it with `? help · q quit`.
   start: ["j/k move", "enter choose", "esc back", "x remove", "c command"],
+  startWhich: ["j/k move", "enter choose", "esc back", "space mark a range end", "/ filter"],
   startCommand: ["c or esc back", "j/k scroll"],
   startDone: ["enter follow its progress", "j/k scroll"],
   startFailed: ["enter or esc back to the options", "j/k scroll"]
 };
 var ALWAYS = ["? help", "q quit"];
 function keysFit(keys, width, hide = []) {
-  const shown = keys.filter((entry) => !hide.includes(entry.split(" ")[0]));
-  const line = () => [...shown, ...ALWAYS].join(" \xB7 ");
-  while (shown.length && line().length > width) shown.pop();
-  return [...shown, ...ALWAYS];
+  const shown2 = keys.filter((entry) => !hide.includes(entry.split(" ")[0]));
+  const line = () => [...shown2, ...ALWAYS].join(" \xB7 ");
+  while (shown2.length && line().length > width) shown2.pop();
+  return [...shown2, ...ALWAYS];
 }
 var ALL = ["home", "history", "report", "progress", "start", "settings"];
 var KEYS = [
   { keys: "j / k, \u2193 / \u2191", does: "move", on: ["home", "history", "report", "start"] },
   { keys: "enter, space", does: "open the selected entry; 1-5 open the first five", on: ["home"] },
-  { keys: "j / k, \u2193 / \u2191", does: "scroll", on: ["progress", "settings"] },
+  { keys: "j / k, \u2193 / \u2191", does: "scroll", on: ["settings"] },
+  { keys: "j / k, \u2193 / \u2191", does: "select a stage: its state, times, model and why, in the pane under the stages", on: ["progress"] },
   { keys: "g / G, PgUp / PgDn", does: "first, last, half a page", on: ["report", "settings"] },
   { keys: "enter, space", does: "open the run: its report once finished, else its progress", on: ["history"] },
-  { keys: "enter, space", does: "the selected row's details: the pane beside the list, or in place when narrow", on: ["report"] },
+  { keys: "enter, space", does: "the selected row's details: into the pane under the list to scroll it, or in place when short", on: ["report"] },
   { keys: "enter", does: "open the report once the run finishes", on: ["progress"] },
   { keys: "enter, space", does: "choose", on: ["start"] },
-  { keys: "1-3, [ / ]", does: "switch tabs (also in the sidebar)", on: ["report"] },
-  { keys: "h / l", does: "the list or the details pane; switch tabs when narrow", on: ["report"] },
+  { keys: "h / l, \u2190 / \u2192", does: "switch tabs; 1-3 and [ / ] too", on: ["report"] },
   { keys: "y", does: "copy the selected finding as Markdown", on: ["report"] },
   { keys: "Y", does: "copy every finding as Markdown", on: ["report"] },
-  { keys: "h / l, 1-2", does: "switch between Settings and Doctor (also in the sidebar; tab too when there is none)", on: ["settings"] },
+  { keys: "h / l, 1-6", does: "switch tabs: stages, budget, models, general, in force, doctor (tab too when there is no sidebar)", on: ["settings"] },
+  { keys: "space, enter", does: "switch a setting on or off, pick the next choice, or type a number or a name", on: ["settings"] },
+  { keys: "ctrl-s, w", does: "save every change, as reviewkit settings set --json does", on: ["settings"] },
+  { keys: "u", does: "undo the change to the selected setting", on: ["settings"] },
   { keys: "/", does: "filter the rows; enter keeps it, esc clears it", on: ["history", "report"] },
   { keys: "e", does: "open path:line in $VISUAL or $EDITOR", on: ["report"] },
   { keys: "f", does: "finding file: record that you filed it, and where", on: ["report"] },
@@ -34182,16 +34340,19 @@ var KEYS = [
   { keys: "n", does: "start a new review", on: ["home", "history"] },
   { keys: "c", does: "show the whole command", on: ["start"] },
   { keys: "x", does: "remove the last exclude", on: ["start"] },
+  { keys: "space", does: "in the commits: mark one end of a range; enter on the other takes the range", on: ["start"] },
+  { keys: "/", does: "in the PRs and commits: filter the list", on: ["start"] },
   { keys: "c", does: "run the doctor again", on: ["settings"] },
   { keys: "r", does: "history: every run here, finished or still going", on: ["home", "report", "progress", "settings"] },
   { keys: "s", does: "settings and doctor, read-only", on: ["home", "history", "report", "progress"] },
-  { keys: "esc", does: "clear the filter, else back to the report or run progress you came from", on: ["history"] },
-  { keys: "esc", does: "clear the filter, else back to the list, else fold the row, else back", on: ["report"] },
-  { keys: "esc", does: "back to history", on: ["progress"] },
+  { keys: "esc", does: "clear the filter, else the sidebar (without one, back to the screen you came from)", on: ["history"] },
+  { keys: "esc", does: "clear the filter, else back to the list, else fold the row, else the sidebar (without one, back)", on: ["report"] },
+  { keys: "esc", does: "the sidebar (without one, back to the screen you came from)", on: ["progress"] },
   { keys: "esc", does: "back a step; from the first, history", on: ["start"] },
-  { keys: "esc", does: "back to the screen you opened it from", on: ["settings"] },
+  { keys: "esc", does: "the sidebar (without one, back to the screen you opened it from); with changes unsaved, asks once first", on: ["settings"] },
   { keys: "ctrl-p, :", does: "the command palette: type to filter, enter runs, esc closes", on: ALL },
-  { keys: "tab, shift-tab", does: "move between the sidebar and the panes", on: ["home", "history", "report", "progress", "settings"] },
+  { keys: "tab", does: "move between the list and the details pane under it", on: ["report"] },
+  { keys: "esc (sidebar)", does: "in the sidebar: back to the screen; enter opens the selected one", on: ["history", "report", "progress", "settings"] },
   { keys: "?", does: "this help; esc or ? closes it", on: ALL },
   { keys: "q, Ctrl-C", does: "quit; a review goes on without it", on: ALL }
 ];
@@ -34219,7 +34380,7 @@ function KeyHelp({ screen, width, height, onClose, hide }) {
   const [top, setTop] = (0, import_react37.useState)(0);
   const body = shellBody(width, height, hasNav);
   const paneWidth = Math.min(body.width, 96);
-  const rows = helpRows(paneWidth - PANE_X, screen, hasNav ? hide : [...hide ?? [], "tab, shift-tab"]).slice(1);
+  const rows = helpRows(paneWidth - PANE_X, screen, hasNav ? hide : [...hide ?? [], "esc (sidebar)"]).slice(1);
   const bodyHeight = Math.max(1, body.height - PANE_Y);
   const last = Math.max(0, rows.length - bodyHeight);
   const at2 = Math.min(top, last);
@@ -34251,16 +34412,16 @@ function filterCommands(commands2, query) {
 function Palette({ commands: commands2, width, height, onClose }) {
   const [query, setQuery] = (0, import_react38.useState)("");
   const [cursor, setCursor] = (0, import_react38.useState)(0);
-  const shown = filterCommands(commands2, query);
-  const at2 = Math.min(cursor, Math.max(0, shown.length - 1));
+  const shown2 = filterCommands(commands2, query);
+  const at2 = Math.min(cursor, Math.max(0, shown2.length - 1));
   const [note, setNote] = (0, import_react38.useState)();
   use_input_default((input, key) => {
     setNote(void 0);
     if (key.escape) return onClose();
-    if (key.downArrow || key.ctrl && input === "n") return setCursor(Math.min(at2 + 1, shown.length - 1));
+    if (key.downArrow || key.ctrl && input === "n") return setCursor(Math.min(at2 + 1, shown2.length - 1));
     if (key.upArrow || key.ctrl && input === "p") return setCursor(Math.max(at2 - 1, 0));
     if (key.return) {
-      const command = shown[at2];
+      const command = shown2[at2];
       if (!command) return;
       if (command.reason || !command.run) return setNote(command.reason ?? "nothing to run");
       onClose();
@@ -34273,11 +34434,11 @@ function Palette({ commands: commands2, width, height, onClose }) {
     }
   });
   const paneWidth = Math.min(width, Math.max(36, Math.min(72, width - 4)));
-  const paneHeight = Math.min(height, Math.max(6, Math.min(shown.length + 4 + PANE_Y, height)));
+  const paneHeight = Math.min(height, Math.max(6, Math.min(shown2.length + 4 + PANE_Y, height)));
   const inner = paneWidth - PANE_X;
   const listRoom = Math.max(1, paneHeight - PANE_Y - 2);
-  const top = Math.max(0, Math.min(at2 - listRoom + 1, shown.length - listRoom));
-  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Box_default, { width, height, flexDirection: "column", alignItems: "center", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(Pane, { title: "Commands", width: paneWidth, height: paneHeight, focused: true, children: [
+  const top = Math.max(0, Math.min(at2 - listRoom + 1, shown2.length - listRoom));
+  return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Box_default, { width, height, flexDirection: "column", alignItems: "center", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(Pane, { title: "Commands", width: paneWidth, height: paneHeight, focused: true, boxed: true, children: [
     /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(Text, { wrap: "truncate-end", children: [
       /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { color: C.accent, children: "\u203A " }),
       query,
@@ -34285,7 +34446,7 @@ function Palette({ commands: commands2, width, height, onClose }) {
       !query ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { color: MUTED, children: " type to filter" }) : null
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { color: C.border, children: "\u2500".repeat(inner) }),
-    shown.length ? shown.slice(top, top + listRoom).map((command, i) => {
+    shown2.length ? shown2.slice(top, top + listRoom).map((command, i) => {
       const selected = top + i === at2;
       const right = command.reason ? `(${command.reason})` : command.key ?? "";
       const label = truncate(command.label, Math.max(4, inner - right.length - 3));
@@ -34327,15 +34488,16 @@ function useShell() {
 }
 function navWidth(width, hasNav = true) {
   if (!hasNav) return 0;
-  return width >= 120 ? 20 : width >= 80 ? 5 : 0;
+  return width >= 128 ? 26 : width >= 120 ? 20 : width >= 80 ? 5 : 0;
 }
 function shellBody(width, height, hasNav = true) {
   return { width: width - navWidth(width, hasNav), height: Math.max(1, height - 2) };
 }
-function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, mode, keys, hide, statusLeft, statusRight, toast, commands: commands2 = [], typing, children }) {
+var STATUS_KEYS = 4;
+function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, mode, keys, hide, statusLeft, statusRight, toast, commands: commands2 = [], typing, bare, onLeave, children }) {
   const shell = (0, import_react39.useContext)(ShellContext);
   const { exit } = useApp();
-  const hasNav = shell.nav.length > 0;
+  const hasNav = shell.nav.length > 0 && !bare;
   const side = navWidth(width, hasNav);
   const body = shellBody(width, height, hasNav);
   const rows = navRows(shell.nav, sub);
@@ -34345,7 +34507,9 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
     id: `go:${entry.id}`,
     label: `Go to ${entry.label.toLowerCase()}`,
     reason: entry.reason,
-    run: () => shell.go(entry.id)
+    run: () => {
+      if (!onLeave || onLeave()) shell.go(entry.id);
+    }
   }));
   const subCommands = sub ? sub.entries.map((entry, i) => ({ id: `sub:${i}`, label: `${sub.heading.toLowerCase()}: ${entry.label}`, key: String(i + 1), run: () => sub.pick(i) })) : [];
   use_input_default((input, key) => {
@@ -34357,12 +34521,13 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
     if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
     if (input === "g" || key.home) return setCursor(0);
     if (input === "G" || key.end) return setCursor(rows.length - 1);
-    if (key.tab || key.escape || input === "l" || key.rightArrow) return shell.setNavFocused(false);
+    if (key.escape || input === "l" || key.rightArrow) return shell.setNavFocused(false);
     if (key.return || input === " ") {
       const row = rows[at2];
       if (!row) return;
       if (row.kind === "nav") {
         if (row.entry.reason) return;
+        if (row.entry.id !== shell.current && onLeave && !onLeave()) return;
         shell.setNavFocused(false);
         return row.entry.id === shell.current ? void 0 : shell.go(row.entry.id);
       }
@@ -34372,25 +34537,35 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
       }
     }
   }, { isActive: !typing });
+  const labels = side >= 10;
   const left = `${shell.repo ? `${shell.repo}` : ""}${crumb ? `${shell.repo ? "  \u203A  " : ""}${crumb}` : ""}`;
   const brand = `${GLYPH.brand} reviewkit`;
   const room = Math.max(0, width - brand.length - 2 - headerRightWidth - 1);
   const status = (() => {
     if (shell.paletteOpen) return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.accent, children: "\u2191/\u2193" }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " move \xB7 " }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " move" }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.border, children: " \xB7 " }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.accent, children: "enter" }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " run \xB7 " }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " run" }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.border, children: " \xB7 " }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.accent, children: "esc" }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " close" })
     ] });
+    if (shell.navFocused && toast) return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { color: toast.tone ? TONE[toast.tone] : void 0, bold: true, children: [
+      toast.tone === "bad" ? "\u2717 " : "",
+      toast.text
+    ] });
     if (shell.navFocused) return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.accent, children: "j/k" }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " move \xB7 " }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " move" }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.border, children: " \xB7 " }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.accent, children: "enter" }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " open \xB7 " }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.accent, children: "tab" }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " back to the screen \xB7 " }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " open" }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.border, children: " \xB7 " }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.accent, children: "esc" }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " back to the screen" }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.border, children: " \xB7 " }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.accent, children: "q" }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " quit" })
     ] });
@@ -34399,20 +34574,32 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
       toast.tone === "good" ? "\u2713 " : toast.tone === "bad" ? "\u2717 " : "",
       toast.text
     ] });
-    const fitted = keysFit(keys, width - mode.length - 3 - (statusRight ? statusRight.length + 1 : 0), hasNav ? hide : [...hide ?? [], "tab"]);
+    const gone = hasNav ? hide ?? [] : [...hide ?? [], "tab"];
+    const said = hasNav ? keys.map((entry) => entry === "esc back" ? "esc sidebar" : entry) : keys;
+    const fitted = keysFit(said.filter((entry) => !gone.includes(entry.split(" ")[0])).slice(0, STATUS_KEYS), width - mode.length - 3 - (statusRight ? statusRight.length + 1 : 0), hasNav ? hide : [...hide ?? [], "tab"]);
+    if (typing) fitted.splice(0, fitted.length, ...fitted.filter((entry) => entry !== "? help" && entry !== "q quit"));
     return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { children: fitted.map((entry, i) => {
       const space = entry.indexOf(" ");
       const k = space < 0 ? entry : entry.slice(0, space);
       const does = space < 0 ? "" : entry.slice(space);
       return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { children: [
-        i ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " \xB7 " }) : null,
+        i ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.border, children: " \xB7 " }) : null,
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.accent, children: k }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: does })
       ] }, entry);
     }) });
   })();
   return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
+    labels ? (
+      // The brand heads the sidebar; over the body, where you are: the screen in bold, then its subject.
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { height: 1, width, flexShrink: 0, flexDirection: "row", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Box_default, { width: side, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.brand, bold: true, children: `  ${brand}` }) }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { width: body.width, flexShrink: 0, justifyContent: "space-between", paddingLeft: 2, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { wrap: "truncate-end", children: title(crumb ?? "", Math.max(0, body.width - 3 - headerRightWidth)) }),
+          headerRight ?? null
+        ] })
+      ] })
+    ) : /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
       /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { wrap: "truncate-end", children: [
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: C.brand, bold: true, children: brand }),
         room > 2 && left ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { color: MUTED, children: [
@@ -34423,7 +34610,7 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
       headerRight ?? null
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { height: body.height, width, flexShrink: 0, flexDirection: "row", children: [
-      side ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Sidebar, { rows, width: side, height: body.height, cursor: shell.navFocused ? at2 : -1, current: shell.current, sub }) : null,
+      side ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Sidebar, { rows, width: side, height: body.height, cursor: shell.navFocused ? at2 : -1, current: shell.current, sub, repo: shell.repo }) : null,
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Box_default, { width: body.width, height: body.height, flexDirection: "column", overflow: "hidden", children: shell.paletteOpen ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Palette, { commands: [...commands2, ...subCommands, ...destinations], width: body.width, height: body.height, onClose: () => shell.setPaletteOpen(false) }) : children })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
@@ -34445,205 +34632,179 @@ function navRows(nav, sub) {
     ...sub ? [{ kind: "heading", text: sub.heading.toUpperCase() }, ...sub.entries.map((entry, index) => ({ kind: "sub", index, label: entry.label, count: entry.count }))] : []
   ];
 }
-function Sidebar({ rows, width, height, cursor, current, sub }) {
+function title(crumb, room) {
+  const text2 = truncate(crumb, room);
+  const cut = text2.indexOf("  \u203A  ");
+  const screen = cut < 0 ? text2 : text2.slice(0, cut);
+  const rest = cut < 0 ? "" : text2.slice(cut + 5);
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { bold: true, children: screen.charAt(0).toUpperCase() + screen.slice(1) }),
+    rest ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { color: MUTED, children: [
+      "   ",
+      rest
+    ] }) : null
+  ] });
+}
+function Sidebar({ rows, width, height, cursor, current, sub, repo }) {
   const inner = width - 1;
   const icons = width < 10;
-  const shown = icons ? rows.filter((row) => row.kind !== "heading") : rows;
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { width, height, flexShrink: 0, flexDirection: "column", borderStyle: "single", borderTop: false, borderBottom: false, borderLeft: false, borderColor: C.border, children: [
-    !icons ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: " NAVIGATE".padEnd(inner) }) : null,
-    shown.map((row, i) => {
-      const index = rows.indexOf(row);
-      const selected = index === cursor;
-      if (row.kind === "heading") return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: `
- ${row.text}`.padEnd(inner) }, `h:${row.text}`);
-      const here = row.kind === "nav" ? row.entry.id === current : row.index === sub?.active;
-      const disabled = row.kind === "nav" && Boolean(row.entry.reason);
-      const mark = here ? "\u258C" : " ";
-      const text2 = row.kind === "nav" ? icons ? ` ${NAV_ICON[row.entry.id]}` : ` ${NAV_ICON[row.entry.id]} ${row.entry.label}` : icons ? ` ${row.index + 1}` : `   ${row.label}${row.count !== void 0 ? ` ${row.count}` : ""}`;
-      const live2 = row.kind === "nav" && row.entry.live && !icons ? " \u25CF" : "";
-      return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Box_default, { width: inner, height: 1, backgroundColor: selected ? C.selectedBg : void 0, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { wrap: "truncate-end", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: selected ? C.selectedFg : C.accent, children: mark }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: selected ? C.selectedFg : disabled ? MUTED : here ? C.accent : void 0, bold: here || selected, dimColor: disabled && !selected, children: truncate(text2, inner - 1 - live2.length) }),
-        live2 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: selected ? C.selectedFg : C.info, children: live2 }) : null
-      ] }) }, row.kind === "nav" ? row.entry.id : `s:${row.index}`);
-    }).filter((_, i) => i < height)
+  const shown2 = icons ? rows.filter((row) => row.kind !== "heading") : rows;
+  const navCount = shown2.filter((row) => row.kind === "nav").length;
+  const spaced = !icons && height >= shown2.length + navCount + 4;
+  const pad = icons ? 0 : 1;
+  const items = [];
+  if (!icons) items.push({ key: "top" });
+  for (const row of shown2) {
+    const index = rows.indexOf(row);
+    const selected = index === cursor;
+    if (row.kind === "heading") {
+      items.push({ key: `h:${row.text}` });
+      items.push({ key: `h2:${row.text}`, node: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: `   ${row.text}`.padEnd(inner) }) });
+      continue;
+    }
+    const here = row.kind === "nav" ? row.entry.id === current : row.index === sub?.active;
+    const disabled = row.kind === "nav" && Boolean(row.entry.reason);
+    const text2 = row.kind === "nav" ? icons ? ` ${NAV_ICON[row.entry.id]}` : `${NAV_ICON[row.entry.id]}  ${row.entry.label}` : icons ? ` ${row.index + 1}` : `   ${row.label}`;
+    const count2 = !icons && row.kind === "sub" && row.count !== void 0 ? String(row.count) : "";
+    const live2 = row.kind === "nav" && row.entry.live && !icons ? "\u25CF" : "";
+    const fill = selected ? C.selectedBg : here && !icons ? C.pillBg : void 0;
+    const fg = selected ? C.selectedFg : disabled ? MUTED : here ? C.accent : void 0;
+    const room2 = inner - pad - 2 - 1;
+    const end = count2 || live2;
+    items.push({
+      key: row.kind === "nav" ? row.entry.id : `s:${row.index}`,
+      fill: PLAIN ? void 0 : fill,
+      node: /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { width: inner - pad, height: 1, backgroundColor: fill, justifyContent: "space-between", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Text, { wrap: "truncate-end", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: selected ? C.selectedFg : C.accent, children: here ? "\u258C" : " " }),
+          /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: fg, bold: here || selected, dimColor: disabled && !selected, children: ` ${truncate(text2, room2 - end.length)}` })
+        ] }),
+        end ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: selected ? C.selectedFg : live2 ? C.info : MUTED, children: `${end} ` }) : null
+      ] })
+    });
+    if (spaced && row.kind === "nav") items.push({ key: `gap:${row.entry.id}` });
+  }
+  const lines = items.map((item, i) => /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Box_default, { width: inner, height: 1, paddingLeft: pad, flexShrink: 0, children: item.node ?? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(HalfRow, { width: inner - pad, above: items[i - 1]?.node ? items[i - 1].fill : void 0, below: items[i + 1]?.node ? items[i + 1].fill : void 0 }) }, item.key));
+  const [name, branch] = repo ? [repo.split(" \xB7 ")[0], repo.split(" \xB7 ").slice(1).join(" \xB7 ")] : [];
+  const foot = repo && !icons ? branch ? 3 : 2 : 0;
+  const room = Math.max(0, height - foot);
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { width, height, flexShrink: 0, flexDirection: "column", justifyContent: "space-between", borderStyle: "single", borderTop: false, borderBottom: false, borderLeft: false, borderColor: C.border, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Box_default, { flexDirection: "column", height: Math.min(lines.length, room), overflow: "hidden", children: lines.slice(0, room) }),
+    foot && height >= lines.length + foot ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { flexDirection: "column", flexShrink: 0, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `   ${truncate(name ?? "", inner - 3)}` }),
+      branch ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `   \u2387 ${truncate(branch, inner - 5)}` }) : null,
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { children: " " })
+    ] }) : null
   ] });
 }
 
 // scripts/tui/screens/Home.tsx
 var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
+var WORDMARK = [
+  "\u250F\u2501\u2513 \u250F\u2501\u2578 \u257B \u257B \u257B \u250F\u2501\u2578 \u257B \u257B \u257B\u250F  \u257B \u257A\u2533\u2578",
+  "\u2523\u2533\u251B \u2523\u2578  \u2503\u250F\u251B \u2503 \u2523\u2578  \u2503\u257B\u2503 \u2523\u253B\u2513 \u2503  \u2503 ",
+  "\u2579\u2517\u2578 \u2517\u2501\u2578 \u2517\u251B  \u2579 \u2517\u2501\u2578 \u2517\u253B\u251B \u2579 \u2579 \u2579  \u2579 "
+];
 var when = (iso) => iso ? iso.slice(0, 16).replace("T", " ") : "-";
-function defaultAction(actions) {
-  const pick = (kind) => actions.findIndex((action) => action.kind === kind);
-  for (const kind of ["follow", "start", "report"]) {
-    const i = pick(kind);
-    if (i >= 0 && (kind !== "start" || !actions.some((a) => a.kind === "report"))) return i;
-  }
-  return Math.max(0, pick("report"), pick("history"));
+function defaultEntry(entries) {
+  return Math.max(0, entries.findIndex((entry) => !entry.off));
+}
+function Wordmark({ width }) {
+  if (width < WORDMARK[0].length + 2) return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { bold: true, color: C.brand, children: "reviewkit" });
+  const last = WORDMARK[0].length - 1;
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { flexDirection: "column", alignItems: "center", children: WORDMARK.map((row, r) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { bold: true, children: MODE === "truecolor" && !PLAIN ? [...row].map((ch, i) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: mix(GRADIENT[0], GRADIENT[1], i / last), children: ch }, i)) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: C.brand, children: row }) }, r)) });
 }
 function Home({ runs, latest, canStart, canSettings, width, height, onStart, onFollow, onReport, onHistory, onSettings }) {
   const { exit } = useApp();
-  const { active, focusNav, hasNav } = useShell();
-  const going = runs.filter((run) => run.state !== "finished");
-  const finished = runs.filter((run) => run.state === "finished");
-  const actions = [
-    ...canStart ? [{ kind: "start" }] : [],
-    ...going[0] ? [{ kind: "follow", run: going[0] }] : [],
-    ...finished[0] ? [{ kind: "report", run: finished[0] }] : [],
-    { kind: "history" },
-    ...canSettings ? [{ kind: "settings" }] : []
+  const { active } = useShell();
+  const going = runs.find((run2) => run2.state !== "finished");
+  const finished = runs.find((run2) => run2.state === "finished");
+  const verdict = latest?.review && verdictOf2(latest.review);
+  const entries = [
+    { kind: "start", label: "Start a new review", detail: "a PR, commits or uncommitted work", ...canStart ? {} : { off: "no review can start here" } },
+    going ? { kind: "follow", label: "Follow the running review", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
+      going.subject,
+      " \xB7 ",
+      runLevelText(going),
+      " \xB7 since ",
+      when(going.createdAt).slice(11),
+      " ",
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: C.info, children: "\u25CF" })
+    ] }) } : { kind: "follow", label: "Follow the running review", detail: "", off: "nothing running" },
+    finished ? { kind: "report", label: "Open latest report", detail: verdict ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { color: TONE[verdict.tone], children: [
+      TONE_GLYPH[verdict.tone],
+      " ",
+      verdict.text.split(" \xB7 ")[0].toLowerCase()
+    ] }) : `${finished.subject} \xB7 ${when(finished.finishedAt)}` } : { kind: "report", label: "Open latest report", detail: "", off: "no review yet" },
+    { kind: "history", label: "See review history", detail: `${runs.length} run${runs.length === 1 ? "" : "s"}` },
+    { kind: "settings", label: "Settings", detail: "and doctor", ...canSettings ? {} : { off: "settings can\u2019t be read here" } }
   ];
-  const recent = runs.slice(0, 5).map((run) => ({ kind: "run", run }));
-  const all = [...actions, ...recent];
-  const [cursor, setCursor] = (0, import_react40.useState)(() => defaultAction(actions));
+  const [cursor, setCursor] = (0, import_react40.useState)(() => defaultEntry(entries));
   const [help, setHelp] = (0, import_react40.useState)(false);
-  const at2 = Math.min(cursor, all.length - 1);
-  const open = (action) => {
-    if (!action) return;
-    switch (action.kind) {
+  const at2 = entries[cursor]?.off ? defaultEntry(entries) : cursor;
+  const open = (entry) => {
+    if (!entry || entry.off) return;
+    switch (entry.kind) {
       case "start":
         return onStart();
       case "follow":
-        return onFollow(action.run.id);
+        return going && onFollow(going.id);
       case "report":
-        return onReport(action.run.id);
+        return finished && onReport(finished.id);
       case "history":
         return onHistory();
       case "settings":
         return onSettings();
-      case "run":
-        return action.run.state === "finished" ? onReport(action.run.id) : onFollow(action.run.id);
     }
+  };
+  const move = (step) => {
+    for (let i = at2 + step; i >= 0 && i < entries.length; i += step) if (!entries[i].off) return setCursor(i);
   };
   use_input_default((input, key) => {
     if (help) return;
     if (input === "q") return exit();
     if (input === "?") return setHelp(true);
-    if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, all.length - 1));
-    if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
-    if (key.return || input === " ") return open(all[at2]);
-    if (/^[1-9]$/.test(input) && Number(input) <= actions.length) return open(actions[Number(input) - 1]);
+    if (input === "j" || key.downArrow) return move(1);
+    if (input === "k" || key.upArrow) return move(-1);
+    if (key.return || input === " ") return open(entries[at2]);
+    if (/^[1-5]$/.test(input)) return open(entries[Number(input) - 1]);
     if (input === "r") return onHistory();
     if (input === "n" && canStart) return onStart();
     if (input === "s" && canSettings) return onSettings();
-    if (key.tab && key.shift || key.tab && hasNav) return focusNav();
   }, { isActive: active });
   const hide = [...canStart ? [] : ["n"], ...canSettings ? [] : ["s"]];
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(KeyHelp, { screen: "home", width, height, hide, onClose: () => setHelp(false) });
-  const body = shellBody(width, height, hasNav);
-  const twoPanes = body.width >= 76;
-  const mainWidth = twoPanes ? Math.floor(body.width * 0.58) : body.width;
-  const sideWidth = body.width - mainWidth;
-  const inner = mainWidth - PANE_X;
-  const verdict = latest?.review && verdictOf2(latest.review);
-  const counts = latest?.review?.verdict.counts;
-  const describe = (action) => {
-    switch (action.kind) {
-      case "start":
-        return { icon: NAV_ICON.start, title: "Start a review", detail: "pick the target, level and purpose, with estimates" };
-      case "follow":
-        return { icon: NAV_ICON.progress, title: "Follow the running review", detail: `${action.run.subject} \xB7 ${runLevelText(action.run)} \xB7 ${action.run.state === "active" ? "running" : action.run.state} since ${when(action.run.createdAt)}` };
-      case "report": {
-        const v = latest?.run.id === action.run.id && verdict;
-        return { icon: NAV_ICON.report, title: "Open the latest report", detail: `${action.run.subject} \xB7 ${runLevelText(action.run)} \xB7 ${when(action.run.finishedAt)}`, ...v ? { badge: { tone: v.tone, text: v.text.split(" \xB7 ")[0].toLowerCase() } } : {} };
-      }
-      case "history":
-        return { icon: NAV_ICON.history, title: "History", detail: `${runs.length} run${runs.length === 1 ? "" : "s"} in this repository` };
-      case "settings":
-        return { icon: NAV_ICON.settings, title: "Settings and doctor", detail: "read-only: what a review here runs, and the setup check" };
-      case "run":
-        return { icon: "", title: action.run.id, detail: "" };
-    }
+  const body = shellBody(width, height, false);
+  const buttonWidth = Math.min(72, body.width - 2);
+  const inner = buttonWidth - 4;
+  const spaced = body.height >= 5 * 2 + 1 + WORDMARK.length + 4;
+  const question = runs.length ? "What do you want to do now?" : "No reviews here yet. What do you want to do now?";
+  const line = (entry, i, selected) => {
+    const number2 = `${selected ? "\u203A" : " "} ${i + 1}  `;
+    const right = entry.off ?? entry.detail;
+    return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Box_default, { width: inner, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { wrap: "truncate-end", color: entry.off ? MUTED : selected ? C.selectedFg : void 0, dimColor: Boolean(entry.off), bold: selected, children: [
+        number2,
+        entry.label
+      ] }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { flexShrink: 1, marginLeft: 2, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { wrap: "truncate-end", color: entry.off ? MUTED : selected ? C.selectedFg : MUTED, dimColor: Boolean(entry.off), children: right }) })
+    ] });
   };
-  const rows = [];
-  actions.forEach((action, i) => {
-    const d = describe(action);
-    const selected = i === at2;
-    rows.push(
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: inner, height: 1, backgroundColor: selected ? C.selectedBg : void 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { wrap: "truncate-end", color: selected ? C.selectedFg : void 0, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: selected ? void 0 : C.accent, children: selected ? "\u203A" : " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: selected ? void 0 : MUTED, children: ` ${i + 1} ` }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { bold: true, children: [
-          d.icon,
-          " ",
-          d.title
-        ] }),
-        d.badge ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
-          "  ",
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Badge, { tone: d.badge.tone, children: d.badge.text })
-        ] }) : null
-      ] }) }, `a:${i}`),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: inner, height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { color: MUTED, wrap: "truncate-end", children: [
-        "     ",
-        truncate(d.detail, inner - 5)
-      ] }) }, `d:${i}`)
-    );
-  });
-  if (recent.length) {
-    rows.push(/* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { children: " " }) }, "gap"), /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: "RECENT RUNS" }) }, "recent"));
-    recent.forEach((action, j) => {
-      if (action.kind !== "run") return;
-      const run = action.run;
-      const i = actions.length + j;
-      const selected = i === at2;
-      const state = run.state === "finished" ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { color: selected ? void 0 : MUTED, children: [
-        when(run.finishedAt),
-        run.codeFindings ? ` \xB7 ${run.findings} finding${run.findings === 1 ? "" : "s"}` : ""
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { color: selected ? void 0 : C.info, children: [
-        STAGE_GLYPH.running,
-        " ",
-        run.state === "active" ? "running" : run.state
-      ] });
-      rows.push(
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: inner, height: 1, backgroundColor: selected ? C.selectedBg : void 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { wrap: "truncate-end", color: selected ? C.selectedFg : void 0, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: selected ? void 0 : C.accent, children: selected ? "\u203A" : " " }),
-          " ",
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { bold: selected, children: run.subject.padEnd(12) }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: selected ? void 0 : MUTED, children: runLevelText(run).padEnd(14) }),
-          state
-        ] }) }, `r:${run.id}`)
-      );
-    });
-  }
-  const visible = Math.max(1, body.height - PANE_Y);
-  const facts = [];
-  if (verdict && latest) {
-    facts.push(["Latest", /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { color: TONE[verdict.tone], children: [
-      TONE_GLYPH[verdict.tone],
-      " ",
-      verdict.text.split(" \xB7 ")[0]
-    ] })]);
-    facts.push(["Subject", /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { children: latest.run.subject })]);
-    if (counts) {
-      facts.push(["Blockers", /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: counts.Blocker ? TONE.bad : MUTED, children: String(counts.Blocker) })]);
-      facts.push(["Should fix", /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: counts["Should fix"] ? TONE.warn : MUTED, children: String(counts["Should fix"]) })]);
-      facts.push(["Also noted", /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { children: String((counts["Test improvement"] ?? 0) + (counts["Follow-up"] ?? 0)) })]);
-      facts.push(["Risk", /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Badge, { tone: latest.review.verdict.risk === "H" ? "bad" : latest.review.verdict.risk === "M" ? "warn" : "neutral", children: latest.review.verdict.risk })]);
-    }
-    facts.push(["Finished", /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { children: when(latest.run.finishedAt) })]);
-  } else {
-    facts.push(["Latest", /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: "no finished review yet" })]);
-  }
-  facts.push(["Running", going.length ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { color: C.info, children: [
-    going.length,
-    " review",
-    going.length === 1 ? "" : "s"
-  ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: "none" })]);
-  facts.push(["Runs", /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { children: String(runs.length) })]);
-  const sideInner = sideWidth - PANE_X;
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Shell, { width, height, crumb: "home", mode: "HOME", keys: HELP.home, hide, statusRight: `${at2 + 1}/${all.length}`, commands: commands(actions, open, describe), children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Box_default, { flexDirection: "row", width: body.width, height: body.height, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Pane, { title: runs.length ? "What do you want to do?" : "No reviews here yet", width: mainWidth, height: body.height, focused: true, children: rows.slice(Math.max(0, rowOf(at2, actions.length) - visible + 2), Math.max(0, rowOf(at2, actions.length) - visible + 2) + visible) }),
-    twoPanes ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Pane, { title: "This repository", width: sideWidth, height: body.height, children: facts.slice(0, Math.max(1, body.height - PANE_Y)).map(([label, value]) => /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Box_default, { width: sideInner, height: 1, justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: label }),
-      value
-    ] }, label)) }) : null
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Shell, { width, height, crumb: "home", mode: "HOME", keys: HELP.home, hide, commands: commands(entries, open), bare: true, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, alignItems: "center", justifyContent: "center", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Wordmark, { width: body.width }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, marginBottom: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: truncate(question, body.width - 2) }) }),
+    entries.flatMap((entry, i) => {
+      const selected = i === at2 && !entry.off;
+      const fill = (j) => j === at2 && !entries[j]?.off && !PLAIN ? C.selectedBg : void 0;
+      const row = /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: buttonWidth, height: 1, flexShrink: 0, paddingX: 2, backgroundColor: selected ? C.selectedBg : void 0, children: line(entry, i, selected) }, entry.kind);
+      const gap2 = (key, above, below) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: buttonWidth, height: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(HalfRow, { width: buttonWidth, above, below }) }, key);
+      if (!spaced) return [row];
+      return [gap2(`gap:${entry.kind}`, i ? fill(i - 1) : void 0, fill(i)), row, ...i === entries.length - 1 ? [gap2("gap:end", fill(i))] : []];
+    })
   ] }) });
 }
-function rowOf(index, actions) {
-  return index < actions ? index * 2 + 1 : actions * 2 + 2 + (index - actions);
-}
-function commands(actions, open, describe) {
-  return actions.map((action, i) => ({ id: `home:${action.kind}`, label: describe(action).title, key: String(i + 1), run: () => open(action) }));
+function commands(entries, open) {
+  return entries.map((entry, i) => ({ id: `home:${entry.kind}`, label: entry.label, key: String(i + 1), ...entry.off ? { reason: entry.off } : {}, run: () => open(entry) }));
 }
 
 // scripts/tui/screens/ReportBrowser.tsx
@@ -34741,17 +34902,17 @@ function layout(sections, { cursor, expanded, width, filter, selectedBg = C.sele
   const items = [];
   const ranges = [];
   for (const section of sections) {
-    const shown = section.items.filter((item) => matches(filter, ...item.search));
-    if (!shown.length) continue;
+    const shown2 = section.items.filter((item) => matches(filter, ...item.search));
+    if (!shown2.length) continue;
     if (rows.length) rows.push({ key: `gap:${section.heading}`, node: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { children: " " }) });
     rows.push({ key: `h:${section.heading}`, node: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { bold: true, color: section.color, children: [
       GLYPH.finding,
       " ",
       section.heading,
       " ",
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: shown.length })
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: shown2.length })
     ] }) });
-    for (const [n, item] of shown.entries()) {
+    for (const [n, item] of shown2.entries()) {
       const index = items.length;
       const selected = index === cursor;
       const start = n === 0 ? rows.length - 1 : rows.length;
@@ -34936,7 +35097,7 @@ var KINDS = [
   { key: "d", kind: "decided", ask: "Where it was decided: a link or a short note (required)" },
   { key: "n", kind: "not-worth-it", ask: "Why (optional)" }
 ];
-var DETAIL_FROM = 100;
+var DETAIL_FROM = 22;
 function tabsOf(review) {
   if (!review) return ["Report"];
   if (layoutOf(review) === "cases") return ["Hand-off", "Reading guide"];
@@ -34976,11 +35137,11 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
   const setMessage = (next) => setShown(next && { ...next, text: safeText(next.text) });
   const [busy, setBusy] = (0, import_react41.useState)(false);
   const body = shellBody(width, height, hasNav);
-  const split = body.width >= DETAIL_FROM;
-  const listWidth = split ? Math.floor(body.width * 0.46) : body.width;
-  const detailWidth = body.width - listWidth;
-  const listInner = listWidth - PANE_X;
-  const bodyHeight = Math.max(1, body.height - PANE_Y);
+  const split = body.height >= DETAIL_FROM;
+  const detailHeight = split ? Math.max(7, Math.min(14, Math.floor(body.height * 0.4))) : 0;
+  const listHeight = body.height - detailHeight;
+  const listInner = body.width - PANE_X;
+  const bodyHeight = Math.max(1, listHeight - PANE_Y);
   const tabName = tabs[tab];
   const sections = opened.review ? sectionsOf2(tabName, opened, listInner) : [];
   const inline = expanded && !split;
@@ -34991,7 +35152,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
   const selected = items[cursor];
   const setCursor = (next) => {
     setDetailTop(0);
-    setCursors((all) => all.map((c, i) => i === tab ? Math.max(0, Math.min(next(Math.min(c, items.length - 1)), items.length - 1)) : c));
+    setCursors((all2) => all2.map((c, i) => i === tab ? Math.max(0, Math.min(next(Math.min(c, items.length - 1)), items.length - 1)) : c));
   };
   const switchTo = (next) => {
     setTab((next + tabs.length) % tabs.length);
@@ -35040,7 +35201,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
       const next = edited(filter, input, key);
       if (next !== void 0) {
         setFilter(next);
-        setCursors((all) => all.map((c, i) => i === tab ? 0 : c));
+        setCursors((all2) => all2.map((c, i) => i === tab ? 0 : c));
       }
       return;
     }
@@ -35067,12 +35228,9 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
     if (input === "s" && onSettings) return onSettings();
     if (input === "y") return copyOne();
     if (input === "Y") return copyAll();
-    if (key.tab && key.shift) return pane === "detail" ? setPane("list") : hasNav ? focusNav() : void 0;
-    if (key.tab) return split && pane === "list" ? setPane("detail") : hasNav ? (setPane("list"), focusNav()) : switchTo(tab + 1);
-    if (split && (input === "l" || key.rightArrow)) return setPane("detail");
-    if (split && (input === "h" || key.leftArrow)) return setPane("list");
-    if (!split && (input === "l" || key.rightArrow)) return switchTo(tab + 1);
-    if (!split && (input === "h" || key.leftArrow)) return switchTo(tab - 1);
+    if (key.tab) return split ? setPane(pane === "list" ? "detail" : "list") : void 0;
+    if (input === "l" || key.rightArrow) return switchTo(tab + 1);
+    if (input === "h" || key.leftArrow) return switchTo(tab - 1);
     if (input === "]") return switchTo(tab + 1);
     if (input === "[") return switchTo(tab - 1);
     if (/^[1-9]$/.test(input) && Number(input) <= tabs.length) return switchTo(Number(input) - 1);
@@ -35092,7 +35250,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
       if (filter) return setFilter("");
       if (pane === "detail") return setPane("list");
       if (expanded && !split) return setExpanded(false);
-      return (onBack ?? onPick)();
+      return hasNav ? focusNav() : (onBack ?? onPick)();
     }
     if (input === "e" || input === "o") return void openEditor();
     if ((input === "f" || input === "d") && onFinding) {
@@ -35105,11 +35263,14 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
   if (mode.name === "help") return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(KeyHelp, { screen: "report", width, height, hide, onClose: () => setMode({ name: "browse" }) });
   const listRows = rows.length ? rows : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: emptyText(tabName, opened, filter) }) }];
   const focus = !ranges.length ? [0, 0] : ranges[cursor];
-  const detailInner = detailWidth - PANE_X;
-  const details = split && selected ? detailRows(selected.id, selected.details(), detailInner, 0) : [];
+  const detailInner = listInner;
+  const all = split && selected ? selected.details() : [];
+  const details = split && selected ? detailRows(selected.id, all, detailInner, 0) : [];
   const detailShown = details.length ? details : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: rows.length ? "Select a row to see its details." : "" }) }];
-  const maxTop = Math.max(0, detailShown.length - bodyHeight);
+  const detailRoom = Math.max(1, detailHeight - PANE_Y);
+  const maxTop = Math.max(0, detailShown.length - detailRoom);
   const top = Math.min(detailTop, maxTop);
+  const more = maxTop ? `${top ? "\u2191 " : ""}${top < maxTop ? `\u2193 ${detailShown.length - detailRoom - top} more` : ""}`.trim() : "";
   const statusLeft = (() => {
     if (mode.name === "filter") return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: ACCENT, children: "/" }),
@@ -35159,11 +35320,23 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
     { id: "filter", label: "Filter the rows", key: "/", run: () => setMode({ name: "filter" }) },
     { id: "editor", label: "Open path:line in the editor", key: "e", ...selected?.location ? {} : { reason: "no path:line here" }, run: () => void openEditor() }
   ];
-  const verdictRow = verdict ? [{ key: "verdict", node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { bold: true, color: TONE[verdict.tone], children: [
-    verdict.tone === "bad" ? "\u2717" : verdict.tone === "warn" ? "!" : "\u2713",
-    " ",
-    verdict.text
-  ] }) }, { key: "verdict-gap", node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " }) }] : [];
+  const verdictRow = verdict ? [
+    ...wrapParts(verdict.text.split(" \xB7 "), Math.max(10, listInner - 2)).map((text2, i) => ({
+      key: `verdict:${i}`,
+      node: i === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { bold: true, color: TONE[verdict.tone], children: [
+          verdict.tone === "bad" ? "\u2717" : verdict.tone === "warn" ? "!" : "\u2713",
+          " ",
+          text2.split(" \xB7 ")[0]
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: text2.includes(" \xB7 ") ? ` \xB7 ${text2.split(" \xB7 ").slice(1).join(" \xB7 ")}` : "" })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { color: MUTED, children: [
+        "  ",
+        text2
+      ] })
+    })),
+    { key: "verdict-gap", node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " }) }
+  ] : [];
   const allRows2 = [...verdictRow, ...listRows];
   const shift = verdictRow.length;
   const listFocus = [focus[0] === 0 ? 0 : focus[0] + shift, focus[1] + shift];
@@ -35175,7 +35348,6 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
       crumb,
       headerRight,
       headerRightWidth,
-      sub: { heading: "Report", entries: tabs.map((t) => ({ label: t, count: countOf(t, review) })), active: tab, pick: switchTo },
       mode: mode.name === "filter" ? "FILTER" : mode.name === "kind" || mode.name === "reason" ? "DECIDE" : "BROWSE",
       keys: tabName === "Findings" ? HELP.findings : HELP.other,
       hide,
@@ -35184,13 +35356,26 @@ function ReportBrowser({ opened, source, width, height, onPick, onBack, onReload
       toast: message,
       commands: commands2,
       typing: mode.name !== "browse",
-      children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "row", width: body.width, height: body.height, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Pane, { title: `${tabName}${countOf(tabName, review) !== void 0 ? ` \xB7 ${countOf(tabName, review)}` : ""}${filter ? `  /${filter}` : ""}`, width: listWidth, height: body.height, focused: active && pane === "list", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows: allRows2, focus: listFocus, height: bodyHeight, width: listInner }) }),
-        split ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Pane, { title: selected && tabName === "Findings" ? review?.findings.find((f) => f.findingId === selected.id)?.title ?? "Details" : "Details", width: detailWidth, height: body.height, focused: active && pane === "detail", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows: detailShown.slice(top), focus: [0, 0], height: bodyHeight, width: detailInner }) }) : null
+      children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Pane, { tabs: tabs.map((t) => ({ label: t, count: countOf(t, review) })), active: tab, right: filter ? `/${filter}` : void 0, width: body.width, height: listHeight, focused: active && pane === "list", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows: allRows2, focus: listFocus, height: bodyHeight, width: listInner }) }),
+        split ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Pane, { title: selected && tabName === "Findings" ? titleOfId(review, selected.id) ?? "Details" : "Details", right: more || void 0, width: body.width, height: detailHeight, focused: active && pane === "detail", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows: detailShown.slice(top), focus: [0, 0], height: Math.min(detailRoom, Math.max(1, detailShown.length - top)), width: detailInner }) }) : null
       ] })
     }
   );
 }
+function wrapParts(parts, width) {
+  const lines = [];
+  for (const part of parts) {
+    const last = lines.length - 1;
+    if (last >= 0 && lines[last].length + 3 + part.length <= width) lines[last] += ` \xB7 ${part}`;
+    else lines.push(...wrap(part, width));
+  }
+  return lines;
+}
+var titleOfId = (review, id) => {
+  const finding = review?.findings.find((f) => f.findingId === id);
+  return finding && titleOf2(finding);
+};
 
 // scripts/tui/screens/RunPicker.tsx
 var import_react42 = __toESM(require_react(), 1);
@@ -35206,13 +35391,12 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSett
   const [filter, setFilter] = (0, import_react42.useState)("");
   const [filtering, setFiltering] = (0, import_react42.useState)(false);
   const [help, setHelp] = (0, import_react42.useState)(false);
-  const shown = runs.filter((run) => matches(filter, run.id, run.subject, runLevelText(run), run.head, run.state));
-  const going = runs.filter((run) => run.state !== "finished").length;
-  const [cursor, setCursor] = (0, import_react42.useState)(() => Math.max(0, shown.findIndex((run) => run.id === current)));
-  const at2 = Math.min(cursor, Math.max(0, shown.length - 1));
+  const shown2 = runs.filter((run2) => matches(filter, run2.id, run2.subject, runLevelText(run2), run2.head, run2.state));
+  const going = runs.filter((run2) => run2.state !== "finished").length;
+  const [cursor, setCursor] = (0, import_react42.useState)(() => Math.max(0, shown2.findIndex((run2) => run2.id === current)));
+  const at2 = Math.min(cursor, Math.max(0, shown2.length - 1));
   use_input_default((input, key) => {
     if (help) return;
-    if (key.tab && !filtering && hasNav) return focusNav();
     if (filtering) {
       if (key.return || key.escape) {
         if (key.escape) setFilter("");
@@ -35227,59 +35411,58 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSett
     }
     if (input === "q") return exit();
     if (input === "?") return setHelp(true);
-    if (key.escape) return filter ? setFilter("") : onBack?.();
+    if (key.escape) return filter ? setFilter("") : hasNav ? focusNav() : onBack?.();
     if (input === "/") return setFiltering(true);
     if (input === "n" && onNew) return onNew();
     if (input === "s" && onSettings) return onSettings();
-    if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, shown.length - 1));
+    if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, shown2.length - 1));
     if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
-    if ((key.return || input === " ") && shown[at2]) return onOpen(shown[at2].id);
+    if ((key.return || input === " ") && shown2[at2]) return onOpen(shown2[at2].id);
   }, { isActive: active });
   const hide = hidden({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings) });
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(KeyHelp, { screen: "history", width, height, hide, onClose: () => setHelp(false) });
   const body = shellBody(width, height, hasNav);
   const inner = body.width - PANE_X;
-  const idWidth = Math.max(4, ...runs.map((run) => run.id.length)) + 2;
-  const labelWidth = Math.max(12, ...runs.map((run) => runLevelText(run).length + 1));
+  const idWidth = Math.max(4, ...runs.map((run2) => shortRun(run2.id).length)) + 2;
+  const subjectWidth = Math.max(7, ...runs.map((run2) => shortRun(run2.subject).length)) + 2;
+  const labelWidth = Math.max(12, ...runs.map((run2) => runLevelText(run2).length + 1));
   const header = {
     key: "header",
     node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: MUTED, bold: true, children: [
       "  ",
       "RUN".padEnd(idWidth),
-      "TARGET".padEnd(11),
+      "TARGET".padEnd(subjectWidth),
       inner >= HEAD_FROM ? "HEAD".padEnd(13) : "",
       "LEVEL".padEnd(labelWidth),
       inner >= 50 ? "STATE" : ""
     ] })
   };
-  const rows = shown.length ? shown.map((run, i) => ({
-    key: run.id,
+  const rows = shown2.length ? shown2.map((run2, i) => ({
+    key: run2.id,
     bg: i === at2 && active ? C.selectedBg : void 0,
     fg: i === at2 && active ? C.selectedFg : void 0,
     node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: i === at2 && !active ? ACCENT : void 0, bold: i === at2, children: [
         i === at2 ? `${GLYPH.cursor} ` : "  ",
-        run.id.padEnd(idWidth)
+        shortRun(run2.id).padEnd(idWidth)
       ] }),
-      run.subject.padEnd(10),
-      " ",
-      inner >= HEAD_FROM ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: i === at2 && active ? void 0 : MUTED, children: run.head.slice(0, 12).padEnd(13) }) : null,
-      runLevelText(run).padEnd(labelWidth),
-      run.state === "finished" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: i === at2 && active ? void 0 : MUTED, children: [
-        inner >= 50 ? `${when2(run.finishedAt)}  ` : "",
-        !run.codeFindings ? "" : `${run.findings} finding${run.findings === 1 ? "" : "s"}`
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: run.state === "active" || run.state === "preparing" ? C.info : TONE.warn, children: [
-        run.state === "active" || run.state === "preparing" ? STAGE_GLYPH.running : "!",
+      shortRun(run2.subject).padEnd(subjectWidth),
+      inner >= HEAD_FROM ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: i === at2 && active ? void 0 : MUTED, children: run2.head.slice(0, 12).padEnd(13) }) : null,
+      runLevelText(run2).padEnd(labelWidth),
+      run2.state === "finished" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: i === at2 && active ? void 0 : MUTED, children: [
+        inner >= 50 ? `${when2(run2.finishedAt)}  ` : "",
+        !run2.codeFindings ? "" : `${run2.findings} finding${run2.findings === 1 ? "" : "s"}`
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: run2.state === "active" || run2.state === "preparing" ? C.info : TONE.warn, children: [
+        run2.state === "active" || run2.state === "preparing" ? STAGE_GLYPH.running : "!",
         " ",
-        run.state === "active" ? "running" : run.state,
-        inner >= 50 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: `  since ${when2(run.createdAt)}` }) : null
+        run2.state === "active" ? "running" : run2.state,
+        inner >= 50 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: `  since ${when2(run2.createdAt)}` }) : null
       ] }),
-      run.id === current ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "  (open)" }) : null
+      run2.id === current ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "  (open)" }) : null
     ] })
   })) : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: runs.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? "n starts one here, or " : "Start one with "}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.` }) }];
-  const selected = shown[at2];
-  const opens = selected ? selected.state === "finished" ? "enter opens its report" : "enter follows its progress" : "";
-  const summary = `${going ? `${going} still going \xB7 ` : ""}${runs.length - going} finished \xB7 newest first \xB7 as \`reviewkit status\` lists them`;
+  const selected = shown2[at2];
+  const summary = `${going ? `${going} still going \xB7 ` : ""}${runs.length - going} finished \xB7 newest first`;
   const listHeight = Math.max(1, body.height - PANE_Y - 2);
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
     Shell,
@@ -35287,8 +35470,6 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSett
       width,
       height,
       crumb: "history",
-      headerRight: width >= 60 && opens ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: opens }) : void 0,
-      headerRightWidth: width >= 60 ? opens.length : 0,
       mode: filtering ? "FILTER" : "BROWSE",
       keys: HELP.picker,
       hide,
@@ -35297,7 +35478,7 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSett
         filter,
         /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { inverse: true, children: " " })
       ] }) : void 0,
-      statusRight: shown.length ? `${at2 + 1}/${shown.length}` : void 0,
+      statusRight: shown2.length ? `${at2 + 1}/${shown2.length}` : void 0,
       commands: [
         { id: "new", label: "Start a new review", key: "n", ...onNew ? {} : { reason: "no review can start here" }, run: () => onNew?.() },
         { id: "open", label: selected ? `Open ${selected.id}` : "Open the selected run", key: "enter", ...selected ? {} : { reason: "nothing selected" }, run: () => selected && onOpen(selected.id) },
@@ -35418,16 +35599,17 @@ var REVERT_TONE = {
   done: "good"
 };
 function checkpointLines(progress) {
-  const { budget, run } = progress;
+  const { budget, run: run2 } = progress;
   if (!budget.checkpoint) return [];
   return [
     `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(", ")}); the agent asks at its next \`next\` or \`work\` call.`,
     "Answer the Claude Code or Codex session running this review: continue with a higher budget, or finish now.",
-    `It records the answer with \`reviewkit budget ${run.id} --continue <tokens>\` or \`--finish\`.`
+    `It records the answer with \`reviewkit budget ${run2.id} --continue <tokens>\` or \`--finish\`.`
   ];
 }
 
 // scripts/tui/screens/RunProgress.tsx
+init_usage();
 var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
 var POLL_MS = 1e3;
 var MEASURE_MS = 15e3;
@@ -35449,7 +35631,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   const [state, setState] = (0, import_react43.useState)(() => read(source, id, void 0));
   const [now2, setNow] = (0, import_react43.useState)(() => Date.now());
   const [usage, setUsage] = (0, import_react43.useState)();
-  const [scroll, setScroll] = (0, import_react43.useState)(0);
+  const [picked, setPicked] = (0, import_react43.useState)();
   const [help, setHelp] = (0, import_react43.useState)(false);
   const progress = state.progress;
   const done = progress ? settled(progress) : false;
@@ -35465,17 +35647,16 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     return () => clearInterval(timer);
   }, [source, id, pollMs, done]);
   (0, import_react43.useEffect)(() => {
-    if (done) return;
     const abort = new AbortController();
     let busy = false;
     let due = 0;
     const measure = () => {
-      if (busy || stopped.current || Date.now() < due) return;
+      if (busy || stopped.current && !done || Date.now() < due) return;
       busy = true;
       const started = Date.now();
       source.measure(id, abort.signal).then(
         (result) => {
-          if (abort.signal.aborted || stopped.current) return;
+          if (abort.signal.aborted || stopped.current && !done) return;
           measured.current = result.used;
           setUsage({ ...result, at: Date.now() });
           const next = read(source, id, result.used);
@@ -35491,37 +35672,45 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
       });
     };
     const first = setTimeout(measure, 0);
-    const timer = setInterval(measure, Math.min(pollMs, measureMs));
+    const timer = done ? void 0 : setInterval(measure, Math.min(pollMs, measureMs));
     return () => {
       abort.abort();
       clearTimeout(first);
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
     };
   }, [source, id, pollMs, measureMs, done]);
   const body = shellBody(width, height, hasNav);
-  const twoPanes = body.width >= 140;
-  const stagesWidth = twoPanes ? Math.floor(body.width * 0.56) : body.width;
-  const sideWidth = body.width - stagesWidth;
-  const sideInner = sideWidth - PANE_X;
-  const checkpoint = progress ? checkpointLines(progress).flatMap((text2) => wrap(text2, (twoPanes ? sideInner : stagesWidth - PANE_X) - 2)) : [];
-  const above = twoPanes ? 0 : 5 + checkpoint.length;
-  const bodyHeight = Math.max(1, body.height - PANE_Y - above);
-  const stageCount = progress?.stages.length ?? 0;
+  const stagesWidth = body.width;
+  const quiet = progress ? stalledFor(progress, now2) : void 0;
+  const checkpoint = progress ? [
+    ...checkpointLines(progress),
+    ...quiet ? [`Nothing has happened for ${quiet}: the session running it may have stopped. Ask your agent to resume it (/reviewkit:review resume run ${progress.run.id} in Claude Code, $review resume run ${progress.run.id} in Codex), or \`reviewkit run cancel ${progress.run.id}\` keeps its work and stops it.`] : []
+  ].flatMap((text2) => wrap(text2, stagesWidth - PANE_X - 2)) : [];
+  const split = body.height >= STAGE_PANE_FROM;
+  const stageHeight = split ? Math.max(6, Math.min(9, Math.floor(body.height * 0.3))) : 0;
+  const listHeight = body.height - stageHeight;
+  const above = 6 + checkpoint.length;
+  const bodyHeight = Math.max(1, listHeight - PANE_Y - above);
+  const stages = progress?.stages ?? [];
+  const stageCount = stages.length;
   const linked = stageCount * 2 - 1 <= bodyHeight;
-  const stageRows = linked ? stageCount * 2 - 1 : stageCount;
-  const maxScroll = Math.max(0, stageRows - bodyHeight);
-  const offset = Math.min(scroll, maxScroll);
+  const at2 = Math.max(0, stages.findIndex((s) => s.stage === picked));
+  const pick = (i) => {
+    const next = stages[Math.max(0, Math.min(i, stageCount - 1))];
+    if (next) setPicked(next.stage);
+  };
   use_input_default((input, key) => {
     if (help) return;
     if (input === "q") return exit();
     if (input === "?") return setHelp(true);
-    if (key.escape) return onBack();
+    if (key.escape) return hasNav ? focusNav() : onBack();
     if (input === "r") return onPick();
     if (input === "s" && onSettings) return onSettings();
     if (key.return && progress?.state === "finished") return onReport(id);
-    if (input === "j" || key.downArrow) return setScroll(Math.min(offset + 1, maxScroll));
-    if (input === "k" || key.upArrow) return setScroll(Math.max(0, offset - 1));
-    if (key.tab && hasNav) return focusNav();
+    if (input === "j" || key.downArrow) return pick(at2 + 1);
+    if (input === "k" || key.upArrow) return pick(at2 - 1);
+    if (input === "g" || key.home) return pick(0);
+    if (input === "G" || key.end) return pick(stageCount - 1);
   }, { isActive: active });
   const hide = onSettings ? [] : ["s"];
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(KeyHelp, { screen: "progress", width, height, hide, onClose: () => setHelp(false) });
@@ -35532,58 +35721,52 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   const lineGlyph = line.tone === "accent" ? STAGE_GLYPH.running : TONE_GLYPH[line.tone];
   const tokens2 = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now2 - usage.at : void 0);
   const stagesInner = stagesWidth - PANE_X;
-  const tokenLines = twoPanes ? [] : twoRows(tokens2.text, stagesInner - 8);
-  const revertLines = twoPanes ? [] : twoRows(`${progress.revert.state} \xB7 ${progress.revert.text}`, stagesInner - 8);
+  const tokenLines = twoRows(tokens2.text, stagesInner - 8);
+  const revertLines = twoRows(`${progress.revert.state} \xB7 ${progress.revert.text}`, stagesInner - 8);
   const stageWidth = Math.max(...progress.stages.map((s) => s.stage.length)) + 1;
+  const spent = (stage) => {
+    const n = usage?.stages?.[stage]?.tokens;
+    return n ? `~${formatTokens(n)}` : "";
+  };
+  const tokenColumn = stagesInner >= 72;
   const rows = progress.stages.flatMap((stage, i) => {
     const time = stageElapsed(stage, now2);
     const running2 = stage.state === "running";
     const glyph = STAGE_GLYPH[stage.state];
+    const here = i === at2;
+    const filled = here && active;
     const row = {
       key: stage.stage,
+      bg: filled ? C.selectedBg : void 0,
+      fg: filled ? C.selectedFg : void 0,
       node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(STAGE_TONE[stage.state]), bold: true, children: `${glyph} ` }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: running2, color: stage.state === "pending" || stage.state === "skipped" ? MUTED : void 0, children: stage.stage.padEnd(stageWidth) }),
-        stagesInner >= 60 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(STAGE_TONE[stage.state]), children: stage.state.padEnd(8) }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { color: MUTED, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: filled ? void 0 : here ? ACCENT : void 0, children: here ? "\u203A " : "  " }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: filled ? void 0 : colour(STAGE_TONE[stage.state]), bold: true, children: `${glyph} ` }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: running2 || here, color: filled ? void 0 : stage.state === "pending" || stage.state === "skipped" ? MUTED : void 0, children: title2(stage.stage).padEnd(stageWidth) }),
+        stagesInner >= 60 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: filled ? void 0 : colour(STAGE_TONE[stage.state]), children: stage.state.padEnd(8) }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { color: filled ? void 0 : MUTED, children: [
           time.padStart(7),
           "  "
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: stage.state === "failed" ? TONE.bad : MUTED, children: stageDetail(stage) })
+        tokenColumn ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { color: filled ? void 0 : MUTED, children: [
+          spent(stage.stage).padStart(7),
+          "  "
+        ] }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: filled ? void 0 : stage.state === "failed" ? TONE.bad : MUTED, children: stageDetail(stage) })
       ] })
     };
     const done_ = stage.state === "done";
-    return linked && i < progress.stages.length - 1 ? [row, { key: `${stage.stage}:link`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: done_ ? TONE.good : C.border, children: "\u2502" }) }] : [row];
+    return linked && i < progress.stages.length - 1 ? [row, { key: `${stage.stage}:link`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: done_ ? TONE.good : C.border, children: "  \u2502" }) }] : [row];
   });
-  const used = progress.budget.used;
-  const budget = progress.budget.tokens;
-  const share = used !== null && budget ? Math.min(1, used / budget) : void 0;
-  const barWidth = Math.max(8, Math.min(30, (twoPanes ? sideInner : stagesInner) - 2));
-  const bar = share === void 0 ? null : /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: share > 0.9 ? TONE.bad : share > 0.7 ? TONE.warn : TONE.good, children: "\u2588".repeat(Math.round(share * barWidth)) }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: C.border, children: "\u2591".repeat(barWidth - Math.round(share * barWidth)) }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { color: MUTED, children: [
-      " ",
-      Math.round(share * 100),
-      "%"
+  const selected = progress.stages[at2];
+  const about = selected ? stageRows(selected, now2, usage?.stages?.[selected.stage], Boolean(usage)).flatMap(([label, text2, color], i) => wrap(text2, Math.max(10, stagesInner - 10)).map((part, w) => ({
+    key: `about:${i}:${w}`,
+    node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: (w ? "" : label).padEnd(10) }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color, children: part })
     ] })
-  ] });
-  const status = [
-    { key: "state", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { bold: true, color: colour(line.tone), children: [
-      lineGlyph,
-      " ",
-      line.text
-    ] }) },
-    { key: "gap1", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " }) },
-    { key: "tokens-h", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: "Input tokens" }) },
-    ...bar ? [{ key: "bar", node: bar }] : [],
-    ...wrap(tokens2.text, Math.max(10, sideInner)).map((text2, i) => ({ key: `tokens:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(tokens2.tone), children: text2 }) })),
-    { key: "gap2", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " }) },
-    { key: "revert-h", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: "Revert check" }) },
-    { key: "revert", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(REVERT_TONE[progress.revert.state]), children: progress.revert.state }) },
-    ...wrap(progress.revert.text, Math.max(10, sideInner)).map((text2, i) => ({ key: `revert:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: text2 }) })),
-    ...checkpoint.length ? [{ key: "gap3", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " }) }, ...checkpoint.map((text2, i) => ({ key: `checkpoint:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.warn, bold: i === 0, children: `${i === 0 ? TONE_GLYPH.warn : " "} ${text2}` }) }))] : []
-  ];
+  }))) : [];
+  const focusRow = linked ? at2 * 2 : at2;
   const headerRight = width >= 70 ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Badge, { tone: line.tone === "accent" ? "info" : line.tone, children: [
     lineGlyph,
     " ",
@@ -35605,9 +35788,9 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
       commands: [
         { id: "open-report", label: "Open the report", key: "enter", ...progress.state === "finished" ? {} : { reason: "the run is still going" }, run: () => onReport(id) }
       ],
-      children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Box_default, { flexDirection: "row", width: body.width, height: body.height, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Pane, { title: `Stages \xB7 ${progress.stages.filter((s) => s.state === "done").length}/${progress.stages.length}`, width: stagesWidth, height: body.height, focused: active, children: [
-          !twoPanes ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+      children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Pane, { title: `Stages \xB7 ${progress.stages.filter((s) => s.state === "done").length}/${progress.stages.length}`, width: stagesWidth, height: listHeight, focused: active, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
             /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { bold: true, color: colour(line.tone), wrap: "truncate-end", children: [
               lineGlyph,
               " ",
@@ -35626,11 +35809,12 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
                 /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: head ? text2.slice(state2.length) : text2 })
               ] }) }, `revert:${i}`);
             }),
-            checkpoint.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.warn, bold: i === 0, wrap: "truncate-end", children: `${i === 0 ? TONE_GLYPH.warn : " "} ${text2}` }) }, `checkpoint:${i}`))
-          ] }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Viewport, { rows, focus: [offset, Math.min(rows.length - 1, offset + bodyHeight - 1)], height: bodyHeight, width: stagesInner })
+            checkpoint.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.warn, bold: i === 0, wrap: "truncate-end", children: `${i === 0 ? TONE_GLYPH.warn : " "} ${text2}` }) }, `checkpoint:${i}`)),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Viewport, { rows, focus: [focusRow, focusRow], height: bodyHeight, width: stagesInner })
         ] }),
-        twoPanes ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Pane, { title: "Budget and checks", width: sideWidth, height: body.height, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Viewport, { rows: status, focus: [0, 0], height: body.height - PANE_Y, width: sideInner }) }) : null
+        split && selected ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Pane, { title: title2(selected.stage), right: selected.state, width: stagesWidth, height: stageHeight, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Viewport, { rows: about, focus: [0, 0], height: stageHeight - PANE_Y, width: stagesInner }) }) : null
       ] })
     }
   );
@@ -35639,6 +35823,30 @@ function twoRows(text2, width) {
   const lines = wrap(text2, Math.max(10, width));
   return [lines[0] ?? "", lines.length > 2 ? truncate(lines.slice(1).join(" "), Math.max(10, width)) : lines[1] ?? ""];
 }
+var STAGE_PANE_FROM = 24;
+var clock = (iso) => iso ? iso.slice(11, 19) : void 0;
+function stageRows(stage, now2, spent, measured) {
+  const took = stageElapsed(stage, now2);
+  const rows = [
+    ["State", `${STAGE_GLYPH[stage.state]} ${stage.state}${stage.state === "pending" ? stage.ready ? " \xB7 ready to begin" : stage.waitingOn.length ? ` \xB7 after ${stage.waitingOn.join(", ")}` : "" : ""}`, colour(STAGE_TONE[stage.state])]
+  ];
+  if (stage.startedAt) rows.push(["Started", `${clock(stage.startedAt)}${stage.endedAt ? `  \xB7  ended ${clock(stage.endedAt)}` : ""}`, void 0]);
+  if (took) rows.push([stage.state === "running" ? "Running" : "Took", took, void 0]);
+  if (spent) rows.push(["Tokens", `~${formatTokens(spent.tokens)} input \xB7 ${spent.calls} call${spent.calls === 1 ? "" : "s"}`, void 0]);
+  else if (stage.state !== "pending" && stage.state !== "skipped") rows.push(["Tokens", measured ? "none attributed to this stage in the host logs" : "measuring\u2026", MUTED]);
+  if (stage.model || spent?.models.length) rows.push(["Model", stage.model ?? spent.models.join(", "), void 0]);
+  if (stage.inlineReason) rows.push(["Inline", stage.inlineReason, MUTED]);
+  if (stage.reason && (stage.state === "skipped" || stage.state === "failed")) rows.push([stage.state === "failed" ? "Failed" : "Why", stage.reason, stage.state === "failed" ? TONE.bad : MUTED]);
+  if (stage.note) rows.push(["Note", stage.note, MUTED]);
+  return rows;
+}
+var title2 = (name) => name.charAt(0).toUpperCase() + name.slice(1);
+function stalledFor(progress, now2) {
+  if (progress.state !== "active" || progress.stages.some((s) => s.state === "running")) return void 0;
+  const last = Math.max(Date.parse(progress.createdAt), ...progress.stages.map((s) => Date.parse(s.endedAt ?? s.startedAt ?? "") || 0));
+  return now2 - last >= STALLED_AFTER_MS ? duration(now2 - last) : void 0;
+}
+var STALLED_AFTER_MS = 2 * 60 * 60 * 1e3;
 
 // scripts/tui/screens/Settings.tsx
 var import_react44 = __toESM(require_react(), 1);
@@ -35853,9 +36061,112 @@ function render3(checks2, colour2 = false) {
   return [...lines, "", summary].join("\n");
 }
 
+// scripts/tui/settings-form.ts
+init_depth();
+init_settings();
+var SECTIONS2 = ["Stages", "Budget", "Models", "General"];
+var STAGE_HELP = {
+  nearby: "Reads the code around the change for problems the diff itself does not show.",
+  verifyFindings: "Checks each finding again before it reaches the report, and drops the ones that do not hold.",
+  revertCheck: "Reverts each change the tests should catch and runs them, to see whether they do.",
+  mutation: "Ultra only: mutates the changed lines and runs the tests. Needs the revert check.",
+  secondExplain: "A second, independent explanation of the change, at the levels that offer it.",
+  higherLimits: "Raises the reading limits (files, leads, probes) at the levels that offer it.",
+  fullCallChains: "Follows call chains to their end instead of a few steps.",
+  mediumRiskVariants: "Also looks for variants of medium-risk findings, not only high-risk ones.",
+  strongVerifier: "Verifies findings with the stronger model.",
+  securityLens: "A pass that looks only for security problems.",
+  dataLens: "A pass for data handling: migrations of rows, privacy, consistency.",
+  migrationsLens: "A pass for schema and data migrations.",
+  execute: "Runs the app to try the riskiest cases. Only where the project notes say how to run it.",
+  handoff: "Leaves a checklist of what only a person can check."
+};
+var ROLE_HELP = {
+  explain: "Explains the change.",
+  explainDeep: "Explains the change at Deep and Ultra.",
+  nearby: "Reads the code around the change.",
+  verify: "Verifies findings.",
+  verifyUltra: "Verifies findings at Ultra."
+};
+function fields() {
+  const stages = Object.keys(STAGE_HELP).map((key) => ({
+    path: `stages.${key}`,
+    section: "Stages",
+    label: labelOf(key),
+    kind: "bool",
+    help: STAGE_HELP[key]
+  }));
+  const tokens2 = LEVELS.map((level) => ({
+    path: `budget.tokens.${level}`,
+    section: "Budget",
+    label: `Tokens \xB7 ${levelName(level)}`,
+    kind: "number",
+    nullable: true,
+    help: `The soft input-token budget for a ${levelName(level)} review, checked between stages. Empty: no budget.`
+  }));
+  const models = ["claude", "codex"].flatMap((host) => Object.keys(ROLE_HELP).map((role) => ({
+    path: `models.${host}.${role}`,
+    section: "Models",
+    label: `${labelOf(host)} \xB7 ${labelOf(role).toLowerCase()}`,
+    kind: "text",
+    help: `${ROLE_HELP[role]} The model name ${host === "claude" ? "Claude Code" : "Codex"} takes.`
+  })));
+  return [
+    ...stages,
+    ...tokens2,
+    { path: "budget.headless", section: "Budget", label: "Headless when spent", kind: "enum", options: HEADLESS_BUDGET_POLICIES, help: "What a headless review does once its budget is spent: skip the optional stages, or go on. An interactive review asks you." },
+    ...models,
+    { path: "subagents", section: "General", label: "Subagents", kind: "bool", help: "Lets explain, nearby and verification run in subagents on their own models." },
+    { path: "liteFastApproval", section: "General", label: "Lite fast approval", kind: "bool", help: "Shows the opt-in verdict on a PR routed to Lite automatically." },
+    { path: "retention.perPr", section: "General", label: "Keep runs per PR", kind: "number", nullable: true, help: "How many finished runs of a PR are kept. Empty: all of them." },
+    { path: "retention.days", section: "General", label: "Keep runs for days", kind: "number", nullable: true, help: "How many days a finished run is kept. Empty: no limit." }
+  ];
+}
+function valueAt(settings, path) {
+  let at2 = settings;
+  for (const key of path.split(".")) at2 = at2 && typeof at2 === "object" ? at2[key] : void 0;
+  return at2;
+}
+function shown(field, value) {
+  if (field.kind === "bool") return value ? "on" : "off";
+  if (value === null || value === void 0 || value === "") return field.nullable ? "none" : "";
+  if (field.kind === "number" && typeof value === "number") return value.toLocaleString("en-US");
+  return String(value);
+}
+function parse(field, text2) {
+  const trimmed = text2.trim().replace(/[_,\s]/g, field.kind === "number" ? "" : "$&");
+  if (field.kind === "number") {
+    if (!trimmed) return field.nullable ? { value: null } : { problem: "a number is needed" };
+    const k = /^(\d+(?:\.\d+)?)([km])$/i.exec(trimmed);
+    const n = k ? Number(k[1]) * (k[2].toLowerCase() === "k" ? 1e3 : 1e6) : Number(trimmed);
+    if (!Number.isInteger(n) || n < 0) return { problem: "a whole number, such as 200000, 200k or 1.5m" };
+    return { value: n };
+  }
+  if (!text2.trim()) return { problem: "a name is needed" };
+  if (!/^[A-Za-z0-9._:/@-]+$/.test(text2.trim())) return { problem: "a model name has letters, digits and . _ : / @ - only" };
+  return { value: text2.trim() };
+}
+function cycle(field, value, step = 1) {
+  if (field.kind === "bool") return !value;
+  const options = field.options ?? [];
+  const at2 = Math.max(0, options.indexOf(String(value)));
+  return options[(at2 + step + options.length) % options.length];
+}
+function patchOf(edits) {
+  const patch = {};
+  for (const [path, value] of edits) {
+    const keys = path.split(".");
+    let at2 = patch;
+    for (const key of keys.slice(0, -1)) at2 = at2[key] ??= {};
+    at2[keys[keys.length - 1]] = value;
+  }
+  return patch;
+}
+
 // scripts/tui/screens/Settings.tsx
 var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
-var SETTINGS_TABS = ["Settings", "Doctor"];
+var SETTINGS_TABS = [...SECTIONS2, "In force", "Doctor"];
+var READ_ONLY_TABS = ["In force", "Doctor"];
 var DOCTOR_GLYPH = { ok: TONE_GLYPH.good, warn: TONE_GLYPH.warn, fail: TONE_GLYPH.bad, note: "\xB7" };
 var DOCTOR_COLOUR = { ok: TONE.good, warn: TONE.warn, fail: TONE.bad, note: MUTED };
 var STAGE_KEYS = [
@@ -35880,7 +36191,7 @@ function labelled(rows, key, label, text2, width, { labelWidth = 16, color } = {
   for (const [i, line] of wrap(text2, Math.max(10, width - labelWidth - 2)).entries()) {
     rows.push({ key: `${key}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { children: [
       "  ",
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: true, children: (i === 0 ? label : "").padEnd(labelWidth) }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: true, children: (i === 0 ? labelOf(label) : "").padEnd(labelWidth) }),
       /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color, children: line })
     ] }) });
   }
@@ -35892,7 +36203,7 @@ function settingsRows(settings, width) {
   labelled(rows, "file", "File", settings.settingsFile, width, { labelWidth: 10 });
   gap(rows, "file");
   heading(rows, "stages", "Optional stages: what a review here runs");
-  const stageWidth = Math.max(...STAGE_KEYS.map((k) => k.length)) + 2;
+  const stageWidth = Math.max(...STAGE_KEYS.map((k) => labelOf(k).length)) + 2;
   for (const name of STAGE_KEYS) {
     const stage = settings[name];
     for (const [i, line] of wrap(stage.run ? "runs" : `off: ${stage.reason ?? "off"}`, Math.max(10, width - stageWidth - 6)).entries()) {
@@ -35902,7 +36213,7 @@ function settingsRows(settings, width) {
           "  ",
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: stage.run ? TONE.good : MUTED, children: i > 0 ? " " : stage.run ? TONE_GLYPH.good : "\xB7" }),
           " ",
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: (i === 0 ? name : "").padEnd(stageWidth) }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: (i === 0 ? labelOf(name) : "").padEnd(stageWidth) }),
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: line })
         ] })
       });
@@ -35912,7 +36223,7 @@ function settingsRows(settings, width) {
     "  ",
     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: settings.subagents ? TONE.good : MUTED, children: settings.subagents ? TONE_GLYPH.good : "\xB7" }),
     " ",
-    "subagents".padEnd(stageWidth),
+    "Subagents".padEnd(stageWidth),
     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: settings.subagents ? "on: model-specific subagents may run" : "off" })
   ] }) });
   gap(rows, "stages");
@@ -35936,7 +36247,7 @@ function settingsRows(settings, width) {
   labelled(rows, "retention", "retention", retention.length ? pairs(retention) : "keeps every finished review", width);
   labelled(rows, "rates", "rates", settings.rates ?? "none: estimates show tokens only", width);
   gap(rows, "other");
-  for (const [i, line] of wrap("Read-only here. Change them with `reviewkit settings set --json`, the review skill's settings, or by editing the file (docs/configuration.md).", width - 2).entries()) {
+  for (const [i, line] of wrap("What a review here runs with these settings. Change them in the tabs before this one, or with `reviewkit settings set --json` (docs/configuration.md).", width - 2).entries()) {
     rows.push({ key: `change:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: line }) });
   }
   return rows;
@@ -35953,7 +36264,7 @@ function doctorRows(result, width) {
           "  ",
           /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: DOCTOR_COLOUR[check2.status], children: i === 0 ? DOCTOR_GLYPH[check2.status] : " " }),
           " ",
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: i === 0, children: (i === 0 ? check2.name : "").padEnd(nameWidth) }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: i === 0, children: (i === 0 ? labelOf(check2.name) : "").padEnd(nameWidth) }),
           line
         ] })
       });
@@ -35977,22 +36288,42 @@ function doctorRows(result, width) {
   }
   return rows;
 }
+var FIELDS = fields();
+var ABOUT_FROM = 22;
 function Settings({ setup, width, height, onBack, onPick }) {
   const { exit } = useApp();
   const { active, focusNav, hasNav } = useShell();
+  const editable = Boolean(setup.user && setup.save);
+  const tabs = editable ? SETTINGS_TABS : READ_ONLY_TABS;
   const [tab, setTab] = (0, import_react44.useState)(0);
   const [help, setHelp] = (0, import_react44.useState)(false);
-  const [tops, setTops] = (0, import_react44.useState)([0, 0]);
-  const [settings] = (0, import_react44.useState)(() => {
+  const [tops, setTops] = (0, import_react44.useState)(() => tabs.map(() => 0));
+  const [cursors, setCursors] = (0, import_react44.useState)(() => tabs.map(() => 0));
+  const readInForce = () => {
     try {
       return { value: setup.settings() };
     } catch (error) {
       return { error: error.message };
     }
-  });
+  };
+  const [settings, setSettings] = (0, import_react44.useState)(readInForce);
+  const readUser = () => {
+    if (!setup.user) return {};
+    try {
+      return { value: setup.user() };
+    } catch (error) {
+      return { error: error.message };
+    }
+  };
+  const [user, setUser] = (0, import_react44.useState)(readUser);
+  const [edits, setEdits] = (0, import_react44.useState)(() => /* @__PURE__ */ new Map());
+  const [typing, setTyping] = (0, import_react44.useState)();
+  const [toast, setToast] = (0, import_react44.useState)();
+  const [leaving, setLeaving] = (0, import_react44.useState)(false);
   const [doctor, setDoctor] = (0, import_react44.useState)({ state: "idle" });
   const running2 = (0, import_react44.useRef)(void 0);
   (0, import_react44.useEffect)(() => () => running2.current?.abort(), []);
+  const tabName = tabs[tab];
   const check2 = () => {
     running2.current?.abort();
     const abort = new AbortController();
@@ -36008,29 +36339,148 @@ function Settings({ setup, width, height, onBack, onPick }) {
     );
   };
   (0, import_react44.useEffect)(() => {
-    if (SETTINGS_TABS[tab] === "Doctor" && doctor.state === "idle") check2();
+    if (tabName === "Doctor" && doctor.state === "idle") check2();
   }, [tab]);
   const body = shellBody(width, height, hasNav);
+  const isForm = SECTIONS2.includes(tabName);
+  const split = isForm && body.height >= ABOUT_FROM;
+  const aboutHeight = split ? Math.max(6, Math.min(9, Math.floor(body.height * 0.3))) : 0;
+  const listHeight = body.height - aboutHeight;
   const inner = body.width - PANE_X;
   const compact = body.height < 20;
-  const bodyHeight = Math.max(1, body.height - PANE_Y - (compact ? 0 : 2));
-  const rows = SETTINGS_TABS[tab] === "Settings" ? settings.value ? settingsRows(settings.value, inner) : wrap(`Can't read the settings: ${settings.error}`, inner - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, children: line }) })) : doctor.state === "done" ? doctorRows(doctor.result, inner) : doctor.state === "failed" ? wrap(doctor.error, inner - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, children: line }) })) : wrap("Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs, your settings and this repository's setup. `gh auth status` asks GitHub, so it can take a few seconds.", inner - 2).map((line, i) => ({ key: `run:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: ACCENT, children: line }) }));
+  const bodyHeight = Math.max(1, listHeight - PANE_Y - (compact ? 0 : 2) - (isForm && !split ? 3 : 0));
+  const formFields = FIELDS.filter((field) => field.section === tabName);
+  const cursor = Math.min(cursors[tab], Math.max(0, formFields.length - 1));
+  const selected = isForm ? formFields[cursor] : void 0;
+  const valueOf = (field) => edits.has(field.path) ? edits.get(field.path) : user.value && valueAt(user.value, field.path);
+  const changed = (field) => edits.has(field.path);
+  const setValue = (field, value) => setEdits((all) => {
+    const next = new Map(all);
+    if (user.value && valueAt(user.value, field.path) === value) next.delete(field.path);
+    else next.set(field.path, value);
+    return next;
+  });
+  const labelWidth = Math.min(28, Math.max(...FIELDS.map((f) => f.label.length)) + 3);
+  const rows = (() => {
+    if (isForm) {
+      if (user.error) return wrap(`Can't read the settings: ${user.error}`, inner - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, children: line }) }));
+      return formFields.map((field, i) => {
+        const value = valueOf(field);
+        const here = i === cursor;
+        const filled = here && active && !typing;
+        const editingThis = typing?.field.path === field.path;
+        const text2 = field.kind === "bool" ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : value ? TONE.good : MUTED, children: value ? "\u25CF on " : "\u25CB off" }) : field.kind === "enum" ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { color: filled ? void 0 : ACCENT, children: [
+          "\u2039 ",
+          shown(field, value),
+          " \u203A"
+        ] }) : editingThis ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { inverse: typing.fresh, children: [
+          typing.text,
+          typing.fresh ? "" : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { inverse: true, children: " " })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : value === null || value === void 0 ? MUTED : void 0, underline: here, children: shown(field, value) });
+        return {
+          key: field.path,
+          bg: filled ? C.selectedBg : void 0,
+          fg: filled ? C.selectedFg : void 0,
+          node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: here && !filled ? ACCENT : void 0, children: here ? "\u203A " : "  " }),
+            truncate(field.label, labelWidth - 2).padEnd(labelWidth),
+            text2,
+            changed(field) ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : TONE.warn, children: " \u2022" }) : null
+          ] })
+        };
+      });
+    }
+    if (tabName === "In force" || tabName === "Settings") {
+      return settings.value ? settingsRows(settings.value, inner) : wrap(`Can't read the settings: ${settings.error}`, inner - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, children: line }) }));
+    }
+    return doctor.state === "done" ? doctorRows(doctor.result, inner) : doctor.state === "failed" ? wrap(doctor.error, inner - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, children: line }) })) : wrap("Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs, your settings and this repository's setup. `gh auth status` asks GitHub, so it can take a few seconds.", inner - 2).map((line, i) => ({ key: `run:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: ACCENT, children: line }) }));
+  })();
   const last = Math.max(0, rows.length - bodyHeight);
   const top = Math.min(tops[tab], last);
   const scrollTo = (next) => setTops((all) => all.map((t, i) => i === tab ? Math.max(0, Math.min(next, last)) : t));
+  const moveTo = (next) => setCursors((all) => all.map((c, i) => i === tab ? Math.max(0, Math.min(next, formFields.length - 1)) : c));
+  const switchTo = (next) => {
+    setTab((next + tabs.length) % tabs.length);
+    setLeaving(false);
+  };
+  const save2 = () => {
+    if (!edits.size) return setToast({ text: "nothing to save" });
+    try {
+      setup.save(patchOf(edits));
+      const n = edits.size;
+      setEdits(/* @__PURE__ */ new Map());
+      setUser(readUser());
+      setSettings(readInForce());
+      setToast({ text: `saved ${n} change${n === 1 ? "" : "s"} to ${settings.value?.settingsFile ?? "your settings"}`, tone: "good" });
+    } catch (error) {
+      setToast({ text: `refused: ${error.message}`, tone: "bad" });
+    }
+  };
+  const leave = () => {
+    if (!edits.size || leaving) return true;
+    setLeaving(true);
+    setToast({ text: `${edits.size} unsaved: ctrl-s saves them; leave again to drop them`, tone: "warn" });
+    return false;
+  };
+  const change = () => {
+    if (!selected || !user.value) return;
+    if (selected.kind === "bool" || selected.kind === "enum") return setValue(selected, cycle(selected, valueOf(selected)));
+    const value = valueOf(selected);
+    setTyping({ field: selected, text: value === null || value === void 0 ? "" : String(value), fresh: true });
+  };
   use_input_default((input, key) => {
     if (help) return;
-    if (input === "q") return exit();
+    setToast(void 0);
+    if (typing) {
+      if (key.escape) return setTyping(void 0);
+      if (key.return) {
+        const parsed = parse(typing.field, typing.text);
+        if ("problem" in parsed) return setTyping({ ...typing, error: parsed.problem });
+        setValue(typing.field, parsed.value);
+        return setTyping(void 0);
+      }
+      if (key.ctrl && input === "u") return setTyping({ ...typing, text: "", fresh: false, error: void 0 });
+      const next = edited(typing.fresh ? "" : typing.text, input, key);
+      if (next !== void 0) setTyping({ ...typing, text: next, fresh: false, error: void 0 });
+      return;
+    }
+    if (key.ctrl && input === "s" || input === "w" && isForm) return save2();
+    if (input === "r") return leave() && onPick();
+    if (input === "q") {
+      if (edits.size && !leaving) {
+        setLeaving(true);
+        return setToast({ text: `${edits.size} unsaved: ctrl-s saves them, q again quits without them`, tone: "warn" });
+      }
+      return exit();
+    }
     if (input === "?") return setHelp(true);
-    if (key.escape) return onBack();
-    if (input === "r") return onPick();
-    if (input === "c" && SETTINGS_TABS[tab] === "Doctor" && doctor.state !== "running") return check2();
-    const switchTo2 = (next) => setTab((next + SETTINGS_TABS.length) % SETTINGS_TABS.length);
-    if (key.tab && hasNav) return focusNav();
-    if (key.tab && key.shift) return switchTo2(tab - 1);
-    if (key.tab || input === "l" || key.rightArrow) return switchTo2(tab + 1);
-    if (input === "h" || key.leftArrow) return switchTo2(tab - 1);
-    if (input === "1" || input === "2") return switchTo2(Number(input) - 1);
+    if (key.escape) {
+      if (hasNav) return focusNav();
+      if (edits.size && !leaving) {
+        setLeaving(true);
+        return setToast({ text: `${edits.size} unsaved: ctrl-s saves them, esc again leaves without them`, tone: "warn" });
+      }
+      return onBack();
+    }
+    setLeaving(false);
+    if (input === "c" && tabName === "Doctor" && doctor.state !== "running") return check2();
+    if (key.tab && key.shift) return switchTo(tab - 1);
+    if (key.tab || input === "l" || key.rightArrow) return switchTo(tab + 1);
+    if (input === "h" || key.leftArrow) return switchTo(tab - 1);
+    if (/^[1-9]$/.test(input) && Number(input) <= tabs.length) return switchTo(Number(input) - 1);
+    if (isForm) {
+      if (input === "j" || key.downArrow) return moveTo(cursor + 1);
+      if (input === "k" || key.upArrow) return moveTo(cursor - 1);
+      if (input === "g" || key.home) return moveTo(0);
+      if (input === "G" || key.end) return moveTo(formFields.length - 1);
+      if (key.return || input === " ") return change();
+      if (input === "u" && selected) return setEdits((all) => {
+        const next = new Map(all);
+        next.delete(selected.path);
+        return next;
+      });
+      return;
+    }
     if (input === "j" || key.downArrow) return scrollTo(top + 1);
     if (input === "k" || key.upArrow) return scrollTo(top - 1);
     if (key.pageDown || key.ctrl && input === "d") return scrollTo(top + Math.max(1, Math.floor(bodyHeight / 2)));
@@ -36038,37 +36488,72 @@ function Settings({ setup, width, height, onBack, onPick }) {
     if (input === "g" || key.home) return scrollTo(0);
     if (input === "G" || key.end) return scrollTo(last);
   }, { isActive: active });
-  if (help) return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(KeyHelp, { screen: "settings", width, height, hide: SETTINGS_TABS[tab] === "Doctor" ? [] : ["c"], onClose: () => setHelp(false) });
-  const right = SETTINGS_TABS[tab] === "Doctor" ? doctor.state === "running" ? "checking\u2026" : doctor.state === "done" ? doctor.result.ready ? "ready" : "not ready" : "" : "read-only";
-  const switchTo = (next) => setTab((next + SETTINGS_TABS.length) % SETTINGS_TABS.length);
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(KeyHelp, { screen: "settings", width, height, hide: tabName === "Doctor" ? [] : ["c"], onClose: () => setHelp(false) });
+  const right = tabName === "Doctor" ? doctor.state === "running" ? "checking\u2026" : doctor.state === "done" ? doctor.result.ready ? "ready" : "not ready" : "" : edits.size ? `${edits.size} unsaved` : editable ? "saved" : "read-only";
   const ready = doctor.state === "done" ? doctor.result.ready : void 0;
+  const badge = tabName === "Doctor" ? ready === void 0 ? void 0 : ready ? "good" : "bad" : edits.size ? "warn" : void 0;
+  const stageKey = selected?.path.startsWith("stages.") ? selected.path.slice(7) : void 0;
+  const inForce = stageKey && settings.value ? settings.value[stageKey] : void 0;
+  const about = selected ? [
+    ...wrap(selected.help, Math.max(10, inner - 1)).map((line, i) => ({ key: `help:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: line }) })),
+    ...inForce ? [{ key: "gap", node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }) }, ...wrap(changed(selected) ? "Changed: ctrl-s saves it, u undoes it." : inForce.run ? "Runs in a review here." : `Off here: ${inForce.reason ?? "off"}.`, Math.max(10, inner - 1)).map((line, i) => ({ key: `force:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: changed(selected) ? TONE.warn : inForce.run ? TONE.good : MUTED, children: line }) }))] : [],
+    ...split && settings.value ? [{ key: "gap2", node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }) }, { key: "saves", node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Saves to ${settings.value.settingsFile}` }) }] : []
+  ] : [];
+  const statusLeft = typing ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { bold: true, children: [
+      typing.field.label,
+      ":"
+    ] }),
+    " ",
+    typing.text,
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { inverse: true, children: " " }),
+    typing.error ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { color: TONE.bad, children: [
+      "  ",
+      typing.error
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: "  enter ok \xB7 esc cancel" })
+  ] }) : void 0;
+  const description = {
+    Stages: "Optional stages on top of the level. space switches one.",
+    Budget: "Token budgets per level, and what a headless review does once one is spent.",
+    Models: "The model each part of a review runs on, per agent.",
+    General: "Subagents, the Lite verdict, and how long finished runs are kept.",
+    "In force": "Your settings, and what they mean in this repository",
+    Settings: "Your settings, and what they mean in this repository",
+    Doctor: "Is this machine and repository ready for a review"
+  };
   return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(
     Shell,
     {
       width,
       height,
-      crumb: `settings  \u203A  ${SETTINGS_TABS[tab].toLowerCase()}`,
-      headerRight: right ? ready === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: right }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Badge, { tone: ready ? "good" : "bad", children: [
-        ready ? "\u2713" : "\u2717",
-        " ",
+      crumb: "settings",
+      headerRight: right ? badge === void 0 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: right }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Badge, { tone: badge, children: [
+        badge === "good" ? "\u2713 " : badge === "bad" ? "\u2717 " : "",
         right
       ] }) : void 0,
-      headerRightWidth: right.length + (ready === void 0 ? 0 : 4),
-      sub: { heading: "Settings", entries: SETTINGS_TABS.map((label) => ({ label })), active: tab, pick: switchTo },
-      mode: doctor.state === "running" && SETTINGS_TABS[tab] === "Doctor" ? "CHECKING" : "READ-ONLY",
-      keys: HELP.settings,
-      hide: SETTINGS_TABS[tab] === "Doctor" ? [] : ["c"],
+      headerRightWidth: right.length + (badge === void 0 ? 0 : 4),
+      mode: typing ? "TYPE" : doctor.state === "running" && tabName === "Doctor" ? "CHECKING" : isForm ? "EDIT" : "READ-ONLY",
+      keys: isForm ? HELP.settingsEdit : HELP.settings,
+      hide: tabName === "Doctor" ? [] : ["c"],
+      statusLeft,
+      toast,
+      typing: Boolean(typing),
+      onLeave: leave,
       commands: [
-        { id: "settings", label: "Show the settings", key: "1", run: () => switchTo(0) },
+        { id: "save", label: "Save the settings", key: "ctrl-s", ...edits.size ? {} : { reason: "nothing changed" }, run: save2 },
         { id: "doctor", label: "Run the doctor again", key: "c", ...doctor.state === "running" ? { reason: "already running" } : {}, run: () => {
-          switchTo(1);
+          switchTo(tabs.length - 1);
           check2();
         } }
       ],
-      children: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Pane, { title: SETTINGS_TABS[tab] === "Settings" ? "reviewkit settings" : "reviewkit doctor", width: body.width, height: body.height, focused: active, children: [
-        compact ? null : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: SETTINGS_TABS[tab] === "Settings" ? "Your settings, and what they mean in this repository" : "Is this machine and repository ready for a review" }),
-        compact ? null : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Viewport, { rows, focus: [top, Math.min(rows.length - 1, top + bodyHeight - 1)], height: bodyHeight, width: inner })
+      children: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Pane, { tabs: tabs.map((label) => ({ label })), active: tab, width: body.width, height: listHeight, focused: active, children: [
+          compact ? null : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: description[tabName] }),
+          compact ? null : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Viewport, { rows, focus: isForm ? [cursor, cursor] : [top, Math.min(rows.length - 1, top + bodyHeight - 1)], height: bodyHeight, width: inner }),
+          isForm && !split ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Viewport, { rows: about.slice(0, 3), focus: [0, 0], height: 3, width: inner }) : null
+        ] }),
+        split ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Pane, { title: selected?.label ?? "About", width: body.width, height: aboutHeight, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Viewport, { rows: about, focus: [0, 0], height: aboutHeight - PANE_Y, width: inner }) }) : null
       ] })
     }
   );
@@ -36120,6 +36605,10 @@ function doctorInChild(root, signal, { bundle = cliBundle(), timeoutMs = DOCTOR_
 function openSetup(root) {
   return {
     settings: () => settingsInForce(process.env, root),
+    user: () => loadSettings(process.env),
+    save: (patch) => {
+      applySettingsPatch(patch, process.env);
+    },
     doctor: (signal) => doctorInChild(root, signal)
   };
 }
@@ -36133,6 +36622,20 @@ function safeSetup(setup) {
         throw message(error);
       }
     },
+    ...setup.user ? { user: () => {
+      try {
+        return sanitize(setup.user());
+      } catch (error) {
+        throw message(error);
+      }
+    } } : {},
+    ...setup.save ? { save: (patch) => {
+      try {
+        setup.save(patch);
+      } catch (error) {
+        throw message(error);
+      }
+    } } : {},
     doctor: (signal) => {
       let running2;
       try {
@@ -36293,13 +36796,13 @@ function resolveLocal(request, sh, pinned, take = snapshot2) {
 }
 function snapshot2(parent, staged) {
   const fixed = "ReviewKit", at2 = "@0 +0000";
-  const run = (args, env3 = process.env) => execFileSync8("git", args, { encoding: "utf8", env: env3, stdio: noInput() }).trim();
+  const run2 = (args, env3 = process.env) => execFileSync8("git", args, { encoding: "utf8", env: env3, stdio: noInput() }).trim();
   let tree;
-  if (staged) tree = run(["write-tree"]);
+  if (staged) tree = run2(["write-tree"]);
   else {
     const dir = mkdtempSync3(join13(tmpdir2(), "reviewkit-index-"));
     try {
-      const index = run(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+      const index = run2(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
       const copy = join13(dir, "index");
       if (existsSync11(index)) {
         const stat = statSync2(index);
@@ -36307,16 +36810,16 @@ function snapshot2(parent, staged) {
         utimesSync(copy, stat.atime, stat.mtime);
       }
       const env3 = { ...process.env, GIT_INDEX_FILE: copy };
-      run(["add", "-A", "--", ":/"], env3);
-      tree = run(["write-tree"], env3);
+      run2(["add", "-A", "--", ":/"], env3);
+      tree = run2(["write-tree"], env3);
     } finally {
       rmSync4(dir, { recursive: true, force: true });
     }
   }
-  if (tree === run(["rev-parse", `${parent}^{tree}`])) {
+  if (tree === run2(["rev-parse", `${parent}^{tree}`])) {
     throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
   }
-  return run(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
+  return run2(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
     ...process.env,
     GIT_AUTHOR_NAME: fixed,
     GIT_AUTHOR_EMAIL: "reviewkit@localhost",
@@ -36543,7 +37046,8 @@ function estimateText(estimate) {
 
 // scripts/tui/screens/StartWizard.tsx
 var import_jsx_runtime13 = __toESM(require_jsx_runtime(), 1);
-var STEPS = ["target", "purpose", "level", "confirm"];
+var STEPS = ["what", "which", "purpose", "level", "confirm"];
+var KIND_OF = { pr: 0, commit: 1, range: 1, uncommitted: 2 };
 var EXISTING = ["refuse", "join", "replace"];
 var EXISTING_TEXT = { refuse: "stop and say so (default)", join: "join it (--join)", replace: "replace it (--replace)" };
 var previewInput = (choice) => ({
@@ -36563,7 +37067,12 @@ var FIELD = {
 function StartWizard({ starter, width, height, onBack, onStarted }) {
   const { exit } = useApp();
   const { active, hasNav } = useShell();
-  const [step, setStep] = (0, import_react45.useState)("target");
+  const [step, setStep] = (0, import_react45.useState)("what");
+  const [kind, setKind] = (0, import_react45.useState)("pr");
+  const [targets, setTargets] = (0, import_react45.useState)({ done: !starter.targets });
+  const [marks, setMarks] = (0, import_react45.useState)([]);
+  const [filter, setFilter] = (0, import_react45.useState)("");
+  const [filtering, setFiltering] = (0, import_react45.useState)(false);
   const [cursor, setCursor] = (0, import_react45.useState)(0);
   const [detected, setDetected] = (0, import_react45.useState)({ state: "looking" });
   const [target, setTarget] = (0, import_react45.useState)();
@@ -36589,6 +37098,16 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const lastRow = (0, import_react45.useRef)(0);
   (0, import_react45.useEffect)(() => () => abort.current.abort(), []);
   const remember = (input, entry) => setPreviews((all) => ({ ...all, [keyOf(input)]: entry }));
+  (0, import_react45.useEffect)(() => {
+    starter.targets?.(abort.current.signal).then(
+      (data) => {
+        if (!abort.current.signal.aborted) setTargets({ data, done: true });
+      },
+      (error) => {
+        if (!abort.current.signal.aborted) setTargets({ error: safeText(error.message), done: true });
+      }
+    );
+  }, [starter]);
   (0, import_react45.useEffect)(() => {
     starter.preview({ purpose: DEFAULT_PURPOSE, full: false, exclude: [] }, abort.current.signal).then(
       (preview) => {
@@ -36627,6 +37146,9 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const go = (next) => {
     setStep(next);
     setCursor(0);
+    setFilter("");
+    setFiltering(false);
+    if (next !== "which") setMarks([]);
   };
   const pickTarget = (picked) => {
     setTarget(picked);
@@ -36636,15 +37158,81 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     go("purpose");
   };
   const options = (() => {
-    if (step === "target") {
-      const found = detected.state === "looking" ? { id: "detected", label: "Looking for what to review\u2026", note: "git and gh, in the background", disabled: "still looking: the branch's open PR, else uncommitted work, else its commits", details: [] } : detected.state === "none" ? { id: "detected", label: "Nothing found to review on its own", disabled: detected.why } : { id: "detected", label: `${detected.preview.label} (found)`, details: detected.preview.notes.length ? detected.preview.notes : ["What run start with no target would review."] };
+    const t = targets.data;
+    const found = detected.state === "found" ? detected.preview.target : void 0;
+    if (step === "what") {
+      const here = t?.prs.find((pr) => pr.here);
+      const ahead = t?.commits.filter((c) => c.ahead).length ?? 0;
+      const looking = !targets.done ? "looking\u2026" : void 0;
+      const mark = (row) => found && KIND_OF[found.kind] === row ? " (found)" : "";
       return [
-        found,
-        { id: "pr", label: "A pull request\u2026", details: ["Its description, linked issues and review threads come with it."] },
-        { id: "commit", label: "One commit\u2026", details: ["Against its first parent; its message is the intent."] },
-        { id: "range", label: "A range of commits\u2026", details: ["The commits in <head> that <base> lacks, as git log <base>..<head> lists them."] },
-        { id: "uncommitted", label: "Uncommitted work", details: ["Staged and unstaged changes, and new files, against HEAD. Snapshotted, so later edits don't change it."] },
-        { id: "staged", label: "Only what is staged", details: ["The index against HEAD."] }
+        {
+          id: "pr",
+          label: `A pull request${mark(0)}`,
+          note: looking ?? (t ? `${t.prs.length} open${here ? ` \xB7 #${here.number} is this branch` : ""}` : "by number"),
+          details: [found?.kind === "pr" ? `run start would pick PR #${found.pr}, open for this branch.` : "Its description, linked issues and review threads come with it.", ...t?.prProblem ? [t.prProblem] : []]
+        },
+        {
+          id: "commits",
+          label: `Commits${mark(1)}`,
+          note: looking ?? (t ? ahead ? `${ahead} ahead of ${t.base} \xB7 or any range` : `one commit or a range` : "by name"),
+          details: ["One commit, against its first parent, or a range of them."]
+        },
+        {
+          id: "uncommitted",
+          label: `Uncommitted work${mark(2)}`,
+          note: looking ?? (t ? `${t.uncommitted} changed file${t.uncommitted === 1 ? "" : "s"}${t.staged ? `, ${t.staged} staged` : ""}` : ""),
+          details: ["Staged and unstaged changes, and new files, against HEAD. Snapshotted, so later edits don't change it."],
+          ...t && !t.uncommitted && found?.kind !== "uncommitted" ? { disabled: "nothing changed here" } : {}
+        }
+      ];
+    }
+    if (step === "which") {
+      const keep2 = (option) => matches(filter, option.label, option.note);
+      if (kind === "pr") {
+        const prs = (t?.prs ?? []).map((pr) => ({
+          id: `pr:${pr.number}`,
+          label: `#${pr.number}  ${pr.title}${found?.kind === "pr" && found.pr === pr.number ? " (found)" : ""}`,
+          note: `${pr.here ? "this branch \xB7 " : ""}${pr.draft ? "draft \xB7 " : ""}${pr.author} \xB7 ${pr.age} \xB7 +${pr.additions} \u2212${pr.deletions}`
+        }));
+        const listed = new Set((t?.prs ?? []).map((pr) => pr.number));
+        const foundPr = found?.kind === "pr" && !listed.has(found.pr) ? [{ id: `pr:${found.pr}`, label: `#${found.pr}  ${detected.state === "found" ? detected.preview.label : ""} (found)`, note: "this branch" }] : [];
+        return [
+          ...[...foundPr, ...prs].filter(keep2),
+          ...!targets.done ? [{ id: "loading", label: "Listing the open PRs\u2026", disabled: "gh, in the background" }] : [],
+          { id: "pr-other", label: "Another PR, by number\u2026", details: [t?.prProblem ?? "Any PR of this repository, open or not."] }
+        ];
+      }
+      if (kind === "commits") {
+        const ahead = (t?.commits ?? []).filter((c) => c.ahead).length;
+        const whole = found?.kind === "range" ? found.range : ahead > 1 ? `${t.base}..HEAD` : void 0;
+        const branch = whole ? [{
+          id: "branch",
+          label: `The whole branch: ${whole}${found?.kind === "range" ? " (found)" : ""}`,
+          note: ahead ? `${ahead} commits` : void 0,
+          details: ["Every commit on this branch that its base lacks."]
+        }] : [];
+        const commits = (t?.commits ?? []).map((c, i, all) => {
+          const firstOld = !c.ahead && (i === 0 || all[i - 1].ahead);
+          const mark = marks.includes(c.sha) ? "\u25C6 " : "  ";
+          return {
+            id: `commit:${c.sha}`,
+            label: `${mark}${c.sha}  ${c.subject}${found?.kind === "commit" && found.rev.startsWith(c.sha) ? " (found)" : ""}`,
+            note: `${firstOld ? `on ${t.base} \xB7 ` : ""}${c.age}`,
+            details: [marks.length === 1 && !marks.includes(c.sha) ? `enter: the range from ${marks[0]} to ${c.sha}.` : "enter takes this commit; space marks it as one end of a range."]
+          };
+        });
+        return [
+          ...[...branch, ...commits].filter(keep2),
+          ...!targets.done ? [{ id: "loading", label: "Listing the commits\u2026", disabled: "git, in the background" }] : [],
+          { id: "commit-other", label: "A commit, by name\u2026", details: ["A SHA, HEAD~1, a branch or a tag."] },
+          { id: "range-other", label: "A range, by name\u2026", details: ["<base>..<head>: the commits in head that base lacks."] }
+        ];
+      }
+      const staged = t?.staged ?? 1;
+      return [
+        { id: "uncommitted", label: `All uncommitted work${found?.kind === "uncommitted" && !found.staged ? " (found)" : ""}`, note: t ? `${t.uncommitted} file${t.uncommitted === 1 ? "" : "s"}` : void 0, details: ["Staged and unstaged changes, and new files, against HEAD."] },
+        { id: "staged", label: `Only what is staged${found?.kind === "uncommitted" && found.staged ? " (found)" : ""}`, note: t ? `${staged} file${staged === 1 ? "" : "s"}` : void 0, details: ["The index against HEAD."], ...t && !staged ? { disabled: "nothing is staged" } : {} }
       ];
     }
     if (step === "purpose") {
@@ -36717,13 +37305,26 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const started = outcome && outcome.code === 0 ? startedRun(outcome.stdout) : void 0;
   const choose = () => {
     if (!selected || selected.disabled) return;
-    if (step === "target") {
-      if (selected.id === "detected" && detected.state === "found") {
-        const found = detected.preview.target;
-        return found.kind === "uncommitted" ? setPrompt({ field: "intent", ask: FIELD.intent.ask, text: "", staged: found.staged }) : pickTarget(found);
+    if (step === "what") {
+      setKind(selected.id);
+      return go("which");
+    }
+    if (step === "which") {
+      const id = selected.id;
+      if (id.startsWith("pr:")) return pickTarget({ kind: "pr", pr: Number(id.slice(3)) });
+      if (id === "branch") return pickTarget({ kind: "range", range: detected.state === "found" && detected.preview.target.kind === "range" ? detected.preview.target.range : `${targets.data.base}..HEAD` });
+      if (id.startsWith("commit:")) {
+        const sha = id.slice(7);
+        const other = marks.find((m) => m !== sha);
+        if (!other) return pickTarget({ kind: "commit", rev: sha });
+        const order = (targets.data?.commits ?? []).map((c) => c.sha);
+        const [newer, older] = order.indexOf(sha) < order.indexOf(other) ? [sha, other] : [other, sha];
+        return pickTarget({ kind: "range", range: `${older}~1..${newer}` });
       }
-      if (selected.id === "pr" || selected.id === "commit" || selected.id === "range") return setPrompt({ field: selected.id, ask: FIELD[selected.id].ask, text: "" });
-      if (selected.id === "uncommitted" || selected.id === "staged") return setPrompt({ field: "intent", ask: FIELD.intent.ask, text: "", staged: selected.id === "staged" });
+      if (id === "pr-other") return setPrompt({ field: "pr", ask: FIELD.pr.ask, text: "" });
+      if (id === "commit-other") return setPrompt({ field: "commit", ask: FIELD.commit.ask, text: "" });
+      if (id === "range-other") return setPrompt({ field: "range", ask: FIELD.range.ask, text: "" });
+      if (id === "uncommitted" || id === "staged") return setPrompt({ field: "intent", ask: FIELD.intent.ask, text: "", staged: id === "staged" });
     }
     if (step === "purpose") {
       setPurpose(selected.id);
@@ -36784,7 +37385,25 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       if (input === "k" || key.upArrow) return setCursor((c) => Math.max(0, c - 1));
       return;
     }
+    if (filtering) {
+      if (key.return || key.escape) {
+        if (key.escape) setFilter("");
+        return setFiltering(false);
+      }
+      const next = edited(filter, input, key);
+      if (next !== void 0) {
+        setFilter(next);
+        setCursor(0);
+      }
+      return;
+    }
     if (input === "q") return exit();
+    if (input === "/" && step === "which" && kind !== "uncommitted") return setFiltering(true);
+    if (input === " " && step === "which" && selected?.id.startsWith("commit:")) {
+      const sha = selected.id.slice(7);
+      return setMarks((now2) => now2.includes(sha) ? now2.filter((m) => m !== sha) : [...now2, sha].slice(-2));
+    }
+    if (key.escape && filter) return setFilter("");
     if (key.escape) {
       const index = STEPS.indexOf(step);
       return index === 0 ? onBack() : go(STEPS[index - 1]);
@@ -36795,141 +37414,272 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     if (key.return || input === " ") return choose();
   }, { isActive: active });
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(KeyHelp, { screen: "start", width, height, hide: step === "confirm" && selected?.id === "exclude" ? [] : ["x"], onClose: () => setHelp(false) });
-  const body = shellBody(width, height, hasNav);
-  const W = Math.max(10, body.width - PANE_X);
-  const inner = Math.max(10, W - 4);
+  const body = shellBody(width, height, false);
+  const W = Math.max(10, Math.min(COLUMN, body.width - 4));
+  const compact = body.height < 16;
+  const stepIndex = STEPS.indexOf(step);
   const summary = [
     target ? targetText(target) : void 0,
-    STEPS.indexOf(step) > 0 || step === "starting" || step === "done" ? purposeText(purpose) : void 0,
+    stepIndex > 2 || step === "starting" || step === "done" ? purposeText(purpose) : void 0,
     step === "confirm" || step === "starting" || step === "done" ? levelText(level) : void 0
   ].filter(Boolean).join(" \xB7 ");
-  const rows = [];
-  const text2 = (key, line, color, bold = false) => rows.push({ key, node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color, bold, children: line }) });
-  let focus = [0, 0];
-  const commandText = argv ? `$ ${commandLine(argv)}` : target ? "" : "$ reviewkit run start";
-  const allCommandRows = commandText ? commandRows(commandText, W) : [];
-  const commandRoom = Math.max(1, Math.min(3, body.height - (body.height < 16 ? 6 : 12)));
-  if (showCommand && argv) {
-    for (const [i, line] of allCommandRows.entries()) text2(`cmd:${i}`, line, ACCENT);
-    lastRow.current = Math.max(0, rows.length - 1);
-    const top = Math.min(commandTop, lastRow.current);
-    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (body.height < 16 ? 6 : 10)) - 1)];
-  } else if (step === "level" || step === "confirm") {
+  const ok = outcome?.code === 0;
+  const question = step === "done" && outcome ? { text: started ? `${TONE_GLYPH.good} ${started.joined ? "Joined" : "Started"} run ${started.id}` : ok ? `${TONE_GLYPH.warn} run start made no run` : `${TONE_GLYPH.bad} run start refused (exit ${outcome.code})`, color: started ? TONE.good : ok ? TONE.warn : TONE.bad } : { text: QUESTION[step === "which" ? `which:${kind}` : step] ?? "", color: void 0 };
+  const info = [];
+  const footnote = [];
+  let changed;
+  const say = (line, color) => {
+    for (const [i, part] of wrap(line, W).entries()) info.push({ text: i && color ? `  ${part}` : part, color });
+  };
+  if (!showCommand && (step === "level" || step === "confirm" && !compact)) {
     const data = current?.data;
-    if (!current || !current.data && !current.error) text2("pending", "Working out the level and estimates: git and gh run in the background\u2026", MUTED);
-    else if (current.error) for (const [i, line] of wrap(`Couldn't preview: ${current.error}`, W - 2).entries()) text2(`err:${i}`, `${i ? "  " : `${TONE_GLYPH.warn} `}${line}`, TONE.warn);
+    if (!current || !current.data && !current.error) say("Working out the level and estimates: git and gh run in the background\u2026");
+    else if (current.error) say(`${TONE_GLYPH.warn} Couldn't preview: ${current.error}`, TONE.warn);
     else if (data) {
-      if (data.problem) for (const [i, line] of wrap(data.problem, W - 2).entries()) text2(`problem:${i}`, `${i ? "  " : `${TONE_GLYPH.warn} `}${line}`, TONE.warn);
-      if (data.asOf) for (const [i, line] of wrap(data.asOf, W - 2).entries()) text2(`asof:${i}`, line, MUTED);
-      if (data.change) {
-        const since = data.incremental ? ` \xB7 incremental: the commits since run ${data.incremental.run} (${data.incremental.since})` : "";
-        text2("change", truncate(`${data.label}: ${data.change.files} file${data.change.files === 1 ? "" : "s"}, ${data.change.lines} lines changed${data.change.excluded ? `, ${data.change.excluded} excluded` : ""}${since}`, W), MUTED);
+      if (data.problem) say(`${TONE_GLYPH.warn} ${data.problem}`, TONE.warn);
+      if (data.asOf) footnote.push(...wrap(data.asOf, W));
+      if (data.change && step === "confirm") {
+        info.push({ label: "Change", text: truncate(`${count(data.change.files)} file${data.change.files === 1 ? "" : "s"}, ${count(data.change.lines)} lines${data.change.excluded ? `, ${data.change.excluded} excluded` : ""}${data.incremental ? ` \xB7 since run ${data.incremental.run}` : ""}`, W - CARD) });
+      } else if (data.change) {
+        changed = `${count(data.change.files)} file${data.change.files === 1 ? "" : "s"}, ${count(data.change.lines)} lines changed${data.change.excluded ? `, ${count(data.change.excluded)} excluded` : ""}${data.incremental ? ` since run ${data.incremental.run}` : ""}`;
       }
     }
     if (step === "confirm" && data?.estimates.length) {
       const effective = level === "auto" ? (target && fixedLevel(target, purpose)?.level) ?? data.route?.level : level;
       const e = effective && data.estimates.find((x) => x.level === effective);
-      if (e) text2("estimate", truncate(`${levelText(level)}${level === "auto" && effective ? ` \u2192 ${levelName(effective)}` : ""}: ${estimateText(e)}`, W), MUTED);
+      if (e) info.push({ label: "Level", text: truncate(`${levelText(level)}${level === "auto" && effective ? ` \u2192 ${levelName(effective)}` : ""} \xB7 ${estimateText(e)}`, W - CARD) });
     }
-    text2("gap", " ");
   }
+  if (step === "confirm" && !showCommand && target && !compact) {
+    info.unshift({ label: "Target", text: truncate(targetText(target), W - CARD) }, { label: "Purpose", text: purposeText(purpose) });
+    if (!info.some((line) => line.label === "Level")) info.push({ label: "Level", text: levelText(level) });
+  }
+  const commandText = argv ? `$ ${commandLine(argv)}` : "";
+  const allCommandRows = commandText ? commandRows(commandText, W) : [];
+  const rows = [];
+  const text2 = (key, line, color, bold = false) => rows.push({ key, node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color, bold, children: line }) });
+  let focus = [0, 0];
   if (showCommand && argv) {
+    rows.push({ key: "cmd:rule", node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: C.border, children: GLYPH.rule.repeat(W) }) });
+    for (const [i, line] of allCommandRows.entries()) text2(`cmd:${i}`, line, ACCENT);
+    lastRow.current = Math.max(0, rows.length - 1);
+    const top = Math.min(commandTop, lastRow.current);
+    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (compact ? 6 : 10)) - 1)];
   } else if (step === "starting") {
-    text2("running", "Running the command below.", ACCENT, true);
-    for (const [i, line] of wrap("run start fetches a PR first, captures the diff, routes it and writes the run's workspace. It takes a few seconds; nothing reviews it yet.", W - 2).entries()) text2(`about:${i}`, line, MUTED);
+    for (const [i, line] of wrap("run start fetches a PR first, captures the diff, routes it and writes the run's workspace. It takes a few seconds; nothing reviews it yet.", W).entries()) text2(`about:${i}`, line, MUTED);
   } else if (step === "done" && outcome) {
-    const ok = outcome.code === 0;
-    const head = started ? `${TONE_GLYPH.good} ${started.joined ? "Joined" : "Started"} run ${started.id}` : ok ? `${TONE_GLYPH.warn} run start made no run` : `${TONE_GLYPH.bad} run start refused (exit ${outcome.code})`;
-    text2("head", head, started ? TONE.good : ok ? TONE.warn : TONE.bad, true);
     if (started) {
       for (const [n, entry] of nextSteps(started.id, { waiting: /Confirmation required/.test(outcome.stdout) }).entries()) {
         const command = entry.startsWith("  ");
-        for (const [w, line] of wrap(entry.trim(), W - (command ? 6 : 2)).entries()) text2(`next:${n}:${w}`, `${command ? "    " : ""}${line}`, command ? ACCENT : void 0);
+        for (const [w, line] of wrap(entry.trim(), W - (command ? 4 : 0)).entries()) text2(`next:${n}:${w}`, `${command ? "    " : ""}${line}`, command ? ACCENT : void 0);
       }
       text2("gap2", " ");
     }
     const printed = [outcome.error, outcome.stderr, outcome.stdout].filter(Boolean).join("\n").trim();
-    for (const [i, line] of printed.split("\n").flatMap((l) => wrap(l, W - 2)).entries()) text2(`out:${i}`, line, started ? MUTED : void 0);
+    for (const [i, line] of printed.split("\n").flatMap((l) => wrap(l, W)).entries()) text2(`out:${i}`, line, started ? MUTED : void 0);
     lastRow.current = Math.max(0, rows.length - 1);
     const top = Math.min(cursor, lastRow.current);
-    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (body.height < 16 ? 6 : 10)) - 1)];
+    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (compact ? 6 : 10)) - 1)];
   } else {
+    const spaced = step !== "which" && !compact && body.height >= options.length * 2 + 17;
+    if (spaced) rows.push({ key: "gap:top", node: null });
     for (const [i, option] of options.entries()) {
       const isAt = i === at2;
       const first = rows.length;
-      const labelWidth = Math.min(28, Math.max(14, ...options.map((o) => o.label.length + 2)));
+      const note = option.disabled ? option.id === "detected" && option.note || "unavailable" : option.note ?? "";
+      const room2 = W - 4;
+      const label = truncate(option.label, Math.max(8, Math.min(option.label.length, room2 - 2 - Math.min(note.length, Math.floor(room2 * 0.4)))));
+      const noteShown = truncate(note, Math.max(0, room2 - label.length - 2));
+      const line = `${isAt ? GLYPH.cursor : " "} ${label}${" ".repeat(Math.max(2, room2 - label.length - noteShown.length))}${noteShown}`;
+      const on = isAt && !option.disabled;
       rows.push({
         key: `o:${option.id}`,
+        bg: on ? C.selectedBg : void 0,
+        fg: on ? C.selectedFg : void 0,
         node: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: isAt ? ACCENT : void 0, bold: isAt, children: isAt ? `${GLYPH.cursor} ` : "  " }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: option.disabled ? MUTED : isAt ? ACCENT : void 0, bold: isAt && !option.disabled, children: option.label.padEnd(labelWidth) }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: option.disabled ? option.id === "detected" && option.note || "unavailable" : option.note ?? "" })
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: on ? void 0 : option.disabled ? MUTED : void 0, bold: on, dimColor: Boolean(option.disabled), children: ` ${line.slice(0, 2 + label.length)}` }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: on ? void 0 : MUTED, children: line.slice(2 + label.length) })
         ] })
       });
       if (isAt) {
         const lines = [...option.disabled ? [`Unavailable: ${option.disabled}`] : [], ...option.details ?? []];
         for (const [d, detail] of lines.entries()) {
-          for (const [w, line] of wrap(detail, inner).entries()) rows.push({ key: `d:${option.id}:${d}:${w}`, node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: d === 0 && option.disabled ? TONE.warn : MUTED, children: `    ${line}` }) });
+          for (const [w, part] of wrap(detail, W - 6).entries()) {
+            rows.push(on ? { key: `d:${option.id}:${d}:${w}`, bg: C.selectedBg, fg: C.selectedMuted, node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: `     ${part}` }) } : { key: `d:${option.id}:${d}:${w}`, node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: d === 0 && option.disabled ? TONE.warn : MUTED, children: `     ${part}` }) });
+          }
         }
         focus = [first, rows.length - 1];
       }
+      if (spaced) rows.push({ key: `gap:${option.id}`, node: null });
+    }
+    for (const [i, row] of rows.entries()) {
+      if (row.node === null) row.node = /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(HalfRow, { width: W, above: PLAIN ? void 0 : rows[i - 1]?.bg, below: PLAIN ? void 0 : rows[i + 1]?.bg });
     }
   }
+  const commandRoom = Math.max(1, Math.min(3, body.height - (compact ? 6 : 14)));
   const room = allCommandRows.length > commandRoom ? Math.max(2, commandRoom) : commandRoom;
   const elided = allCommandRows.length > room;
-  const commandLines = !commandText ? [truncate(argvProblem ?? "", W)] : showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, W)] : elided ? [...allCommandRows.slice(0, room - 1), truncate(`\u2026 ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? "" : "s"}: c shows the whole command`, W)] : allCommandRows;
-  const stepIndex = STEPS.indexOf(step);
-  const right = stepIndex >= 0 ? `step ${stepIndex + 1}/${STEPS.length} \xB7 ${step}` : step === "starting" ? "starting" : "started";
-  const promptError = prompt?.error ? truncate(`${TONE_GLYPH.bad} ${prompt.error}`, W) : void 0;
-  const compact = body.height < 16;
-  const commandHeight = commandLines.length + (compact ? 0 : PANE_Y);
-  const bodyHeight = Math.max(1, body.height - commandHeight - PANE_Y - (compact ? 1 : 2) - (promptError ? 1 : 0));
-  const statusLeft = prompt ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { bold: true, children: [
-      prompt.ask,
-      ":"
-    ] }),
-    " ",
-    prompt.text,
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { inverse: true, children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: "  enter ok \xB7 esc cancel" })
-  ] }) : step === "starting" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: "run start is working\u2026" }) : void 0;
-  const statusKeys = showCommand ? HELP.startCommand : step === "done" ? started ? HELP.startDone : HELP.startFailed : HELP.start;
-  const statusHide = showCommand || step === "done" ? [] : [...step === "confirm" && selected?.id === "exclude" ? [] : ["x"], ...elided ? [] : ["c"]];
+  const showCommandBlock = !showCommand && (step === "confirm" || step === "starting");
+  const commandLines = showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, W)] : !showCommandBlock ? [] : !commandText ? argvProblem ? [truncate(argvProblem, W)] : [] : elided ? [...allCommandRows.slice(0, room - 1), truncate(`\u2026 ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? "" : "s"}: c shows the whole command`, W)] : allCommandRows;
+  const promptRows = prompt ? [
+    { key: "p:ask", node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: prompt.ask }) },
+    { key: "p:field", node: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: ACCENT, children: "\u203A " }),
+      prompt.text.slice(-(W - 4)),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { inverse: true, children: " " })
+    ] }) },
+    ...prompt.error ? [{ key: "p:error", node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: `${TONE_GLYPH.bad} ${prompt.error}` }) }] : []
+  ] : [];
+  const filterRow = filtering || filter ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { wrap: "truncate-end", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: ACCENT, children: "/ " }),
+    filter,
+    filtering ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { inverse: true, children: " " }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: filtering ? "   enter keep \xB7 esc clear" : "   esc clears it" })
+  ] }) : null;
   const stepper = STEPS.map((name, i) => ({ name, i, here: name === step, past: stepIndex > i || step === "starting" || step === "done" }));
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+  const above = (compact ? 0 : 3) + 1 + (summary && step !== "confirm" ? 1 : 0) + (step === "confirm" && info.length ? 1 : 0) + info.length + (filterRow ? 1 : 0) + (compact ? 0 : 1);
+  const below = (footnote.length && !compact ? footnote.length + 1 : 0) + (promptRows.length ? promptRows.length + 1 : 0) + (commandLines.length ? commandLines.length + (showCommand ? 0 : compact ? 1 : 2) : 0);
+  const listHeight = Math.max(1, Math.min(rows.length, body.height - above - below));
+  const statusKeys = prompt ? ["enter ok", "esc cancel"] : showCommand ? HELP.startCommand : step === "done" ? started ? HELP.startDone : HELP.startFailed : step === "which" ? HELP.startWhich : HELP.start;
+  const statusHide = prompt || showCommand || step === "done" ? [] : step === "which" ? [...kind === "commits" ? [] : ["space"], ...kind === "uncommitted" ? ["/"] : []] : [...step === "confirm" && selected?.id === "exclude" ? [] : ["x"], ...elided ? [] : ["c"]];
+  return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
     Shell,
     {
       width,
       height,
-      crumb: `new review  \u203A  ${right}`,
-      mode: prompt ? "TYPE" : step === "starting" ? "STARTING" : step === "done" ? "DONE" : "START",
+      crumb: "new review",
+      mode: prompt ? "TYPE" : filtering ? "FILTER" : step === "starting" ? "STARTING" : step === "done" ? "DONE" : "START",
       keys: statusKeys,
       hide: statusHide,
-      statusLeft,
-      typing: Boolean(prompt),
+      statusLeft: step === "starting" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: "run start is working\u2026" }) : void 0,
+      typing: Boolean(prompt) || filtering,
       commands: argv ? [{ id: "command", label: "Show the whole command", key: "c", run: () => {
         setCommandTop(0);
         setShowCommand(true);
       } }] : [],
-      children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Pane, { title: `Start a review \xB7 ${right}`, width: body.width, height: body.height - commandHeight, focused: active, children: [
-          compact ? null : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { wrap: "truncate-end", children: stepper.map(({ name, i, here, past }) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { children: [
-            i ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: past ? TONE.good : C.border, children: " \u2500\u2500 " }) : null,
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { color: here ? ACCENT : past ? TONE.good : MUTED, bold: here, children: [
+      bare: true,
+      children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Box_default, { flexDirection: "column", width: body.width, height: body.height, alignItems: "center", justifyContent: compact ? "flex-start" : "center", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Box_default, { flexDirection: "column", width: W, flexShrink: 0, children: [
+        compact ? null : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { wrap: "truncate-end", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: C.brand, bold: true, children: "New review" }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: `   step ${Math.min(STEPS.length, stepIndex < 0 ? STEPS.length : stepIndex + 1)} of ${STEPS.length}` })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { wrap: "truncate-end", children: stepper.map(({ name, i, here, past }) => /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { children: [
+            i ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: past ? C.accent : C.border, children: " \u2500\u2500 " }) : null,
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { color: here ? ACCENT : past ? C.accent : MUTED, bold: here, children: [
               past && !here ? TONE_GLYPH.good : here ? "\u25CF" : "\u25CB",
               " ",
-              name
+              labelOf(name)
             ] })
           ] }, name)) }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: summary || "What to review, code review or QA, and how deep." }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Viewport, { rows, focus, height: bodyHeight, width: W }),
-          promptError ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Box_default, { height: 1, width: W, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: promptError }) }) : null
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: " " })
         ] }),
-        compact ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Box_default, { flexDirection: "column", width: body.width, paddingX: 2, children: commandLines.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Box_default, { height: 1, width: W, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED, wrap: "truncate-end", children: line }) }, `cmd:${i}`)) }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Pane, { title: "The command it runs", width: body.width, height: commandHeight, children: commandLines.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Box_default, { height: 1, width: W, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED, wrap: "truncate-end", children: line }) }, `cmd:${i}`)) })
-      ]
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { bold: true, color: question.color, wrap: "truncate-end", children: question.text }),
+        summary && step !== "confirm" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: changed ? `${summary} \xB7 ${changed}` : summary }) : null,
+        step === "confirm" && info.length ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: " " }) : null,
+        info.map((line, i) => line.label ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { wrap: "truncate-end", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: line.label.padEnd(CARD) }),
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: line.text })
+        ] }, `info:${i}`) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: line.color ?? MUTED, wrap: "truncate-end", children: line.text }, `info:${i}`)),
+        compact ? null : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: " " }),
+        filterRow,
+        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Viewport, { rows, focus, height: listHeight, width: W }),
+        footnote.length && !compact ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: " " }),
+          footnote.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, dimColor: true, wrap: "truncate-end", children: line }, `fn:${i}`))
+        ] }) : null,
+        promptRows.length ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: " " }),
+          promptRows.map((row) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Box_default, { height: 1, width: W, children: row.node }, row.key))
+        ] }) : null,
+        commandLines.length ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+          showCommand ? null : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
+            compact ? null : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: " " }),
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: C.border, children: GLYPH.rule.repeat(W) })
+          ] }),
+          commandLines.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Box_default, { height: 1, width: W, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: argv && !(elided && i === commandLines.length - 1) && !showCommand ? ACCENT : MUTED, wrap: "truncate-end", children: line }) }, `cmd:${i}`))
+        ] }) : null
+      ] }) })
     }
   );
+}
+var count = (n) => n.toLocaleString("en-US");
+var CARD = 10;
+var COLUMN = 72;
+var QUESTION = {
+  what: "What do you want to review?",
+  "which:pr": "Which pull request?",
+  "which:commits": "Which commits?",
+  "which:uncommitted": "Which changes?",
+  purpose: "Code review, or QA?",
+  level: "How deep should it go?",
+  confirm: "Ready to start",
+  starting: "Starting the run\u2026"
+};
+
+// scripts/tui/targets.ts
+import { execFile } from "node:child_process";
+var run = (command, args, signal) => new Promise((resolve3, reject) => {
+  execFile(command, args, { encoding: "utf8", timeout: 2e4, maxBuffer: 4 * 1024 * 1024, signal, env: { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" } }, (error, stdout) => {
+    if (error) reject(error);
+    else resolve3(stdout);
+  });
+});
+function age(when3, now2 = Date.now()) {
+  const at2 = typeof when3 === "number" ? when3 * 1e3 : Date.parse(when3);
+  if (!Number.isFinite(at2)) return "";
+  const s = Math.max(0, Math.round((now2 - at2) / 1e3));
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  if (s < 14 * 86400) return `${Math.floor(s / 86400)}d`;
+  return `${Math.floor(s / (7 * 86400))}w`;
+}
+var SEP2 = "";
+function parseLog(out, ahead, now2 = Date.now()) {
+  return out.split("\n").filter(Boolean).map((line) => {
+    const [sha, subject = "", time = ""] = line.split(SEP2);
+    return { sha, subject, age: age(Number(time), now2), ahead };
+  });
+}
+function parsePrs(out, branch, now2 = Date.now()) {
+  const list = JSON.parse(out);
+  return list.map((pr) => ({
+    number: pr.number,
+    title: pr.title,
+    author: pr.author?.login ?? "",
+    age: age(pr.updatedAt, now2),
+    additions: pr.additions ?? 0,
+    deletions: pr.deletions ?? 0,
+    draft: Boolean(pr.isDraft),
+    here: pr.headRefName === branch
+  })).sort((a, b) => Number(b.here) - Number(a.here));
+}
+function parseStatus(out) {
+  const lines = out.split("\n").filter(Boolean);
+  return { uncommitted: lines.length, staged: lines.filter((line) => line[0] !== " " && line[0] !== "?").length };
+}
+async function readTargets(root, signal, exec3 = run) {
+  const git = (...args) => exec3("git", ["-C", root, ...args], signal);
+  const branch = (await git("rev-parse", "--abbrev-ref", "HEAD").catch(() => "HEAD")).trim();
+  const base = (await git("rev-parse", "--abbrev-ref", "origin/HEAD").catch(() => "")).trim() || (await git("rev-parse", "--verify", "--quiet", "origin/main").then(() => "origin/main", () => "") || "main");
+  const format = `--format=%h${SEP2}%s${SEP2}%ct`;
+  const [ahead, older, status, prs] = await Promise.all([
+    git("log", format, "-n", "50", `${base}..HEAD`, "--").catch(() => ""),
+    git("log", format, "-n", "8", base, "--").catch(() => ""),
+    git("status", "--porcelain", "--untracked-files=all").catch(() => ""),
+    exec3("gh", ["pr", "list", "--state", "open", "--limit", "30", "--json", "number,title,author,updatedAt,additions,deletions,isDraft,headRefName"], signal).then((out) => ({ list: parsePrs(out, branch) }), (error) => ({ list: [], problem: error.code === "ENOENT" ? "gh is not installed: name a PR by its number" : "gh could not list the PRs here: name one by its number" }))
+  ]);
+  const aheadCommits = parseLog(ahead, true);
+  const seen = new Set(aheadCommits.map((c) => c.sha));
+  return {
+    branch,
+    base,
+    prs: prs.list,
+    ...prs.problem ? { prProblem: prs.problem } : {},
+    commits: [...aheadCommits, ...parseLog(older, false).filter((c) => !seen.has(c.sha))],
+    ...parseStatus(status)
+  };
 }
 
 // scripts/tui/start-preview.ts
@@ -37324,8 +38074,8 @@ function previewSnapshot(parent, staged) {
   const fixed = "ReviewKit", at2 = "@0 +0000";
   const dir = mkdtempSync4(join15(tmpdir3(), "reviewkit-preview-index-"));
   try {
-    const run = (args, env4 = process.env) => execFileSync9("git", args, { encoding: "utf8", env: env4, stdio: noInput() }).trim();
-    const index = run(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+    const run2 = (args, env4 = process.env) => execFileSync9("git", args, { encoding: "utf8", env: env4, stdio: noInput() }).trim();
+    const index = run2(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
     const copy = join15(dir, "index");
     if (existsSync13(index)) {
       const stat = statSync3(index);
@@ -37333,12 +38083,12 @@ function previewSnapshot(parent, staged) {
       utimesSync2(copy, stat.atime, stat.mtime);
     }
     const env3 = { ...process.env, GIT_INDEX_FILE: copy };
-    if (!staged) run(["add", "-A", "--", ":/"], env3);
-    const tree = run(["write-tree"], env3);
-    if (tree === run(["rev-parse", `${parent}^{tree}`])) {
+    if (!staged) run2(["add", "-A", "--", ":/"], env3);
+    const tree = run2(["write-tree"], env3);
+    if (tree === run2(["rev-parse", `${parent}^{tree}`])) {
       throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
     }
-    return run(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
+    return run2(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
       ...process.env,
       GIT_AUTHOR_NAME: fixed,
       GIT_AUTHOR_EMAIL: "reviewkit@localhost",
@@ -37536,7 +38286,8 @@ function openStarter(root) {
   return {
     runsApp: () => projectRunsApp(root),
     preview: (input, signal) => previewInChild(root, input, signal),
-    start: (argv, signal) => runCli(root, argv, signal)
+    start: (argv, signal) => runCli(root, argv, signal),
+    targets: (signal) => readTargets(root, signal)
   };
 }
 function safeStarter(starter) {
@@ -37558,7 +38309,16 @@ function safeStarter(starter) {
       } catch (error) {
         return Promise.reject(new Error(safeText(error.message)));
       }
-    }
+    },
+    ...starter.targets ? {
+      targets: (signal) => {
+        try {
+          return starter.targets(signal).then(sanitize, clean2);
+        } catch (error) {
+          return Promise.reject(new Error(safeText(error.message)));
+        }
+      }
+    } : {}
   };
 }
 
@@ -37643,8 +38403,8 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
       return at2 >= 0 ? all.slice(0, at2 + 1) : [{ name: "home" }];
     });
   };
-  const going = runs.filter((run) => run.state !== "finished");
-  const finished = runs.filter((run) => run.state === "finished");
+  const going = runs.filter((run2) => run2.state !== "finished");
+  const finished = runs.filter((run2) => run2.state === "finished");
   const latest = (0, import_react46.useMemo)(() => {
     if (!finished[0]) return void 0;
     if (opened?.run.id === finished[0].id) return opened;
@@ -37743,8 +38503,8 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
             width,
             height: error ? height - 1 : height,
             onOpen: (id) => {
-              const run = runs.find((r) => r.id === id);
-              if (run && run.state !== "finished") return follow(id);
+              const run2 = runs.find((r) => r.id === id);
+              if (run2 && run2.state !== "finished") return follow(id);
               report(id);
             },
             onBack: stack.length > 1 && under?.name !== "start" ? back(() => {
@@ -37792,9 +38552,17 @@ async function main({ positionals }) {
     let initial;
     let watch;
     if (id !== void 0) {
-      const { run } = safeSource(source).progress(id);
-      if (run.state === "finished") initial = source.open(id);
+      const { run: run2 } = safeSource(source).progress(id);
+      if (run2.state === "finished") initial = source.open(id);
       else watch = id;
+    }
+    const recolor = MODE === "truecolor" && !PLAIN && process.stdout.isTTY;
+    const restore = () => {
+      process.stdout.write(screenColors.reset);
+    };
+    if (recolor) {
+      process.stdout.write(screenColors.set);
+      process.once("exit", restore);
     }
     const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime15.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, watch, home: named === void 0, repo: repoName(source.root) }), {
       // A full-screen app: the reader's scrollback is untouched, and on the
@@ -37806,7 +38574,12 @@ async function main({ positionals }) {
       // cli.ts has checked for a terminal. Ink would otherwise draw nothing until exit when CI is set.
       interactive: true
     });
-    await app.waitUntilExit();
+    await app.waitUntilExit().finally(() => {
+      if (recolor) {
+        restore();
+        process.off("exit", restore);
+      }
+    });
     if (keptGroups()) console.error(RUN_START_WAITING);
   } finally {
     source.close();

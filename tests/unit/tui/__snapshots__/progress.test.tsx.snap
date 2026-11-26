@@ -2,379 +2,379 @@
 
 exports[`run progress at 60×20 > draws each stage state: pending, running, done, skipped with its reason, and failed > 60x20 auditing 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · standard
-╭─ Stages · 2/8 ───────────────────────────────────────────╮
-│ ▶ Running audit · 1m 59s                                 │
-│ Tokens  ~850k of 2.00M input tokens · within the soft    │
-│         budget · measured 2s ago                         │
-│ Revert  running · the PR's tests, with its source        │
-│         reverted                                         │
-│ ✓ plan     1m 41s                                        │
-│ ✓ explain  1m 41s                                        │
-│ ▶ audit        3s                                        │
-│ · execute          after audit · only for an untested h… │
-│ - nearby           Standard: runs at Deep and Ultra      │
-│ · report           after audit, execute                  │
-│ · handoff          after report                          │
-│ · finish           after report, handoff                 │
-│                                                          │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · ? help · q quit"
+  Stages · 2/8
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ▶ Running audit · 1m 59s
+  Tokens  ~850k of 2.00M input tokens · within the soft
+          budget · measured 2s ago
+  Revert  running · the PR's tests, with its source
+          reverted
+
+  › ✓ Plan     1m 41s
+    ✓ Explain  1m 41s
+    ▶ Audit        3s
+    · Execute          after audit · only for an untested…
+    - Nearby           Standard: runs at Deep and Ultra
+    · Report           after audit, execute
+    · Handoff          after report
+    · Finish           after report, handoff
+
+
+ LIVE  j/k move · r history · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > draws each stage state: pending, running, done, skipped with its reason, and failed > 60x20 failed 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · standard
-╭─ Stages · 2/8 ───────────────────────────────────────────╮
-│ ▶ Next: audit · 2m 30s                                   │
-│ Tokens  ~850k of 2.00M input tokens · within the soft    │
-│         budget · measured 0s ago                         │
-│ Revert  done · 3 detects-change · 1 still-passes (new    │
-│         case)                                            │
-│ ✓ plan     1m 41s                                        │
-│ ✓ explain  1m 41s                                        │
-│ ✗ audit       33s  audit.md was not written: the worker… │
-│ · execute          after audit · only for an untested h… │
-│ - nearby           Standard: runs at Deep and Ultra      │
-│ · report           after audit, execute                  │
-│ · handoff          after report                          │
-│ · finish           after report, handoff                 │
-│                                                          │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · ? help · q quit"
+  Stages · 2/8
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ▶ Next: audit · 2m 30s
+  Tokens  ~850k of 2.00M input tokens · within the soft
+          budget · measured 0s ago
+  Revert  done · 3 detects-change · 1 still-passes (new
+          case)
+
+  › ✓ Plan     1m 41s
+    ✓ Explain  1m 41s
+    ✗ Audit       33s  audit.md was not written: the work…
+    · Execute          after audit · only for an untested…
+    - Nearby           Standard: runs at Deep and Ultra
+    · Report           after audit, execute
+    · Handoff          after report
+    · Finish           after report, handoff
+
+
+ LIVE  j/k move · r history · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > draws each stage state: pending, running, done, skipped with its reason, and failed > 60x20 starting 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · standard
-╭─ Stages · 0/8 ───────────────────────────────────────────╮
-│ ▶ Running plan, explain · 1m 06s                         │
-│ Tokens  ~850k of 2.00M input tokens · within the soft    │
-│         budget · measured 1s ago                         │
-│ Revert  waiting · starts before the audit                │
-│                                                          │
-│ ▶ plan     1m 01s                                        │
-│ ▶ explain  1m 01s                                        │
-│ · audit            after plan                            │
-│ · execute          after plan, audit · only for an unte… │
-│ - nearby           Standard: runs at Deep and Ultra      │
-│ · report           after plan, explain, audit, execute   │
-│ · handoff          after report                          │
-│ · finish           after report, handoff                 │
-│                                                          │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · ? help · q quit"
+  Stages · 0/8
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ▶ Running plan, explain · 1m 06s
+  Tokens  ~850k of 2.00M input tokens · within the soft
+          budget · measured 1s ago
+  Revert  waiting · starts before the audit
+
+
+  › ▶ Plan     1m 01s
+    ▶ Explain  1m 01s
+    · Audit            after plan
+    · Execute          after plan, audit · only for an un…
+    - Nearby           Standard: runs at Deep and Ultra
+    · Report           after plan, explain, audit, execute
+    · Handoff          after report
+    · Finish           after report, handoff
+
+
+ LIVE  j/k move · r history · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > offers the report once the run finishes, and opens it on enter > 60x20 finished 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · standard
-╭─ Stages · 5/8 ───────────────────────────────────────────╮
-│ ✓ Finished in 2m 05s · enter opens the report            │
-│ Tokens  ~850k input tokens · no token budget             │
-│                                                          │
-│ Revert  not run · no result in the workspace             │
-│                                                          │
-│ ✓ plan        30s                                        │
-│ ✓ explain     30s                                        │
-│ ✓ audit       30s                                        │
-│ - execute          off                                   │
-│ - nearby           Standard: runs at Deep and Ultra      │
-│ ✓ report      30s                                        │
-│ - handoff          off                                   │
-│ ✓ finish       5s                                        │
-│                                                          │
-│                                                          │
-│                                                          │
-╰──────────────────────────────────────────────────────────╯
- DONE  enter open the report · r history · ? help · q quit"
+  Stages · 5/8
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ✓ Finished in 2m 05s · enter opens the report
+  Tokens  ~850k input tokens · no token budget
+
+  Revert  not run · no result in the workspace
+
+
+  › ✓ Plan        30s
+    ✓ Explain     30s
+    ✓ Audit       30s
+    - Execute          off
+    - Nearby           Standard: runs at Deep and Ultra
+    ✓ Report      30s
+    - Handoff          off
+    ✓ Finish       5s
+
+
+ DONE  enter open the report · j/k move · ? help · q quit"
 `;
 
 exports[`run progress at 60×20 > shows a budget checkpoint read-only, with who answers it and the command that records it > 60x20 checkpoint 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · deep
-╭─ Stages · 3/8 ───────────────────────────────────────────╮
-│ ! Budget checkpoint: the agent asks you before optional… │
-│ Tokens  ~640k of 500k input tokens · budget spent; the   │
-│         agent asks at its next \`next\` or \`work\` call · … │
-│ Revert  not run · the audit is done                      │
-│                                                          │
-│ ! Budget checkpoint: spent with optional work left       │
-│   (execute, nearby); the agent asks at its next \`next\`   │
-│   or \`work\` call.                                        │
-│   Answer the Claude Code or Codex session running this   │
-│   review: continue with a higher budget, or finish now.  │
-│   It records the answer with \`reviewkit budget 7-1       │
-│   --continue <tokens>\` or \`--finish\`.                    │
-│ ✓ plan        20s                                        │
-│ ✓ explain     20s                                        │
-│ ✓ audit       20s                                        │
-│ · execute          ready to begin                        │
-╰──────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · ? help · q quit"
+  Stages · 3/8
+  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ! Budget checkpoint: the agent asks you before optional…
+  Tokens  ~640k of 500k input tokens · budget spent; the
+          agent asks at its next \`next\` or \`work\` call · …
+  Revert  not run · the audit is done
+
+  ! Budget checkpoint: spent with optional work left
+    (execute, nearby); the agent asks at its next \`next\`
+    or \`work\` call.
+    Answer the Claude Code or Codex session running this
+    review: continue with a higher budget, or finish now.
+    It records the answer with \`reviewkit budget 7-1
+    --continue <tokens>\` or \`--finish\`.
+
+  › ✓ Plan        20s
+    ✓ Explain     20s
+    ✓ Audit       20s
+ LIVE  j/k move · r history · esc back · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 auditing 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · standard                                      ▶ running
-  ⌂ │╭─ Stages · 2/8 ──────────────────────────────────────────────────────────────────────────────╮
-  ▶ ││ ▶ Running audit · 1m 59s                                                                    │
-  ▤ ││ Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 2s ago              │
-▌ ◉ ││                                                                                             │
-  ↺ ││ Revert  running · the PR's tests, with its source reverted                                  │
-  ⚙ ││                                                                                             │
-    ││ ✓ plan    done     1m 41s                                                                   │
-    ││ │                                                                                           │
-    ││ ✓ explain done     1m 41s                                                                   │
-    ││ │                                                                                           │
-    ││ ▶ audit   running      3s                                                                   │
-    ││ │                                                                                           │
-    ││ · execute pending          after audit · only for an untested high-risk case                │
-    ││ │                                                                                           │
-    ││ - nearby  skipped          Standard: runs at Deep and Ultra                                 │
-    ││ │                                                                                           │
-    ││ · report  pending          after audit, execute                                             │
-    ││ │                                                                                           │
-    ││ · handoff pending          after report                                                     │
-    ││ │                                                                                           │
-    ││ · finish  pending          after report, handoff                                            │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · updates every second · ? help · q quit"
+  … │  Stages · 2/8
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Running audit · 1m 59s
+▌ … │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 2s ago
+  … │
+  … │  Revert  running · the PR's tests, with its source reverted
+    │
+    │
+    │  › ✓ Plan    done     1m 41s
+    │    ✓ Explain done     1m 41s
+    │    ▶ Audit   running      3s
+    │    · Execute pending                   after audit · only for an untested high-risk case
+    │    - Nearby  skipped                   Standard: runs at Deep and Ultra
+    │    · Report  pending                   after audit, execute
+    │    · Handoff pending                   after report
+    │    · Finish  pending                   after report, handoff
+    │
+    │
+    │
+    │
+    │  Plan                                                                                   done
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  State     ✓ done
+    │  Started   10:00:05 · ended 10:01:46
+    │  Took      1m 41s
+    │  Tokens    none attributed to this stage in the host logs
+    │
+    │
+ LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 failed 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · standard                                      ▶ running
-  ⌂ │╭─ Stages · 2/8 ──────────────────────────────────────────────────────────────────────────────╮
-  ▶ ││ ▶ Next: audit · 2m 30s                                                                      │
-  ▤ ││ Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 0s ago              │
-▌ ◉ ││                                                                                             │
-  ↺ ││ Revert  done · 3 detects-change · 1 still-passes (new case)                                 │
-  ⚙ ││                                                                                             │
-    ││ ✓ plan    done     1m 41s                                                                   │
-    ││ │                                                                                           │
-    ││ ✓ explain done     1m 41s                                                                   │
-    ││ │                                                                                           │
-    ││ ✗ audit   failed      33s  audit.md was not written: the worker stopped                     │
-    ││ │                                                                                           │
-    ││ · execute pending          after audit · only for an untested high-risk case                │
-    ││ │                                                                                           │
-    ││ - nearby  skipped          Standard: runs at Deep and Ultra                                 │
-    ││ │                                                                                           │
-    ││ · report  pending          after audit, execute                                             │
-    ││ │                                                                                           │
-    ││ · handoff pending          after report                                                     │
-    ││ │                                                                                           │
-    ││ · finish  pending          after report, handoff                                            │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · updates every second · ? help · q quit"
+  … │  Stages · 2/8
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Next: audit · 2m 30s
+▌ … │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 0s ago
+  … │
+  … │  Revert  done · 3 detects-change · 1 still-passes (new case)
+    │
+    │
+    │  › ✓ Plan    done     1m 41s
+    │    ✓ Explain done     1m 41s
+    │    ✗ Audit   failed      33s           audit.md was not written: the worker stopped
+    │    · Execute pending                   after audit · only for an untested high-risk case
+    │    - Nearby  skipped                   Standard: runs at Deep and Ultra
+    │    · Report  pending                   after audit, execute
+    │    · Handoff pending                   after report
+    │    · Finish  pending                   after report, handoff
+    │
+    │
+    │
+    │
+    │  Plan                                                                                   done
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  State     ✓ done
+    │  Started   10:00:05 · ended 10:01:46
+    │  Took      1m 41s
+    │  Tokens    none attributed to this stage in the host logs
+    │
+    │
+ LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 starting 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · standard                                      ▶ running
-  ⌂ │╭─ Stages · 0/8 ──────────────────────────────────────────────────────────────────────────────╮
-  ▶ ││ ▶ Running plan, explain · 1m 06s                                                            │
-  ▤ ││ Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 1s ago              │
-▌ ◉ ││                                                                                             │
-  ↺ ││ Revert  waiting · starts before the audit                                                   │
-  ⚙ ││                                                                                             │
-    ││ ▶ plan    running  1m 01s                                                                   │
-    ││ │                                                                                           │
-    ││ ▶ explain running  1m 01s                                                                   │
-    ││ │                                                                                           │
-    ││ · audit   pending          after plan                                                       │
-    ││ │                                                                                           │
-    ││ · execute pending          after plan, audit · only for an untested high-risk case          │
-    ││ │                                                                                           │
-    ││ - nearby  skipped          Standard: runs at Deep and Ultra                                 │
-    ││ │                                                                                           │
-    ││ · report  pending          after plan, explain, audit, execute                              │
-    ││ │                                                                                           │
-    ││ · handoff pending          after report                                                     │
-    ││ │                                                                                           │
-    ││ · finish  pending          after report, handoff                                            │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · updates every second · ? help · q quit"
+  … │  Stages · 0/8
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Running plan, explain · 1m 06s
+▌ … │  Tokens  ~850k of 2.00M input tokens · within the soft budget · measured 1s ago
+  … │
+  … │  Revert  waiting · starts before the audit
+    │
+    │
+    │  › ▶ Plan    running  1m 01s
+    │    ▶ Explain running  1m 01s
+    │    · Audit   pending                   after plan
+    │    · Execute pending                   after plan, audit · only for an untested high-risk c…
+    │    - Nearby  skipped                   Standard: runs at Deep and Ultra
+    │    · Report  pending                   after plan, explain, audit, execute
+    │    · Handoff pending                   after report
+    │    · Finish  pending                   after report, handoff
+    │
+    │
+    │
+    │
+    │  Plan                                                                                running
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  State     ▶ running
+    │  Started   10:00:05
+    │  Running   1m 01s
+    │  Tokens    none attributed to this stage in the host logs
+    │
+    │
+ LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > offers the report once the run finishes, and opens it on enter > 100x30 finished 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · standard                                     ✓ finished
-  ⌂ │╭─ Stages · 5/8 ──────────────────────────────────────────────────────────────────────────────╮
-  ▶ ││ ✓ Finished in 2m 05s · enter opens the report                                               │
-  ▤ ││ Tokens  ~850k input tokens · no token budget                                                │
-▌ ◉ ││                                                                                             │
-  ↺ ││ Revert  not run · no result in the workspace                                                │
-  ⚙ ││                                                                                             │
-    ││ ✓ plan    done        30s                                                                   │
-    ││ │                                                                                           │
-    ││ ✓ explain done        30s                                                                   │
-    ││ │                                                                                           │
-    ││ ✓ audit   done        30s                                                                   │
-    ││ │                                                                                           │
-    ││ - execute skipped          off                                                              │
-    ││ │                                                                                           │
-    ││ - nearby  skipped          Standard: runs at Deep and Ultra                                 │
-    ││ │                                                                                           │
-    ││ ✓ report  done        30s                                                                   │
-    ││ │                                                                                           │
-    ││ - handoff skipped          off                                                              │
-    ││ │                                                                                           │
-    ││ ✓ finish  done         5s                                                                   │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- DONE  enter open the report · r history · esc back · ? help · q quit"
+  … │  Stages · 5/8
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ✓ Finished in 2m 05s · enter opens the report
+▌ … │  Tokens  ~850k input tokens · no token budget
+  … │
+  … │  Revert  not run · no result in the workspace
+    │
+    │
+    │  › ✓ Plan    done        30s
+    │    ✓ Explain done        30s
+    │    ✓ Audit   done        30s
+    │    - Execute skipped                   off
+    │    - Nearby  skipped                   Standard: runs at Deep and Ultra
+    │    ✓ Report  done        30s
+    │    - Handoff skipped                   off
+    │    ✓ Finish  done         5s
+    │
+    │
+    │
+    │
+    │  Plan                                                                                   done
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  State     ✓ done
+    │  Started   10:00:00 · ended 10:00:30
+    │  Took      30s
+    │  Tokens    none attributed to this stage in the host logs
+    │
+    │
+ DONE  enter open the report · j/k move · r history · esc sidebar · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who answers it and the command that records it > 100x30 checkpoint 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · deep                                          ! running
-  ⌂ │╭─ Stages · 3/8 ──────────────────────────────────────────────────────────────────────────────╮
-  ▶ ││ ! Budget checkpoint: the agent asks you before optional work · 1m 01s                       │
-  ▤ ││ Tokens  ~640k of 500k input tokens · budget spent; the agent asks at its next \`next\` or     │
-▌ ◉ ││         \`work\` call · measured 1s ago                                                       │
-  ↺ ││ Revert  not run · the audit is done                                                         │
-  ⚙ ││                                                                                             │
-    ││ ! Budget checkpoint: spent with optional work left (execute, nearby); the agent asks at its │
-    ││   next \`next\` or \`work\` call.                                                               │
-    ││   Answer the Claude Code or Codex session running this review: continue with a higher       │
-    ││   budget, or finish now.                                                                    │
-    ││   It records the answer with \`reviewkit budget 7-1 --continue <tokens>\` or \`--finish\`.      │
-    ││ ✓ plan    done        20s                                                                   │
-    ││ │                                                                                           │
-    ││ ✓ explain done        20s                                                                   │
-    ││ │                                                                                           │
-    ││ ✓ audit   done        20s                                                                   │
-    ││ │                                                                                           │
-    ││ · execute pending          ready to begin                                                   │
-    ││ │                                                                                           │
-    ││ · nearby  pending          after execute                                                    │
-    ││ │                                                                                           │
-    ││ · report  pending          after execute, nearby                                            │
-    ││ │                                                                                           │
-    ││ · handoff pending          after report                                                     │
-    ││ │                                                                                           │
-    ││ · finish  pending          after report, handoff                                            │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · updates every second · ? help · q quit"
+  … │  Stages · 3/8
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ! Budget checkpoint: the agent asks you before optional work · 1m 01s
+▌ … │  Tokens  ~640k of 500k input tokens · budget spent; the agent asks at its next \`next\` or
+  … │          \`work\` call · measured 1s ago
+  … │  Revert  not run · the audit is done
+    │
+    │  ! Budget checkpoint: spent with optional work left (execute, nearby); the agent asks at its
+    │    next \`next\` or \`work\` call.
+    │    Answer the Claude Code or Codex session running this review: continue with a higher
+    │    budget, or finish now.
+    │    It records the answer with \`reviewkit budget 7-1 --continue <tokens>\` or \`--finish\`.
+    │
+    │  › ✓ Plan    done        20s
+    │    ✓ Explain done        20s
+    │    ✓ Audit   done        20s
+    │    · Execute pending                   ready to begin
+    │    · Nearby  pending                   after execute
+    │    · Report  pending                   after execute, nearby
+    │    · Handoff pending                   after report
+    │  Plan                                                                                   done
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  State     ✓ done
+    │  Started   10:00:00 · ended 10:00:20
+    │  Took      20s
+    │  Tokens    none attributed to this stage in the host logs
+    │
+    │
+ LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
 `;
 
 exports[`run progress entry points > opens an active run, and the newest run of a PR, in progress; the picker lists active runs first > picker with an active run 1`] = `
-"◆ reviewkit  history                                                      enter follows its progress
-  ⌂ │╭─ Runs · 2 ──────────────────────────────────────────────────────────────────────────────────╮
-  ▶ ││ 1 still going · 1 finished · newest first · as \`reviewkit status\` lists them                │
-  ▤ ││   RUN   TARGET     HEAD         LEVEL       STATE                                           │
-  ◉ ││ › 7-2   PR #7      h2           standard    ▶ running  since 2026-11-26 10:00               │
-▌ ↺ ││   7-1   PR #7      h1           standard    2026-11-26 10:00  5 findings                    │
-  ⚙ ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+"◆ reviewkit  history
+  … │  Runs · 2
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  1 still going · 1 finished · newest first
+  … │    RUN   TARGET   HEAD         LEVEL       STATE
+▌ … │  › 7-2   PR #7    h2           standard    ▶ running  since 2026-11-26 10:00
+  … │    7-1   PR #7    h1           standard    2026-11-26 10:00  5 findings
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
  BROWSE  j/k move · enter open · / filter · ? help · q quit                                      1/2"
 `;
 
 exports[`run progress follows the run profile > names a Lite run's single pass, and its revert check is off > lite 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · lite                                          ▶ running
-  ⌂ │╭─ Stages · 0/8 ──────────────────────────────────────────────────────────────────────────────╮
-  ▶ ││ ▶ Running report · 1s                                                                       │
-  ▤ ││ Tokens  ~850k input tokens · no token budget · measured 1s ago                              │
-▌ ◉ ││                                                                                             │
-  ↺ ││ Revert  off · Lite runs no revert check                                                     │
-  ⚙ ││                                                                                             │
-    ││ - plan    skipped          Lite                                                             │
-    ││ │                                                                                           │
-    ││ - explain skipped          Lite                                                             │
-    ││ │                                                                                           │
-    ││ - audit   skipped          Lite                                                             │
-    ││ │                                                                                           │
-    ││ - execute skipped          Lite                                                             │
-    ││ │                                                                                           │
-    ││ - nearby  skipped          Lite                                                             │
-    ││ │                                                                                           │
-    ││ ▶ report  running      1s  the whole review, in one pass                                    │
-    ││ │                                                                                           │
-    ││ - handoff skipped          Lite                                                             │
-    ││ │                                                                                           │
-    ││ · finish  pending          after report                                                     │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · updates every second · ? help · q quit"
+  … │  Stages · 0/8
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Running report · 1s
+▌ … │  Tokens  ~850k input tokens · no token budget · measured 1s ago
+  … │
+  … │  Revert  off · Lite runs no revert check
+    │
+    │
+    │  › - Plan    skipped                   Lite
+    │    - Explain skipped                   Lite
+    │    - Audit   skipped                   Lite
+    │    - Execute skipped                   Lite
+    │    - Nearby  skipped                   Lite
+    │    ▶ Report  running      1s           the whole review, in one pass
+    │    - Handoff skipped                   Lite
+    │    · Finish  pending                   after report
+    │
+    │
+    │
+    │
+    │  Plan                                                                                skipped
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  State     - skipped
+    │  Why       Lite
+    │
+    │
+    │
+    │
+ LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
 `;
 
 exports[`run progress follows the run profile > shows a QA run skipping the code review stages, and execute on demand only at Standard code review > qa 1`] = `
 "◆ reviewkit  progress  ›  run 7-1 · PR #7 · standard QA                                   ▶ running
-  ⌂ │╭─ Stages · 0/8 ──────────────────────────────────────────────────────────────────────────────╮
-  ▶ ││ ▶ Running plan · 1s                                                                         │
-  ▤ ││ Tokens  ~850k input tokens · no token budget · measured 1s ago                              │
-▌ ◉ ││                                                                                             │
-  ↺ ││ Revert  not run · no audit in this run                                                      │
-  ⚙ ││                                                                                             │
-    ││ ▶ plan    running      1s                                                                   │
-    ││ │                                                                                           │
-    ││ - explain skipped          QA run: no code review                                           │
-    ││ │                                                                                           │
-    ││ - audit   skipped          QA run: no code review                                           │
-    ││ │                                                                                           │
-    ││ · execute pending          after plan                                                       │
-    ││ │                                                                                           │
-    ││ - nearby  skipped          QA run: no code review                                           │
-    ││ │                                                                                           │
-    ││ · report  pending          after plan, execute                                              │
-    ││ │                                                                                           │
-    ││ · handoff pending          after report                                                     │
-    ││ │                                                                                           │
-    ││ · finish  pending          after report, handoff                                            │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    ││                                                                                             │
-    │╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- LIVE  r history · j/k scroll · esc back · updates every second · ? help · q quit"
+  … │  Stages · 0/8
+  … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  … │  ▶ Running plan · 1s
+▌ … │  Tokens  ~850k input tokens · no token budget · measured 1s ago
+  … │
+  … │  Revert  not run · no audit in this run
+    │
+    │
+    │  › ▶ Plan    running      1s
+    │    - Explain skipped                   QA run: no code review
+    │    - Audit   skipped                   QA run: no code review
+    │    · Execute pending                   after plan
+    │    - Nearby  skipped                   QA run: no code review
+    │    · Report  pending                   after plan, execute
+    │    · Handoff pending                   after report
+    │    · Finish  pending                   after report, handoff
+    │
+    │
+    │
+    │
+    │  Plan                                                                                running
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  State     ▶ running
+    │  Started   10:00:00
+    │  Running   1s
+    │  Tokens    none attributed to this stage in the host logs
+    │
+    │
+ LIVE  j/k move · r history · esc sidebar · updates every second · ? help · q quit"
 `;

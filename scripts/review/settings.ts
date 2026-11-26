@@ -472,25 +472,33 @@ function mergeLimits(current: Budget['limits'], patch: Record<string, unknown> |
 }
 
 /** Print effective settings, or merge a validated JSON patch from stdin. */
+/**
+ * `reviewkit settings set --json`: check `patch`, merge it into the settings
+ * file and save the result. Throws, changing nothing, when the patch is refused.
+ * The TUI's settings screen saves through this too, so both refuse the same.
+ */
+export function applySettingsPatch(patch: SettingsPatch, env: NodeJS.ProcessEnv = process.env): 'created' | 'updated' | 'unchanged' {
+  // Validate independently before merging: malformed nested objects must not be hidden by a spread.
+  mergeSettings(patch)
+  const current = loadSettings(env)
+  const next = mergeSettings({ ...current, ...patch,
+    retention: { ...current.retention, ...patch.retention },
+    budget: {
+      ...current.budget, ...patch.budget,
+      tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
+      limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits)),
+    },
+    stages: { ...current.stages, ...patch.stages },
+    models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } },
+  })
+  return setupSettings(env, { settings: next })
+}
+
 export function main({ positionals, values }: Args): void {
   if (positionals.join(' ') === 'init' && !values.json) return setup({ positionals: [], values })
   if (positionals.length) {
     if (positionals.join(' ') !== 'set' || !values.json) usageError('usage: reviewkit settings [init | set --json] (patch on stdin)')
-    const patch = JSON.parse(readFileSync(0, 'utf8')) as SettingsPatch
-    // Validate independently before merging: malformed nested objects must not be hidden by a spread.
-    mergeSettings(patch)
-    const current = loadSettings()
-    const next = mergeSettings({ ...current, ...patch,
-      retention: { ...current.retention, ...patch.retention },
-      budget: {
-        ...current.budget, ...patch.budget,
-        tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
-        limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits)),
-      },
-      stages: { ...current.stages, ...patch.stages },
-      models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } },
-    })
-    setupSettings(process.env, { settings: next })
+    applySettingsPatch(JSON.parse(readFileSync(0, 'utf8')) as SettingsPatch)
   } else if (values.json) usageError('usage: reviewkit settings [init | set --json]')
   console.log(JSON.stringify(settingsInForce(), null, 2))
 }

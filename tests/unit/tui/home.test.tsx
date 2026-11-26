@@ -47,57 +47,64 @@ function fits(frame: string, { columns, rows }: Size) {
   for (const line of lines) expect(line.length, line).toBeLessThanOrEqual(columns)
 }
 
-const selected = (frame: string) => frame.split('\n').find((line) => /›\s+\d /.test(line)) ?? ''
+const selected = (frame: string) => frame.split('\n').find((line) => /› \d  /.test(line)) ?? ''
 
 describe('Home', () => {
-  it('opens on the latest report when there is one, with the repository and its verdict beside it', async () => {
+  it('opens on its first entry, with the latest report\'s verdict, under the wordmark and the question', async () => {
     const { app, frame } = open({ columns: 100, rows: 30 })
     await settle()
     expect(frame()).toContain('◆ reviewkit  poolproof · main  ›  home')
-    expect(frame()).toContain('What do you want to do?')
-    expect(selected(frame())).toContain('Open the latest report')
-    expect(frame()).toContain('This repository')
-    expect(frame()).toContain('✗ Request changes')
+    expect(frame()).toContain('┏━┓ ┏━╸ ╻ ╻ ╻ ┏━╸ ╻ ╻ ╻┏  ╻ ╺┳╸')
+    expect(frame()).toContain('What do you want to do now?')
+    expect(selected(frame())).toContain('Start a new review')
+    expect(frame()).toMatch(/Open latest report\s+✗ request changes/)
+    // No sidebar on Home: it is itself the way to every screen.
+    expect(frame()).not.toContain('NAVIGATE')
     app.unmount()
   })
 
-  it('selects the run still going first, and starting a review where there is none yet', async () => {
+  it('always shows all five, greyed out with why when there is nothing to open, and the cursor passes them by', async () => {
     const going: RunSummary = { id: '9-1', state: 'active', subject: 'PR #9', pr: 9, target: 'pr-9', level: 'deep', codeFindings: true, createdAt: '2026-11-26T10:00:00.000Z', finishedAt: null, findings: 0, head: 'abc' }
     const busy = open({ columns: 100, rows: 30 }, { active: [going] })
     await settle()
-    expect(selected(busy.frame())).toContain('Follow the running review')
-    expect(busy.frame()).toContain('running since')
+    expect(selected(busy.frame())).toContain('Start a new review')
+    expect(busy.frame()).toMatch(/PR #9 · deep · since \d\d:\d\d/)
     busy.app.unmount()
 
     const empty = open({ columns: 100, rows: 30 }, { runs: [] })
     await settle()
-    expect(empty.frame()).toContain('No reviews here yet')
-    expect(selected(empty.frame())).toContain('Start a review')
-    expect(empty.frame()).not.toContain('Open the latest report')
+    const frame = empty.frame()
+    expect(frame).toContain('No reviews here yet')
+    for (const label of ['Start a new review', 'Follow the running review', 'Open latest report', 'See review history', 'Settings']) expect(frame).toContain(label)
+    expect(frame).toMatch(/Follow the running review\s+nothing running/)
+    expect(frame).toMatch(/Open latest report\s+no review yet/)
+    expect(selected(frame)).toContain('Start a new review')
+    // Down passes the two greyed-out entries, and their keys open nothing.
+    expect(selected(await empty.press('j'))).toContain('See review history')
+    expect(await empty.press('2')).toContain('What do you want to do now?')
+    expect(await empty.press('3')).toContain('What do you want to do now?')
     empty.app.unmount()
   })
 
-  it('opens each entry, and esc comes back to Home', async () => {
+  it('opens each entry, and comes back to Home: from the sidebar, which esc reaches, or with esc from the start wizard', async () => {
     const { app, press } = open({ columns: 100, rows: 30 })
     await settle()
-    expect(await press(KEY.enter)).toContain('Blockers')
-    expect(await press(KEY.escape)).toContain('What do you want to do?')
-    expect(await press('1')).toContain('Start a review ·')
-    expect(await press(KEY.escape)).toContain('What do you want to do?')
-    expect(await press('r')).toContain('newest first')
-    expect(await press(KEY.escape)).toContain('What do you want to do?')
-    // A recent run opens too: the QA run, second in the list.
-    const qa = await press('j', 'j', 'j', 'j', KEY.enter)
-    expect(qa).toContain('Hand-off')
+    expect(await press('3')).toContain('Blockers')
+    expect(await press(KEY.escape)).toContain(' NAV ')
+    expect(await press('g', KEY.enter)).toContain('What do you want to do now?')
+    expect(await press('1')).toContain('What do you want to review?')
+    expect(await press(KEY.escape)).toContain('What do you want to do now?')
+    expect(await press('4')).toContain('newest first')
+    expect(await press(KEY.escape, 'g', KEY.enter)).toContain('What do you want to do now?')
     app.unmount()
   })
 
   it('offers no new review without a starter', async () => {
     const { app, frame, press } = open({ columns: 100, rows: 30 }, { withStarter: false })
     await settle()
-    expect(frame()).not.toContain('Start a review')
+    expect(frame()).toMatch(/Start a new review\s+no review can start here/)
     expect(frame()).not.toContain('n new review')
-    expect(await press('n')).toContain('What do you want to do?')
+    expect(await press('n')).toContain('What do you want to do now?')
     app.unmount()
   })
 
@@ -108,24 +115,28 @@ describe('Home', () => {
 })
 
 describe('the sidebar', () => {
-  it('takes the keys with tab, opens a screen with enter, and gives them back with tab', async () => {
+  it('takes the keys with esc, opens a screen with enter, and gives them back with esc', async () => {
     const { app, press } = open({ columns: 100, rows: 30 })
     await settle()
-    const nav = await press(KEY.tab)
+    // The sidebar is on every screen but Home: open the report first.
+    await press('3')
+    // esc, with nothing left to undo: the sidebar.
+    const nav = await press(KEY.escape)
     expect(nav).toContain(' NAV ')
-    // Down to History, then open it.
-    const history = await press('j', 'j', 'j', 'j', KEY.enter)
+    // From Report down to History, then open it.
+    const history = await press('j', 'j', KEY.enter)
     expect(history).toContain('newest first')
     expect(history).not.toContain(' NAV ')
-    // The report's tabs are in the sidebar too.
-    await press(KEY.escape, KEY.enter)
-    const guide = await press(KEY.tab, 'G', KEY.enter)
+    // Back to the report from the sidebar; its tabs are over its list, and l is the next one.
+    const guide = await press(KEY.escape, 'k', 'k', KEY.enter, 'l')
     expect(guide).toContain('Read closely')
     app.unmount()
   })
 
   it('folds to icons below 120 columns, and goes below 80', () => {
-    expect(navWidth(160)).toBe(20)
+    expect(navWidth(160)).toBe(26)
+    expect(navWidth(128)).toBe(26)
+    expect(navWidth(127)).toBe(20)
     expect(navWidth(120)).toBe(20)
     expect(navWidth(119)).toBe(5)
     expect(navWidth(80)).toBe(5)

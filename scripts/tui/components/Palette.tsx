@@ -60,7 +60,7 @@ export function Palette({ commands, width, height, onClose }: { commands: Comman
   const top = Math.max(0, Math.min(at - listRoom + 1, shown.length - listRoom))
   return (
     <Box width={width} height={height} flexDirection="column" alignItems="center">
-      <Pane title="Commands" width={paneWidth} height={paneHeight} focused>
+      <Pane title="Commands" width={paneWidth} height={paneHeight} focused boxed>
         <Text wrap="truncate-end"><Text color={C.accent}>› </Text>{query}<Text inverse> </Text>{!query ? <Text color={MUTED}> type to filter</Text> : null}</Text>
         <Text color={C.border}>{'─'.repeat(inner)}</Text>
         {shown.length ? shown.slice(top, top + listRoom).map((command, i) => {

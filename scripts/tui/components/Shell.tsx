@@ -11,9 +11,9 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { truncate, type Tone } from '../model'
-import { C, GLYPH, MUTED, NAV_ICON, TONE } from '../theme'
+import { C, GLYPH, MUTED, NAV_ICON, PLAIN, TONE } from '../theme'
 import { keysFit } from './Help'
-import { Chip } from './Pane'
+import { Chip, HalfRow } from './Pane'
 import { Palette, type Command } from './Palette'
 
 export type NavId = keyof typeof NAV_ICON
@@ -68,10 +68,14 @@ export function useShell() {
   }
 }
 
-/** The sidebar's width at a terminal width: labels from 120 columns, icons only from 80, none below. */
+/**
+ * The sidebar's width at a terminal width: roomy labels from 128 columns, labels
+ * from 120, icons only from 80, none below. Each keeps the report's body at 100
+ * columns or more where it has labels, so its details pane stays.
+ */
 export function navWidth(width: number, hasNav = true): number {
   if (!hasNav) return 0
-  return width >= 120 ? 20 : width >= 80 ? 5 : 0
+  return width >= 128 ? 26 : width >= 120 ? 20 : width >= 80 ? 5 : 0
 }
 
 /** The body's size inside the shell: the width beside the sidebar, the rows between the header and the status bar. */
@@ -79,9 +83,12 @@ export function shellBody(width: number, height: number, hasNav = true): { width
   return { width: width - navWidth(width, hasNav), height: Math.max(1, height - 2) }
 }
 
+/** How many of a screen's keys the status bar shows, before `? help` and `q quit`. */
+const STATUS_KEYS = 4
+
 export interface Toast { text: string; tone?: Tone }
 
-export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, mode, keys, hide, statusLeft, statusRight, toast, commands = [], typing, children }: {
+export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, mode, keys, hide, statusLeft, statusRight, toast, commands = [], typing, bare, onLeave, children }: {
   width: number
   height: number
   /** Where you are: "report › range e56fc91..4d1e39b · deep". */
@@ -103,11 +110,15 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
   commands?: Command[]
   /** A prompt has the keys: `:` and ctrl-p are text, not the palette. */
   typing?: boolean
+  /** No sidebar: Home, which is itself the way to every screen. */
+  bare?: boolean
+  /** Asked before the sidebar or the palette opens another screen: false keeps this one (settings with changes unsaved). */
+  onLeave?: () => boolean
   children: ReactNode
 }) {
   const shell = useContext(ShellContext)
   const { exit } = useApp()
-  const hasNav = shell.nav.length > 0
+  const hasNav = shell.nav.length > 0 && !bare
   const side = navWidth(width, hasNav)
   const body = shellBody(width, height, hasNav)
   const rows = navRows(shell.nav, sub)
@@ -118,7 +129,7 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
     id: `go:${entry.id}`,
     label: `Go to ${entry.label.toLowerCase()}`,
     reason: entry.reason,
-    run: () => shell.go(entry.id),
+    run: () => { if (!onLeave || onLeave()) shell.go(entry.id) },
   }))
   const subCommands: Command[] = sub ? sub.entries.map((entry, i) => ({ id: `sub:${i}`, label: `${sub.heading.toLowerCase()}: ${entry.label}`, key: String(i + 1), run: () => sub.pick(i) })) : []
 
@@ -131,12 +142,13 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
     if (input === 'k' || key.upArrow) return setCursor(Math.max(at - 1, 0))
     if (input === 'g' || key.home) return setCursor(0)
     if (input === 'G' || key.end) return setCursor(rows.length - 1)
-    if (key.tab || key.escape || input === 'l' || key.rightArrow) return shell.setNavFocused(false)
+    if (key.escape || input === 'l' || key.rightArrow) return shell.setNavFocused(false)
     if (key.return || input === ' ') {
       const row = rows[at]
       if (!row) return
       if (row.kind === 'nav') {
         if (row.entry.reason) return
+        if (row.entry.id !== shell.current && onLeave && !onLeave()) return
         shell.setNavFocused(false)
         return row.entry.id === shell.current ? undefined : shell.go(row.entry.id)
       }
@@ -144,24 +156,32 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
     }
   }, { isActive: !typing })
 
+  const labels = side >= 10
   const left = `${shell.repo ? `${shell.repo}` : ''}${crumb ? `${shell.repo ? '  ›  ' : ''}${crumb}` : ''}`
   const brand = `${GLYPH.brand} reviewkit`
   const room = Math.max(0, width - brand.length - 2 - headerRightWidth - 1)
 
   const status = (() => {
-    if (shell.paletteOpen) return <Text><Text color={C.accent}>↑/↓</Text><Text color={MUTED}> move · </Text><Text color={C.accent}>enter</Text><Text color={MUTED}> run · </Text><Text color={C.accent}>esc</Text><Text color={MUTED}> close</Text></Text>
-    if (shell.navFocused) return <Text><Text color={C.accent}>j/k</Text><Text color={MUTED}> move · </Text><Text color={C.accent}>enter</Text><Text color={MUTED}> open · </Text><Text color={C.accent}>tab</Text><Text color={MUTED}> back to the screen · </Text><Text color={C.accent}>q</Text><Text color={MUTED}> quit</Text></Text>
+    if (shell.paletteOpen) return <Text><Text color={C.accent}>↑/↓</Text><Text color={MUTED}> move</Text><Text color={C.border}> · </Text><Text color={C.accent}>enter</Text><Text color={MUTED}> run</Text><Text color={C.border}> · </Text><Text color={C.accent}>esc</Text><Text color={MUTED}> close</Text></Text>
+    if (shell.navFocused && toast) return <Text color={toast.tone ? TONE[toast.tone] : undefined} bold>{toast.tone === 'bad' ? '✗ ' : ''}{toast.text}</Text>
+    if (shell.navFocused) return <Text><Text color={C.accent}>j/k</Text><Text color={MUTED}> move</Text><Text color={C.border}> · </Text><Text color={C.accent}>enter</Text><Text color={MUTED}> open</Text><Text color={C.border}> · </Text><Text color={C.accent}>esc</Text><Text color={MUTED}> back to the screen</Text><Text color={C.border}> · </Text><Text color={C.accent}>q</Text><Text color={MUTED}> quit</Text></Text>
     if (statusLeft) return statusLeft
     if (toast) return <Text color={toast.tone ? TONE[toast.tone] : undefined} bold>{toast.tone === 'good' ? '✓ ' : toast.tone === 'bad' ? '✗ ' : ''}{toast.text}</Text>
     // Without a sidebar (a narrow terminal) tab has nothing to move to.
-    const fitted = keysFit(keys, width - mode.length - 3 - (statusRight ? statusRight.length + 1 : 0), hasNav ? hide : [...(hide ?? []), 'tab'])
+    // The few keys used most here; ? lists the rest.
+    const gone = hasNav ? hide ?? [] : [...(hide ?? []), 'tab']
+    // With a sidebar, esc with nothing left to undo goes to it.
+    const said = hasNav ? keys.map((entry) => (entry === 'esc back' ? 'esc sidebar' : entry)) : keys
+    const fitted = keysFit(said.filter((entry) => !gone.includes(entry.split(' ')[0])).slice(0, STATUS_KEYS), width - mode.length - 3 - (statusRight ? statusRight.length + 1 : 0), hasNav ? hide : [...(hide ?? []), 'tab'])
+    // While a field has the keys, ? and q are text: only the field's own keys are listed.
+    if (typing) fitted.splice(0, fitted.length, ...fitted.filter((entry) => entry !== '? help' && entry !== 'q quit'))
     return (
       <Text>
         {fitted.map((entry, i) => {
           const space = entry.indexOf(' ')
           const k = space < 0 ? entry : entry.slice(0, space)
           const does = space < 0 ? '' : entry.slice(space)
-          return <Text key={entry}>{i ? <Text color={MUTED}> · </Text> : null}<Text color={C.accent}>{k}</Text><Text color={MUTED}>{does}</Text></Text>
+          return <Text key={entry}>{i ? <Text color={C.border}> · </Text> : null}<Text color={C.accent}>{k}</Text><Text color={MUTED}>{does}</Text></Text>
         })}
       </Text>
     )
@@ -169,12 +189,23 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
 
   return (
     <Box flexDirection="column" width={width} height={height}>
-      <Box height={1} width={width} flexShrink={0} justifyContent="space-between">
-        <Text wrap="truncate-end"><Text color={C.brand} bold>{brand}</Text>{room > 2 && left ? <Text color={MUTED}>{'  '}{truncate(left, room)}</Text> : null}</Text>
-        {headerRight ?? null}
-      </Box>
+      {labels ? (
+        // The brand heads the sidebar; over the body, where you are: the screen in bold, then its subject.
+        <Box height={1} width={width} flexShrink={0} flexDirection="row">
+          <Box width={side} flexShrink={0}><Text color={C.brand} bold>{`  ${brand}`}</Text></Box>
+          <Box width={body.width} flexShrink={0} justifyContent="space-between" paddingLeft={2}>
+            <Text wrap="truncate-end">{title(crumb ?? '', Math.max(0, body.width - 3 - headerRightWidth))}</Text>
+            {headerRight ?? null}
+          </Box>
+        </Box>
+      ) : (
+        <Box height={1} width={width} flexShrink={0} justifyContent="space-between">
+          <Text wrap="truncate-end"><Text color={C.brand} bold>{brand}</Text>{room > 2 && left ? <Text color={MUTED}>{'  '}{truncate(left, room)}</Text> : null}</Text>
+          {headerRight ?? null}
+        </Box>
+      )}
       <Box height={body.height} width={width} flexShrink={0} flexDirection="row">
-        {side ? <Sidebar rows={rows} width={side} height={body.height} cursor={shell.navFocused ? at : -1} current={shell.current} sub={sub} /> : null}
+        {side ? <Sidebar rows={rows} width={side} height={body.height} cursor={shell.navFocused ? at : -1} current={shell.current} sub={sub} repo={shell.repo} /> : null}
         <Box width={body.width} height={body.height} flexDirection="column" overflow="hidden">
           {shell.paletteOpen
             ? <Palette commands={[...commands, ...subCommands, ...destinations]} width={body.width} height={body.height} onClose={() => shell.setPaletteOpen(false)} />
@@ -201,34 +232,86 @@ function navRows(nav: NavEntry[], sub?: SubNav): NavRow[] {
   ]
 }
 
-function Sidebar({ rows, width, height, cursor, current, sub }: { rows: NavRow[]; width: number; height: number; cursor: number; current?: NavId; sub?: SubNav }) {
+/** "report  ›  PR #7 · deep": the screen in bold, the rest muted. */
+function title(crumb: string, room: number): ReactNode {
+  const text = truncate(crumb, room)
+  const cut = text.indexOf('  ›  ')
+  const screen = cut < 0 ? text : text.slice(0, cut)
+  const rest = cut < 0 ? '' : text.slice(cut + 5)
+  return <Text><Text bold>{screen.charAt(0).toUpperCase() + screen.slice(1)}</Text>{rest ? <Text color={MUTED}>{'   '}{rest}</Text> : null}</Text>
+}
+
+/**
+ * The screens, then the open screen's own entries under a heading. The screen
+ * you are on is a pill: the soft fill, the accent and a `▌`, so it reads without
+ * colour too; with the sidebar focused the cursor is the selected row's fill.
+ * Where the rows fit, a blank row sets the screens apart, and the repository
+ * sits at the bottom.
+ */
+function Sidebar({ rows, width, height, cursor, current, sub, repo }: { rows: NavRow[]; width: number; height: number; cursor: number; current?: NavId; sub?: SubNav; repo?: string }) {
   const inner = width - 1
   const icons = width < 10
   const shown = icons ? rows.filter((row) => row.kind !== 'heading') : rows
+  const navCount = shown.filter((row) => row.kind === 'nav').length
+  const spaced = !icons && height >= shown.length + navCount + 4
+  const pad = icons ? 0 : 1
+  // First the rows, each with its fill; then the blank rows between them, which a fill reaches halfway into.
+  type Line = { key: string; fill?: string; node?: ReactNode }
+  const items: Line[] = []
+  if (!icons) items.push({ key: 'top' })
+  for (const row of shown) {
+    const index = rows.indexOf(row)
+    const selected = index === cursor
+    if (row.kind === 'heading') {
+      items.push({ key: `h:${row.text}` })
+      items.push({ key: `h2:${row.text}`, node: <Text color={MUTED}>{`   ${row.text}`.padEnd(inner)}</Text> })
+      continue
+    }
+    const here = row.kind === 'nav' ? row.entry.id === current : row.index === sub?.active
+    const disabled = row.kind === 'nav' && Boolean(row.entry.reason)
+    const text = row.kind === 'nav'
+      ? (icons ? ` ${NAV_ICON[row.entry.id]}` : `${NAV_ICON[row.entry.id]}  ${row.entry.label}`)
+      : (icons ? ` ${row.index + 1}` : `   ${row.label}`)
+    const count = !icons && row.kind === 'sub' && row.count !== undefined ? String(row.count) : ''
+    const live = row.kind === 'nav' && row.entry.live && !icons ? '●' : ''
+    const fill = selected ? C.selectedBg : here && !icons ? C.pillBg : undefined
+    const fg = selected ? C.selectedFg : disabled ? MUTED : here ? C.accent : undefined
+    const room = inner - pad - 2 - 1
+    const end = count || live
+    items.push({
+      key: row.kind === 'nav' ? row.entry.id : `s:${row.index}`,
+      fill: PLAIN ? undefined : fill,
+      node: (
+        <Box width={inner - pad} height={1} backgroundColor={fill} justifyContent="space-between">
+          <Text wrap="truncate-end">
+            <Text color={selected ? C.selectedFg : C.accent}>{here ? '▌' : ' '}</Text>
+            <Text color={fg} bold={here || selected} dimColor={disabled && !selected}>{` ${truncate(text, room - end.length)}`}</Text>
+          </Text>
+          {end ? <Text color={selected ? C.selectedFg : live ? C.info : MUTED}>{`${end} `}</Text> : null}
+        </Box>
+      ),
+    })
+    if (spaced && row.kind === 'nav') items.push({ key: `gap:${row.entry.id}` })
+  }
+  const lines: ReactNode[] = items.map((item, i) => (
+    <Box key={item.key} width={inner} height={1} paddingLeft={pad} flexShrink={0}>
+      {item.node ?? <HalfRow width={inner - pad} above={items[i - 1]?.node ? items[i - 1].fill : undefined} below={items[i + 1]?.node ? items[i + 1].fill : undefined} />}
+    </Box>
+  ))
+  // "poolproof · main": the repository, then its branch under it.
+  const [name, branch] = repo ? [repo.split(' · ')[0], repo.split(' · ').slice(1).join(' · ')] : []
+  const foot = repo && !icons ? (branch ? 3 : 2) : 0
+  const room = Math.max(0, height - foot)
   return (
-    <Box width={width} height={height} flexShrink={0} flexDirection="column" borderStyle="single" borderTop={false} borderBottom={false} borderLeft={false} borderColor={C.border}>
-      {!icons ? <Text color={MUTED}>{' NAVIGATE'.padEnd(inner)}</Text> : null}
-      {shown.map((row, i) => {
-        const index = rows.indexOf(row)
-        const selected = index === cursor
-        if (row.kind === 'heading') return <Text key={`h:${row.text}`} color={MUTED}>{`\n ${row.text}`.padEnd(inner)}</Text>
-        const here = row.kind === 'nav' ? row.entry.id === current : row.index === sub?.active
-        const disabled = row.kind === 'nav' && Boolean(row.entry.reason)
-        const mark = here ? '▌' : ' '
-        const text = row.kind === 'nav'
-          ? (icons ? ` ${NAV_ICON[row.entry.id]}` : ` ${NAV_ICON[row.entry.id]} ${row.entry.label}`)
-          : (icons ? ` ${row.index + 1}` : `   ${row.label}${row.count !== undefined ? ` ${row.count}` : ''}`)
-        const live = row.kind === 'nav' && row.entry.live && !icons ? ' ●' : ''
-        return (
-          <Box key={row.kind === 'nav' ? row.entry.id : `s:${row.index}`} width={inner} height={1} backgroundColor={selected ? C.selectedBg : undefined}>
-            <Text wrap="truncate-end">
-              <Text color={selected ? C.selectedFg : C.accent}>{mark}</Text>
-              <Text color={selected ? C.selectedFg : disabled ? MUTED : here ? C.accent : undefined} bold={here || selected} dimColor={disabled && !selected}>{truncate(text, inner - 1 - live.length)}</Text>
-              {live ? <Text color={selected ? C.selectedFg : C.info}>{live}</Text> : null}
-            </Text>
-          </Box>
-        )
-      }).filter((_, i) => i < height)}
+    <Box width={width} height={height} flexShrink={0} flexDirection="column" justifyContent="space-between" borderStyle="single" borderTop={false} borderBottom={false} borderLeft={false} borderColor={C.border}>
+      <Box flexDirection="column" height={Math.min(lines.length, room)} overflow="hidden">{lines.slice(0, room)}</Box>
+      {foot && height >= lines.length + foot ? (
+        <Box flexDirection="column" flexShrink={0}>
+          <Text color={MUTED} wrap="truncate-end">{`   ${truncate(name ?? '', inner - 3)}`}</Text>
+          {branch ? <Text color={MUTED} wrap="truncate-end">{`   ⎇ ${truncate(branch, inner - 5)}`}</Text> : null}
+          <Text> </Text>
+        </Box>
+      ) : null}
     </Box>
   )
 }

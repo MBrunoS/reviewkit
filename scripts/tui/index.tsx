@@ -16,6 +16,7 @@ import { initialRun, openSource, safeSource, type OpenedRun } from './source'
 import { keptGroups } from './process-group'
 import { openStarter, RUN_START_WAITING } from './start-preview'
 import { openSetup } from './setup'
+import { MODE, PLAIN, screenColors } from './theme'
 
 export { previewChild } from './start-preview'
 
@@ -43,6 +44,13 @@ export async function main({ positionals }: Args): Promise<void> {
       if (run.state === 'finished') initial = source.open(id)
       else watch = id
     }
+    // Truecolor: the terminal's own background and text colour become the theme's while the TUI runs, and go back on exit, however it exits.
+    const recolor = MODE === 'truecolor' && !PLAIN && process.stdout.isTTY
+    const restore = () => { process.stdout.write(screenColors.reset) }
+    if (recolor) {
+      process.stdout.write(screenColors.set)
+      process.once('exit', restore)
+    }
     const app = render(<App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} watch={watch} home={named === undefined} repo={repoName(source.root)} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
@@ -53,7 +61,9 @@ export async function main({ positionals }: Args): Promise<void> {
       // cli.ts has checked for a terminal. Ink would otherwise draw nothing until exit when CI is set.
       interactive: true,
     })
-    await app.waitUntilExit()
+    await app.waitUntilExit().finally(() => {
+      if (recolor) { restore(); process.off('exit', restore) }
+    })
     // ctrl-c closed the wizard while run start writes the run: this process waits for it (process-group.ts).
     if (keptGroups()) console.error(RUN_START_WAITING)
   } finally {

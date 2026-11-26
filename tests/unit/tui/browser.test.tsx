@@ -54,7 +54,8 @@ describe.each(SIZES)('report browser at $columns×$rows', (size) => {
     expect(frames.list.indexOf('Request changes')).toBeLessThan(frames.list.indexOf('Blockers'))
     expect(frames.list.indexOf('Blockers')).toBeLessThan(frames.list.indexOf('Should fix'))
     expect(frames.list.indexOf('Should fix')).toBeLessThan(frames.list.indexOf('Also noted'))
-    expect(frames.expanded).toContain('Fix')
+    // In the pane under the list (lower case), or expanded in place.
+    expect(frames.expanded).toMatch(/fix/i)
     expect(frames.filtered).toContain('Tenant check')
     expect(frames.filtered).not.toContain('Timeout error')
     app.unmount()
@@ -65,7 +66,8 @@ describe.each(SIZES)('report browser at $columns×$rows', (size) => {
     await settle()
     const frames: Record<string, string> = { handoff: frame() }
     frames.caseExpanded = await press(KEY.enter)
-    frames.checkExpanded = await press('G', 'k')
+    // With a details pane, enter moved into it: esc comes back to the list first.
+    frames.checkExpanded = await press(...(size.rows >= 24 ? [KEY.escape] : []), 'G', 'k')
     frames.guide = await press(']')
     for (const [label, text] of Object.entries(frames)) {
       fits(text, size)
