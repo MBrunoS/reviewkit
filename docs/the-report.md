@@ -114,7 +114,7 @@ It checks the shape, not whether the evidence is convincing. That part is still 
 ## After the review
 
 - **Issue drafts** for Follow-ups are offered one at a time. Each is filed only on your yes; declined drafts stay next to the report.
-- **`--post`** offers to post the report as a PR comment, after showing it to you.
+- **`--post`** offers to post the report as a PR comment, after showing it to you. When an earlier review of the PR raised findings this one no longer does, the comment ends with them, under **Resolved since run …** ([finding-lifecycle.md](finding-lifecycle.md#posting-to-the-pr)).
 - **What it cost** goes on the report's last line, `Usage: …`: how the review compares with your usual one at the same level, whether the PR was big enough to explain the cost, and the stages that read the most. It's never posted to the PR. See "What a review costs" below.
 
   ```
