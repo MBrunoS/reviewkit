@@ -34,7 +34,7 @@ describe('the run start command', () => {
     expect(parsed(startArgv(choice({ target: { kind: 'range', range: 'origin/main..HEAD' }, level: 'lite' })))).toEqual({
       positionals: [], values: { range: 'origin/main..HEAD', lite: true },
     })
-    expect(parsed(startArgv(choice({ target: { kind: 'uncommitted', staged: true, intent: '  Retry saves once ' }, level: 'standard', purpose: 'qa' })))).toEqual({
+    expect(parsed(startArgv(choice({ target: { kind: 'uncommitted', staged: true, intent: '  Retry saves once ' }, level: 'standard', purpose: 'testing' })))).toEqual({
       positionals: [], values: { uncommitted: true, staged: true, intent: 'Retry saves once', standard: true, qa: true },
     })
     // An empty intent is no intent: Lite only.
@@ -43,9 +43,9 @@ describe('the run start command', () => {
 
   it('refuses what run start would refuse', () => {
     expect(() => startArgv(choice({ target: { kind: 'commit', rev: 'HEAD' }, full: true }))).toThrow(/always reviewed whole/)
-    expect(() => startArgv(choice({ purpose: 'qa', level: 'lite' }))).toThrow(/QA runs at Standard, or Deep/)
+    expect(() => startArgv(choice({ purpose: 'testing', level: 'lite' }))).toThrow(/QA runs at Standard, or Deep/)
     expect(() => startArgv(choice({ target: { kind: 'uncommitted', staged: false }, level: 'deep' }))).toThrow(/Lite only/)
-    expect(() => startArgv(choice({ target: { kind: 'uncommitted', staged: false }, purpose: 'qa' }))).toThrow(/needs --intent/)
+    expect(() => startArgv(choice({ target: { kind: 'uncommitted', staged: false }, purpose: 'testing' }))).toThrow(/needs --intent/)
     expect(() => startArgv(choice({ level: 'quick' as never }))).toThrow(/unknown level/)
     expect(() => startArgv(choice({ target: { kind: 'pr', pr: 0 } }))).toThrow(/a PR is a number/)
     expect(() => startArgv(choice({ target: { kind: 'pr', pr: 1.5 } }))).toThrow(/a PR is a number/)
@@ -114,7 +114,7 @@ describe('the run start command', () => {
     expect(levelProblem('auto', unstated, 'review')).toBeUndefined()
     expect(levelProblem('lite', unstated, 'review')).toBeUndefined()
     expect(levelProblem('standard', unstated, 'review')).toMatch(/Lite only/)
-    expect(levelProblem('ultra', { kind: 'pr', pr: 7 }, 'qa')).toMatch(/QA runs at Standard/)
+    expect(levelProblem('ultra', { kind: 'pr', pr: 7 }, 'testing')).toMatch(/QA runs at Standard/)
     expect(qaProblem(false, undefined)).toMatch(/^--qa needs a "## Running the app" section in \.reviewkit\/project\.md/)
     expect(qaProblem(true, unstated)).toMatch(/needs a one-line intent/)
     expect(qaProblem(true, { kind: 'pr', pr: 7 })).toBeUndefined()

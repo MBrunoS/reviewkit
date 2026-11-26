@@ -7,6 +7,7 @@ import { validateReviewArtifacts, type Review } from './check-review'
 import { COMMANDS, toolRoot } from './cli'
 import { LEVEL_FLAGS, levelOverride, type ReviewLevel } from './depth'
 import { parseRunId } from './runs'
+import { levelTraits } from './profiles'
 import { repoRoot } from './run-context'
 import { HeadChanged, startReview } from './run-start'
 import { dbPath } from './repo'
@@ -46,27 +47,19 @@ function optionsOf(values: Args['values']): Options {
 }
 
 /**
- * Headless Claude's effort per level, passed as `--effort`, which overrides the
- * user's `effortLevel` for the session. Standard runs at medium, like Codex's
- * Standard subagents: at the user's high, 16.5k of a measured Standard run's
- * 39k output tokens were thinking (#86). Other levels keep the user's setting.
- */
-export const HEADLESS_CLAUDE_EFFORT: Partial<Record<string, 'low' | 'medium' | 'high'>> = { standard: 'medium' }
-
-/**
  * Whether the launcher starts one agent session per stage. A headless review
  * was one growing session: the report stage re-read every earlier stage's
  * diffs, reads and drafts on each call (#91). A session per stage gets its
  * skill, its inputs and the files earlier stages wrote. At Standard, explain
  * and plan share one (`sessionStages`).
  *
- * Standard and Lite only: every stage of theirs runs inline (Lite has one).
- * Deep and Ultra stay one session. Their layout dispatches explain and nearby
+ * The level decides (`perStageSessions` in profiles.ts): Standard and Lite,
+ * every stage of theirs runs inline (Lite has one). Deep and Ultra stay one session. Their layout dispatches explain and nearby
  * to background subagents that run beside the coordinator's inline stages;
  * a `--print` session per stage would serialize them, or exit before a
  * subagent finished.
  */
-export const perStageSessions = (run: Pick<Run, 'level'>): boolean => ['standard', 'lite', 'quick'].includes(run.level)
+export const perStageSessions = (run: Pick<Run, 'level'>): boolean => levelTraits(run.level).perStageSessions
 
 /**
  * The first line of a headless prompt: what `reviewkit usage` and
@@ -151,10 +144,12 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   // the guard refuses any Bash call that could write a file or run another program. Any failure of
   // the hook, such as a missing bundle, exits 2, which refuses the call too.
   const hooks = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${quotedCli} headless-guard || exit 2` }] }] }
+  const effort = levelTraits(run.level).headlessEffort
   const args = host === 'claude' ? [
     '--print', '--permission-mode', 'dontAsk', '--strict-mcp-config', '--setting-sources', 'user',
     '--plugin-dir', root,
-    ...(HEADLESS_CLAUDE_EFFORT[run.level] ? ['--effort', HEADLESS_CLAUDE_EFFORT[run.level]!] : []),
+    // The level's effort overrides the user's `effortLevel` for the session; most levels keep the user's.
+    ...(effort ? ['--effort', effort] : []),
     '--tools', 'Bash,Read,Glob,Grep,Write,Edit,Agent',
     '--settings', JSON.stringify({ permissions: { allow }, hooks, disableAllHooks: false }),
     '--', prompt,
@@ -238,8 +233,8 @@ export type LaunchSession = (stages?: Stage[]) => Promise<string | undefined>
  * two, `submit`'s claim of plan runs the same budget checkpoint `work` does.
  */
 export function sessionStages(run: Pick<Run, 'level'>, first: Stage, rows: Pick<StageRow, 'stage' | 'state'>[]): Stage[] {
-  const shared: Stage[] = ['explain', 'plan']
-  if (run.level !== 'standard' || !shared.includes(first)) return [first]
+  const shared = levelTraits(run.level).sharedSession
+  if (!shared.includes(first)) return [first]
   const open = (stage: Stage) => !['done', 'skipped', 'failed'].includes(rows.find((row) => row.stage === stage)?.state ?? '')
   return [first, ...shared.filter((stage) => stage !== first && open(stage))]
 }

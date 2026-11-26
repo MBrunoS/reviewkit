@@ -9,13 +9,14 @@
  * run start only sets the run up: an agent session reviews it. The last step
  * says how to hand the run to one (start.ts, nextSteps).
  */
+import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
 import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
 import { safeText, truncate, wrap } from '../model'
 import {
   commandLine, commandRows, estimateText, excludeGlobProblem, fixedLevel, fullProblem, intentProblem, levelProblem, levelText, nextSteps, prProblem,
-  purposeText, qaProblem, rangeProblem, revProblem, startArgv, startedRun, targetText,
+  purposeFor, purposeOptions, purposeText, rangeProblem, revProblem, startArgv, startedRun, targetText,
   type Existing, type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
 import type { PreviewInput, StartOutcome, StartPreview, Starter } from '../start-preview'
@@ -76,7 +77,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const [cursor, setCursor] = useState(0)
   const [detected, setDetected] = useState<Detected>({ state: 'looking' })
   const [target, setTarget] = useState<TargetChoice>()
-  const [purpose, setPurpose] = useState<Purpose>('review')
+  const [purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)
   const [level, setLevel] = useState<'auto' | ReviewLevel>('auto')
   const [full, setFull] = useState(false)
   const [existing, setExisting] = useState<Existing>('refuse')
@@ -101,11 +102,11 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
 
   // Find the target as run start with no target does, and preview it, as soon as the wizard opens.
   useEffect(() => {
-    starter.preview({ purpose: 'review', full: false, exclude: [] }, abort.current.signal).then(
+    starter.preview({ purpose: DEFAULT_PURPOSE, full: false, exclude: [] }, abort.current.signal).then(
       (preview) => {
         if (abort.current.signal.aborted) return
         setDetected({ state: 'found', preview })
-        remember(previewInput({ target: preview.target, purpose: 'review', full: false, exclude: [] }), { data: preview })
+        remember(previewInput({ target: preview.target, purpose: DEFAULT_PURPOSE, full: false, exclude: [] }), { data: preview })
       },
       (error: unknown) => { if (!abort.current.signal.aborted) setDetected({ state: 'none', why: safeText((error as Error).message) }) },
     )
@@ -139,7 +140,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     // A choice the new target rules out goes back to its default.
     if (fullProblem(picked)) setFull(false)
     if (levelProblem(level, picked, purpose)) setLevel('auto')
-    if (purpose === 'qa' && qaProblem(runsApp, picked)) setPurpose('review')
+    setPurpose(purposeFor(purpose, runsApp, picked))
     go('purpose')
   }
 
@@ -161,11 +162,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       ]
     }
     if (step === 'purpose') {
-      const qa = qaProblem(runsApp, target)
-      return [
-        { id: 'review', label: 'Code review', details: ['Problems in the code: findings ready to paste as PR comments.'] },
-        { id: 'qa', label: 'QA', details: ['Plans test cases, tries the riskiest on a private copy of the app, and leaves a checklist for what only a person can check. No code review.'], ...(qa ? { disabled: qa } : {}) },
-      ]
+      return purposeOptions(runsApp, target)
     }
     if (step === 'level') {
       const data = current?.data
@@ -191,7 +188,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
               ...(e?.usual ? [`${levelName(of)} estimate: ${e.usual}.`] : []),
               ...(e?.confirm && e.why ? [`run start asks you to confirm first: ${e.why}.`] : []),
               ...(e?.cost?.unavailable ? [`No amount: ${e.cost.unavailable}.`] : []),
-              ...(of === 'ultra' ? ['Never picked automatically: Deep with its own budget, and optional extras such as the mutation check.'] : []),
+              ...(levelTraits(of).about ? [levelTraits(of).about!] : []),
             ],
             ...(problem ? { disabled: problem } : {}),
           }

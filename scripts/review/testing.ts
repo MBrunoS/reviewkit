@@ -6,47 +6,36 @@
  * The user-facing name lives only here (`TESTING_NAME`, `TESTING_FLAG`), so a
  * rename is a change to these constants, the review skill's request table and
  * the docs. Code, skills and JSON say "testing" (`purpose: 'testing'`).
+ *
+ * What a testing run is, which stages it has and that it is no code-review
+ * history, is its run profile (profiles.ts). This module holds only its names
+ * and texts, and what `run start --qa` accepts.
  */
-import type { Stage } from './runs'
+import { levelName, type StoredLevel } from './depth'
 
 /** What people call a testing run. */
 export const TESTING_NAME = 'QA'
 /** The `run start` flag that starts one, without dashes. */
 export const TESTING_FLAG = 'qa'
 /** The value a testing run records as `RunConfig.purpose` and review.json's `purpose`. */
-export const TESTING_PURPOSE = 'testing'
+export const TESTING_PURPOSE = 'testing' as const
 
-/** The stages a testing run skips from the start. Second-explain and lenses are Ultra's, which a testing run refuses. */
-export const TESTING_SKIPS: readonly Stage[] = ['explain', 'audit', 'nearby']
+/** Why a testing run has no explain, audit or nearby: the reason its report's `Skipped:` line gives. */
 export const TESTING_SKIP_REASON = `${TESTING_NAME} run: no code review`
 
 /** Every view of a testing review says this, so no one reads its missing findings as a clean review. */
 export const NOT_A_CODE_REVIEW = 'Not a code review: the code and its tests were not reviewed, and no code findings were looked for.'
 
-export const isTestingRun = (run: { config?: { purpose?: string } | null }): boolean => run.config?.purpose === TESTING_PURPOSE
-
 /**
- * The one SQL predicate that keeps testing runs out of code-review history:
- * incremental bases, reviewed heads, finding lifecycle, Lite escalation,
- * estimate training and stage yield. `alias` is the runs table's alias.
+ * Why `run start --qa` can't go ahead with these options, or undefined. `startsAt` is the levels a
+ * testing run's profile starts at (`startLevels`), the first without a level flag.
  */
-export const notTestingSql = (alias = ''): string =>
-  `COALESCE(json_extract(${alias ? `${alias}.` : ''}config_json, '$.purpose'), '') <> '${TESTING_PURPOSE}'`
-
-/** The same rule for runs already read: code-review history only. */
-export const codeReviewRuns = <T extends { config?: { purpose?: string } | null }>(runs: T[]): T[] => runs.filter((run) => !isTestingRun(run))
-
-/** The skips a testing run starts with. Execute and hand-off run even when settings turn them off: the flag asks for them. */
-export function testingSkips(settings: Record<'execute' | 'handoff', { run: boolean; reason?: string }>): { skip: Partial<Record<Stage, string>>; overridden: ('execute' | 'handoff')[] } {
-  const skip: Partial<Record<Stage, string>> = {}
-  for (const stage of TESTING_SKIPS) skip[stage] = TESTING_SKIP_REASON
-  return { skip, overridden: (['execute', 'handoff'] as const).filter((stage) => !settings[stage].run) }
-}
-
-/** Why `run start --qa` can't go ahead with these options, or undefined. */
-export function testingOptionProblem(values: { level?: string; sinceLast?: boolean; uncommitted?: boolean; intent?: string }): string | undefined {
+export function testingOptionProblem(values: { level?: string; startsAt: readonly StoredLevel[]; sinceLast?: boolean; uncommitted?: boolean; intent?: string }): string | undefined {
   const flag = `--${TESTING_FLAG}`
-  if (values.level === 'lite' || values.level === 'ultra') return `reviewkit run start: ${flag} runs at Standard, or Deep with --deep; --${values.level} doesn't apply`
+  const [first, ...others] = values.startsAt
+  if (values.level !== undefined && !(values.startsAt as readonly string[]).includes(values.level)) {
+    return `reviewkit run start: ${flag} runs at ${[levelName(first), ...others.map((level) => `${levelName(level)} with --${level}`)].join(', or ')}; --${values.level} doesn't apply`
+  }
   if (values.sinceLast) return `reviewkit run start: ${flag} always tests the whole change; drop --since-last`
   if (values.uncommitted && values.intent === undefined) return `reviewkit run start: ${flag} on uncommitted work needs --intent "<one line>": ${TESTING_NAME} tests against a stated intent`
   return undefined

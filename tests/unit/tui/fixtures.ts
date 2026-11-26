@@ -40,7 +40,8 @@ export function fixtureSource(runs: { id: string; review: Review; finishedAt?: s
   const marks = new Map<string, Map<string, Mark>>()
   const summary = ({ id, review, finishedAt }: (typeof runs)[number]): RunSummary => ({
     id, state: 'finished', subject: review.subject.pullRequest ? `PR #${review.subject.pullRequest}` : 'commit', pr: review.subject.pullRequest ?? -1,
-    target: `pr-${review.subject.pullRequest}`, level: review.level ?? 'standard', qa: review.purpose === 'testing',
+    target: `pr-${review.subject.pullRequest}`, level: review.level ?? 'standard',
+    ...(review.purpose === 'testing' ? { label: 'QA', codeFindings: false } : { codeFindings: true }),
     createdAt: '2026-11-20T09:40:00.000Z', finishedAt: finishedAt ?? '2026-11-20T10:00:00.000Z', findings: review.findings.length,
   })
   const source: ReviewSource = {

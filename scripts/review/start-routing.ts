@@ -14,7 +14,7 @@ import { chooseDepth, type ReviewLevel } from './depth'
 import { liteRunsToEscalate, moveCoverage, unionCoverage, type Coverage, type Escalation, type EscalationCandidate, type RouteRecord } from './lite-misses'
 import type { RenameGroup } from './mechanical'
 import type { ChangeSignals } from './routing-signals'
-import { plannedSkips, type Stage } from './runs'
+import { plannedSkips, type Stage, type StagePlan } from './runs'
 import type { EffectiveStage } from './settings'
 import { sharedPaths, type SharedPath, type SharedPathRules } from './shared-paths'
 import { discoverWorkspaces, workspaceFiles, workspaceUnit, type WorkspaceMap } from './workspaces'
@@ -59,10 +59,14 @@ export function unitsTouched(candidates: string[], workspaces: TouchedWorkspaces
 
 export type Depth = ReturnType<typeof chooseDepth>
 
+/** The only level uncommitted work without a stated intent runs at. */
+export const UNSTATED_LEVEL: ReviewLevel = 'lite'
+
 /**
  * The run's level and how it was chosen. Uncommitted work without a stated
- * intent runs at Lite only; a QA run defaults to Standard; otherwise the
- * reviewer's override, else routing. `automatic` is what routing would pick.
+ * intent runs at Lite only; a purpose with a level of its own (QA's Standard)
+ * starts there; otherwise the reviewer's override, else routing. `automatic`
+ * is what routing would pick.
  */
 export function routeRun(input: {
   changes: ChangeSignals
@@ -72,31 +76,32 @@ export function routeRun(input: {
   override: ReviewLevel | undefined
   /** Uncommitted work without `--intent`. */
   unstated: boolean
-  testing: boolean
+  /** The purpose's own level without a flag (`PurposeDefinition.defaultLevel`), which replaces routing's. */
+  defaultLevel: ReviewLevel | undefined
   renames: RenameGroup[]
   units: string[]
   shared: SharedPath[]
 }): { depth: Depth; routing: RouteRecord } {
-  const { changes, riskPaths, patterns, renames, units, shared, unstated, testing, override } = input
-  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? 'lite' : override ?? (testing ? 'standard' : undefined), renames, units, shared)
+  const { changes, riskPaths, patterns, renames, units, shared, unstated, defaultLevel, override } = input
+  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? UNSTATED_LEVEL : override ?? defaultLevel, renames, units, shared)
   const automatic = chooseDepth(changes, riskPaths, patterns, undefined, renames, units, shared)
-  const routing: RouteRecord = { source: unstated || override || testing ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
+  const routing: RouteRecord = { source: unstated || override || defaultLevel ? 'override' : 'automatic', automatic: automatic.level, reason: automatic.reason }
   return { depth, routing }
 }
 
 /**
  * The stages skipped from the start, before Ultra's second explainer is
- * settled: a QA run's own skips, else the level's. A headless run never
- * executes PR code and stops before hand-off.
+ * settled: the stages the run's profile doesn't have, and those the settings
+ * turn off when the profile follows them. A headless run never executes PR
+ * code and stops before hand-off.
  */
 export function startSkips(input: {
-  level: ReviewLevel
+  /** The run's profile: the stages it has (profiles.ts). */
+  plan: StagePlan
   effective: Record<'nearby' | 'execute' | 'handoff', EffectiveStage>
-  /** A QA run's skips (testing.ts), which replace the level's. */
-  testingSkip: Partial<Record<Stage, string>> | undefined
   headless: boolean | undefined
 }): Partial<Record<Stage, string>> {
-  const skip = input.testingSkip ?? plannedSkips(input.level, input.effective)
+  const skip = plannedSkips(input.plan, input.effective)
   if (input.headless) {
     skip.execute = 'headless review does not run PR code'
     skip.handoff = 'headless Phase A'

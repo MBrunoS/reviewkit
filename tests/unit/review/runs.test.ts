@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureRepo, openDb, startRun, type Db, type Run } from '../../../scripts/review/state'
 import { claim } from '../../../scripts/review/work'
-import { hasParaphrase, isOptInStage, nextStages, parseRunId, runId, plannedSkips, refusal, STANDARD_NEARBY, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+import { hasParaphrase, isOptInStage, nextStages, parseRunId, runId, plannedSkips as planned, refusal, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+import { resolveProfile, STANDARD_NEARBY } from '../../../scripts/review/profiles'
+
+/** The skips a code review at `level` starts with: the stages its profile doesn't have, and the settings'. */
+const plannedSkips = (level: string, settings: Parameters<typeof planned>[1]) => planned(resolveProfile('review', level), settings)
 
 const run = (states: Partial<Record<Stage, StageState>>): StageRow[] =>
   STAGES.filter((stage) => !isOptInStage(stage) || stage in states)

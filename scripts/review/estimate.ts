@@ -7,15 +7,52 @@
  * nearby are compared only with runs that ran them the same way (inline or in
  * a background subagent). The run's estimate is the sum over those stages, in
  * token categories. A stage with no comparable history falls back to the
- * whole-review model (`estimateInput` in depth.ts), and says so.
+ * whole-review model (`estimateInput`), and says so.
  *
  * Pure: history in, estimate out. run-start.ts prints and stores it; `usage`
  * and `compare` show it against what the run actually used.
  */
-import { confirmation, estimateInput, levelName, scaleFactor, type StoredLevel, type UsageSample } from './depth'
+import { BIG_DIFF_BYTES, compareToUsual, levelName, sizeNote, type StoredLevel, type UsageSample } from './depth'
+import { levelTraits } from './profiles'
 import { estimateCost, formatAmount, tokenKinds, type Rates } from './rates'
 import { STAGES as RUN_STAGES } from './runs'
 import { inputOf, STAGES, type Stage, type Tokens, type UsageRow } from './usage'
+
+/**
+ * How much a past review's input scales to a diff of `diffBytes`: its fixed
+ * part (the level's typical input, profiles.ts) stays, the rest grows with the
+ * diff. A ratio, so stage and token category breakdowns scale the same way as
+ * the total.
+ */
+export function scaleFactor(level: StoredLevel, sampleInput: number, sampleDiffBytes: number, diffBytes: number): number {
+  if (sampleInput <= 0) return 1
+  // Planning, setup and validation have a cost even when the patch is small.
+  const fixed = Math.min(levelTraits(level).typicalInput, sampleInput)
+  return (fixed + (sampleInput - fixed) * (diffBytes + 16_384) / (sampleDiffBytes + 16_384)) / sampleInput
+}
+
+/**
+ * A level that always confirms (Ultra) always asks. Others ask for a review
+ * twice the usual cost or, with nothing to compare, a big diff.
+ */
+export function confirmation(inputTokens: number, level: StoredLevel, diffBytes: number, history: UsageSample[]) {
+  const usual = compareToUsual(inputTokens, level, history)
+  const size = sizeNote(diffBytes, history)
+  if (levelTraits(level).alwaysConfirms) return { usual: usual?.text ?? null, size, confirm: true, why: `${levelName(level)} always requires confirmation` }
+  const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES
+  const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ''}` : `${size}, with no past ${levelName(level)} review here to compare`
+  return { usual: usual?.text ?? null, size, confirm, why }
+}
+
+/** The whole-review model: past total input at this level, scaled by diff size. */
+export function estimateInput(level: StoredLevel, diffBytes: number, history: UsageSample[]) {
+  const comparable = history.filter((sample) => sample.level === level)
+    .map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes))
+    .sort((a, b) => a - b)
+  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : levelTraits(level).typicalInput + 12 * diffBytes
+  const inputTokens = Math.ceil(predicted / 1_000) * 1_000
+  return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) }
+}
 
 /** A finished run's recorded usage, as a source of per-stage history. */
 export interface StageSample {

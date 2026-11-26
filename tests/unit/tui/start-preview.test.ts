@@ -172,10 +172,10 @@ describe('previewing a start', () => {
     repo.git('checkout', '-q', '-b', 'task')
     const big = Array.from({ length: 20 }, (_, i) => i * 3)
     repo.commit('Save tasks', { 'src/task.ts': edit(TASK, big), 'src/list.ts': edit(LIST, big), 'src/auth/session.ts': 'export const s = 1\n' })
-    for (const [purpose, flags] of [['review', []], ['qa', ['--qa']]] as const) {
-      if (purpose === 'qa') repo.put('.reviewkit/project.md', '# Notes\n\n## Running the app\n\npnpm dev\n')
+    for (const [purpose, flags] of [['review', []], ['testing', ['--qa']]] as const) {
+      if (purpose === 'testing') repo.put('.reviewkit/project.md', '# Notes\n\n## Running the app\n\npnpm dev\n')
       const shown: StartPreview = await preview({ target: { kind: 'commit', rev: 'HEAD' }, purpose })
-      const started = runStart('--commit', 'HEAD', ...(purpose === 'qa' ? [] : ['--deep']), ...flags)
+      const started = runStart('--commit', 'HEAD', ...(purpose === 'testing' ? [] : ['--deep']), ...flags)
       expect(started.status, started.stderr).toBe(0)
       const id = /→ run (\S+),/.exec(started.stdout)![1]
       const db = openDb(join(dir, 'state.db'))
@@ -185,7 +185,7 @@ describe('previewing a start', () => {
           expect(shown.route).toMatchObject({ level: run.config!.routing!.automatic, reason: run.config!.routing!.reason })
           expect(shown.route!.level).toBe('deep')
         }
-        const level = purpose === 'qa' ? 'standard' : 'deep'
+        const level = purpose === 'testing' ? 'standard' : 'deep'
         expect(run.level).toBe(level)
         expect(shown.estimates.find((e) => e.level === level)!.inputTokens).toBe(runEstimateOf(db, run.key)!.inputTokens)
       } finally {

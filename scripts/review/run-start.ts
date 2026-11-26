@@ -44,12 +44,13 @@ import { housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPr
 import { markWorkspaceOwner, workspaceOwner } from './repo'
 import { describeTarget, prKey, short } from './target'
 import { fastApprovalInput } from './fast-approval'
-import { explanationLayout, levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
+import { levelName, levelOverride, riskPathRules, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
 import { describeEstimate, estimateReview, type ReviewEstimate } from './estimate'
 import { coverageOf } from './lite-misses'
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
-import { parseRunId, plannedSkips } from './runs'
+import { overriddenSettings, parseRunId, plannedSkips } from './runs'
+import { countsAsReview, purposeDefinition, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
 import { openRun, repoRoot } from './run-context'
 import { RUN_COMMANDS } from './cli'
 import { assessScope, scopeFromIntent } from './scope'
@@ -61,13 +62,13 @@ import { targetNumber, cancelRun, getRun, hashArtifacts, lastFinished, openRepoD
 import { noInput } from './spawn'
 import { enabledLenses } from './ultra-lenses'
 import { sharedPathRules } from './shared-paths'
-import { codeReviewRuns, isTestingRun, NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem, testingSkips } from './testing'
+import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from './testing'
 import {
   authorsWords, fetchPr, fetchPrContext, HeadChanged, HeadUnreachable, inferTarget, resolveLocal, TargetUnresolved, viewPr,
   type LocalRequest, type LocalTarget, type PrView, type Sh,
 } from './start-target'
 import { captureDiff, changedLines, chooseBaseline, gitDiff, ofKind, plainDiffOf, shownDiff, type DiffCapture } from './start-diff'
-import { coverageAt, findEscalation, routeRun, startSkips, unitsTouched, workspacesTouched, type Depth } from './start-routing'
+import { coverageAt, findEscalation, routeRun, startSkips, UNSTATED_LEVEL, unitsTouched, workspacesTouched, type Depth } from './start-routing'
 import { writeWorkspace, type WorkspaceInput } from './start-workspace'
 
 export { HeadChanged, HeadUnreachable, TargetUnresolved, type LocalRequest } from './start-target'
@@ -98,13 +99,13 @@ export function main(args: Args): void {
     if (!local || positionals.length || [commit !== undefined, range !== undefined, uncommitted].filter(Boolean).length > 1) usageError(usage)
     if (explicitSinceLast) usageError('reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base')
     if (full) usageError('reviewkit run start: --full is for PRs; a commit, range or uncommitted review always covers all of it')
-    if (uncommitted && intent === undefined && override.level && override.level !== 'lite') {
+    if (uncommitted && intent === undefined && override.level && override.level !== UNSTATED_LEVEL) {
       usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`)
     }
   }
   const testing = values[TESTING_FLAG] === true
   if (testing) {
-    const problem = testingOptionProblem({ level: override.level, sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === 'string' ? intent : undefined })
+    const problem = testingOptionProblem({ level: override.level, startsAt: startLevels(TESTING_PURPOSE), sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === 'string' ? intent : undefined })
     if (problem) usageError(problem)
   }
   const session = coordinatorSession(values.session)
@@ -141,9 +142,10 @@ export function main(args: Args): void {
       process.exitCode = 1
       return
     }
-    if (isTestingRun(active) !== testing) {
+    const purpose: Purpose = testing ? TESTING_PURPOSE : 'review'
+    if (purposeOf(active) !== purpose) {
       // One active run per head: a testing run and a code review can't share it, nor join each other.
-      console.error(`reviewkit run refused: run ${active.id} is ${isTestingRun(active) ? `a ${TESTING_NAME} run` : 'a code review'} of this head of ${label} (started ${active.createdAt}). ` +
+      console.error(`reviewkit run refused: run ${active.id} is ${purposeOf(active) === TESTING_PURPOSE ? `a ${TESTING_NAME} run` : 'a code review'} of this head of ${label} (started ${active.createdAt}). ` +
         `Finish it, or cancel that specific run, before starting ${testing ? `a ${TESTING_NAME} run` : 'a code review'}.`)
       process.exitCode = 1
       return
@@ -400,13 +402,14 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   for (const e of sharedRules.errors) console.warn(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``)
   const { units, shared } = unitsTouched(unitCandidates, workspaces, sharedRules)
   const { depth, routing } = routeRun({
-    changes, riskPaths: mechanical.riskPaths, patterns, override: options.level, unstated, testing, renames: mechanical.groups, units, shared,
+    changes, riskPaths: mechanical.riskPaths, patterns, override: options.level, unstated, renames: mechanical.groups, units, shared,
+    defaultLevel: testing ? purposeDefinition(TESTING_PURPOSE).defaultLevel : undefined,
   })
   // What Lite showed, so a deeper run that follows can count findings on it (#97).
   const coverage = depth.level === 'lite' ? coverageOf(shownDiff(diff, base, head, capture)) : undefined
   // A testing run builds on no review.
   const escalates = testing ? undefined : findEscalation({
-    finished: codeReviewRuns(runsOf(db, repo, number)).filter((r) => r.state === 'finished')
+    finished: runsOf(db, repo, number).filter((r) => countsAsReview(r) && r.state === 'finished')
       .map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage })),
     run: { level: depth.level, incremental, head, override: routing.source === 'override' },
     isAncestor,
@@ -420,7 +423,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits }
   const diffBytes = Buffer.byteLength(sourceDiff) + Buffer.byteLength(testsDiff)
   const history = usageHistory(db, repo)
-  const layoutFor = (level: ReviewLevel) => explanationLayout(level, { subagents: settings.subagents, host: options.host, headless })
+  const layoutFor = (level: ReviewLevel) => resolveProfile('review', level).layout({ subagents: settings.subagents, host: options.host, headless })
   const layout = layoutFor(depth.level)
   const explainInline = layout.inline
 
@@ -436,8 +439,10 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
 
   // ── stages, config and estimate ────────────────────────────────────────────
   const effective = effectiveStages(settings, projectRunsApp(root))
-  const testingPlan = testing ? testingSkips(effective) : undefined
-  const skip = startSkips({ level: depth.level, effective, testingSkip: testingPlan?.skip, headless })
+  // The stages the run has are its profile's (profiles.ts); a QA run's execute and hand-off run whatever the settings say.
+  const profile = resolveProfile(testing ? TESTING_PURPOSE : 'review', depth.level)
+  const testingPlan = testing ? { overridden: overriddenSettings(profile, effective) } : undefined
+  const skip = startSkips({ plan: profile, effective, headless })
   // The money estimate needs explicit rates. A broken rates file costs the
   // estimate, not the review.
   let rates: Rates | undefined
@@ -460,7 +465,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     ...(testing ? { purpose: TESTING_PURPOSE } : {}),
   }
   const second = secondExplainStage({ level: depth.level, mode: headless ? 'headless' : 'interactive', config: runConfig })
-  const lenses = enabledLenses(depth.level, runConfig.stages)
+  const lenses = enabledLenses({ level: depth.level, config: runConfig })
   if (second.reason) skip['second-explain'] = second.reason
   const estimateFor = (level: ReviewLevel, skips: Partial<Record<string, string>>) => estimateReview({
     level, incremental, diffBytes, skip: skips, history, stageHistory: stageSamples, rates,
@@ -468,7 +473,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   })
   const estimate = estimateFor(depth.level, skip)
   const liteEstimate = depth.level === 'lite' ? estimate
-    : estimateFor('lite', { ...plannedSkips('lite', effectiveStages(settings, projectRunsApp(root))), ...skip })
+    : estimateFor('lite', { ...plannedSkips(resolveProfile('review', 'lite'), effectiveStages(settings, projectRunsApp(root))), ...skip })
 
   const start: StartRun = {
     repo, pr: number, ...(local ? { target: key } : {}), root, base, mergeBase, head, level: depth.level, incremental,

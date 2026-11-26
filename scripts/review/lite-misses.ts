@@ -13,6 +13,7 @@
  */
 import { CATEGORIES } from './findings'
 import { LEVELS, type ReviewLevel } from './depth'
+import { levelTraits } from './profiles'
 
 /** How a run's level was chosen. `override` covers a level flag and a level the target required (uncommitted work without --intent). */
 export interface RouteRecord {
@@ -38,9 +39,6 @@ export interface Escalation {
   readyCovered?: Coverage
 }
 
-const RANK: Record<string, number> = { lite: 0, standard: 1, deep: 2, ultra: 3 }
-/** Whether `level` does more than Lite. Quick runs from before Lite are neither. */
-export const deeperThanLite = (level: string) => (RANK[level] ?? 0) > 0
 
 /** Merge `[start, end]` ranges: sorted, with overlapping and touching ones joined. */
 function merge(ranges: [number, number][]): [number, number][] {
@@ -221,14 +219,14 @@ export function liteRunsToEscalate(
   finished: EscalationCandidate[], run: { level: string; incremental: boolean; head: string; override: boolean },
   isAncestor: (ancestor: string, head: string) => boolean,
 ): EscalationCandidate[] {
-  if (run.incremental || !deeperThanLite(run.level)) return []
+  if (run.incremental || !levelTraits(run.level).escalates) return []
   const newestFirst = [...finished].sort((a, b) => (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''))
   const newest = newestFirst[0]
-  if (!newest || newest.level !== 'lite' || !newest.coverage) return []
+  if (!newest || !levelTraits(newest.level).recordsCoverage || !newest.coverage) return []
   if (newest.head !== run.head && !(run.override && isAncestor(newest.head, run.head))) return []
   const chain: EscalationCandidate[] = []
   for (const lite of newestFirst) {
-    if (lite.level !== 'lite' || !lite.coverage || !(lite.head === run.head || isAncestor(lite.head, run.head))) break
+    if (!levelTraits(lite.level).recordsCoverage || !lite.coverage || !(lite.head === run.head || isAncestor(lite.head, run.head))) break
     chain.push(lite)
   }
   return chain
@@ -311,7 +309,7 @@ export function liteStats(runs: LiteRunInput[]): LiteStats {
     const counts = run.routing.source === 'automatic' ? routed : overridden
     counts.total++
     if (Object.hasOwn(counts, run.level) && run.level !== 'total') counts[run.level as ReviewLevel]++
-    if (run.level === 'lite') {
+    if (levelTraits(run.level).recordsCoverage) {
       liteRuns.total++
       if (run.liteSuggestion) liteRuns.suggested++
       if (run.routing.source === 'automatic') {

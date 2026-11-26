@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { STORED_LEVELS } from '../../../scripts/review/depth'
-import { LITE_NOTE, PURPOSES, profileOf, resolveProfile, reviewReportProfile, runReportProfile, STANDARD_NOTE } from '../../../scripts/review/profiles'
+import { countsAsReview, levelTraits, LITE_NOTE, PURPOSES, profileOf, resolveProfile, reviewHistorySql, reviewReportProfile, runReportProfile, STANDARD_NEARBY, STANDARD_NOTE } from '../../../scripts/review/profiles'
 import { CODE_REVIEW_REPORT } from '../../../scripts/review/report'
-import { STAGES } from '../../../scripts/review/runs'
+import { overriddenSettings, plannedSkips, STAGES } from '../../../scripts/review/runs'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { executeOnDemand, stageSpec } from '../../../scripts/review/stage-spec'
 import { TESTING_REPORT } from '../../../scripts/review/testing-report'
@@ -98,8 +98,10 @@ describe('profiles', () => {
     }
   })
 
-  it('refuses a level no run can have', () => {
+  it('refuses a level no run can have, but reads a stored run at one as unlevelled', () => {
     expect(() => resolveProfile('review', 'huge')).toThrow('invalid review level: huge')
+    expect(profileOf({ level: 'huge' })).toMatchObject({ purpose: 'review', level: undefined, additions: false, alwaysConfirms: false, perStageSessions: false, recordsCoverage: false })
+    expect(profileOf({ level: 'huge', config: { purpose: 'testing' } })).toMatchObject({ purpose: 'testing', stages: resolveProfile('testing', 'deep').stages })
   })
 
   it('reads the purpose a run recorded, and treats a run that recorded none as a code review', () => {
@@ -173,5 +175,66 @@ describe('report profiles', () => {
       expect(source, file).not.toMatch(/isTestingRun|isTestingReview|TESTING_PURPOSE|from '\.\/testing'|purpose === 'testing'/)
       expect(source, file).not.toMatch(/level [!=]==? '|'(?:lite|standard|deep|ultra|quick)'/)
     }
+  })
+})
+
+describe('the stages a run has', () => {
+  const on = { run: true }
+  const off = { run: false, reason: 'off' }
+  const all = { nearby: on, execute: on, handoff: on }
+  it('lists what each purpose and level has, not what it skips', () => {
+    const has = (purpose: 'review' | 'testing', level: string) => resolveProfile(purpose, level).stages
+    expect(has('review', 'lite')).toEqual(['report', 'finish'])
+    expect(has('review', 'standard')).toEqual(['plan', 'explain', 'audit', 'execute', 'report', 'handoff', 'finish'])
+    expect(has('review', 'deep')).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'])
+    expect(has('review', 'ultra')).toEqual(STAGES)
+    expect(has('review', 'quick')).toEqual(['plan', 'explain', 'audit', 'report', 'handoff', 'finish'])
+    for (const level of STORED_LEVELS) expect(has('testing', level)).toEqual(['plan', 'execute', 'report', 'handoff', 'finish'])
+  })
+  it('skips the rest from the start, with the profile\'s reason, and the settings\' only where the profile follows them', () => {
+    expect(plannedSkips(resolveProfile('review', 'standard'), { ...all, execute: off })).toEqual({ nearby: STANDARD_NEARBY, execute: 'off' })
+    expect(plannedSkips(resolveProfile('review', 'lite'), { nearby: off, execute: off, handoff: off })).toEqual(Object.fromEntries(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'].map((s) => [s, 'Lite'])))
+    const qa = resolveProfile('testing', 'standard')
+    expect(plannedSkips(qa, { nearby: on, execute: off, handoff: off })).toEqual({ explain: 'QA run: no code review', audit: 'QA run: no code review', nearby: 'QA run: no code review' })
+    expect(overriddenSettings(qa, { nearby: off, execute: off, handoff: off })).toEqual(['execute', 'handoff'])
+    expect(overriddenSettings(resolveProfile('review', 'deep'), { nearby: off, execute: off, handoff: off })).toEqual([])
+  })
+})
+
+describe('history', () => {
+  it('counts a code review as review history and a QA run as none, at every level', () => {
+    for (const level of STORED_LEVELS) {
+      expect(resolveProfile('review', level).history.countsAsReview).toBe(true)
+      expect(resolveProfile('testing', level).history.countsAsReview).toBe(false)
+    }
+    expect(countsAsReview({ config: null })).toBe(true)
+    expect(countsAsReview({ config: { purpose: 'testing' } })).toBe(false)
+  })
+  it('says the same in SQL as the profiles do, for every recorded purpose, none and one this version does not know', () => {
+    const { DatabaseSync } = process.getBuiltinModule('node:sqlite') as typeof import('node:sqlite')
+    const db = new DatabaseSync(':memory:')
+    db.exec('CREATE TABLE runs (key INTEGER PRIMARY KEY, config_json TEXT)')
+    const configs = [null, '{}', '{"purpose":"testing"}', '{"purpose":"security"}', '{"purpose":null}']
+    for (const config of configs) db.prepare('INSERT INTO runs (config_json) VALUES (?)').run(config)
+    const inSql = (db.prepare(`SELECT key FROM runs r WHERE ${reviewHistorySql('r')} ORDER BY key`).all() as { key: number }[]).map(({ key }) => key)
+    const inProfiles = configs.flatMap((config, i) => countsAsReview({ config: config === null ? null : JSON.parse(config) }) ? [i + 1] : [])
+    expect(inSql).toEqual(inProfiles)
+    expect(inSql).toEqual([1, 2, 4, 5])
+    expect(reviewHistorySql()).toBe("COALESCE(json_extract(config_json, '$.purpose'), '') <> 'testing'")
+    db.close()
+  })
+})
+
+describe('level traits', () => {
+  it('puts what each level does in one place, and gives a level no run can have none of it', () => {
+    expect(STORED_LEVELS.filter((level) => levelTraits(level).additions)).toEqual(['ultra'])
+    expect(STORED_LEVELS.filter((level) => levelTraits(level).alwaysConfirms)).toEqual(['ultra'])
+    expect(STORED_LEVELS.filter((level) => levelTraits(level).recordsCoverage)).toEqual(['lite'])
+    expect(STORED_LEVELS.filter((level) => levelTraits(level).escalates)).toEqual(['standard', 'deep', 'ultra'])
+    expect(STORED_LEVELS.filter((level) => levelTraits(level).perStageSessions)).toEqual(['lite', 'standard', 'quick'])
+    expect(STORED_LEVELS.filter((level) => levelTraits(level).noRevertCheck)).toEqual(['lite'])
+    expect(STORED_LEVELS.map((level) => levelTraits(level).explainer.role)).toEqual(['explain', 'explain', 'explainDeep', 'explainDeep', 'explain'])
+    expect(levelTraits('huge')).toMatchObject({ additions: false, alwaysConfirms: false, recordsCoverage: false, escalates: false, perStageSessions: false, sharedSession: [] })
+    for (const level of STORED_LEVELS) expect(profileOf({ level }).additions).toBe(levelTraits(level).additions)
   })
 })

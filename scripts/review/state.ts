@@ -19,10 +19,10 @@ import { isDeepStrictEqual } from 'node:util'
 import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
-import { isTestingRun, notTestingSql } from './testing'
+import { countsAsReview, levelTraits, profileOf, reviewHistorySql, type RecordedPurpose } from './profiles'
 import { reviewProblems, type Review } from './check-review'
 import { loadConfig, mergeConfig, type ReviewConfig } from './config'
-import { inlineExplanationBefore86, isStoredLevel, type UsageSample } from './depth'
+import { isStoredLevel, type UsageSample } from './depth'
 import type { ReviewEstimate, StageSample } from './estimate'
 import type { Coverage, Escalation, RouteRecord } from './lite-misses'
 import { dbPath, repoKey } from './repo'
@@ -177,8 +177,8 @@ export interface RunConfig {
   coverage?: Coverage
   /** The Lite run this full, deeper run followed (#97). Absent when it followed none. */
   escalates?: Escalation
-  /** `testing` for a testing run (testing.ts, #59). Absent for a code review. */
-  purpose?: 'testing'
+  /** The run's purpose by name (profiles.ts), such as `testing` for a QA run (#59). Absent for a code review. */
+  purpose?: RecordedPurpose | (string & {})
 }
 
 export function projectConfigOf(run: Pick<Run, 'root' | 'config'>): ReviewConfig {
@@ -692,7 +692,7 @@ export function reviewOfHead(db: Db, repo: number, pr: number, head: string): Ex
   const row = db.prepare(
     `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
      LEFT JOIN stages s ON s.run = r.key AND s.stage = 'report'
-     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state IN ('active', 'finished') AND ${notTestingSql('r')}
+     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state IN ('active', 'finished') AND ${reviewHistorySql('r')}
        AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
      ORDER BY reviewed DESC, r.seq DESC LIMIT 1`,
   ).get(repo, pr, head, Date.now()) as (RunRow & { reviewed: number }) | undefined
@@ -872,10 +872,10 @@ export function startRun(
     ).get(repo, id, start.pr, start.target ?? null, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, createdAt,
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
       start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null, process.pid, localPidScope()) as { key: number }
-    if (start.level === 'ultra' && start.config?.stages.secondExplain && !start.skip['second-explain']) {
+    if (profileOf(start).additions && start.config?.stages.secondExplain && !start.skip['second-explain']) {
       db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'second-explain', 'pending')").run(key)
     }
-    if (enabledLenses(start.level, start.config?.stages).length && !start.skip.lenses) {
+    if (enabledLenses(start).length && !start.skip.lenses) {
       db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'lenses', 'pending')").run(key)
     }
     for (const [stage, reason] of Object.entries(start.skip)) {
@@ -943,9 +943,9 @@ export class Refused extends Error {}
 
 export const leaseExpired = (run: Run) => run.headlessLeaseUntil !== undefined && run.headlessLeaseUntil <= Date.now()
 
-/** Published headless drafts can show finish as ready after the coordinator is released. */
+/** Published headless drafts can show finish as ready after the coordinator is released. A level that always confirms waits for that confirmation too. */
 export function coordinatorWait(run: Run): Run['waitingFor'] {
-  if (run.coordinatorSession || (run.level === 'ultra' && run.waitingFor === 'confirmation')) return run.waitingFor
+  if (run.coordinatorSession || (profileOf(run).alwaysConfirms && run.waitingFor === 'confirmation')) return run.waitingFor
 }
 
 export function assertCoordinator(run: Run, session?: string): void {
@@ -1079,8 +1079,8 @@ export function stageStep(
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at, key)
     }
-    // A testing run's report is no code review of its head: it leaves no receipt for watch and headless.
-    if (action === 'done' && stage === 'report' && run.mode === 'interactive' && !isTestingRun(run)) completeReview(db, run)
+    // Only code-review history leaves a receipt for watch and headless: a QA run's report is no code review of its head.
+    if (action === 'done' && stage === 'report' && run.mode === 'interactive' && countsAsReview(run)) completeReview(db, run)
     return runByKey(db, key)!
   })
 }
@@ -1137,7 +1137,7 @@ export function artifactsOf(db: Db, run: number): { path: string; sha256: string
  * ancestor of the new head.
  */
 export function lastFinished(db: Db, repo: number, pr: number): Run | undefined {
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${notTestingSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr) as RunRow | undefined
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr) as RunRow | undefined
   return row && toRun(row)
 }
 
@@ -1170,7 +1170,7 @@ export function usageHistory(db: Db, repo: number, except?: number): UsageSample
   const rows = allRows<{ level: UsageSample['level']; diff_bytes: number; input_tokens: number }>(db.prepare(
     `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
      WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
-       AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${notTestingSql('r2')})`,
+       AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${reviewHistorySql('r2')})`,
   ), repo, except ?? null)
   return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }))
 }
@@ -1183,7 +1183,7 @@ export function usageHistory(db: Db, repo: number, except?: number): UsageSample
 export function stageHistory(db: Db, repo: number): StageSample[] {
   const rows = allRows<{ key: number; pr: number; level: string; incremental: number; config_json: string; record: string }>(db.prepare(
     `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
-     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL AND ${notTestingSql('r')} ORDER BY r.pr, r.seq DESC`,
+     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL AND ${reviewHistorySql('r')} ORDER BY r.pr, r.seq DESC`,
   ), repo)
   const seen = new Set<string>()
   const samples: StageSample[] = []
@@ -1198,7 +1198,7 @@ export function stageHistory(db: Db, repo: number): StageSample[] {
     const level = row.level
     samples.push({
       pr: row.pr, level, incremental: row.incremental === 1, diffBytes: config.diffBytes,
-      explainInline: config.explainInline ?? (!config.subagents || inlineExplanationBefore86(level, config.diffBytes)),
+      explainInline: config.explainInline ?? (!config.subagents || levelTraits(level).inlineExplainBefore86(config.diffBytes)),
       done: allRows<{ stage: string }>(done, row.key).map(({ stage }) => stage),
       rows: record.summary.rows,
     })
@@ -1294,8 +1294,8 @@ export function retentionCandidates(
   const at = Date.now()
   const rows = allRows<RunRow & { rank: number; newest_seq: number; baseline: number }>(db.prepare(`
     SELECT r.*,
-      ROW_NUMBER() OVER (PARTITION BY r.pr, ${notTestingSql('r')} ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
-      MAX(r.seq) OVER (PARTITION BY r.pr, ${notTestingSql('r')}) AS newest_seq,
+      ROW_NUMBER() OVER (PARTITION BY r.pr, ${reviewHistorySql('r')} ORDER BY r.finished_at DESC, r.seq DESC) AS rank,
+      MAX(r.seq) OVER (PARTITION BY r.pr, ${reviewHistorySql('r')}) AS newest_seq,
       EXISTS (SELECT 1 FROM runs successor
               WHERE successor.repo = r.repo AND successor.previous = r.id AND successor.state IN ('active', 'preparing')) AS baseline
     FROM runs r WHERE r.repo = ? AND r.state = 'finished'

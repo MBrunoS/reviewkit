@@ -1,6 +1,7 @@
 import { filesOf, unionCoverage, type Coverage } from './lite-misses'
 import { isPrTarget } from './target'
 import type { Run } from './state'
+import { runReportProfile } from './profiles'
 
 /** Facts from pinned diffs at run start, retained when workspace context is trimmed. */
 export interface FastApprovalInput {
@@ -40,9 +41,10 @@ export function addedLines(diff: string): Coverage {
   })
 }
 
+/** The fast-approval input a run pinned: only at a level that may give the verdict, on a PR routed there automatically. */
 export function fastApprovalInput(run: Pick<Run, 'level' | 'target' | 'config'>): FastApprovalInput | undefined {
-  if (run.level !== 'lite' || !isPrTarget(run.target) || run.config?.routing?.source !== 'automatic' ||
-      run.config.routing.automatic !== 'lite') return undefined
+  if (!runReportProfile(run).fastApproval || !isPrTarget(run.target) || run.config?.routing?.source !== 'automatic' ||
+      run.config.routing.automatic !== run.level) return undefined
   return run.config.fastApproval
 }
 

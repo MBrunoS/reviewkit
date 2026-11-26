@@ -6,7 +6,7 @@
 import { useState } from 'react'
 import { Box, Text, useApp, useInput, type Key } from 'ink'
 import { checkoutFile, openInEditor } from '../editor'
-import { isQa, safeText, type Review } from '../model'
+import { layoutOf, safeText, type Review } from '../model'
 import type { OpenedRun, ReviewSource } from '../source'
 import { ACCENT, MUTED, TONE } from '../theme'
 import { Footer, Header, Rule, TabBar } from '../components/Chrome'
@@ -42,7 +42,7 @@ interface Message { text: string; tone?: keyof typeof TONE }
 
 function tabsOf(review: Review | undefined): string[] {
   if (!review) return ['Report']
-  if (isQa(review)) return ['Hand-off', 'Reading guide']
+  if (layoutOf(review) === 'cases') return ['Hand-off', 'Reading guide']
   return ['Findings', 'Reading guide', ...(review.manualChecks?.length ? ['Manual checks'] : [])]
 }
 
