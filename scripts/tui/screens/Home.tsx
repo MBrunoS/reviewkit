@@ -126,7 +126,7 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
     if (key.return || input === ' ') return open(entries[at])
     if (/^[1-5]$/.test(input)) return open(entries[Number(input) - 1])
     if (input === 'r') return onHistory()
-    if (input === 'n' && canStart) return onStart()
+    if (input === 'n' && !key.ctrl && canStart) return onStart()
     if (input === 's' && canSettings) return onSettings()
   }, { isActive: active })
 

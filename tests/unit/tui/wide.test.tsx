@@ -28,6 +28,9 @@ describe.each([{ columns: 160, rows: 42 }, { columns: 190, rows: 50 }])('a wide 
     const first = frame()
     fits(first, size)
     expect(first).toContain('⌂  Home')
+    // No New review in the sidebar: ctrl-n starts one from any screen.
+    expect(first).not.toContain('New review')
+    expect(first.split('\n').map((line) => /(⌂|▶|▤|↺|⚙) {2}(\w+)/.exec(line)?.[2]).filter(Boolean)).toEqual(['Home', 'Review', 'History', 'Settings'])
     expect(first).toMatch(/Reading guide +8/)
     expect(bottomTitle(first)).toBe('Tenant check is skipped on the retry path')
     expect(first).toContain('Call assertTenant() before the retry branch')
@@ -37,7 +40,7 @@ describe.each([{ columns: 160, rows: 42 }, { columns: 190, rows: 50 }])('a wide 
     expect(second).toContain('Deduplicate requests with a stable key.')
     // tab: the details, and back to the list; esc from the list: the sidebar, and esc again comes back.
     await press(KEY.tab)
-    expect(await press('y')).toContain('copied A retry can save twice as Markdown')
+    expect(await press('c')).toContain('copied A retry can save twice as Markdown')
     expect(copied[0]).toContain('**A retry can save twice**')
     await press(KEY.tab)
     expect(await press(KEY.escape)).toContain(' NAV ')

@@ -240,6 +240,45 @@ describe('run progress follows the run profile', () => {
   })
 })
 
+describe('copying the stages', () => {
+  it('copies the selected stage with c and every stage with C, and the status bar shows the arrows', async () => {
+    const run = seedActive(dbFile, root, { tokens: 2_000_000 })
+    step(dbFile, run, 'begin', 'plan')
+    later(20)
+    step(dbFile, run, 'done', 'plan')
+    step(dbFile, run, 'begin', 'explain')
+    const { source } = sourceWith(100_000)
+    const copied: { text: string; name: string }[] = []
+    const app = render(<App source={source} watch={run.id} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
+    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+    await settle()
+    await settle()
+    expect(frame()).toContain('↑/↓ move')
+    expect(frame()).not.toContain('j/k')
+    app.stdin.write('c')
+    await settle()
+    expect(frame()).toContain('copied the plan stage')
+    expect(copied[0].text).toMatch(/^Plan · run 7-1\n  State: ✓ done\n  Started: \d\d:\d\d:\d\d {2}· {2}ended \d\d:\d\d:\d\d\n  Took: 20s\n/)
+    expect(copied[0].name).toBe('reviewkit-7-1-plan.txt')
+    // j still moves; c copies the stage selected.
+    app.stdin.write('j')
+    await settle()
+    app.stdin.write('c')
+    await settle()
+    expect(copied[1].text).toMatch(/^Explain · run 7-1\n  State: ▶ running/)
+    app.stdin.write('C')
+    await settle()
+    expect(frame()).toMatch(/copied \d+ stages/)
+    const all = copied[2].text
+    expect(all).toMatch(/^Run 7-1 · PR #7 · /)
+    expect(all).toContain('\nTokens: ')
+    expect(all).toMatch(/\n- Plan: done · 20s/)
+    expect(all).toMatch(/\n- Explain: running/)
+    app.unmount()
+    source.close()
+  })
+})
+
 describe('polling', () => {
   it('updates the elapsed time every second and picks up stage changes from the database', async () => {
     const run = seedActive(dbFile, root)

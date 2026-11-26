@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
+import { copiedMessage } from '../clipboard'
 import { runLevelText } from '../history'
 import { safeText, truncate, wrap } from '../model'
 import {
@@ -18,7 +19,7 @@ import type { ReviewSource } from '../source'
 import { ACCENT, C, MUTED, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { HELP, KeyHelp } from '../components/Help'
 import { Badge, badgeWidth, Pane, PANE_X, PANE_Y, type Tab } from '../components/Pane'
-import { Shell, shellBody, useShell } from '../components/Shell'
+import { Shell, shellBody, useShell, type Toast } from '../components/Shell'
 import { Viewport, type Row } from '../components/Viewport'
 
 /** How often the database is read: often enough to look live, cheap enough to leave open all day. */
@@ -81,7 +82,9 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   onSettings?: () => void
 }) {
   const { exit } = useApp()
-  const { active, focusNav, hasNav } = useShell()
+  const { active, focusNav, hasNav, copy } = useShell()
+  const [toast, setShownToast] = useState<Toast>()
+  const setToast = (next: Toast | undefined) => setShownToast(next && { ...next, text: safeText(next.text) })
   const measured = useRef<number | null | undefined>(memory?.usage?.used)
   /** Set by the read that finds the run stopped, before React re-renders and clears the timers. */
   const stopped = useRef(false)
@@ -174,10 +177,42 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   const at = Math.max(0, stages.findIndex((s) => s.stage === picked))
   const pick = (i: number) => { const next = stages[Math.max(0, Math.min(i, stageCount - 1))]; if (next) setPicked(next.stage) }
 
+  /** `c`: the selected stage as the pane under the stages has it. */
+  const copyStage = () => {
+    const stage = stages[at]
+    if (!progress || !stage) return setToast({ text: 'Nothing to copy here: no stage yet.' })
+    const now_ = Date.now()
+    const text = `${title(stage.stage)} · run ${progress.run.id}\n${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([label, line]) => `  ${label}: ${line}`).join('\n')}\n`
+    setToast({ text: copiedMessage(`the ${stage.stage} stage`, copy(text, `reviewkit-${progress.run.id}-${stage.stage}.txt`)), tone: 'good' })
+  }
+  /** `C`: every stage, a line each, under where the run is and its tokens. */
+  const copyStages = () => {
+    if (!progress) return setToast({ text: 'Nothing to copy here: the run can\'t be read.' })
+    const now_ = Date.now()
+    const tokens_ = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now_ - usage.at : undefined)
+    const text = [
+      `Run ${progress.run.id} · ${progress.run.subject} · ${runLevelText(progress.run)}`,
+      runLine(progress, now_).text,
+      `Tokens: ${tokens_.text}`,
+      `Revert: ${progress.revert.state} · ${progress.revert.text}`,
+      '',
+      ...progress.stages.map((stage) => [
+        `- ${title(stage.stage)}: ${stage.state}`,
+        stageElapsed(stage, now_),
+        usage?.stages?.[stage.stage]?.tokens ? `~${formatTokens(usage.stages[stage.stage].tokens)} input` : '',
+        stageDetail(stage),
+      ].filter(Boolean).join(' · ')),
+    ].join('\n')
+    setToast({ text: copiedMessage(`${progress.stages.length} stages`, copy(`${text}\n`, `reviewkit-${progress.run.id}-stages.txt`)), tone: 'good' })
+  }
+
   useInput((input, key) => {
     if (help) return
+    setToast(undefined)
     if (input === 'q') return exit()
     if (input === '?') return setHelp(true)
+    if (input === 'c') return copyStage()
+    if (input === 'C') return copyStages()
     if (key.escape) return hasNav ? focusNav() : onBack()
     if (input === 'r') return onPick()
     if (input === 's' && onSettings) return onSettings()
@@ -270,7 +305,12 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
       keys={progress.state === 'finished' ? HELP.progressDone : HELP.progress}
       hide={hide}
       statusLeft={state.error ? <Text color={TONE.bad}>{state.error}</Text> : undefined}
-      commands={(strip ?? []).slice(0, -1).map((tab, i) => ({ id: `tab:${i}`, label: `Open ${tab.label.toLowerCase()}`, key: String(i + 1), run: () => onTab?.(i) }))}
+      toast={toast}
+      commands={[
+        { id: 'copy-stage', label: 'Copy this stage', key: 'c', ...(selected ? {} : { reason: 'no stage yet' }), run: copyStage },
+        { id: 'copy-stages', label: 'Copy every stage', key: 'C', run: copyStages },
+        ...(strip ?? []).slice(0, -1).map((tab, i) => ({ id: `tab:${i}`, label: `Open ${tab.label.toLowerCase()}`, key: String(i + 1), run: () => onTab?.(i) })),
+      ]}
     >
       <Box flexDirection="column" width={body.width} height={body.height}>
         <Pane

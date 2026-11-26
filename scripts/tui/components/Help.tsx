@@ -23,20 +23,20 @@ export const SCREEN_NAMES: Record<HelpScreen, string> = {
  * the end what doesn't fit the width.
  */
 export const HELP = {
-  home: ['j/k move', 'enter open', '1-5 jump', 'ctrl-p commands', 'n new review', 's settings'],
-  findings: ['j/k move', 'h/l tabs', 'enter details', 'y copy', 'Y copy all', 'f file', 'd dismiss', 'e editor', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
-  other: ['j/k move', 'enter details', 'h/l tabs', 'e editor', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
-  picker: ['j/k move', 'enter open', 'n new review', 's settings', '/ filter', 'esc back'],
-  progress: ['j/k move', 'r history', 's settings', 'esc back', 'updates every second'],
-  progressDone: ['j/k move', 'h/l tabs', 'r history', 's settings', 'esc back'],
-  settings: ['j/k scroll', 'h/l switch', 'c check again', 'r history', 'esc back'],
-  settingsEdit: ['j/k move', 'space change', 'enter edit', 'ctrl-s save', 'u undo', 'h/l switch', 'esc back'],
+  home: ['↑/↓ move', 'enter open', '1-5 jump', 'ctrl-p commands', 'n new review', 's settings'],
+  findings: ['↑/↓ move', '←/→ tabs', 'enter details', 'c copy', 'C copy all', 'f file', 'd dismiss', 'e editor', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
+  other: ['↑/↓ move', 'enter details', '←/→ tabs', 'e editor', 'c copy', 'C copy all', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
+  picker: ['↑/↓ move', 'enter open', 'n new review', 's settings', '/ filter', 'esc back', 'c copy', 'C copy all'],
+  progress: ['↑/↓ move', 'r history', 's settings', 'esc back', 'c copy', 'C copy all', 'updates every second'],
+  progressDone: ['↑/↓ move', '←/→ tabs', 'r history', 's settings', 'esc back', 'c copy', 'C copy all'],
+  settings: ['↑/↓ scroll', '←/→ switch', 'c copy', 'R check again', 'r history', 'esc back'],
+  settingsEdit: ['↑/↓ move', 'space change', 'enter edit', 'ctrl-s save', 'c copy', 'u undo', '←/→ switch', 'esc back'],
   // esc back before the step's own keys, so a narrow footer keeps it with `? help · q quit`.
-  start: ['j/k move', 'enter choose', 'esc back', 'x remove', 'c command'],
-  startWhich: ['j/k move', 'enter choose', 'esc back', 'space mark a range end', '/ filter'],
-  startCommand: ['c or esc back', 'j/k scroll'],
-  startDone: ['enter follow its progress', 'j/k scroll'],
-  startFailed: ['enter or esc back to the options', 'j/k scroll'],
+  start: ['↑/↓ move', 'enter choose', 'esc back', 'x remove', 'c copy command', 'v whole command'],
+  startWhich: ['↑/↓ move', 'enter choose', 'esc back', 'space mark a range end', '/ filter', 'c copy command'],
+  startCommand: ['v or esc back', '↑/↓ scroll', 'c copy'],
+  startDone: ['enter follow its progress', '↑/↓ scroll', 'c copy'],
+  startFailed: ['enter or esc back to the options', '↑/↓ scroll'],
 } as const satisfies Record<string, readonly string[]>
 
 const ALWAYS = ['? help', 'q quit']
@@ -67,19 +67,23 @@ const ALL: readonly HelpScreen[] = ['home', 'history', 'report', 'progress', 'st
 
 /** Every key, and the screens it works on. The keys that work everywhere come last. */
 export const KEYS: readonly Key[] = [
-  { keys: 'j / k, ↓ / ↑', does: 'move', on: ['home', 'history', 'report', 'start'] },
+  { keys: '↑ / ↓, j / k', does: 'move', on: ['home', 'history', 'report', 'start'] },
   { keys: 'enter, space', does: 'open the selected entry; 1-5 open the first five', on: ['home'] },
-  { keys: 'j / k, ↓ / ↑', does: 'scroll', on: ['settings'] },
-  { keys: 'j / k, ↓ / ↑', does: 'select a stage: its state, times, model and why, in the pane under the stages', on: ['progress'] },
+  { keys: '↑ / ↓, j / k', does: 'scroll', on: ['settings'] },
+  { keys: '↑ / ↓, j / k', does: 'select a stage: its state, times, model and why, in the pane under the stages', on: ['progress'] },
   { keys: 'g / G, PgUp / PgDn', does: 'first, last, half a page', on: ['report', 'settings'] },
   { keys: 'enter, space', does: 'open the run: its report once finished, else its progress', on: ['history'] },
   { keys: 'enter, space', does: 'the selected row\'s details: into the pane under the list to scroll it, or in place when short', on: ['report'] },
-  { keys: 'h / l, ← / →', does: 'switch tabs: the report\'s, once the run is finished, and Stages; 1-9 and [ / ] too', on: ['progress'] },
+  { keys: '← / →, h / l', does: 'switch tabs: the report\'s, once the run is finished, and Stages; 1-9 and [ / ] too', on: ['progress'] },
   { keys: 'enter, space', does: 'choose', on: ['start'] },
-  { keys: 'h / l, ← / →', does: 'switch tabs; 1-3 and [ / ] too', on: ['report'] },
-  { keys: 'y', does: 'copy the selected finding as Markdown', on: ['report'] },
-  { keys: 'Y', does: 'copy every finding as Markdown', on: ['report'] },
-  { keys: 'h / l, 1-6', does: 'switch tabs: stages, budget, models, general, in force, doctor (tab too when there is no sidebar)', on: ['settings'] },
+  { keys: '← / →, h / l', does: 'switch tabs; 1-3 and [ / ] too', on: ['report'] },
+  { keys: 'c', does: 'copy the selected row as Markdown: a finding, a file of the reading guide, a case or a check', on: ['report'] },
+  { keys: 'C', does: 'copy the whole tab as Markdown: every finding, the whole reading guide, the hand-off', on: ['report'] },
+  { keys: 'c', does: 'copy the selected stage: its state, times, tokens, model and why', on: ['progress'] },
+  { keys: 'C', does: 'copy every stage, with where the run is and its tokens', on: ['progress'] },
+  { keys: 'c', does: 'copy the selected run: its id, target, head, level, times and findings', on: ['history'] },
+  { keys: 'C', does: 'copy the list of runs, as filtered', on: ['history'] },
+  { keys: '← / →, 1-6', does: 'switch tabs: stages, budget, models, general, in force, doctor (h / l too; tab when there is no sidebar)', on: ['settings'] },
   { keys: 'space, enter', does: 'switch a setting on or off, pick the next choice, or type a number or a name', on: ['settings'] },
   { keys: 'ctrl-s, w', does: 'save every change, as reviewkit settings set --json does', on: ['settings'] },
   { keys: 'u', does: 'undo the change to the selected setting', on: ['settings'] },
@@ -88,11 +92,15 @@ export const KEYS: readonly Key[] = [
   { keys: 'f', does: 'finding file: record that you filed it, and where', on: ['report'] },
   { keys: 'd', does: 'finding dismiss: contradicted, decided or not worth it', on: ['report'] },
   { keys: 'n', does: 'start a new review', on: ['home', 'history'] },
-  { keys: 'c', does: 'show the whole command', on: ['start'] },
+  { keys: 'ctrl-n', does: 'start a new review, from any screen', on: ['home', 'history', 'report', 'progress', 'settings'] },
+  { keys: 'c', does: 'copy the command, once there is a target; once the run is made, how to hand it to your agent', on: ['start'] },
+  { keys: 'v', does: 'show the whole command; v or esc goes back', on: ['start'] },
   { keys: 'x', does: 'remove the last exclude', on: ['start'] },
   { keys: 'space', does: 'in the commits: mark one end of a range; enter on the other takes the range', on: ['start'] },
   { keys: '/', does: 'in the PRs and commits: filter the list', on: ['start'] },
-  { keys: 'c', does: 'run the doctor again', on: ['settings'] },
+  { keys: 'c', does: 'copy the selected setting as path = value; on in force and doctor, what the tab shows', on: ['settings'] },
+  { keys: 'C', does: 'copy every setting on the tab; on in force, what reviewkit settings prints; on doctor, what reviewkit doctor prints', on: ['settings'] },
+  { keys: 'R', does: 'run the doctor again', on: ['settings'] },
   { keys: 'r', does: 'history: every run here, finished or still going', on: ['home', 'report', 'progress', 'settings'] },
   { keys: 's', does: 'settings and doctor, read-only', on: ['home', 'history', 'report', 'progress'] },
   { keys: 'esc', does: 'clear the filter, else the sidebar (without one, back to the screen you came from)', on: ['history'] },
@@ -129,20 +137,23 @@ export function helpRows(width: number, screen: HelpScreen, hide: readonly strin
  * `?` on any screen: its keys, full screen, scrolled with j/k. esc, ?, q or
  * enter closes it; the screen underneath keeps its state.
  */
-export function KeyHelp({ screen, width, height, onClose, hide }: {
+export function KeyHelp({ screen, width, height, onClose, hide, onLeave }: {
   screen: HelpScreen
   width: number
   height: number
   onClose: () => void
   /** Keys that don't work here now (`s` without settings, `n` where no review can start). */
   hide?: readonly string[]
+  /** The screen's own check before another screen opens from here (ctrl-n, the palette): settings with changes unsaved. */
+  onLeave?: () => boolean
 }) {
-  const { active, hasNav } = useShell()
+  const { active, hasNav, canNewReview } = useShell()
   const [top, setTop] = useState(0)
   const body = shellBody(width, height, hasNav)
   const paneWidth = Math.min(body.width, 96)
   // Without a sidebar (a narrow terminal) tab has nothing to move to.
-  const rows = helpRows(paneWidth - PANE_X, screen, hasNav ? hide : [...(hide ?? []), 'esc (sidebar)']).slice(1)
+  const gone = [...(hide ?? []), ...(hasNav ? [] : ['esc (sidebar)']), ...(canNewReview ? [] : ['ctrl-n'])]
+  const rows = helpRows(paneWidth - PANE_X, screen, gone).slice(1)
   const bodyHeight = Math.max(1, body.height - PANE_Y)
   const last = Math.max(0, rows.length - bodyHeight)
   const at = Math.min(top, last)
@@ -152,7 +163,7 @@ export function KeyHelp({ screen, width, height, onClose, hide }: {
     if (input === 'k' || key.upArrow) return setTop(Math.max(0, at - 1))
   }, { isActive: active })
   return (
-    <Shell width={width} height={height} crumb={`${SCREEN_NAMES[screen].toLowerCase()}  ›  keys`} mode="HELP" keys={[...(last ? ['j/k scroll'] : []), 'esc close']}>
+    <Shell width={width} height={height} crumb={`${SCREEN_NAMES[screen].toLowerCase()}  ›  keys`} mode="HELP" keys={[...(last ? ['↑/↓ scroll'] : []), 'esc close']} onLeave={onLeave}>
       <Box width={body.width} height={body.height} justifyContent="center">
         <Pane title={`Keys: ${SCREEN_NAMES[screen]}`} width={paneWidth} height={body.height} focused>
           <Viewport rows={rows} focus={[at, Math.min(rows.length - 1, at + bodyHeight - 1)]} height={bodyHeight} width={paneWidth - PANE_X} />
