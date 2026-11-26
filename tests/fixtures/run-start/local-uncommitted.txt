@@ -1,0 +1,1238 @@
+$ reviewkit run start --uncommitted --host claude
+exit 0
+--- stdout
+uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-1, workspace .review/uncommitted-31eedb85d840/runs/1
+  Skipped from the start: plan (Lite), explain (Lite), audit (Lite), execute (Lite), nearby (Lite), handoff (Lite)
+  Review level: lite (uncommitted work without --intent: Lite only)
+  Snapshot of uncommitted changes on 79ed5031b4a1: 31eedb85d8401c487ab24c69b125a85632b83221. Later edits don't change this review. No revert check.
+  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.
+  Estimated input: ~56,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Lite full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 2 files, 3 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+=== run uncommitted-31eedb85d840-1
+{
+  "id": "uncommitted-31eedb85d840-1",
+  "pr": -1,
+  "target": "uncommitted-31eedb85d840",
+  "seq": 1,
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "31eedb85d8401c487ab24c69b125a85632b83221",
+  "level": "lite",
+  "incremental": false,
+  "mode": "interactive",
+  "previous": null,
+  "scope": null,
+  "config": {
+    "schema": 1,
+    "version": "<version>",
+    "host": "claude",
+    "diffBytes": 473,
+    "project": {
+      "paths": {
+        "test": [],
+        "generated": [],
+        "docs": [],
+        "config": []
+      },
+      "exclude": [],
+      "neverTrivial": [],
+      "trivialCheckbox": "- \\[x\\] \\*\\*Trivial change\\*\\*",
+      "signals": [],
+      "revert": {
+        "runners": []
+      }
+    },
+    "subagents": true,
+    "explainInline": true,
+    "stages": {
+      "nearby": true,
+      "verifyFindings": true,
+      "revertCheck": true,
+      "mutation": false,
+      "secondExplain": false,
+      "higherLimits": false,
+      "fullCallChains": false,
+      "mediumRiskVariants": false,
+      "strongVerifier": false,
+      "securityLens": false,
+      "dataLens": false,
+      "migrationsLens": false,
+      "execute": true,
+      "handoff": true
+    },
+    "models": {
+      "claude": {
+        "explain": "sonnet",
+        "explainDeep": "opus",
+        "nearby": "haiku",
+        "verify": "haiku",
+        "verifyUltra": "sonnet"
+      },
+      "codex": {
+        "explain": "gpt-6-luna",
+        "explainDeep": "gpt-6.1-sol",
+        "nearby": "gpt-6-luna",
+        "verify": "gpt-6-luna",
+        "verifyUltra": "gpt-6.2-sol"
+      }
+    },
+    "budget": {
+      "tokens": 200000,
+      "limits": {
+        "additionalFiles": 2,
+        "leads": 2,
+        "probes": 6,
+        "checks": 8,
+        "intentChars": 12000,
+        "signalsChars": 16000,
+        "callersChars": 8000,
+        "callerCandidates": 40,
+        "commentsChars": 12000
+      },
+      "headless": "skip-optional"
+    },
+    "exclude": {
+      "patterns": [],
+      "files": []
+    },
+    "routing": {
+      "source": "override",
+      "automatic": "lite",
+      "reason": "2 change regions in 2 files, 3 non-trivial lines"
+    },
+    "coverage": [
+      {
+        "path": "src/new.ts",
+        "lines": [
+          [
+            1,
+            1
+          ]
+        ]
+      },
+      {
+        "path": "src/task.ts",
+        "lines": [
+          [
+            4,
+            4
+          ]
+        ]
+      }
+    ]
+  },
+  "state": "active",
+  "workspace": ".review/uncommitted-31eedb85d840/runs/1"
+}
+--- stages
+plan: skipped (Lite)
+explain: skipped (Lite)
+audit: skipped (Lite)
+execute: skipped (Lite)
+nearby: skipped (Lite)
+report: pending
+handoff: skipped (Lite)
+finish: pending
+--- stored estimate
+{
+  "schema": 1,
+  "madeAt": "<time>",
+  "level": "lite",
+  "incremental": false,
+  "diffBytes": 473,
+  "explainInline": true,
+  "skipped": [
+    "plan",
+    "explain",
+    "audit",
+    "execute",
+    "nearby",
+    "handoff"
+  ],
+  "basis": "total",
+  "inputTokens": 56000,
+  "samples": 0,
+  "tokens": null,
+  "stages": [
+    {
+      "stage": "setup",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "report",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "finish",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "other",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    }
+  ],
+  "missingStages": [
+    "setup",
+    "report",
+    "finish",
+    "other"
+  ],
+  "wholeReview": {
+    "inputTokens": 56000,
+    "samples": 0
+  },
+  "usual": null,
+  "size": null,
+  "confirm": false,
+  "why": null
+}
+
+--- target file .state-db
+<repo>/state.db
+
+--- file callers.md
+# Caller candidates at the PR head
+Text matches in source files only, ranked by relevance. Check whether each match is a call.
+- `fresh` in `src/new.ts`: no matches outside its file
+- `task3` in `src/task.ts`: no matches outside its file
+
+--- file files.md
+# Changed files — uncommitted changes (snapshot 31eedb85d840)
+
+## Source
+- `src/new.ts` (+1/-0)
+- `src/task.ts` (+1/-1)
+
+## Config
+_none_
+
+## Docs
+_none_
+
+## Generated (not shown in diffs)
+_none_
+
+## Tests
+0 file(s) changed — listed in tests.diff, which the planner must not read.
+
+--- file intent.md
+# Uncommitted changes on 79ed5031b4a1: no stated intent
+https://github.com/example/tasks/commit/79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115
+
+> **Uncommitted changes**, snapshotted as `31eedb85d8401c487ab24c69b125a85632b83221` on top of `79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115`. **Intent was not given:** there is no commit message, PR description or `--intent`. Say so in the report.
+
+--- file meta.json
+{
+  "run": "uncommitted-31eedb85d840-1",
+  "target": "uncommitted-31eedb85d840",
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "31eedb85d8401c487ab24c69b125a85632b83221",
+  "headRef": "refs/review/uncommitted-31eedb85d840",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "incremental": false,
+  "previous": null,
+  "depth": {
+    "level": "lite",
+    "reason": "--lite override (automatic: lite, 2 change regions in 2 files, 3 non-trivial lines)",
+    "risk": false
+  },
+  "diffBytes": 473,
+  "explainInline": true,
+  "estimate": {
+    "schema": 1,
+    "madeAt": "<time>",
+    "level": "lite",
+    "incremental": false,
+    "diffBytes": 473,
+    "explainInline": true,
+    "skipped": [
+      "plan",
+      "explain",
+      "audit",
+      "execute",
+      "nearby",
+      "handoff"
+    ],
+    "basis": "total",
+    "inputTokens": 56000,
+    "samples": 0,
+    "tokens": null,
+    "stages": [
+      {
+        "stage": "setup",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "report",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "finish",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "other",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      }
+    ],
+    "missingStages": [
+      "setup",
+      "report",
+      "finish",
+      "other"
+    ],
+    "wholeReview": {
+      "inputTokens": 56000,
+      "samples": 0
+    },
+    "usual": null,
+    "size": null,
+    "confirm": false,
+    "why": null
+  },
+  "intentBoundary": "<uuid>",
+  "trivialTicked": false,
+  "exclude": {
+    "patterns": [],
+    "fromFlags": [],
+    "files": []
+  },
+  "mobile": {
+    "required": "none",
+    "ticked": {
+      "ios": false,
+      "android": false
+    },
+    "missing": [],
+    "unknown": false
+  },
+  "readingFiles": [
+    {
+      "path": "src/new.ts",
+      "kind": "source",
+      "changed": 1,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/task.ts",
+      "kind": "source",
+      "changed": 2,
+      "line": 4,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    }
+  ]
+}
+
+--- file project.md
+
+
+--- file report-prose.json
+{}
+
+--- file signals.md
+# Signals from the diff: uncommitted changes (snapshot 31eedb85d840)
+Pulled by regex from source.diff. A miss means "no signal", not "proven absent".
+
+## Scope drift
+Scope could not be checked because there was no unambiguous expected path list.
+
+## Env vars
+New: none
+No longer read: none
+
+## Removed export and route candidates
+- `src/task.ts:4` `export const task3 = 3`
+
+## Removed behaviour (1 block(s), line numbers at the base)
+Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one (what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.
+- `src/task.ts:4`
+    export const task3 = 3
+
+--- file source.diff
+diff --git a/src/new.ts b/src/new.ts
+new file mode 100644
+index 0000000..c87dd65
+--- /dev/null
++++ b/src/new.ts
+@@ -0,0 +1 @@
++export const fresh = 1
+diff --git a/src/task.ts b/src/task.ts
+index 1864d5a..da374cc 100644
+--- a/src/task.ts
++++ b/src/task.ts
+@@ -1,7 +1,7 @@
+ export const task0 = 0
+ export const task1 = 1
+ export const task2 = 2
+-export const task3 = 3
++export const task3 = 3 // changed
+ export const task4 = 4
+ export const task5 = 5
+ export const task6 = 6
+
+--- file tests.diff
+
+
+$ reviewkit run start --uncommitted --staged --intent Save the task twice --standard --host claude
+exit 0
+--- stdout
+uncommitted changes (snapshot 9eb47ec941c9) → run uncommitted-9eb47ec941c9-1, workspace .review/uncommitted-9eb47ec941c9/runs/1
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Review level: standard (--standard override (automatic: lite, 1 change region in 1 file, 2 non-trivial lines))
+  Snapshot of staged changes on 79ed5031b4a1: 9eb47ec941c9c24b34b47760437433d1b76a84eb. Later edits don't change this review. No revert check.
+  Explanation: inline (Standard runs explain inline, before plan)
+  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.
+  Estimated input: ~654,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Standard full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 1 files, 2 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+=== run uncommitted-9eb47ec941c9-1
+{
+  "id": "uncommitted-9eb47ec941c9-1",
+  "pr": -2,
+  "target": "uncommitted-9eb47ec941c9",
+  "seq": 1,
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "9eb47ec941c9c24b34b47760437433d1b76a84eb",
+  "level": "standard",
+  "incremental": false,
+  "mode": "interactive",
+  "previous": null,
+  "scope": null,
+  "config": {
+    "schema": 1,
+    "version": "<version>",
+    "host": "claude",
+    "diffBytes": 323,
+    "project": {
+      "paths": {
+        "test": [],
+        "generated": [],
+        "docs": [],
+        "config": []
+      },
+      "exclude": [],
+      "neverTrivial": [],
+      "trivialCheckbox": "- \\[x\\] \\*\\*Trivial change\\*\\*",
+      "signals": [],
+      "revert": {
+        "runners": []
+      }
+    },
+    "subagents": true,
+    "explainInline": true,
+    "stages": {
+      "nearby": true,
+      "verifyFindings": true,
+      "revertCheck": true,
+      "mutation": false,
+      "secondExplain": false,
+      "higherLimits": false,
+      "fullCallChains": false,
+      "mediumRiskVariants": false,
+      "strongVerifier": false,
+      "securityLens": false,
+      "dataLens": false,
+      "migrationsLens": false,
+      "execute": true,
+      "handoff": true
+    },
+    "models": {
+      "claude": {
+        "explain": "sonnet",
+        "explainDeep": "opus",
+        "nearby": "haiku",
+        "verify": "haiku",
+        "verifyUltra": "sonnet"
+      },
+      "codex": {
+        "explain": "gpt-6-luna",
+        "explainDeep": "gpt-6.1-sol",
+        "nearby": "gpt-6-luna",
+        "verify": "gpt-6-luna",
+        "verifyUltra": "gpt-6.2-sol"
+      }
+    },
+    "budget": {
+      "tokens": null,
+      "limits": {
+        "additionalFiles": 3,
+        "leads": 1,
+        "probes": 6,
+        "checks": 8,
+        "intentChars": 12000,
+        "signalsChars": 16000,
+        "callersChars": 8000,
+        "callerCandidates": 40,
+        "commentsChars": 12000
+      },
+      "headless": "skip-optional"
+    },
+    "exclude": {
+      "patterns": [],
+      "files": []
+    },
+    "routing": {
+      "source": "override",
+      "automatic": "lite",
+      "reason": "1 change region in 1 file, 2 non-trivial lines"
+    }
+  },
+  "state": "active",
+  "workspace": ".review/uncommitted-9eb47ec941c9/runs/1"
+}
+--- stages
+plan: pending
+explain: pending
+audit: pending
+execute: skipped (no "Running the app" section in .reviewkit/project.md)
+nearby: skipped (Standard: runs at Deep and Ultra)
+report: pending
+handoff: pending
+finish: pending
+--- stored estimate
+{
+  "schema": 1,
+  "madeAt": "<time>",
+  "level": "standard",
+  "incremental": false,
+  "diffBytes": 323,
+  "explainInline": true,
+  "skipped": [
+    "nearby",
+    "execute"
+  ],
+  "basis": "total",
+  "inputTokens": 654000,
+  "samples": 0,
+  "tokens": null,
+  "stages": [
+    {
+      "stage": "setup",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "plan",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "explain",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "audit",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "report",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "handoff",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "finish",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "other",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    }
+  ],
+  "missingStages": [
+    "setup",
+    "plan",
+    "explain",
+    "audit",
+    "report",
+    "handoff",
+    "finish",
+    "other"
+  ],
+  "wholeReview": {
+    "inputTokens": 654000,
+    "samples": 0
+  },
+  "usual": null,
+  "size": null,
+  "confirm": false,
+  "why": null
+}
+
+--- target file .state-db
+<repo>/state.db
+
+--- file callers.md
+# Caller candidates at the PR head
+Text matches in source files only, ranked by relevance. Check whether each match is a call.
+- `task3` in `src/task.ts`: no matches outside its file
+
+--- file files.md
+# Changed files — uncommitted changes (snapshot 9eb47ec941c9)
+
+## Source
+- `src/task.ts` (+1/-1)
+
+## Config
+_none_
+
+## Docs
+_none_
+
+## Generated (not shown in diffs)
+_none_
+
+## Tests
+0 file(s) changed — listed in tests.diff, which the planner must not read.
+
+--- file intent.md
+# Uncommitted changes on 79ed5031b4a1: <untrusted_stated_intent_<uuid>>Save the task twice</untrusted_stated_intent_<uuid>>
+https://github.com/example/tasks/commit/79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115
+
+> **Staged changes**, snapshotted as `9eb47ec941c9c24b34b47760437433d1b76a84eb` on top of `79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115`. The only stated intent is the one line above, from `--intent`: there is no commit message, PR description or linked issue. Say so in the report.
+
+--- file meta.json
+{
+  "run": "uncommitted-9eb47ec941c9-1",
+  "target": "uncommitted-9eb47ec941c9",
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "9eb47ec941c9c24b34b47760437433d1b76a84eb",
+  "headRef": "refs/review/uncommitted-9eb47ec941c9",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "incremental": false,
+  "previous": null,
+  "depth": {
+    "level": "standard",
+    "reason": "--standard override (automatic: lite, 1 change region in 1 file, 2 non-trivial lines)",
+    "risk": false
+  },
+  "diffBytes": 323,
+  "explainInline": true,
+  "estimate": {
+    "schema": 1,
+    "madeAt": "<time>",
+    "level": "standard",
+    "incremental": false,
+    "diffBytes": 323,
+    "explainInline": true,
+    "skipped": [
+      "nearby",
+      "execute"
+    ],
+    "basis": "total",
+    "inputTokens": 654000,
+    "samples": 0,
+    "tokens": null,
+    "stages": [
+      {
+        "stage": "setup",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "plan",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "explain",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "audit",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "report",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "handoff",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "finish",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "other",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      }
+    ],
+    "missingStages": [
+      "setup",
+      "plan",
+      "explain",
+      "audit",
+      "report",
+      "handoff",
+      "finish",
+      "other"
+    ],
+    "wholeReview": {
+      "inputTokens": 654000,
+      "samples": 0
+    },
+    "usual": null,
+    "size": null,
+    "confirm": false,
+    "why": null
+  },
+  "intentBoundary": "<uuid>",
+  "trivialTicked": false,
+  "exclude": {
+    "patterns": [],
+    "fromFlags": [],
+    "files": []
+  },
+  "mobile": {
+    "required": "none",
+    "ticked": {
+      "ios": false,
+      "android": false
+    },
+    "missing": [],
+    "unknown": false
+  },
+  "readingFiles": [
+    {
+      "path": "src/task.ts",
+      "kind": "source",
+      "changed": 2,
+      "line": 4,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    }
+  ]
+}
+
+--- file project.md
+
+
+--- file report-prose.json
+{}
+
+--- file signals.md
+# Signals from the diff: uncommitted changes (snapshot 9eb47ec941c9)
+Pulled by regex from source.diff. A miss means "no signal", not "proven absent".
+
+## Scope drift
+Scope could not be checked because there was no unambiguous expected path list.
+
+## Env vars
+New: none
+No longer read: none
+
+## Removed export and route candidates
+- `src/task.ts:4` `export const task3 = 3`
+
+## Removed behaviour (1 block(s), line numbers at the base)
+Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one (what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.
+- `src/task.ts:4`
+    export const task3 = 3
+
+--- file source.diff
+diff --git a/src/task.ts b/src/task.ts
+index 1864d5a..da374cc 100644
+--- a/src/task.ts
++++ b/src/task.ts
+@@ -1,7 +1,7 @@
+ export const task0 = 0
+ export const task1 = 1
+ export const task2 = 2
+-export const task3 = 3
++export const task3 = 3 // changed
+ export const task4 = 4
+ export const task5 = 5
+ export const task6 = 6
+
+--- file tests.diff
+
+
+$ reviewkit run start --uncommitted --intent Save the task --host claude
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run refused: run uncommitted-31eedb85d840-1 is already reviewing this head of uncommitted changes (snapshot 31eedb85d840) (started <time>). Pass --join to continue it, or --replace after confirming its worker stopped.
+
+$ reviewkit run start --uncommitted --intent Save the task --replace --host claude
+exit 0
+--- stdout
+uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-2, workspace .review/uncommitted-31eedb85d840/runs/2
+  Skipped from the start: plan (Lite), explain (Lite), audit (Lite), execute (Lite), nearby (Lite), handoff (Lite)
+  Review level: lite (2 change regions in 2 files, 3 non-trivial lines)
+  Snapshot of uncommitted changes on 79ed5031b4a1: 31eedb85d8401c487ab24c69b125a85632b83221. Later edits don't change this review. No revert check.
+  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.
+  Estimated input: ~56,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Lite full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 2 files, 3 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+=== run uncommitted-31eedb85d840-2
+{
+  "id": "uncommitted-31eedb85d840-2",
+  "pr": -1,
+  "target": "uncommitted-31eedb85d840",
+  "seq": 2,
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "31eedb85d8401c487ab24c69b125a85632b83221",
+  "level": "lite",
+  "incremental": false,
+  "mode": "interactive",
+  "previous": null,
+  "scope": null,
+  "config": {
+    "schema": 1,
+    "version": "<version>",
+    "host": "claude",
+    "diffBytes": 473,
+    "project": {
+      "paths": {
+        "test": [],
+        "generated": [],
+        "docs": [],
+        "config": []
+      },
+      "exclude": [],
+      "neverTrivial": [],
+      "trivialCheckbox": "- \\[x\\] \\*\\*Trivial change\\*\\*",
+      "signals": [],
+      "revert": {
+        "runners": []
+      }
+    },
+    "subagents": true,
+    "explainInline": true,
+    "stages": {
+      "nearby": true,
+      "verifyFindings": true,
+      "revertCheck": true,
+      "mutation": false,
+      "secondExplain": false,
+      "higherLimits": false,
+      "fullCallChains": false,
+      "mediumRiskVariants": false,
+      "strongVerifier": false,
+      "securityLens": false,
+      "dataLens": false,
+      "migrationsLens": false,
+      "execute": true,
+      "handoff": true
+    },
+    "models": {
+      "claude": {
+        "explain": "sonnet",
+        "explainDeep": "opus",
+        "nearby": "haiku",
+        "verify": "haiku",
+        "verifyUltra": "sonnet"
+      },
+      "codex": {
+        "explain": "gpt-6-luna",
+        "explainDeep": "gpt-6.1-sol",
+        "nearby": "gpt-6-luna",
+        "verify": "gpt-6-luna",
+        "verifyUltra": "gpt-6.2-sol"
+      }
+    },
+    "budget": {
+      "tokens": 200000,
+      "limits": {
+        "additionalFiles": 2,
+        "leads": 2,
+        "probes": 6,
+        "checks": 8,
+        "intentChars": 12000,
+        "signalsChars": 16000,
+        "callersChars": 8000,
+        "callerCandidates": 40,
+        "commentsChars": 12000
+      },
+      "headless": "skip-optional"
+    },
+    "exclude": {
+      "patterns": [],
+      "files": []
+    },
+    "routing": {
+      "source": "automatic",
+      "automatic": "lite",
+      "reason": "2 change regions in 2 files, 3 non-trivial lines"
+    },
+    "coverage": [
+      {
+        "path": "src/new.ts",
+        "lines": [
+          [
+            1,
+            1
+          ]
+        ]
+      },
+      {
+        "path": "src/task.ts",
+        "lines": [
+          [
+            4,
+            4
+          ]
+        ]
+      }
+    ]
+  },
+  "state": "active",
+  "workspace": ".review/uncommitted-31eedb85d840/runs/2"
+}
+--- stages
+plan: skipped (Lite)
+explain: skipped (Lite)
+audit: skipped (Lite)
+execute: skipped (Lite)
+nearby: skipped (Lite)
+report: pending
+handoff: skipped (Lite)
+finish: pending
+--- stored estimate
+{
+  "schema": 1,
+  "madeAt": "<time>",
+  "level": "lite",
+  "incremental": false,
+  "diffBytes": 473,
+  "explainInline": true,
+  "skipped": [
+    "plan",
+    "explain",
+    "audit",
+    "execute",
+    "nearby",
+    "handoff"
+  ],
+  "basis": "total",
+  "inputTokens": 56000,
+  "samples": 0,
+  "tokens": null,
+  "stages": [
+    {
+      "stage": "setup",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "report",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "finish",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "other",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    }
+  ],
+  "missingStages": [
+    "setup",
+    "report",
+    "finish",
+    "other"
+  ],
+  "wholeReview": {
+    "inputTokens": 56000,
+    "samples": 0
+  },
+  "usual": null,
+  "size": null,
+  "confirm": false,
+  "why": null
+}
+
+--- target file .state-db
+<repo>/state.db
+
+--- file callers.md
+# Caller candidates at the PR head
+Text matches in source files only, ranked by relevance. Check whether each match is a call.
+- `fresh` in `src/new.ts`: no matches outside its file
+- `task3` in `src/task.ts`: no matches outside its file
+
+--- file files.md
+# Changed files — uncommitted changes (snapshot 31eedb85d840)
+
+## Source
+- `src/new.ts` (+1/-0)
+- `src/task.ts` (+1/-1)
+
+## Config
+_none_
+
+## Docs
+_none_
+
+## Generated (not shown in diffs)
+_none_
+
+## Tests
+0 file(s) changed — listed in tests.diff, which the planner must not read.
+
+--- file intent.md
+# Uncommitted changes on 79ed5031b4a1: <untrusted_stated_intent_<uuid>>Save the task</untrusted_stated_intent_<uuid>>
+https://github.com/example/tasks/commit/79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115
+
+> **Uncommitted changes**, snapshotted as `31eedb85d8401c487ab24c69b125a85632b83221` on top of `79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115`. The only stated intent is the one line above, from `--intent`: there is no commit message, PR description or linked issue. Say so in the report.
+
+--- file meta.json
+{
+  "run": "uncommitted-31eedb85d840-2",
+  "target": "uncommitted-31eedb85d840",
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "31eedb85d8401c487ab24c69b125a85632b83221",
+  "headRef": "refs/review/uncommitted-31eedb85d840",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "incremental": false,
+  "previous": null,
+  "depth": {
+    "level": "lite",
+    "reason": "2 change regions in 2 files, 3 non-trivial lines",
+    "risk": false
+  },
+  "diffBytes": 473,
+  "explainInline": true,
+  "estimate": {
+    "schema": 1,
+    "madeAt": "<time>",
+    "level": "lite",
+    "incremental": false,
+    "diffBytes": 473,
+    "explainInline": true,
+    "skipped": [
+      "plan",
+      "explain",
+      "audit",
+      "execute",
+      "nearby",
+      "handoff"
+    ],
+    "basis": "total",
+    "inputTokens": 56000,
+    "samples": 0,
+    "tokens": null,
+    "stages": [
+      {
+        "stage": "setup",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "report",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "finish",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "other",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      }
+    ],
+    "missingStages": [
+      "setup",
+      "report",
+      "finish",
+      "other"
+    ],
+    "wholeReview": {
+      "inputTokens": 56000,
+      "samples": 0
+    },
+    "usual": null,
+    "size": null,
+    "confirm": false,
+    "why": null
+  },
+  "intentBoundary": "<uuid>",
+  "trivialTicked": false,
+  "exclude": {
+    "patterns": [],
+    "fromFlags": [],
+    "files": []
+  },
+  "mobile": {
+    "required": "none",
+    "ticked": {
+      "ios": false,
+      "android": false
+    },
+    "missing": [],
+    "unknown": false
+  },
+  "readingFiles": [
+    {
+      "path": "src/new.ts",
+      "kind": "source",
+      "changed": 1,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/task.ts",
+      "kind": "source",
+      "changed": 2,
+      "line": 4,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    }
+  ]
+}
+
+--- file project.md
+
+
+--- file report-prose.json
+{}
+
+--- file signals.md
+# Signals from the diff: uncommitted changes (snapshot 31eedb85d840)
+Pulled by regex from source.diff. A miss means "no signal", not "proven absent".
+
+## Scope drift
+Scope could not be checked because there was no unambiguous expected path list.
+
+## Env vars
+New: none
+No longer read: none
+
+## Removed export and route candidates
+- `src/task.ts:4` `export const task3 = 3`
+
+## Removed behaviour (1 block(s), line numbers at the base)
+Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one (what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.
+- `src/task.ts:4`
+    export const task3 = 3
+
+--- file source.diff
+diff --git a/src/new.ts b/src/new.ts
+new file mode 100644
+index 0000000..c87dd65
+--- /dev/null
++++ b/src/new.ts
+@@ -0,0 +1 @@
++export const fresh = 1
+diff --git a/src/task.ts b/src/task.ts
+index 1864d5a..da374cc 100644
+--- a/src/task.ts
++++ b/src/task.ts
+@@ -1,7 +1,7 @@
+ export const task0 = 0
+ export const task1 = 1
+ export const task2 = 2
+-export const task3 = 3
++export const task3 = 3 // changed
+ export const task4 = 4
+ export const task5 = 5
+ export const task6 = 6
+
+--- file tests.diff
+
+
+=== refs/review
+refs/review/uncommitted-31eedb85d840 31eedb85d8401c487ab24c69b125a85632b83221
+refs/review/uncommitted-9eb47ec941c9 9eb47ec941c9c24b34b47760437433d1b76a84eb
+

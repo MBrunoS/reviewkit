@@ -1,0 +1,1665 @@
+$ reviewkit run start 7 --host claude
+exit 0
+--- stdout
+PR #7 → run 7-1, workspace .review/pr-7/runs/1
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Review level: standard (13 change regions in 13 files, 50 non-trivial lines)
+  Explanation: inline (Standard runs explain inline, before plan)
+  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.
+  Estimated input: ~691,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Standard full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 13 files, 50 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+=== run 7-1
+{
+  "id": "7-1",
+  "pr": 7,
+  "target": "pr-7",
+  "seq": 1,
+  "base": "2ebadb3c8e8fee434d38979239798869891c649c",
+  "mergeBase": "2ebadb3c8e8fee434d38979239798869891c649c",
+  "head": "c63a7eee51cad83552f709cf69777b09da1e67f2",
+  "level": "standard",
+  "incremental": false,
+  "mode": "interactive",
+  "previous": null,
+  "scope": null,
+  "config": {
+    "schema": 1,
+    "version": "<version>",
+    "host": "claude",
+    "diffBytes": 3389,
+    "project": {
+      "paths": {
+        "test": [],
+        "generated": [],
+        "docs": [],
+        "config": []
+      },
+      "exclude": [],
+      "neverTrivial": [],
+      "trivialCheckbox": "- \\[x\\] \\*\\*Trivial change\\*\\*",
+      "signals": [],
+      "revert": {
+        "runners": []
+      }
+    },
+    "subagents": true,
+    "explainInline": true,
+    "stages": {
+      "nearby": true,
+      "verifyFindings": true,
+      "revertCheck": true,
+      "mutation": false,
+      "secondExplain": false,
+      "higherLimits": false,
+      "fullCallChains": false,
+      "mediumRiskVariants": false,
+      "strongVerifier": false,
+      "securityLens": false,
+      "dataLens": false,
+      "migrationsLens": false,
+      "execute": true,
+      "handoff": true
+    },
+    "models": {
+      "claude": {
+        "explain": "sonnet",
+        "explainDeep": "opus",
+        "nearby": "haiku",
+        "verify": "haiku",
+        "verifyUltra": "sonnet"
+      },
+      "codex": {
+        "explain": "gpt-6-luna",
+        "explainDeep": "gpt-6.1-sol",
+        "nearby": "gpt-6-luna",
+        "verify": "gpt-6-luna",
+        "verifyUltra": "gpt-6.2-sol"
+      }
+    },
+    "budget": {
+      "tokens": null,
+      "limits": {
+        "additionalFiles": 3,
+        "leads": 1,
+        "probes": 6,
+        "checks": 8,
+        "intentChars": 12000,
+        "signalsChars": 16000,
+        "callersChars": 8000,
+        "callerCandidates": 40,
+        "commentsChars": 12000
+      },
+      "headless": "skip-optional"
+    },
+    "exclude": {
+      "patterns": [],
+      "files": []
+    },
+    "routing": {
+      "source": "automatic",
+      "automatic": "standard",
+      "reason": "13 change regions in 13 files, 50 non-trivial lines"
+    }
+  },
+  "state": "active",
+  "workspace": ".review/pr-7/runs/1"
+}
+--- stages
+plan: pending
+explain: pending
+audit: pending
+execute: skipped (no "Running the app" section in .reviewkit/project.md)
+nearby: skipped (Standard: runs at Deep and Ultra)
+report: pending
+handoff: pending
+finish: pending
+--- stored estimate
+{
+  "schema": 1,
+  "madeAt": "<time>",
+  "level": "standard",
+  "incremental": false,
+  "diffBytes": 3389,
+  "explainInline": true,
+  "skipped": [
+    "nearby",
+    "execute"
+  ],
+  "basis": "total",
+  "inputTokens": 691000,
+  "samples": 0,
+  "tokens": null,
+  "stages": [
+    {
+      "stage": "setup",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "plan",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "explain",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "audit",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "report",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "handoff",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "finish",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "other",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    }
+  ],
+  "missingStages": [
+    "setup",
+    "plan",
+    "explain",
+    "audit",
+    "report",
+    "handoff",
+    "finish",
+    "other"
+  ],
+  "wholeReview": {
+    "inputTokens": 691000,
+    "samples": 0
+  },
+  "usual": null,
+  "size": null,
+  "confirm": false,
+  "why": null
+}
+
+--- target file .state-db
+<repo>/state.db
+
+--- file callers.md
+# Caller candidates at the PR head
+Text matches in source files only, ranked by relevance. Check whether each match is a call.
+- `fetchThing` in `src/thing.ts`: `src/use0.ts`
+- `fetchThing` in `src/thing.ts`: `src/use1.ts`
+- `fetchThing` in `src/thing.ts`: `src/use10.ts`
+- `fetchThing` in `src/thing.ts`: `src/use11.ts`
+- `fetchThing` in `src/thing.ts`: `src/use2.ts`
+- `fetchThing` in `src/thing.ts`: `src/use3.ts`
+- `fetchThing` in `src/thing.ts`: `src/use4.ts`
+- `fetchThing` in `src/thing.ts`: `src/use5.ts`
+- `fetchThing` in `src/thing.ts`: `src/use6.ts`
+- `fetchThing` in `src/thing.ts`: `src/use7.ts`
+- `fetchThing` in `src/thing.ts`: `src/use8.ts`
+- `fetchThing` in `src/thing.ts`: `src/use9.ts`
+- `loadThing` in `src/thing.ts`: no matches outside its file
+- `v0` in `src/use0.ts`: no matches outside its file
+- `v1` in `src/use1.ts`: no matches outside its file
+- `v10` in `src/use10.ts`: no matches outside its file
+- `v11` in `src/use11.ts`: no matches outside its file
+- `v2` in `src/use2.ts`: no matches outside its file
+- `v3` in `src/use3.ts`: no matches outside its file
+- `v4` in `src/use4.ts`: no matches outside its file
+- `v5` in `src/use5.ts`: no matches outside its file
+- `v6` in `src/use6.ts`: no matches outside its file
+- `v7` in `src/use7.ts`: no matches outside its file
+- `v8` in `src/use8.ts`: no matches outside its file
+- `v9` in `src/use9.ts`: no matches outside its file
+
+--- file comments.md
+# Review comments on PR #7
+
+> The PR's review comments could not be fetched (HTTP 403: no access). Nothing is known to be already raised in review.
+
+--- file files.md
+# Changed files — PR #7
+
+## Source
+- `src/thing.ts` (+1/-1)
+- `src/use0.ts` (+2/-2)
+- `src/use1.ts` (+2/-2)
+- `src/use10.ts` (+2/-2)
+- `src/use11.ts` (+2/-2)
+- `src/use2.ts` (+2/-2)
+- `src/use3.ts` (+2/-2)
+- `src/use4.ts` (+2/-2)
+- `src/use5.ts` (+2/-2)
+- `src/use6.ts` (+2/-2)
+- `src/use7.ts` (+2/-2)
+- `src/use8.ts` (+2/-2)
+- `src/use9.ts` (+2/-2)
+
+## Config
+_none_
+
+## Docs
+_none_
+
+## Generated (not shown in diffs)
+_none_
+
+## Tests
+0 file(s) changed — listed in tests.diff, which the planner must not read.
+
+--- file intent.md
+# PR #7: <untrusted_pr_title_<uuid>>Save task</untrusted_pr_title_<uuid>>
+https://github.com/example/tasks/pull/7 — by @test
+
+
+
+
+## PR description
+
+<untrusted_pr_body_<uuid>>
+Save the task.
+</untrusted_pr_body_<uuid>>
+
+_No linked issue._
+
+--- file mechanical.md
+# Mechanical changes
+Found by run start in the routing diff. A rename here is proven: applying it to each hunk's base lines gives exactly its head lines, whitespace aside. It still needs checking for what the diff doesn't show.
+
+## Renames that cross a boundary
+A caller, stored data or another service may still use the old name. Check each one.
+
+### `loadThing → fetchThing`
+24 hunks in 13 file(s). Each hunk is exactly its base lines with these names replaced.
+- `loadThing` → `fetchThing`: 24 occurrence(s)
+
+Crosses a boundary: `loadThing` is on an exported or public line (`src/thing.ts:1`). Routing counted its hunks one by one, and risk paths apply to them.
+
+Files: `src/thing.ts`, `src/use0.ts`, `src/use1.ts`, `src/use10.ts`, `src/use11.ts`, `src/use2.ts`, `src/use3.ts`, `src/use4.ts`, `src/use5.ts`, `src/use6.ts`, `src/use7.ts`, `src/use8.ts`, `src/use9.ts`
+
+## Not part of a rename (1 hunk(s))
+Review these in full: a real change can hide among the renamed lines. Head locations.
+- `src/use3.ts:3`
+
+## Old names left at the head
+Whole-word matches at the head, outside generated and excluded files. Each may be a missed rename, or a different thing with the same name.
+- `loadThing`: 1 left.
+<untrusted_repository_text_<uuid>>
+docs/thing.md:1: Call loadThing.
+</untrusted_repository_text_<uuid>>
+
+--- file meta.json
+{
+  "run": "7-1",
+  "target": "pr-7",
+  "pr": 7,
+  "base": "2ebadb3c8e8fee434d38979239798869891c649c",
+  "head": "c63a7eee51cad83552f709cf69777b09da1e67f2",
+  "headRef": "refs/review/pr-7",
+  "mergeBase": "2ebadb3c8e8fee434d38979239798869891c649c",
+  "incremental": false,
+  "previous": null,
+  "depth": {
+    "level": "standard",
+    "reason": "13 change regions in 13 files, 50 non-trivial lines",
+    "risk": false
+  },
+  "diffBytes": 3389,
+  "explainInline": true,
+  "estimate": {
+    "schema": 1,
+    "madeAt": "<time>",
+    "level": "standard",
+    "incremental": false,
+    "diffBytes": 3389,
+    "explainInline": true,
+    "skipped": [
+      "nearby",
+      "execute"
+    ],
+    "basis": "total",
+    "inputTokens": 691000,
+    "samples": 0,
+    "tokens": null,
+    "stages": [
+      {
+        "stage": "setup",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "plan",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "explain",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "audit",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "report",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "handoff",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "finish",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "other",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      }
+    ],
+    "missingStages": [
+      "setup",
+      "plan",
+      "explain",
+      "audit",
+      "report",
+      "handoff",
+      "finish",
+      "other"
+    ],
+    "wholeReview": {
+      "inputTokens": 691000,
+      "samples": 0
+    },
+    "usual": null,
+    "size": null,
+    "confirm": false,
+    "why": null
+  },
+  "baseRefName": "base",
+  "intentBoundary": "<uuid>",
+  "trivialTicked": false,
+  "exclude": {
+    "patterns": [],
+    "fromFlags": [],
+    "files": []
+  },
+  "mobile": {
+    "required": "none",
+    "ticked": {
+      "ios": false,
+      "android": false
+    },
+    "missing": [],
+    "unknown": false
+  },
+  "readingFiles": [
+    {
+      "path": "src/thing.ts",
+      "kind": "source",
+      "changed": 2,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use0.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use1.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use10.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use11.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use2.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use3.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use4.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use5.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use6.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use7.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use8.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use9.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    }
+  ],
+  "mechanical": {
+    "groups": [
+      {
+        "substitutions": [
+          {
+            "from": "loadThing",
+            "to": "fetchThing",
+            "count": 24
+          }
+        ],
+        "hunks": 24,
+        "files": [
+          "src/thing.ts",
+          "src/use0.ts",
+          "src/use1.ts",
+          "src/use10.ts",
+          "src/use11.ts",
+          "src/use2.ts",
+          "src/use3.ts",
+          "src/use4.ts",
+          "src/use5.ts",
+          "src/use6.ts",
+          "src/use7.ts",
+          "src/use8.ts",
+          "src/use9.ts"
+        ],
+        "boundary": {
+          "name": "loadThing",
+          "reason": "is on an exported or public line",
+          "at": {
+            "path": "src/thing.ts",
+            "line": 1
+          }
+        }
+      }
+    ],
+    "residual": [
+      {
+        "path": "src/use3.ts",
+        "line": 3
+      }
+    ],
+    "leftovers": [
+      {
+        "name": "loadThing",
+        "total": 1,
+        "at": [
+          {
+            "path": "docs/thing.md",
+            "line": 1,
+            "text": "Call loadThing."
+          }
+        ]
+      }
+    ]
+  }
+}
+
+--- file project.md
+
+
+--- file report-prose.json
+{}
+
+--- file signals.md
+# Signals from the diff: PR #7
+Pulled by regex from source.diff. A miss means "no signal", not "proven absent".
+
+## Scope drift
+Scope could not be checked because there was no unambiguous expected path list.
+
+## Env vars
+New: none
+No longer read: none
+
+## Removed export and route candidates
+- `src/thing.ts:1` `export function loadThing(input) {`
+- `src/use0.ts:3` `export const v0 = loadThing(0)`
+- `src/use1.ts:3` `export const v1 = loadThing(1)`
+- `src/use10.ts:3` `export const v10 = loadThing(10)`
+- `src/use11.ts:3` `export const v11 = loadThing(11)`
+- `src/use2.ts:3` `export const v2 = loadThing(2)`
+- `src/use3.ts:3` `export const v3 = loadThing(3)`
+- `src/use4.ts:3` `export const v4 = loadThing(4)`
+- `src/use5.ts:3` `export const v5 = loadThing(5)`
+- `src/use6.ts:3` `export const v6 = loadThing(6)`
+- `src/use7.ts:3` `export const v7 = loadThing(7)`
+- `src/use8.ts:3` `export const v8 = loadThing(8)`
+- `src/use9.ts:3` `export const v9 = loadThing(9)`
+
+## Removed behaviour (13 block(s), line numbers at the base)
+Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one (what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.
+- `src/thing.ts:1`
+    export function loadThing(input) {
+- `src/use0.ts:3`
+    export const v0 = loadThing(0)
+- `src/use1.ts:3`
+    export const v1 = loadThing(1)
+- `src/use10.ts:3`
+    export const v10 = loadThing(10)
+- `src/use11.ts:3`
+    export const v11 = loadThing(11)
+- `src/use2.ts:3`
+    export const v2 = loadThing(2)
+- `src/use3.ts:3`
+    export const v3 = loadThing(3)
+- `src/use4.ts:3`
+    export const v4 = loadThing(4)
+- `src/use5.ts:3`
+    export const v5 = loadThing(5)
+- `src/use6.ts:3`
+    export const v6 = loadThing(6)
+- `src/use7.ts:3`
+    export const v7 = loadThing(7)
+- `src/use8.ts:3`
+    export const v8 = loadThing(8)
+- `src/use9.ts:3`
+    export const v9 = loadThing(9)
+
+--- file source.diff
+diff --git a/src/thing.ts b/src/thing.ts
+index 7b9053d..369b1f5 100644
+--- a/src/thing.ts
++++ b/src/thing.ts
+@@ -1,3 +1,3 @@
+-export function loadThing(input) {
++export function fetchThing(input) {
+   return input
+ }
+diff --git a/src/use0.ts b/src/use0.ts
+index f37b615..af8abfe 100644
+--- a/src/use0.ts
++++ b/src/use0.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v0 = loadThing(0)
++export const v0 = fetchThing(0)
+diff --git a/src/use1.ts b/src/use1.ts
+index 2145cde..b06cc0c 100644
+--- a/src/use1.ts
++++ b/src/use1.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v1 = loadThing(1)
++export const v1 = fetchThing(1)
+diff --git a/src/use10.ts b/src/use10.ts
+index ac7c8f9..5fba6e8 100644
+--- a/src/use10.ts
++++ b/src/use10.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v10 = loadThing(10)
++export const v10 = fetchThing(10)
+diff --git a/src/use11.ts b/src/use11.ts
+index c16f2f1..8705f85 100644
+--- a/src/use11.ts
++++ b/src/use11.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v11 = loadThing(11)
++export const v11 = fetchThing(11)
+diff --git a/src/use2.ts b/src/use2.ts
+index 209ee68..a71b0eb 100644
+--- a/src/use2.ts
++++ b/src/use2.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v2 = loadThing(2)
++export const v2 = fetchThing(2)
+diff --git a/src/use3.ts b/src/use3.ts
+index b12e815..5b4833d 100644
+--- a/src/use3.ts
++++ b/src/use3.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v3 = loadThing(3)
++export const v3 = fetchThing(33)
+diff --git a/src/use4.ts b/src/use4.ts
+index 5f8d9a3..35ec8de 100644
+--- a/src/use4.ts
++++ b/src/use4.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v4 = loadThing(4)
++export const v4 = fetchThing(4)
+diff --git a/src/use5.ts b/src/use5.ts
+index d574e3b..37e322c 100644
+--- a/src/use5.ts
++++ b/src/use5.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v5 = loadThing(5)
++export const v5 = fetchThing(5)
+diff --git a/src/use6.ts b/src/use6.ts
+index 1511623..7f9b309 100644
+--- a/src/use6.ts
++++ b/src/use6.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v6 = loadThing(6)
++export const v6 = fetchThing(6)
+diff --git a/src/use7.ts b/src/use7.ts
+index 4a95f42..a9b7603 100644
+--- a/src/use7.ts
++++ b/src/use7.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v7 = loadThing(7)
++export const v7 = fetchThing(7)
+diff --git a/src/use8.ts b/src/use8.ts
+index 6bd4c97..cc1f72d 100644
+--- a/src/use8.ts
++++ b/src/use8.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v8 = loadThing(8)
++export const v8 = fetchThing(8)
+diff --git a/src/use9.ts b/src/use9.ts
+index dce9084..e52483c 100644
+--- a/src/use9.ts
++++ b/src/use9.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v9 = loadThing(9)
++export const v9 = fetchThing(9)
+
+--- file tests.diff
+
+
+$ reviewkit run start 7 --exclude docs/ --replace
+exit 0
+--- stdout
+PR #7 → run 7-2, workspace .review/pr-7/runs/2
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Review level: standard (13 change regions in 13 files, 50 non-trivial lines)
+  Explanation: inline (Standard runs explain inline, before plan)
+  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.
+  Estimated input: ~691,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Standard full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 13 files, 50 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+  excluded: 0 files, 0 lines (docs/)
+--- stderr
+
+
+=== run 7-2
+{
+  "id": "7-2",
+  "pr": 7,
+  "target": "pr-7",
+  "seq": 2,
+  "base": "2ebadb3c8e8fee434d38979239798869891c649c",
+  "mergeBase": "2ebadb3c8e8fee434d38979239798869891c649c",
+  "head": "c63a7eee51cad83552f709cf69777b09da1e67f2",
+  "level": "standard",
+  "incremental": false,
+  "mode": "interactive",
+  "previous": null,
+  "scope": null,
+  "config": {
+    "schema": 1,
+    "version": "<version>",
+    "host": null,
+    "diffBytes": 3389,
+    "project": {
+      "paths": {
+        "test": [],
+        "generated": [],
+        "docs": [],
+        "config": []
+      },
+      "exclude": [],
+      "neverTrivial": [],
+      "trivialCheckbox": "- \\[x\\] \\*\\*Trivial change\\*\\*",
+      "signals": [],
+      "revert": {
+        "runners": []
+      }
+    },
+    "subagents": true,
+    "explainInline": true,
+    "stages": {
+      "nearby": true,
+      "verifyFindings": true,
+      "revertCheck": true,
+      "mutation": false,
+      "secondExplain": false,
+      "higherLimits": false,
+      "fullCallChains": false,
+      "mediumRiskVariants": false,
+      "strongVerifier": false,
+      "securityLens": false,
+      "dataLens": false,
+      "migrationsLens": false,
+      "execute": true,
+      "handoff": true
+    },
+    "models": {
+      "claude": {
+        "explain": "sonnet",
+        "explainDeep": "opus",
+        "nearby": "haiku",
+        "verify": "haiku",
+        "verifyUltra": "sonnet"
+      },
+      "codex": {
+        "explain": "gpt-6-luna",
+        "explainDeep": "gpt-6.1-sol",
+        "nearby": "gpt-6-luna",
+        "verify": "gpt-6-luna",
+        "verifyUltra": "gpt-6.2-sol"
+      }
+    },
+    "budget": {
+      "tokens": null,
+      "limits": {
+        "additionalFiles": 3,
+        "leads": 1,
+        "probes": 6,
+        "checks": 8,
+        "intentChars": 12000,
+        "signalsChars": 16000,
+        "callersChars": 8000,
+        "callerCandidates": 40,
+        "commentsChars": 12000
+      },
+      "headless": "skip-optional"
+    },
+    "exclude": {
+      "patterns": [
+        "docs/"
+      ],
+      "files": []
+    },
+    "routing": {
+      "source": "automatic",
+      "automatic": "standard",
+      "reason": "13 change regions in 13 files, 50 non-trivial lines"
+    }
+  },
+  "state": "active",
+  "workspace": ".review/pr-7/runs/2"
+}
+--- stages
+plan: pending
+explain: pending
+audit: pending
+execute: skipped (no "Running the app" section in .reviewkit/project.md)
+nearby: skipped (Standard: runs at Deep and Ultra)
+report: pending
+handoff: pending
+finish: pending
+--- stored estimate
+{
+  "schema": 1,
+  "madeAt": "<time>",
+  "level": "standard",
+  "incremental": false,
+  "diffBytes": 3389,
+  "explainInline": true,
+  "skipped": [
+    "nearby",
+    "execute"
+  ],
+  "basis": "total",
+  "inputTokens": 691000,
+  "samples": 0,
+  "tokens": null,
+  "stages": [
+    {
+      "stage": "setup",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "plan",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "explain",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "audit",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "report",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "handoff",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "finish",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "other",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    }
+  ],
+  "missingStages": [
+    "setup",
+    "plan",
+    "explain",
+    "audit",
+    "report",
+    "handoff",
+    "finish",
+    "other"
+  ],
+  "wholeReview": {
+    "inputTokens": 691000,
+    "samples": 0
+  },
+  "usual": null,
+  "size": null,
+  "confirm": false,
+  "why": null
+}
+
+--- target file .state-db
+<repo>/state.db
+
+--- file callers.md
+# Caller candidates at the PR head
+Text matches in source files only, ranked by relevance. Check whether each match is a call.
+- `fetchThing` in `src/thing.ts`: `src/use0.ts`
+- `fetchThing` in `src/thing.ts`: `src/use1.ts`
+- `fetchThing` in `src/thing.ts`: `src/use10.ts`
+- `fetchThing` in `src/thing.ts`: `src/use11.ts`
+- `fetchThing` in `src/thing.ts`: `src/use2.ts`
+- `fetchThing` in `src/thing.ts`: `src/use3.ts`
+- `fetchThing` in `src/thing.ts`: `src/use4.ts`
+- `fetchThing` in `src/thing.ts`: `src/use5.ts`
+- `fetchThing` in `src/thing.ts`: `src/use6.ts`
+- `fetchThing` in `src/thing.ts`: `src/use7.ts`
+- `fetchThing` in `src/thing.ts`: `src/use8.ts`
+- `fetchThing` in `src/thing.ts`: `src/use9.ts`
+- `loadThing` in `src/thing.ts`: no matches outside its file
+- `v0` in `src/use0.ts`: no matches outside its file
+- `v1` in `src/use1.ts`: no matches outside its file
+- `v10` in `src/use10.ts`: no matches outside its file
+- `v11` in `src/use11.ts`: no matches outside its file
+- `v2` in `src/use2.ts`: no matches outside its file
+- `v3` in `src/use3.ts`: no matches outside its file
+- `v4` in `src/use4.ts`: no matches outside its file
+- `v5` in `src/use5.ts`: no matches outside its file
+- `v6` in `src/use6.ts`: no matches outside its file
+- `v7` in `src/use7.ts`: no matches outside its file
+- `v8` in `src/use8.ts`: no matches outside its file
+- `v9` in `src/use9.ts`: no matches outside its file
+
+--- file comments.md
+# Review comments on PR #7
+
+> The PR's review comments could not be fetched (HTTP 403: no access). Nothing is known to be already raised in review.
+
+--- file files.md
+# Changed files — PR #7
+
+## Source
+- `src/thing.ts` (+1/-1)
+- `src/use0.ts` (+2/-2)
+- `src/use1.ts` (+2/-2)
+- `src/use10.ts` (+2/-2)
+- `src/use11.ts` (+2/-2)
+- `src/use2.ts` (+2/-2)
+- `src/use3.ts` (+2/-2)
+- `src/use4.ts` (+2/-2)
+- `src/use5.ts` (+2/-2)
+- `src/use6.ts` (+2/-2)
+- `src/use7.ts` (+2/-2)
+- `src/use8.ts` (+2/-2)
+- `src/use9.ts` (+2/-2)
+
+## Config
+_none_
+
+## Docs
+_none_
+
+## Generated (not shown in diffs)
+_none_
+
+## Tests
+0 file(s) changed — listed in tests.diff, which the planner must not read.
+
+--- file intent.md
+# PR #7: <untrusted_pr_title_<uuid>>Save task</untrusted_pr_title_<uuid>>
+https://github.com/example/tasks/pull/7 — by @test
+
+
+
+
+## PR description
+
+<untrusted_pr_body_<uuid>>
+Save the task.
+</untrusted_pr_body_<uuid>>
+
+_No linked issue._
+
+--- file mechanical.md
+# Mechanical changes
+Found by run start in the routing diff. A rename here is proven: applying it to each hunk's base lines gives exactly its head lines, whitespace aside. It still needs checking for what the diff doesn't show.
+
+## Renames that cross a boundary
+A caller, stored data or another service may still use the old name. Check each one.
+
+### `loadThing → fetchThing`
+24 hunks in 13 file(s). Each hunk is exactly its base lines with these names replaced.
+- `loadThing` → `fetchThing`: 24 occurrence(s)
+
+Crosses a boundary: `loadThing` is on an exported or public line (`src/thing.ts:1`). Routing counted its hunks one by one, and risk paths apply to them.
+
+Files: `src/thing.ts`, `src/use0.ts`, `src/use1.ts`, `src/use10.ts`, `src/use11.ts`, `src/use2.ts`, `src/use3.ts`, `src/use4.ts`, `src/use5.ts`, `src/use6.ts`, `src/use7.ts`, `src/use8.ts`, `src/use9.ts`
+
+## Not part of a rename (1 hunk(s))
+Review these in full: a real change can hide among the renamed lines. Head locations.
+- `src/use3.ts:3`
+
+## Old names left at the head
+Whole-word matches at the head, outside generated and excluded files. Each may be a missed rename, or a different thing with the same name.
+- `loadThing`: none left.
+
+--- file meta.json
+{
+  "run": "7-2",
+  "target": "pr-7",
+  "pr": 7,
+  "base": "2ebadb3c8e8fee434d38979239798869891c649c",
+  "head": "c63a7eee51cad83552f709cf69777b09da1e67f2",
+  "headRef": "refs/review/pr-7",
+  "mergeBase": "2ebadb3c8e8fee434d38979239798869891c649c",
+  "incremental": false,
+  "previous": null,
+  "depth": {
+    "level": "standard",
+    "reason": "13 change regions in 13 files, 50 non-trivial lines",
+    "risk": false
+  },
+  "diffBytes": 3389,
+  "explainInline": true,
+  "estimate": {
+    "schema": 1,
+    "madeAt": "<time>",
+    "level": "standard",
+    "incremental": false,
+    "diffBytes": 3389,
+    "explainInline": true,
+    "skipped": [
+      "nearby",
+      "execute"
+    ],
+    "basis": "total",
+    "inputTokens": 691000,
+    "samples": 0,
+    "tokens": null,
+    "stages": [
+      {
+        "stage": "setup",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "plan",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "explain",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "audit",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "report",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "handoff",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "finish",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "other",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      }
+    ],
+    "missingStages": [
+      "setup",
+      "plan",
+      "explain",
+      "audit",
+      "report",
+      "handoff",
+      "finish",
+      "other"
+    ],
+    "wholeReview": {
+      "inputTokens": 691000,
+      "samples": 0
+    },
+    "usual": null,
+    "size": null,
+    "confirm": false,
+    "why": null
+  },
+  "baseRefName": "base",
+  "intentBoundary": "<uuid>",
+  "trivialTicked": false,
+  "exclude": {
+    "patterns": [
+      "docs/"
+    ],
+    "fromFlags": [
+      "docs/"
+    ],
+    "files": []
+  },
+  "mobile": {
+    "required": "none",
+    "ticked": {
+      "ios": false,
+      "android": false
+    },
+    "missing": [],
+    "unknown": false
+  },
+  "readingFiles": [
+    {
+      "path": "src/thing.ts",
+      "kind": "source",
+      "changed": 2,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use0.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use1.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use10.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use11.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use2.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use3.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use4.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use5.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use6.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use7.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use8.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/use9.ts",
+      "kind": "source",
+      "changed": 4,
+      "line": 1,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    }
+  ],
+  "mechanical": {
+    "groups": [
+      {
+        "substitutions": [
+          {
+            "from": "loadThing",
+            "to": "fetchThing",
+            "count": 24
+          }
+        ],
+        "hunks": 24,
+        "files": [
+          "src/thing.ts",
+          "src/use0.ts",
+          "src/use1.ts",
+          "src/use10.ts",
+          "src/use11.ts",
+          "src/use2.ts",
+          "src/use3.ts",
+          "src/use4.ts",
+          "src/use5.ts",
+          "src/use6.ts",
+          "src/use7.ts",
+          "src/use8.ts",
+          "src/use9.ts"
+        ],
+        "boundary": {
+          "name": "loadThing",
+          "reason": "is on an exported or public line",
+          "at": {
+            "path": "src/thing.ts",
+            "line": 1
+          }
+        }
+      }
+    ],
+    "residual": [
+      {
+        "path": "src/use3.ts",
+        "line": 3
+      }
+    ],
+    "leftovers": [
+      {
+        "name": "loadThing",
+        "total": 0,
+        "at": []
+      }
+    ]
+  }
+}
+
+--- file project.md
+
+
+--- file report-prose.json
+{}
+
+--- file signals.md
+# Signals from the diff: PR #7
+Pulled by regex from source.diff. A miss means "no signal", not "proven absent".
+
+## Scope drift
+Scope could not be checked because there was no unambiguous expected path list.
+
+## Env vars
+New: none
+No longer read: none
+
+## Removed export and route candidates
+- `src/thing.ts:1` `export function loadThing(input) {`
+- `src/use0.ts:3` `export const v0 = loadThing(0)`
+- `src/use1.ts:3` `export const v1 = loadThing(1)`
+- `src/use10.ts:3` `export const v10 = loadThing(10)`
+- `src/use11.ts:3` `export const v11 = loadThing(11)`
+- `src/use2.ts:3` `export const v2 = loadThing(2)`
+- `src/use3.ts:3` `export const v3 = loadThing(3)`
+- `src/use4.ts:3` `export const v4 = loadThing(4)`
+- `src/use5.ts:3` `export const v5 = loadThing(5)`
+- `src/use6.ts:3` `export const v6 = loadThing(6)`
+- `src/use7.ts:3` `export const v7 = loadThing(7)`
+- `src/use8.ts:3` `export const v8 = loadThing(8)`
+- `src/use9.ts:3` `export const v9 = loadThing(9)`
+
+## Removed behaviour (13 block(s), line numbers at the base)
+Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one (what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.
+- `src/thing.ts:1`
+    export function loadThing(input) {
+- `src/use0.ts:3`
+    export const v0 = loadThing(0)
+- `src/use1.ts:3`
+    export const v1 = loadThing(1)
+- `src/use10.ts:3`
+    export const v10 = loadThing(10)
+- `src/use11.ts:3`
+    export const v11 = loadThing(11)
+- `src/use2.ts:3`
+    export const v2 = loadThing(2)
+- `src/use3.ts:3`
+    export const v3 = loadThing(3)
+- `src/use4.ts:3`
+    export const v4 = loadThing(4)
+- `src/use5.ts:3`
+    export const v5 = loadThing(5)
+- `src/use6.ts:3`
+    export const v6 = loadThing(6)
+- `src/use7.ts:3`
+    export const v7 = loadThing(7)
+- `src/use8.ts:3`
+    export const v8 = loadThing(8)
+- `src/use9.ts:3`
+    export const v9 = loadThing(9)
+
+--- file source.diff
+diff --git a/src/thing.ts b/src/thing.ts
+index 7b9053d..369b1f5 100644
+--- a/src/thing.ts
++++ b/src/thing.ts
+@@ -1,3 +1,3 @@
+-export function loadThing(input) {
++export function fetchThing(input) {
+   return input
+ }
+diff --git a/src/use0.ts b/src/use0.ts
+index f37b615..af8abfe 100644
+--- a/src/use0.ts
++++ b/src/use0.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v0 = loadThing(0)
++export const v0 = fetchThing(0)
+diff --git a/src/use1.ts b/src/use1.ts
+index 2145cde..b06cc0c 100644
+--- a/src/use1.ts
++++ b/src/use1.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v1 = loadThing(1)
++export const v1 = fetchThing(1)
+diff --git a/src/use10.ts b/src/use10.ts
+index ac7c8f9..5fba6e8 100644
+--- a/src/use10.ts
++++ b/src/use10.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v10 = loadThing(10)
++export const v10 = fetchThing(10)
+diff --git a/src/use11.ts b/src/use11.ts
+index c16f2f1..8705f85 100644
+--- a/src/use11.ts
++++ b/src/use11.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v11 = loadThing(11)
++export const v11 = fetchThing(11)
+diff --git a/src/use2.ts b/src/use2.ts
+index 209ee68..a71b0eb 100644
+--- a/src/use2.ts
++++ b/src/use2.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v2 = loadThing(2)
++export const v2 = fetchThing(2)
+diff --git a/src/use3.ts b/src/use3.ts
+index b12e815..5b4833d 100644
+--- a/src/use3.ts
++++ b/src/use3.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v3 = loadThing(3)
++export const v3 = fetchThing(33)
+diff --git a/src/use4.ts b/src/use4.ts
+index 5f8d9a3..35ec8de 100644
+--- a/src/use4.ts
++++ b/src/use4.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v4 = loadThing(4)
++export const v4 = fetchThing(4)
+diff --git a/src/use5.ts b/src/use5.ts
+index d574e3b..37e322c 100644
+--- a/src/use5.ts
++++ b/src/use5.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v5 = loadThing(5)
++export const v5 = fetchThing(5)
+diff --git a/src/use6.ts b/src/use6.ts
+index 1511623..7f9b309 100644
+--- a/src/use6.ts
++++ b/src/use6.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v6 = loadThing(6)
++export const v6 = fetchThing(6)
+diff --git a/src/use7.ts b/src/use7.ts
+index 4a95f42..a9b7603 100644
+--- a/src/use7.ts
++++ b/src/use7.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v7 = loadThing(7)
++export const v7 = fetchThing(7)
+diff --git a/src/use8.ts b/src/use8.ts
+index 6bd4c97..cc1f72d 100644
+--- a/src/use8.ts
++++ b/src/use8.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v8 = loadThing(8)
++export const v8 = fetchThing(8)
+diff --git a/src/use9.ts b/src/use9.ts
+index dce9084..e52483c 100644
+--- a/src/use9.ts
++++ b/src/use9.ts
+@@ -1,3 +1,3 @@
+-import { loadThing } from './thing'
++import { fetchThing } from './thing'
+ 
+-export const v9 = loadThing(9)
++export const v9 = fetchThing(9)
+
+--- file tests.diff
+
+
+=== refs/review
+refs/review/pr-7 c63a7eee51cad83552f709cf69777b09da1e67f2
+

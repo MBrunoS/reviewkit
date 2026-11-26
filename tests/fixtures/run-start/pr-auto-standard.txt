@@ -1,0 +1,529 @@
+$ reviewkit run start 7 --host codex
+exit 0
+--- stdout
+PR #7 → run 7-1, workspace .review/pr-7/runs/1
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Review level: standard (7 change regions in 3 files, 13 non-trivial lines)
+  Explanation: inline (Standard runs explain inline, before plan)
+  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.
+  Estimated input: ~670,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Standard full review(s) here yet)
+  Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
+  source/config/docs: 3 files, 14 lines changed
+  tests: 0 files, 0 lines
+  generated (hidden): 0 files, 0 lines
+--- stderr
+
+
+=== run 7-1
+{
+  "id": "7-1",
+  "pr": 7,
+  "target": "pr-7",
+  "seq": 1,
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "5ff85802a1ad454d53fc1f9944d7f896c67fc0aa",
+  "level": "standard",
+  "incremental": false,
+  "mode": "interactive",
+  "previous": null,
+  "scope": null,
+  "config": {
+    "schema": 1,
+    "version": "<version>",
+    "host": "codex",
+    "diffBytes": 1631,
+    "project": {
+      "paths": {
+        "test": [],
+        "generated": [],
+        "docs": [],
+        "config": []
+      },
+      "exclude": [],
+      "neverTrivial": [],
+      "trivialCheckbox": "- \\[x\\] \\*\\*Trivial change\\*\\*",
+      "signals": [],
+      "revert": {
+        "runners": []
+      }
+    },
+    "subagents": true,
+    "explainInline": true,
+    "stages": {
+      "nearby": true,
+      "verifyFindings": true,
+      "revertCheck": true,
+      "mutation": false,
+      "secondExplain": false,
+      "higherLimits": false,
+      "fullCallChains": false,
+      "mediumRiskVariants": false,
+      "strongVerifier": false,
+      "securityLens": false,
+      "dataLens": false,
+      "migrationsLens": false,
+      "execute": true,
+      "handoff": true
+    },
+    "models": {
+      "claude": {
+        "explain": "sonnet",
+        "explainDeep": "opus",
+        "nearby": "haiku",
+        "verify": "haiku",
+        "verifyUltra": "sonnet"
+      },
+      "codex": {
+        "explain": "gpt-6-luna",
+        "explainDeep": "gpt-6.1-sol",
+        "nearby": "gpt-6-luna",
+        "verify": "gpt-6-luna",
+        "verifyUltra": "gpt-6.2-sol"
+      }
+    },
+    "budget": {
+      "tokens": null,
+      "limits": {
+        "additionalFiles": 3,
+        "leads": 1,
+        "probes": 6,
+        "checks": 8,
+        "intentChars": 12000,
+        "signalsChars": 16000,
+        "callersChars": 8000,
+        "callerCandidates": 40,
+        "commentsChars": 12000
+      },
+      "headless": "skip-optional"
+    },
+    "exclude": {
+      "patterns": [],
+      "files": []
+    },
+    "routing": {
+      "source": "automatic",
+      "automatic": "standard",
+      "reason": "7 change regions in 3 files, 13 non-trivial lines"
+    }
+  },
+  "state": "active",
+  "workspace": ".review/pr-7/runs/1"
+}
+--- stages
+plan: pending
+explain: pending
+audit: pending
+execute: skipped (no "Running the app" section in .reviewkit/project.md)
+nearby: skipped (Standard: runs at Deep and Ultra)
+report: pending
+handoff: pending
+finish: pending
+--- stored estimate
+{
+  "schema": 1,
+  "madeAt": "<time>",
+  "level": "standard",
+  "incremental": false,
+  "diffBytes": 1631,
+  "explainInline": true,
+  "skipped": [
+    "nearby",
+    "execute"
+  ],
+  "basis": "total",
+  "inputTokens": 670000,
+  "samples": 0,
+  "tokens": null,
+  "stages": [
+    {
+      "stage": "setup",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "plan",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "explain",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "audit",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "report",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "handoff",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "finish",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    },
+    {
+      "stage": "other",
+      "samples": 0,
+      "tokens": null,
+      "rows": []
+    }
+  ],
+  "missingStages": [
+    "setup",
+    "plan",
+    "explain",
+    "audit",
+    "report",
+    "handoff",
+    "finish",
+    "other"
+  ],
+  "wholeReview": {
+    "inputTokens": 670000,
+    "samples": 0
+  },
+  "usual": null,
+  "size": null,
+  "confirm": false,
+  "why": null
+}
+
+--- target file .state-db
+<repo>/state.db
+
+--- file callers.md
+# Caller candidates at the PR head
+Text matches in source files only, ranked by relevance. Check whether each match is a call.
+- `list1` in `src/list.ts`: no matches outside its file
+- `list14` in `src/list.ts`: no matches outside its file
+- `list28` in `src/list.ts`: no matches outside its file
+- `list10` in `src/list.ts`: no matches outside its file
+- `list24` in `src/list.ts`: no matches outside its file
+- `task1` in `src/task.ts`: no matches outside its file
+- `task14` in `src/task.ts`: no matches outside its file
+- `task28` in `src/task.ts`: no matches outside its file
+- `task10` in `src/task.ts`: no matches outside its file
+- `task24` in `src/task.ts`: no matches outside its file
+
+--- file comments.md
+# Review comments on PR #7
+
+> The PR's review comments could not be fetched (HTTP 403: no access). Nothing is known to be already raised in review.
+
+--- file files.md
+# Changed files — PR #7
+
+## Source
+- `src/list.ts` (+3/-3)
+- `src/task.ts` (+3/-3)
+
+## Config
+_none_
+
+## Docs
+- `README.md` (+2/-0)
+
+## Generated (not shown in diffs)
+_none_
+
+## Tests
+0 file(s) changed — listed in tests.diff, which the planner must not read.
+
+--- file intent.md
+# PR #7: <untrusted_pr_title_<uuid>>Save task</untrusted_pr_title_<uuid>>
+https://github.com/example/tasks/pull/7 — by @test
+
+
+
+
+## PR description
+
+<untrusted_pr_body_<uuid>>
+Save the task.
+</untrusted_pr_body_<uuid>>
+
+_No linked issue._
+
+--- file meta.json
+{
+  "run": "7-1",
+  "target": "pr-7",
+  "pr": 7,
+  "base": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "head": "5ff85802a1ad454d53fc1f9944d7f896c67fc0aa",
+  "headRef": "refs/review/pr-7",
+  "mergeBase": "79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115",
+  "incremental": false,
+  "previous": null,
+  "depth": {
+    "level": "standard",
+    "reason": "7 change regions in 3 files, 13 non-trivial lines",
+    "risk": false
+  },
+  "diffBytes": 1631,
+  "explainInline": true,
+  "estimate": {
+    "schema": 1,
+    "madeAt": "<time>",
+    "level": "standard",
+    "incremental": false,
+    "diffBytes": 1631,
+    "explainInline": true,
+    "skipped": [
+      "nearby",
+      "execute"
+    ],
+    "basis": "total",
+    "inputTokens": 670000,
+    "samples": 0,
+    "tokens": null,
+    "stages": [
+      {
+        "stage": "setup",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "plan",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "explain",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "audit",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "report",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "handoff",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "finish",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      },
+      {
+        "stage": "other",
+        "samples": 0,
+        "tokens": null,
+        "rows": []
+      }
+    ],
+    "missingStages": [
+      "setup",
+      "plan",
+      "explain",
+      "audit",
+      "report",
+      "handoff",
+      "finish",
+      "other"
+    ],
+    "wholeReview": {
+      "inputTokens": 670000,
+      "samples": 0
+    },
+    "usual": null,
+    "size": null,
+    "confirm": false,
+    "why": null
+  },
+  "baseRefName": "base",
+  "intentBoundary": "<uuid>",
+  "trivialTicked": false,
+  "exclude": {
+    "patterns": [],
+    "fromFlags": [],
+    "files": []
+  },
+  "mobile": {
+    "required": "none",
+    "ticked": {
+      "ios": false,
+      "android": false
+    },
+    "missing": [],
+    "unknown": false
+  },
+  "readingFiles": [
+    {
+      "path": "README.md",
+      "kind": "docs",
+      "changed": 2,
+      "line": 2,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/list.ts",
+      "kind": "source",
+      "changed": 6,
+      "line": 2,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    },
+    {
+      "path": "src/task.ts",
+      "kind": "source",
+      "changed": 6,
+      "line": 2,
+      "at": "head",
+      "removed": false,
+      "opaque": false,
+      "risk": false,
+      "excluded": false
+    }
+  ]
+}
+
+--- file project.md
+
+
+--- file report-prose.json
+{}
+
+--- file signals.md
+# Signals from the diff: PR #7
+Pulled by regex from source.diff. A miss means "no signal", not "proven absent".
+
+## Scope drift
+Scope could not be checked because there was no unambiguous expected path list.
+
+## Env vars
+New: none
+No longer read: none
+
+## Removed export and route candidates
+- `src/list.ts:2` `export const list1 = 1`
+- `src/list.ts:15` `export const list14 = 14`
+- `src/list.ts:29` `export const list28 = 28`
+- `src/task.ts:2` `export const task1 = 1`
+- `src/task.ts:15` `export const task14 = 14`
+- `src/task.ts:29` `export const task28 = 28`
+
+## Removed behaviour (6 block(s), line numbers at the base)
+Removed code that was not just rewritten in place. Each block did something at the base: the explainer accounts for every one (what it did, what does it now, in which situations). "Reappears in" lists where the diff adds the same line again: a lead, not proof.
+- `src/list.ts:2`
+    export const list1 = 1
+- `src/list.ts:15` in `export const list10 = 10`
+    export const list14 = 14
+- `src/list.ts:29` in `export const list24 = 24`
+    export const list28 = 28
+- `src/task.ts:2`
+    export const task1 = 1
+- `src/task.ts:15` in `export const task10 = 10`
+    export const task14 = 14
+- `src/task.ts:29` in `export const task24 = 24`
+    export const task28 = 28
+
+--- file source.diff
+diff --git a/README.md b/README.md
+index a26beca..4aef3bd 100644
+--- a/README.md
++++ b/README.md
+@@ -1 +1,3 @@
+ # Tasks
++
++Saves tasks.
+diff --git a/src/list.ts b/src/list.ts
+index ee4ae35..43ddb61 100644
+--- a/src/list.ts
++++ b/src/list.ts
+@@ -1,5 +1,5 @@
+ export const list0 = 0
+-export const list1 = 1
++export const list1 = 1 // changed
+ export const list2 = 2
+ export const list3 = 3
+ export const list4 = 4
+@@ -12,7 +12,7 @@ export const list10 = 10
+ export const list11 = 11
+ export const list12 = 12
+ export const list13 = 13
+-export const list14 = 14
++export const list14 = 14 // changed
+ export const list15 = 15
+ export const list16 = 16
+ export const list17 = 17
+@@ -26,5 +26,5 @@ export const list24 = 24
+ export const list25 = 25
+ export const list26 = 26
+ export const list27 = 27
+-export const list28 = 28
++export const list28 = 28 // changed
+ export const list29 = 29
+diff --git a/src/task.ts b/src/task.ts
+index 1864d5a..f52a4d4 100644
+--- a/src/task.ts
++++ b/src/task.ts
+@@ -1,5 +1,5 @@
+ export const task0 = 0
+-export const task1 = 1
++export const task1 = 1 // changed
+ export const task2 = 2
+ export const task3 = 3
+ export const task4 = 4
+@@ -12,7 +12,7 @@ export const task10 = 10
+ export const task11 = 11
+ export const task12 = 12
+ export const task13 = 13
+-export const task14 = 14
++export const task14 = 14 // changed
+ export const task15 = 15
+ export const task16 = 16
+ export const task17 = 17
+@@ -26,5 +26,5 @@ export const task24 = 24
+ export const task25 = 25
+ export const task26 = 26
+ export const task27 = 27
+-export const task28 = 28
++export const task28 = 28 // changed
+ export const task29 = 29
+
+--- file tests.diff
+
+
+=== refs/review
+refs/review/pr-7 5ff85802a1ad454d53fc1f9944d7f896c67fc0aa
+

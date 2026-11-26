@@ -1,0 +1,25 @@
+$ reviewkit run start --range 78d2f6b7b3c240c923d4c41e023521c79e754dbd..f7897821af76a87d4b55dd972e46eafd7b5c7619
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run start: 78d2f6b7b3c240c923d4c41e023521c79e754dbd and f7897821af76a87d4b55dd972e46eafd7b5c7619 share no history
+
+$ reviewkit run start --commit f7897821af76a87d4b55dd972e46eafd7b5c7619
+exit 1
+--- stdout
+
+--- stderr
+reviewkit run start: origin <repo>/elsewhere is not a GitHub repository; report links need one
+
+$ reviewkit run start --commit f7897821af76a87d4b55dd972e46eafd7b5c7619
+exit 1
+--- stdout
+
+--- stderr
+error: No such remote 'origin'
+reviewkit run start: this repository has no origin remote; report links need its GitHub repository
+
+=== refs/review
+
+
