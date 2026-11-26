@@ -53,7 +53,7 @@ Plan, explain, audit and the report always run: the report needs the explanation
 
   | Setting | Used for | Claude | Codex |
   | --- | --- | --- | --- |
-  | `explain` | Ultra's second explainer. Standard runs explain inline, on your session's model | `sonnet` | `gpt-6-luna` |
+  | `explain` | Ultra's second explainer. Standard explains inline, before the plan, on your session's model | `sonnet` | `gpt-6-luna` |
   | `explainDeep` | The explainer at Deep and Ultra | `opus` | `gpt-6.1-sol` |
   | `nearby` | The nearby search | `haiku` | `gpt-6-luna` |
   | `verify` | The finding verifier | `haiku` | `gpt-6-luna` |
@@ -131,11 +131,11 @@ Prose that every stage reads on every review, so it's kept short: about 80 lines
 | Section | Read by | Holds |
 | --- | --- | --- |
 | Where things live | every stage | Apps and packages, where routes and permissions are defined, the schema, first-party code that's imported like a library |
-| Risk paths | context | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. These add to the [built-in risk paths](how-it-works.md#review-depth-and-budget), which match database schemas but not every file named `schema`. A bullet that doesn't compile is skipped with a warning, and `reviewkit check config` reports it with its line. |
-| Shared paths | context | One backticked regular expression per bullet, such as `^src/platform/`. A matching changed path needs at least Standard when routing automatically. |
-| Not shared | context | The same format. Each pattern removes the built-in directory match for those paths. Packages with declared workspace dependents and explicit Shared paths still count. |
-| Review rules | the CLI, which puts the rules that apply in `signals.md` | Project-wide review rules, by ID ([Review rules](#review-rules-and-organization-history)) |
-| Rules by change type | the CLI, which puts the rules that apply in `signals.md` | Rules that apply when a matching path or signal changes ([Review rules](#review-rules-and-organization-history)) |
+| Risk paths | `run start` (routing) | One backticked regular expression per bullet, such as `^src/outbound/`. A matching changed path selects Deep. These add to the [built-in risk paths](how-it-works.md#review-depth-and-budget), which match database schemas but not every file named `schema`. A bullet that doesn't compile is skipped with a warning, and `reviewkit check config` reports it with its line. |
+| Shared paths | `run start` (routing) | One backticked regular expression per bullet, such as `^src/platform/`. A matching changed path needs at least Standard when routing automatically. |
+| Not shared | `run start` (routing) | The same format. Each pattern removes the built-in directory match for those paths. Packages with declared workspace dependents and explicit Shared paths still count. |
+| Review rules | `run start`, which puts the rules that apply in `signals.md` | Project-wide review rules, by ID ([Review rules](#review-rules-and-organization-history)) |
+| Rules by change type | `run start`, which puts the rules that apply in `signals.md` | Rules that apply when a matching path or signal changes ([Review rules](#review-rules-and-organization-history)) |
 | Risk checklist | plan | Rows for the planner's table, in this project's terms, naming the helper or rule: "a query" becomes "a query not scoped with `organizationId`" |
 | Test levels | plan, audit | The names the project uses for its kinds of test, and which ones CI runs |
 | Claim checks | explain | Claims to verify that are specific to this project |
