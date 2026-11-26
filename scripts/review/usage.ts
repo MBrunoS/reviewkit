@@ -133,8 +133,9 @@ export interface UsageCollection {
   gaps: string[]
 }
 
-const zero = (): Tokens => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 })
-const add = (a: Tokens, b: Tokens) => {
+export const noTokens = (): Tokens => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 })
+/** Add `b` into `a`, category by category. */
+export const addTokens = (a: Tokens, b: Tokens) => {
   a.input += b.input
   a.cacheWrite += b.cacheWrite
   a.cacheRead += b.cacheRead
@@ -735,9 +736,9 @@ export function summarize(streams: LogStream[], pr: Stem, startedBy?: string, ru
   const count = (agent: LogStream['tool'], stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>, role = e.role) => {
     const key = `${agent}\u0000${role ?? ''}\u0000${stage}\u0000${e.model}`
     let r = rows.get(key)
-    if (!r) rows.set(key, (r = { stage, agent, ...(role ? { role } : {}), model: e.model, calls: 0, tokens: zero() }))
+    if (!r) rows.set(key, (r = { stage, agent, ...(role ? { role } : {}), model: e.model, calls: 0, tokens: noTokens() }))
     r.calls++
-    add(r.tokens, e.tokens)
+    addTokens(r.tokens, e.tokens)
   }
   /** Each slice's stage over time, for the guardian: [time, stage] from each move. */
   const timelines = new Map<ReviewSlice, [string, Stage][]>()
@@ -820,10 +821,10 @@ export function summarize(streams: LogStream[], pr: Stem, startedBy?: string, ru
 
   const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || (a.role ?? '').localeCompare(b.role ?? '') ||
     a.model.localeCompare(b.model) || a.agent.localeCompare(b.agent))
-  const total = { calls: 0, tokens: zero() }
+  const total = { calls: 0, tokens: noTokens() }
   for (const r of list) {
     total.calls += r.calls
-    add(total.tokens, r.tokens)
+    addTokens(total.tokens, r.tokens)
   }
   return { pr, start, sessions, rows: list, total }
 }
@@ -937,7 +938,7 @@ export function formatTable(s: UsageSummary, c?: Comparison): string {
   const who = [s.sessions.claude && `${s.sessions.claude} Claude Code`, s.sessions.codex && `${s.sessions.codex} Codex`,
     guardians && `${guardians} Codex guardian`].filter(Boolean).join(', ')
   const ofRole = (role: string) => s.rows.filter((r) => r.role === role)
-    .reduce((t, r) => { add(t.tokens, r.tokens); t.calls += r.calls; return t }, { calls: 0, tokens: zero() })
+    .reduce((t, r) => { addTokens(t.tokens, r.tokens); t.calls += r.calls; return t }, { calls: 0, tokens: noTokens() })
   const share = (label: string, role: string) => {
     const used = ofRole(role)
     return used.calls ? [`${label}: ${used.calls} calls, ${formatTokens(inputOf(used.tokens))} input, ` +
@@ -1142,9 +1143,9 @@ export function preferStored(stored: UsageCollection | undefined, live: UsageCol
     const out = new Map<string, { calls: number; tokens: Tokens }>()
     for (const row of rows) {
       const key = [row.agent, row.role ?? '', row.model].join('\u0000')
-      const total = out.get(key) ?? { calls: 0, tokens: zero() }
+      const total = out.get(key) ?? { calls: 0, tokens: noTokens() }
       total.calls += row.calls
-      add(total.tokens, row.tokens)
+      addTokens(total.tokens, row.tokens)
       out.set(key, total)
     }
     return out

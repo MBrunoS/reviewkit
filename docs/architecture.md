@@ -95,6 +95,7 @@ Library modules, without a command:
 - `path-rules.ts` reads the path sections of `project.md` (Risk paths, Shared paths, Not shared); `shared-paths.ts` and `workspaces.ts` find shared code and workspace units; `scope.ts` checks a PR's expected paths.
 - `review-rules.ts` picks the review rules that apply to a change; `settled.ts` builds and checks what a review doesn't raise again (`comments.md`, `non-findings.md`).
 - `context-limits.ts` caps the context payloads and ranks callers; `estimate.ts` estimates a review's tokens from past runs; `rates.ts` reads a rates file.
+- `overview.ts` counts one repository's reviews for the TUI's status screen (#154): tokens of finished runs by level and stage, runs by outcome, and what became of findings. It reads only the state database, from the sources `status --verbose` uses: saved usage records, run states (`runOutcome`) and finding tracks (`findingTracks`).
 - `runners.ts` holds the test runner adapters, and `revert-verdicts.ts` the revert check's verdicts.
 - `target.ts` names a run's target (a PR, commit, range or uncommitted work) and its key; `fingerprint.ts` gives a finding one identity across runs.
 - `reading-guide.ts` builds the reading guide, `manual-checklist.ts` the manual testing checklist, `fast-approval.ts` Lite's fast-approval checks, and `verification.ts` decides which models may verify a finding.
