@@ -11,7 +11,7 @@ import { findingStats, ledger, recordLifecycle } from '../../../scripts/review/l
 import { renderReview } from '../../../scripts/review/report'
 import { repoKey } from '../../../scripts/review/repo'
 import { nextStages, overriddenSettings, plannedSkips as planned, PREREQUISITES, STAGES, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
-import { countsAsReview, profileOf, resolveProfile, reviewHistorySql } from '../../../scripts/review/profiles'
+import { countsAsReview, profileOf, resolveProfile, reviewHistorySql, startLevels } from '../../../scripts/review/profiles'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { executeOnDemand, EXECUTE_NOT_NEEDED, stageSpec } from '../../../scripts/review/stage-spec'
 import { stageYield } from '../../../scripts/review/stage-yield'
@@ -90,11 +90,13 @@ describe('sequencing', () => {
   })
 
   it('refuses options a testing run cannot honor', () => {
-    expect(testingOptionProblem({ level: 'lite' })).toMatch(/--lite doesn't apply/)
-    expect(testingOptionProblem({ level: 'ultra' })).toMatch(/--ultra doesn't apply/)
-    expect(testingOptionProblem({ sinceLast: true })).toMatch(/drop --since-last/)
-    expect(testingOptionProblem({ uncommitted: true })).toMatch(/needs --intent/)
-    expect(testingOptionProblem({ level: 'deep', uncommitted: true, intent: 'Save tasks' })).toBeUndefined()
+    const startsAt = startLevels('testing')
+    expect(startsAt).toEqual(['standard', 'deep'])
+    expect(testingOptionProblem({ level: 'lite', startsAt })).toBe("reviewkit run start: --qa runs at Standard, or Deep with --deep; --lite doesn't apply")
+    expect(testingOptionProblem({ level: 'ultra', startsAt })).toMatch(/--ultra doesn't apply/)
+    expect(testingOptionProblem({ sinceLast: true, startsAt })).toMatch(/drop --since-last/)
+    expect(testingOptionProblem({ uncommitted: true, startsAt })).toMatch(/needs --intent/)
+    expect(testingOptionProblem({ level: 'deep', uncommitted: true, intent: 'Save tasks', startsAt })).toBeUndefined()
   })
 })
 

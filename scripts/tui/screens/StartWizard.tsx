@@ -9,6 +9,7 @@
  * run start only sets the run up: an agent session reviews it. The last step
  * says how to hand the run to one (start.ts, nextSteps).
  */
+import { levelTraits } from '../../review/profiles'
 import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
@@ -191,7 +192,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
               ...(e?.usual ? [`${levelName(of)} estimate: ${e.usual}.`] : []),
               ...(e?.confirm && e.why ? [`run start asks you to confirm first: ${e.why}.`] : []),
               ...(e?.cost?.unavailable ? [`No amount: ${e.cost.unavailable}.`] : []),
-              ...(of === 'ultra' ? ['Never picked automatically: Deep with its own budget, and optional extras such as the mutation check.'] : []),
+              ...(levelTraits(of).about ? [levelTraits(of).about!] : []),
             ],
             ...(problem ? { disabled: problem } : {}),
           }

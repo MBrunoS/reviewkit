@@ -50,7 +50,7 @@ import { coverageOf } from './lite-misses'
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
 import { overriddenSettings, parseRunId, plannedSkips } from './runs'
-import { countsAsReview, purposeOf, resolveProfile, type Purpose } from './profiles'
+import { countsAsReview, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
 import { openRun, repoRoot } from './run-context'
 import { RUN_COMMANDS } from './cli'
 import { assessScope, scopeFromIntent } from './scope'
@@ -105,7 +105,7 @@ export function main(args: Args): void {
   }
   const testing = values[TESTING_FLAG] === true
   if (testing) {
-    const problem = testingOptionProblem({ level: override.level, sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === 'string' ? intent : undefined })
+    const problem = testingOptionProblem({ level: override.level, startsAt: startLevels(TESTING_PURPOSE), sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === 'string' ? intent : undefined })
     if (problem) usageError(problem)
   }
   const session = coordinatorSession(values.session)

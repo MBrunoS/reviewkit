@@ -16,7 +16,7 @@
 import type { Args } from './args'
 import type { Review } from './check-review'
 import type { GuideCheck } from './check-report'
-import { HEADLESS_CODEX_INLINE, isStoredLevel, levelName, STANDARD_OUTPUT, STANDARD_PLAN_CASES, STORED_LEVELS, type LayoutContext, type StoredLevel } from './depth'
+import { HEADLESS_CODEX_INLINE, isStoredLevel, LEVELS, levelName, STANDARD_OUTPUT, STANDARD_PLAN_CASES, type LayoutContext, type ReviewLevel, type StoredLevel } from './depth'
 import type { FastApproval } from './fast-approval'
 import type { Finding } from './findings'
 import { MECHANICAL_FILE } from './mechanical'
@@ -28,8 +28,8 @@ import type { Db, Run } from './state'
 import { TESTING_NAME, TESTING_PURPOSE, TESTING_SKIP_REASON } from './testing'
 import { TESTING_REPORT } from './testing-report'
 
-export const PURPOSES = ['review', TESTING_PURPOSE] as const
-export type Purpose = (typeof PURPOSES)[number]
+/** A purpose's name: a key of `BUILT_IN_PURPOSES` below, or one `registerPurpose` added. */
+export type Purpose = string
 type LimitKey = keyof InvestigationLimits
 type PerStage<T> = Record<Stage, T>
 
@@ -66,14 +66,16 @@ export interface LevelTraits {
   recordsCoverage: boolean
   /** Whether a full run at this level escalates from a covered run before it (#97). */
   escalates: boolean
+  /** What a person picking this level should know besides its estimate. */
+  about?: string
 }
 
 export interface RunProfile extends LevelTraits {
   purpose: Purpose
   /** The run's level, or undefined for a level no run can have. */
   level: StoredLevel | undefined
-  /** What the run records as `RunConfig.purpose` and a stage spec's `purpose`: a code review records none. */
-  recordedPurpose?: typeof TESTING_PURPOSE
+  /** What the run records as `RunConfig.purpose` and a stage spec's `purpose`: its purpose's name. A code review records none. */
+  recordedPurpose?: string
   /** What a run list shows after the level (`standard QA`); a code review shows the level alone. */
   label?: string
   /** Whether the run records code findings. A QA run records case results and manual checks instead. */
@@ -124,6 +126,8 @@ export interface ReportProfile {
   readonly view: ReportView
   /** Whether the report holds code findings. A QA report holds case results and manual checks instead. */
   codeFindings: boolean
+  /** What a run list or a report screen shows after the level (`QA`); a code review shows none. */
+  label?: string
   /** The findings sections, in category order, each with its cap: past it, a finding goes to Also noted. Empty for a report with no findings. */
   sections: readonly FindingSection[]
   /** One header line that says what the level left out, in place of the list of skipped stages. */
@@ -200,6 +204,21 @@ export interface ReportView {
   exportRefusal(format: string): string | undefined
   /** The web page's heading, verdict line and banner. */
   pageLabels(review: Review): { heading: string; verdict: string; notCodeReview: string | null }
+  /** What the review is made of, which decides how the page and the TUI lay it out: findings by category, or cases tried and handed off. */
+  layout: 'findings' | 'cases'
+  /** The page's wording that differs by report: the Purpose row, the summary's and the manual checks' headings, and a verdict class of its own. */
+  pageLayout: PageLayout
+  /** The TUI's verdict line, when the report has no findings verdict: its outcome, and whether something failed. */
+  outcome?(review: Review): { text: string; failed: boolean }
+}
+
+/** The web page's wording for a report (`ReportView.pageLayout`). The page runs in the browser, so it reads this rather than a profile. */
+export interface PageLayout {
+  /** The page's Purpose row. */
+  purposeRow: string
+  summary: string
+  checks: string
+  verdictClass?: string
 }
 
 // Shared parts.
@@ -276,15 +295,15 @@ function standardScope(stage: Stage): string | null {
   return null
 }
 
-/** Standard's instructions for a stage. A testing run records no findings, so it gets no report scope or output caps. */
-function standardInstructions(stage: Stage, testing: boolean): string[] {
+/** Standard's instructions for a stage. A run that records no code findings (a QA run) gets no report scope or output caps. */
+function standardInstructions(stage: Stage, codeFindings: boolean): string[] {
   const scope = standardScope(stage)
   const deepFile = NEEDS_DEEP_FILES[stage]
   return [
-    ...(scope && !(testing && stage === 'report') ? [scope] : []),
+    ...(scope && (codeFindings || stage !== 'report') ? [scope] : []),
     ...(stage === 'plan' ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : []),
     ...(deepFile ? [standardSearchRule(deepFile)] : []),
-    ...(OUTPUT_STAGES.includes(stage) && !testing ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === 'report' ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ''}`] : []),
+    ...(OUTPUT_STAGES.includes(stage) && codeFindings ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === 'report' ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ''}`] : []),
   ]
 }
 
@@ -359,7 +378,10 @@ const LEVEL_TRAITS: Readonly<Record<StoredLevel, LevelTraits>> = {
     perStageSessions: true, sharedSession: ['explain', 'plan'], headlessEffort: 'medium',
   },
   deep: { ...NO_LEVEL, ...DEEP, typicalInput: 1_500_000 },
-  ultra: { ...NO_LEVEL, ...DEEP, typicalInput: 1_800_000, additions: true, alwaysConfirms: true },
+  ultra: {
+    ...NO_LEVEL, ...DEEP, typicalInput: 1_800_000, additions: true, alwaysConfirms: true,
+    about: 'Never picked automatically: Deep with its own budget, and optional extras such as the mutation check.',
+  },
 }
 
 /** What a level does, for a level alone (a history row, a usage sample). A level no run can have does nothing a level does. */
@@ -383,26 +405,79 @@ function reviewStages(level: StoredLevel): { stages: readonly Stage[]; absentRea
   }
 }
 
-/** A QA run (testing.ts) has no explanation, audit or nearby at any level: execute works from the plan. */
-const TESTING_STAGES: readonly Stage[] = ['plan', 'execute', 'report', 'handoff', 'finish']
-
-/** What a purpose decides whatever the level. */
-const PURPOSE_TRAITS: Readonly<Record<Purpose, Pick<RunProfile, 'recordedPurpose' | 'label' | 'codeFindings' | 'history'>>> = {
-  review: { codeFindings: true, history: { countsAsReview: true } },
-  // A QA run looks for no findings, leaves no reviewed head, and is nobody's baseline or estimate sample.
-  testing: { recordedPurpose: TESTING_PURPOSE, label: TESTING_NAME, codeFindings: false, history: { countsAsReview: false } },
+/**
+ * What a purpose decides whatever the level. A purpose is one entry in `BUILT_IN_PURPOSES`: its
+ * name is what its runs record as `RunConfig.purpose` (the code review records none).
+ */
+export interface PurposeDefinition {
+  /** What a run list and a report show after the level (`QA`). */
+  label?: string
+  /** Whether its runs record code findings, and so get the findings sections, verifiers, settled-findings reading and output caps. */
+  codeFindings: boolean
+  /** Whether its runs are code-review history (see `RunProfile.history`). */
+  history: { countsAsReview: boolean }
+  /** The levels `run start` starts it at. */
+  startsAt: readonly ReviewLevel[]
+  /** Its stages at every level, when they aren't the level's own (a code review's). */
+  plan?: StagePlan
+  /** The inputs it reads at a stage in place of the code review's. */
+  inputs?: Partial<PerStage<readonly string[]>>
+  /** What it tells every stage, before the level's instructions. */
+  instruction?: string
+  /** Its report (`ReportView`). A function: report.ts and testing-report.ts load this module, so their views may not exist while it loads. */
+  view(): ReportView
 }
+
+/** The purpose a run that records none has: the code review. */
+export const DEFAULT_PURPOSE = 'review'
+
+/** Every purpose that ships, by name. The name is the data contract: `RunConfig.purpose` and review.json's `purpose` (spec/review.schema.json). */
+const BUILT_IN_PURPOSES = {
+  [DEFAULT_PURPOSE]: { codeFindings: true, history: { countsAsReview: true }, startsAt: LEVELS, view: () => CODE_REVIEW_REPORT },
+  // A QA run (testing.ts) has no explanation, audit or nearby at any level: execute works from the plan, and it always
+  // has execute and hand-off, whatever the settings say. It looks for no findings, leaves no reviewed head, and is
+  // nobody's baseline or estimate sample.
+  [TESTING_PURPOSE]: {
+    label: TESTING_NAME, codeFindings: false, history: { countsAsReview: false }, startsAt: ['standard', 'deep'],
+    plan: { stages: ['plan', 'execute', 'report', 'handoff', 'finish'], absentReason: TESTING_SKIP_REASON, followsStageSettings: false },
+    inputs: TESTING_INPUTS, instruction: TESTING_INSTRUCTION, view: () => TESTING_REPORT,
+  },
+} as const satisfies Record<string, PurposeDefinition>
+
+/** The purposes that ship. */
+export type BuiltInPurpose = keyof typeof BUILT_IN_PURPOSES
+/** The purposes a run records by name: every one but the code review. */
+export type RecordedPurpose = Exclude<BuiltInPurpose, typeof DEFAULT_PURPOSE>
+export const PURPOSES = Object.keys(BUILT_IN_PURPOSES) as BuiltInPurpose[]
+
+const purposes = new Map<string, PurposeDefinition>(Object.entries(BUILT_IN_PURPOSES))
 
 /**
- * The stages a purpose at a level has. A code review follows the reviewer's settings for nearby,
- * execute and hand-off, except at Lite, whose pass replaces them. A QA run always has execute and
- * hand-off: the flag asks for them, whatever the settings say.
+ * Add a purpose that isn't built in, for a test that shows a new purpose needs no change to the
+ * stage engine. A shipped purpose is an entry in `BUILT_IN_PURPOSES` instead. Returns a function
+ * that removes it again.
  */
-function stagePlan(purpose: Purpose, level: StoredLevel | undefined): StagePlan {
-  if (purpose === TESTING_PURPOSE) return { stages: TESTING_STAGES, absentReason: TESTING_SKIP_REASON, followsStageSettings: false }
-  if (!level) return { stages: STAGES, absentReason: 'none', followsStageSettings: true }
-  return { ...reviewStages(level), followsStageSettings: level !== 'lite' }
+export function registerPurpose(name: string, definition: PurposeDefinition): () => void {
+  if (purposes.has(name)) throw new Error(`purpose ${name} already exists`)
+  purposes.set(name, definition)
+  return () => {
+    purposes.delete(name)
+    for (const key of [...profileCache.keys()]) if (key.startsWith(`${name} `)) profileCache.delete(key)
+  }
 }
+
+const definition = (purpose: Purpose): PurposeDefinition => {
+  const found = purposes.get(purpose)
+  if (!found) throw new Error(`unknown purpose: ${purpose}`)
+  return found
+}
+
+/** The levels `run start` starts a purpose at. */
+export const startLevels = (purpose: Purpose): readonly ReviewLevel[] => definition(purpose).startsAt
+
+/** The stages a code review has at a level, or at no known level (all of them). Lite's pass replaces the settings' stages. */
+const levelPlan = (level: StoredLevel | undefined): StagePlan =>
+  level ? { ...reviewStages(level), followsStageSettings: level !== 'lite' } : { stages: STAGES, absentReason: 'none', followsStageSettings: true }
 
 /**
  * The report profile of a purpose at a level, or at no known level (a review saved before levels, or a
@@ -410,13 +485,14 @@ function stagePlan(purpose: Purpose, level: StoredLevel | undefined): StagePlan 
  * target: it has no findings to shorten.
  */
 function buildReport(purpose: Purpose, level: StoredLevel | undefined): ReportProfile {
-  const testing = purpose === TESTING_PURPOSE
+  const { codeFindings, label, view } = definition(purpose)
   const standard = level === 'standard'
   return {
     // A getter: report.ts and testing-report.ts load this module, so their views may not exist yet while it loads.
-    get view() { return testing ? TESTING_REPORT : CODE_REVIEW_REPORT },
-    codeFindings: PURPOSE_TRAITS[purpose].codeFindings,
-    sections: testing ? [] : CODE_REVIEW_SECTIONS,
+    get view() { return view() },
+    codeFindings,
+    ...(label ? { label } : {}),
+    sections: codeFindings ? CODE_REVIEW_SECTIONS : [],
     ...(level === 'lite' ? { leftOut: LITE_NOTE, verifierOff: 'Lite' } : {}),
     ...(standard ? { scopeNote: STANDARD_NOTE } : {}),
     suggestsDeep: standard,
@@ -424,7 +500,7 @@ function buildReport(purpose: Purpose, level: StoredLevel | undefined): ReportPr
     verificationScope: standard ? 'demoted-blockers' : 'claims',
     verifiesEveryFinding: level === 'ultra',
     fastApproval: level === 'lite',
-    ...(standard && !testing ? { lengthTarget: STANDARD_OUTPUT.reportLines } : {}),
+    ...(standard && codeFindings ? { lengthTarget: STANDARD_OUTPUT.reportLines } : {}),
   }
 }
 
@@ -437,11 +513,13 @@ function perStage<T>(of: (stage: Stage) => readonly T[]): Partial<PerStage<reado
 }
 
 /**
- * One purpose at one level. A testing run starts only at Standard or Deep (`testingOptionProblem`),
- * but every pair has a profile, so a stored run at any level still gets the specs it got before.
+ * One purpose at one level. A purpose starts only at its `startsAt` levels, but every pair has a
+ * profile, so a stored run at any level still gets the specs it got before.
  */
 function build(purpose: Purpose, level: StoredLevel | undefined): RunProfile {
-  const testing = purpose === TESTING_PURPOSE
+  const own = definition(purpose)
+  const findings = own.codeFindings
+  const plan = own.plan ?? levelPlan(level)
   const standard = level === 'standard'
   const singlePass = level === 'lite' ? LITE_PASS : undefined
   const fullStages = <T>(of: (stage: Stage) => T): PerStage<T> => Object.fromEntries(STAGES.map((stage) => [stage, of(stage)])) as PerStage<T>
@@ -451,73 +529,80 @@ function build(purpose: Purpose, level: StoredLevel | undefined): RunProfile {
     purpose,
     level,
     ...(level ? LEVEL_TRAITS[level] : NO_LEVEL),
-    ...PURPOSE_TRAITS[purpose],
-    ...stagePlan(purpose, level),
+    ...(purpose === DEFAULT_PURPOSE ? {} : { recordedPurpose: purpose }),
+    ...(own.label ? { label: own.label } : {}),
+    codeFindings: findings,
+    history: own.history,
+    ...plan,
     skills: fullStages((stage) => (stage === singlePass ? LITE_SKILL : SKILLS[stage])),
-    inputs: fullStages((stage) => (stage === singlePass ? lite : (testing && TESTING_INPUTS[stage]) || all[stage])),
+    inputs: fullStages((stage) => (stage === singlePass ? lite : own.inputs?.[stage] ?? all[stage])),
     limits: fullStages((stage) => (stage === singlePass ? ['additionalFiles']
       : [...new Set([...STAGE_LIMITS[stage] ?? [], ...(standard ? STANDARD_LIMITS[stage] ?? [] : [])])])),
-    instructions: perStage((stage) => [...(testing ? [TESTING_INSTRUCTION] : []), ...(standard ? standardInstructions(stage, testing) : [])]),
+    instructions: perStage((stage) => [...(own.instruction ? [own.instruction] : []), ...(standard ? standardInstructions(stage, findings) : [])]),
     closingInstructions: perStage((stage) => (stage === singlePass ? [LITE_INSTRUCTION] : [])),
     ...(standard ? { outputBudget: { budget: STANDARD_OUTPUT, stages: OUTPUT_STAGES } } : {}),
     ...(singlePass ? { singlePass } : {}),
     explainScope: standard ? 'targeted' : 'full',
-    verifiesFindings: !testing && !singlePass,
-    readsSettled: !testing,
-    executeOnDemand: standard && !testing,
+    verifiesFindings: findings && !singlePass,
+    readsSettled: findings,
+    // On demand after an audit: a run without one (a QA run) executes because that is what it is for.
+    executeOnDemand: standard && plan.stages.includes('audit'),
     report: buildReport(purpose, level),
   }
 }
 
-interface Table { levelled: ReadonlyMap<string, RunProfile>; unlevelled: Readonly<Record<Purpose, RunProfile>> }
-let table: Table | undefined
-/** Every profile, built on first use: modules this one imports may still be loading while it loads. */
-function profiles(): Table {
-  table ??= {
-    levelled: new Map(PURPOSES.flatMap((purpose) => STORED_LEVELS.map((level) => [`${purpose} ${level}`, build(purpose, level)] as const))),
-    unlevelled: { review: build('review', undefined), testing: build(TESTING_PURPOSE, undefined) },
-  }
-  return table
+/** Every profile built so far, by purpose and level (`-` for none). Built on first use: modules this one imports may still be loading while it loads. */
+const profileCache = new Map<string, RunProfile>()
+const cached = (purpose: Purpose, level: StoredLevel | undefined): RunProfile => {
+  const key = `${purpose} ${level ?? '-'}`
+  let profile = profileCache.get(key)
+  if (!profile) profileCache.set(key, profile = build(purpose, level))
+  return profile
 }
 
-/** The profile for a purpose and level. Throws on a level no run can have. */
+/** The profile for a purpose and level. Throws on a level no run can have, or a purpose there is none of. */
 export function resolveProfile(purpose: Purpose, level: string): RunProfile {
   if (!isStoredLevel(level)) throw new Error(`invalid review level: ${level}`)
-  return profiles().levelled.get(`${purpose} ${level}`)!
+  definition(purpose)
+  return cached(purpose, level)
 }
 
+/** The purpose a recorded name means: its own, or the code review for none and for one this version doesn't know. */
+const purposeNamed = (name: string | null | undefined): Purpose => name && purposes.has(name) ? name : DEFAULT_PURPOSE
+
 /** A run's purpose, from the purpose it recorded: none is a code review, as is one this version doesn't know. */
-export const purposeOf = (run: { config?: { purpose?: string } | null }): Purpose => run.config?.purpose === TESTING_PURPOSE ? TESTING_PURPOSE : 'review'
+export const purposeOf = (run: { config?: { purpose?: string | null } | null }): Purpose => purposeNamed(run.config?.purpose)
 
 /**
  * A run's profile, from its recorded purpose and level. Never throws: a run at a level no run can
  * have gets its purpose's unlevelled profile, which does nothing a level does.
  */
-export const profileOf = (run: { level: string; config?: { purpose?: string } | null }): RunProfile =>
-  isStoredLevel(run.level) ? resolveProfile(purposeOf(run), run.level) : profiles().unlevelled[purposeOf(run)]
+export const profileOf = (run: { level: string; config?: { purpose?: string | null } | null }): RunProfile =>
+  cached(purposeOf(run), isStoredLevel(run.level) ? run.level : undefined)
 
 /** Whether a run is code-review history (`history.countsAsReview`). Its purpose decides, at every level. */
-export const countsAsReview = (run: { config?: { purpose?: string } | null }): boolean => PURPOSE_TRAITS[purposeOf(run)].history.countsAsReview
+export const countsAsReview = (run: { config?: { purpose?: string | null } | null }): boolean => definition(purposeOf(run)).history.countsAsReview
 
 /**
  * The SQL predicate for `history.countsAsReview` on the runs table aliased `alias`: the one place a
- * query learns which recorded purposes are code-review history. A run that recorded no purpose is a
- * code review. A purpose counts the same at every level, so the recorded purpose decides.
+ * query learns which recorded purposes are code-review history. It lists the purposes whose runs
+ * aren't, by the name they record, so a run that records none (a code review) or a purpose this
+ * version doesn't know counts, as `purposeOf` reads it. The code review records no name and counts.
  */
 export function reviewHistorySql(alias = ''): string {
   const column = `json_extract(${alias ? `${alias}.` : ''}config_json, '$.purpose')`
-  const excluded = PURPOSES.filter((purpose) => !PURPOSE_TRAITS[purpose].history.countsAsReview).map((purpose) => PURPOSE_TRAITS[purpose].recordedPurpose ?? '')
+  const excluded = [...purposes].filter(([name, own]) => name !== DEFAULT_PURPOSE && !own.history.countsAsReview).map(([name]) => name)
   if (!excluded.length) return '1'
   return excluded.length === 1 ? `COALESCE(${column}, '') <> '${excluded[0]}'` : `COALESCE(${column}, '') NOT IN (${excluded.map((p) => `'${p}'`).join(', ')})`
 }
 
 /** The report profile of a purpose at a level, or at no known level. Never throws, so old runs and reviews still render and check. */
 const reportProfile = (purpose: Purpose, level: string | undefined): ReportProfile =>
-  level !== undefined && isStoredLevel(level) ? resolveProfile(purpose, level).report : profiles().unlevelled[purpose].report
+  cached(purpose, level !== undefined && isStoredLevel(level) ? level : undefined).report
 
 /** A run's report profile, from its recorded purpose and level. */
-export const runReportProfile = (run: { level: string; config?: { purpose?: string } | null }): ReportProfile => reportProfile(purposeOf(run), run.level)
+export const runReportProfile = (run: { level: string; config?: { purpose?: string | null } | null }): ReportProfile => reportProfile(purposeOf(run), run.level)
 
 /** A saved review's report profile, from the purpose and level its review.json records. */
-export const reviewReportProfile = (review: Pick<Review, 'purpose' | 'level'>): ReportProfile =>
-  reportProfile(review.purpose === TESTING_PURPOSE ? TESTING_PURPOSE : 'review', review.level)
+export const reviewReportProfile = (review: { purpose?: string; level?: string }): ReportProfile =>
+  reportProfile(purposeNamed(review.purpose), review.level)

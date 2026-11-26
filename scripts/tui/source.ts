@@ -33,7 +33,10 @@ export interface RunSummary {
   pr: number
   target: string
   level: string
-  qa: boolean
+  /** What the run's profile shows after the level (`QA`), if anything. */
+  label?: string
+  /** Whether the run records code findings, so its findings count means something. */
+  codeFindings: boolean
   createdAt: string
   finishedAt: string | null
   findings: number
@@ -73,17 +76,22 @@ export interface ReviewSource {
   close(): void
 }
 
+/** What a run's profile says a run list shows: its label, and whether it has code findings to count. */
+function labelOf(run: Run): Pick<RunSummary, 'label' | 'codeFindings'> {
+  const { label, codeFindings } = profileOf(run)
+  return { ...(label ? { label } : {}), codeFindings }
+}
+
 function summaryOf(run: Run & { findingCount?: number }): RunSummary {
   return {
     id: run.id, state: run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state, pr: run.pr, target: run.target,
     subject: run.pr > 0 ? `PR #${run.pr}` : run.target, level: run.level,
-    qa: !profileOf(run).codeFindings, createdAt: run.createdAt, finishedAt: run.finishedAt, findings: run.findingCount ?? 0,
+    ...labelOf(run), createdAt: run.createdAt, finishedAt: run.finishedAt, findings: run.findingCount ?? 0,
   }
 }
 
 /** What the run's profile says about a stage, so the screen doesn't decide from the purpose or level itself. */
-function profileNote(profile: RunProfile | undefined, stage: Stage): string | undefined {
-  if (!profile) return undefined
+function profileNote(profile: RunProfile, stage: Stage): string | undefined {
   if (profile.singlePass === stage) return 'the whole review, in one pass'
   if (profile.executeOnDemand && stage === 'execute') return 'only for an untested high-risk case'
   return undefined
@@ -128,12 +136,7 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
   const next = nextStages(details.state, stages)
   const going = details.state === 'active' || details.state === 'preparing'
   const satisfied = (stage: Stage) => ['done', 'skipped'].includes(stages.find((s) => s.stage === stage)?.state ?? (stage === 'second-explain' || stage === 'lenses' ? 'skipped' : 'pending'))
-  let profile: RunProfile | undefined
-  try {
-    profile = profileOf(run)
-  } catch {
-    profile = undefined
-  }
+  const profile = profileOf(run)
   const views: StageProgress[] = stages.map((row) => ({
     stage: row.stage, state: row.state,
     ...(row.reason ? { reason: row.reason } : {}),

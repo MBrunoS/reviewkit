@@ -11,6 +11,7 @@
  * history, is its run profile (profiles.ts). This module holds only its names
  * and texts, and what `run start --qa` accepts.
  */
+import { levelName, type StoredLevel } from './depth'
 
 /** What people call a testing run. */
 export const TESTING_NAME = 'QA'
@@ -25,10 +26,16 @@ export const TESTING_SKIP_REASON = `${TESTING_NAME} run: no code review`
 /** Every view of a testing review says this, so no one reads its missing findings as a clean review. */
 export const NOT_A_CODE_REVIEW = 'Not a code review: the code and its tests were not reviewed, and no code findings were looked for.'
 
-/** Why `run start --qa` can't go ahead with these options, or undefined. */
-export function testingOptionProblem(values: { level?: string; sinceLast?: boolean; uncommitted?: boolean; intent?: string }): string | undefined {
+/**
+ * Why `run start --qa` can't go ahead with these options, or undefined. `startsAt` is the levels a
+ * testing run's profile starts at (`startLevels`), the first without a level flag.
+ */
+export function testingOptionProblem(values: { level?: string; startsAt: readonly StoredLevel[]; sinceLast?: boolean; uncommitted?: boolean; intent?: string }): string | undefined {
   const flag = `--${TESTING_FLAG}`
-  if (values.level === 'lite' || values.level === 'ultra') return `reviewkit run start: ${flag} runs at Standard, or Deep with --deep; --${values.level} doesn't apply`
+  const [first, ...others] = values.startsAt
+  if (values.level !== undefined && !(values.startsAt as readonly string[]).includes(values.level)) {
+    return `reviewkit run start: ${flag} runs at ${[levelName(first), ...others.map((level) => `${levelName(level)} with --${level}`)].join(', or ')}; --${values.level} doesn't apply`
+  }
   if (values.sinceLast) return `reviewkit run start: ${flag} always tests the whole change; drop --since-last`
   if (values.uncommitted && values.intent === undefined) return `reviewkit run start: ${flag} on uncommitted work needs --intent "<one line>": ${TESTING_NAME} tests against a stated intent`
   return undefined

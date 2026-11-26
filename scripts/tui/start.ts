@@ -12,7 +12,8 @@ import { excludeProblem } from '../review/paths'
 import { parseRunId } from '../review/runs'
 import { formatAmount } from '../review/rates'
 import { parseRange } from '../review/start-target'
-import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, testingOptionProblem } from '../review/testing'
+import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from '../review/testing'
+import { startLevels } from '../review/profiles'
 import { safeText } from './model'
 import type { LevelEstimate } from './start-preview'
 
@@ -92,7 +93,7 @@ const isUnstated = (target: TargetChoice) => target.kind === 'uncommitted' && !t
 /** Why this level can't be picked for this target and purpose, or undefined. */
 export function levelProblem(level: 'auto' | ReviewLevel, target: TargetChoice, purpose: Purpose): Problem {
   if (level === 'auto') return undefined
-  if (purpose === 'qa' && (level === 'lite' || level === 'ultra')) return `${TESTING_NAME} runs at Standard, or Deep`
+  if (purpose === 'qa' && !startLevels(TESTING_PURPOSE).includes(level)) return `${TESTING_NAME} runs at Standard, or Deep`
   if (isUnstated(target) && level !== 'lite') return 'uncommitted work without an intent runs at Lite only: give a one-line intent with the target'
   return undefined
 }
@@ -155,7 +156,7 @@ export function startArgv(choice: StartChoice): string[] {
   }
   if (purpose === 'qa') {
     const intent = target.kind === 'uncommitted' ? target.intent?.trim() || undefined : undefined
-    check(testingOptionProblem({ level: level === 'auto' ? undefined : level, uncommitted: target.kind === 'uncommitted', intent }))
+    check(testingOptionProblem({ level: level === 'auto' ? undefined : level, startsAt: startLevels(TESTING_PURPOSE), uncommitted: target.kind === 'uncommitted', intent }))
     argv.push(`--${TESTING_FLAG}`)
   }
   if (full) {

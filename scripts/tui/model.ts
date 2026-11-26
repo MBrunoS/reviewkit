@@ -29,8 +29,8 @@ export type SectionName = (typeof SECTIONS)[number]['name']
 
 export const GROUPS = READING_GROUPS
 
-/** A review that holds no code findings: a QA run's, by the report profile its review.json records. */
-export const isQa = (review: Pick<Review, 'purpose' | 'level'>): boolean => !reviewReportProfile(review).codeFindings
+/** How a review is laid out, by the report profile its review.json records: findings by category, or cases tried and handed off. */
+export const layoutOf = (review: Pick<Review, 'purpose' | 'level'>): 'findings' | 'cases' => reviewReportProfile(review).view.layout
 
 /** Findings in display order (Blockers, Should fix, Also noted), so a cursor index maps to one finding. */
 export function orderedFindings(review: Review): ReviewFinding[] {
@@ -60,11 +60,9 @@ export type Tone = 'bad' | 'warn' | 'good'
 
 /** The verdict, first thing on screen: what to do with the change, then the counts. */
 export function verdictOf(review: Review): { text: string; tone: Tone } {
-  if (isQa(review)) {
-    const failed = (review.testing?.cases ?? []).some((c) => outcomeOf(c, review.manualChecks ?? []) === 'failed') ||
-      (review.manualChecks ?? []).some((check) => check.result?.status === 'fail')
-    return { text: `QA, not a code review · ${testingOutcome(review)}`, tone: failed ? 'bad' : 'good' }
-  }
+  // A report without a findings verdict (a QA run's) says its own outcome.
+  const outcome = reviewReportProfile(review).view.outcome?.(review)
+  if (outcome) return { text: outcome.text, tone: outcome.failed ? 'bad' : 'good' }
   const counts = review.verdict.counts
   const also = (counts['Test improvement'] ?? 0) + (counts['Follow-up'] ?? 0)
   const tally = `${counts.Blocker} blocker${counts.Blocker === 1 ? '' : 's'} · ${counts['Should fix']} should fix · ${also} also noted · risk ${review.verdict.risk}`

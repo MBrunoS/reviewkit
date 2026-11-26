@@ -8,7 +8,9 @@ and their exports stay byte-for-byte unchanged.
 ## Decisions
 
 1. **One user-facing term, neutral internals.** `scripts/review/testing.ts`
-   holds `TESTING_NAME = 'QA'`, `TESTING_FLAG = 'qa'` and `isTestingRun(run)`.
+   holds `TESTING_NAME = 'QA'` and `TESTING_FLAG = 'qa'`. Since #122 a run's
+   purpose is its run profile (`profileOf(run)` in profiles.ts), not an
+   `isTestingRun(run)` check.
    Code, JSON and skills say "testing run" (`purpose: 'testing'`), never "qa".
    The run records it as `RunConfig.purpose: 'testing'` in `config_json`.
    There is no DB migration, and an absent purpose means a code review.

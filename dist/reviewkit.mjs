@@ -41,10 +41,211 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   mod
 ));
 
+// scripts/review/path-rules.ts
+function pathRules(notes, section) {
+  const patterns = [];
+  const errors = [];
+  let inSection = false;
+  notes.split(/\r?\n/).forEach((line, i) => {
+    const heading = /^#{1,2} (.*)$/.exec(line);
+    if (heading) inSection = heading[1].trimEnd() === section;
+    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
+    if (!bullet) return;
+    try {
+      patterns.push(new RegExp(bullet[1]));
+    } catch (error) {
+      errors.push(`line ${i + 1}: ${section} bullet \`${bullet[1]}\` is not a valid regex (${error.message})`);
+    }
+  });
+  return { patterns, errors };
+}
+var init_path_rules = __esm({
+  "scripts/review/path-rules.ts"() {
+    "use strict";
+  }
+});
+
+// scripts/review/routing-signals.ts
+function changeRegions(hunks) {
+  let regions = 0;
+  let end = -Infinity;
+  let lines = 0;
+  const close = () => {
+    if (end > -Infinity) regions += Math.max(1, Math.ceil(lines / REGION_LINES));
+  };
+  for (const hunk of [...hunks].sort((a, b) => a.newStart - b.newStart)) {
+    if (hunk.newStart - end > REGION_GAP) {
+      close();
+      lines = 0;
+    }
+    lines += nonTrivialLines([hunk]);
+    end = Math.max(end, hunk.newStart + Math.max(hunk.newCount, 1) - 1);
+  }
+  close();
+  return regions;
+}
+function trivialLines(lines) {
+  let inBlock = false;
+  return lines.map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return true;
+    if (DIRECTIVE.test(line)) return false;
+    if (inBlock) {
+      const at2 = line.indexOf("*/");
+      if (at2 < 0) return true;
+      inBlock = false;
+      return !line.slice(at2 + 2).trim();
+    }
+    if (BLOCK_WHOLE.test(line)) {
+      inBlock = !line.includes("*/", line.indexOf("/*") + 2);
+      return true;
+    }
+    return LINE_COMMENT.test(line) || HTML_WHOLE.test(line) || CLOSE_ONLY.test(line) || STAR_ALONE.test(line);
+  });
+}
+function changeSignals(changes) {
+  let regions = 0;
+  let capped = 0;
+  for (const { hunks } of changes.open) {
+    const count = hunks.length ? changeRegions(hunks) : 1;
+    if (count > REGION_CAP) capped++;
+    regions += Math.min(count, REGION_CAP);
+  }
+  return {
+    files: changes.open.length,
+    regions,
+    renames: changes.groups.filter((group) => !group.boundary).length,
+    lines: nonTrivialLines(changes.open.flatMap(({ hunks }) => hunks)),
+    capped
+  };
+}
+var REGION_GAP, REGION_LINES, REGION_CAP, LINE_COMMENT, BLOCK_WHOLE, HTML_WHOLE, CLOSE_ONLY, STAR_ALONE, DIRECTIVE, nonTrivialLines;
+var init_routing_signals = __esm({
+  "scripts/review/routing-signals.ts"() {
+    "use strict";
+    REGION_GAP = 10;
+    REGION_LINES = 40;
+    REGION_CAP = 4;
+    LINE_COMMENT = /^\s*(?:\/\/|#(?:\s|$)(?!\s*(?:if|ifdef|ifndef|else|elif|endif|define|undef|include|import|pragma|error|warning|line)\b)|--(?:\s|$))/;
+    BLOCK_WHOLE = /^\s*\/\*(?:(?!\*\/).)*(?:\*\/\s*)?$/;
+    HTML_WHOLE = /^\s*<!--(?:(?!-->).)*(?:-->\s*)?$/;
+    CLOSE_ONLY = /^\s*(?:\*\/|-->)\s*$/;
+    STAR_ALONE = /^\s*\*(?:\s*$|\s+@\w)/;
+    DIRECTIVE = /@ts-|eslint|prettier-ignore|biome-ignore|istanbul|c8 ignore|noqa|type:\s*ignore|pragma|go:[a-z]|nolint|rubocop|pylint|mypy|@flow/i;
+    nonTrivialLines = (hunks) => hunks.reduce((n, hunk) => n + [hunk.removed, hunk.added].reduce((m, lines) => m + trivialLines(lines).filter((t) => !t).length, 0), 0);
+  }
+});
+
+// scripts/review/depth.ts
+function levelOverride(values2, warn = console.error) {
+  const set = LEVEL_FLAGS.filter((flag2) => values2[flag2] === true);
+  if (set.length > 1) return { error: `choose one of ${LEVEL_FLAGS.filter((f) => f !== "quick").map((f) => `--${f}`).join(", ")}` };
+  if (!set.length) return {};
+  if (set[0] === "quick") warn(QUICK_DEPRECATION);
+  return { level: set[0] === "quick" ? "lite" : set[0] };
+}
+function riskPathRules(notes) {
+  return pathRules(notes, "Risk paths");
+}
+function signalsReason(signals, renames = []) {
+  const cap = signals.capped ? ` (at most ${REGION_CAP} counted per file)` : "";
+  const overLite = signals.regions + signals.renames <= LITE_CHANGES && signals.lines > LITE_LINES ? ` (more than ${LITE_LINES} for Lite)` : "";
+  const counts = (other) => `${plural(signals.regions, `${other}change region`)} in ${plural(signals.files, "file")}${cap}, ${plural(signals.lines, "non-trivial line")}${overLite}`;
+  if (!renames.some((group) => !group.boundary)) return counts("");
+  return `${renameReason(renames)}; ${signals.files ? counts("other ") : "no other changes"}`;
+}
+function chooseDepth(signals, paths, patterns, override, renames = [], units = [], shared = []) {
+  const risk = riskPath(paths, patterns);
+  const changes = signals.regions + signals.renames;
+  const broad = changes >= DEEP_CHANGES && (signals.files > 1 || units.length > 1) && signals.lines > 0;
+  const level = risk || broad ? "deep" : changes <= LITE_CHANGES && signals.lines <= LITE_LINES && units.length <= 1 && !shared.length ? "lite" : "standard";
+  const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : "";
+  const unitReason = units.length > 1 ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(", ")}${moreUnits})` : "";
+  const first = shared[0];
+  const dependentCount = first?.dependents.length ?? 0;
+  const callers = dependentCount ? ` (declared as a dependency by ${dependentCount} workspace unit${dependentCount === 1 ? "" : "s"})` : "";
+  const sharedReason = first ? `; shared path ${JSON.stringify(first.path)}${callers}${shared.length > 1 ? ` and ${shared.length - 1} more` : ""}` : "";
+  const reason = `${risk ? `risk path ${risk}; ` : ""}${signalsReason(signals, renames)}${unitReason}${sharedReason}`;
+  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
+}
+function renameLabel(group) {
+  const shown = group.substitutions.slice(0, 2).map(({ from, to }) => `\`${from} \u2192 ${to}\``).join(", ");
+  const more = group.substitutions.length - 2;
+  return more > 0 ? `${shown} and ${more} more` : shown;
+}
+function renameReason(renames) {
+  const collapsed = renames.filter((group) => !group.boundary);
+  const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(", ");
+  const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : "";
+  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown}${more}`;
+}
+function sizeNote(diffBytes, history) {
+  const sizes = history.map((sample) => sample.diffBytes);
+  if (!sizes.length) return diffBytes >= BIG_DIFF_BYTES ? `a big PR (${formatBytes(diffBytes)} of diff)` : null;
+  const times = diffBytes / Math.max(median(sizes), 1);
+  return times >= 2 ? `a big PR (${formatBytes(diffBytes)} of diff, ${Math.round(times)}\xD7 the usual size here)` : null;
+}
+function compareToUsual(inputTokens, level, history) {
+  const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens);
+  if (!same.length) return null;
+  const times = inputTokens / median(same);
+  const what = `your usual ${levelName(level)} review here`;
+  return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}\xD7 ${what}` };
+}
+var LEVELS, STORED_LEVELS, isStoredLevel, LEVEL_FLAGS, QUICK_DEPRECATION, ULTRA_HINT, DEFAULT_RISK_PATHS, riskPatterns, riskPath, LITE_CHANGES, LITE_LINES, DEEP_CHANGES, plural, STANDARD_OUTPUT, STANDARD_PLAN_CASES, HEADLESS_CODEX_INLINE, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes;
+var init_depth = __esm({
+  "scripts/review/depth.ts"() {
+    "use strict";
+    init_path_rules();
+    init_routing_signals();
+    LEVELS = ["lite", "standard", "deep", "ultra"];
+    STORED_LEVELS = [...LEVELS, "quick"];
+    isStoredLevel = (level) => STORED_LEVELS.includes(level);
+    LEVEL_FLAGS = ["lite", "standard", "deep", "ultra", "quick"];
+    QUICK_DEPRECATION = "warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.";
+    ULTRA_HINT = "Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.";
+    DEFAULT_RISK_PATHS = [
+      /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
+      // ORM and migration tool directories, and Prisma schema files
+      /(?:^|\/)(?:prisma|drizzle|alembic|flyway|liquibase)(?:\/|$)|\.prisma$/i,
+      // Rails' db/schema.rb and structure.sql, and SQL files named or filed under schema: schema.sql, db-schema.sql, schema/user.sql
+      /(?:^|\/)(?:schema\.rb|structure\.sql)$|(?:^|[/._-])schema(?:[._-][^/]*)?\.sql$|(?:^|\/)schema\/(?:[^/]+\/)*[^/]+\.sql$/i,
+      // A schema under a db or database directory: src/db/schema.ts, packages/database/schema/users.ts
+      /(?:^|\/)(?:db|database)\/(?:[^/]+\/)*?(?:[^/]*[._-])?schema(?:[/._-]|$)/i,
+      // A code file named exactly schema, or in a schema directory: src/lib/schema.ts (Drizzle), models/schema.py, src/schema/index.ts
+      /(?:^|\/)schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:[cm]?[jt]sx?|py|rb|go|rs|kt|java|cs|php|exs?)$/i,
+      // API contracts: protobuf files; GraphQL schemas, not client queries (schema.graphql, user.schema.gql, schema/*.graphql, *.graphqls)
+      /\.proto$|\.graphqls$|(?:^|[/.])schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:graphql|gql)$/i,
+      // OpenAPI and Swagger spec files, not their UI assets or guides: openapi.yaml, api/openapi.schema.yaml, swagger/v1.json
+      /(?:^|[/._-])(?:openapi|swagger)(?:[._-][^/]*)?\.(?:ya?ml|json)$|(?:^|\/)(?:openapi|swagger)\/(?:[^/]+\/)*[^/]+\.(?:ya?ml|json)$/i
+    ];
+    riskPatterns = (notes) => riskPathRules(notes).patterns;
+    riskPath = (paths, patterns) => paths.find((path) => DEFAULT_RISK_PATHS.some((pattern) => pattern.test(path)) || patterns.some((pattern) => pattern.test(path)));
+    LITE_CHANGES = 3;
+    LITE_LINES = 60;
+    DEEP_CHANGES = 16;
+    plural = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
+    STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 };
+    STANDARD_PLAN_CASES = 10;
+    HEADLESS_CODEX_INLINE = "headless codex exec cannot spawn agents: multi_agent is deprecated and multi_agent_v2 is off";
+    BIG_DIFF_BYTES = 2e5;
+    TOKEN_NOTE = "Token counts are estimates, and they count cached re-reads at full size, though those cost much less.";
+    median = (xs) => {
+      const sorted = [...xs].sort((a, b) => a - b);
+      return sorted[Math.floor(sorted.length / 2)];
+    };
+    levelName = (level) => level[0].toUpperCase() + level.slice(1);
+    formatBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+  }
+});
+
 // scripts/review/testing.ts
 function testingOptionProblem(values2) {
   const flag2 = `--${TESTING_FLAG}`;
-  if (values2.level === "lite" || values2.level === "ultra") return `reviewkit run start: ${flag2} runs at Standard, or Deep with --deep; --${values2.level} doesn't apply`;
+  const [first, ...others] = values2.startsAt;
+  if (values2.level !== void 0 && !values2.startsAt.includes(values2.level)) {
+    return `reviewkit run start: ${flag2} runs at ${[levelName(first), ...others.map((level) => `${levelName(level)} with --${level}`)].join(", or ")}; --${values2.level} doesn't apply`;
+  }
   if (values2.sinceLast) return `reviewkit run start: ${flag2} always tests the whole change; drop --since-last`;
   if (values2.uncommitted && values2.intent === void 0) return `reviewkit run start: ${flag2} on uncommitted work needs --intent "<one line>": ${TESTING_NAME} tests against a stated intent`;
   return void 0;
@@ -53,6 +254,7 @@ var TESTING_NAME, TESTING_FLAG, TESTING_PURPOSE, TESTING_SKIP_REASON, NOT_A_CODE
 var init_testing = __esm({
   "scripts/review/testing.ts"() {
     "use strict";
+    init_depth();
     TESTING_NAME = "QA";
     TESTING_FLAG = "qa";
     TESTING_PURPOSE = "testing";
@@ -601,204 +803,6 @@ var init_runs = __esm({
   }
 });
 
-// scripts/review/path-rules.ts
-function pathRules(notes, section) {
-  const patterns = [];
-  const errors = [];
-  let inSection = false;
-  notes.split(/\r?\n/).forEach((line, i) => {
-    const heading = /^#{1,2} (.*)$/.exec(line);
-    if (heading) inSection = heading[1].trimEnd() === section;
-    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
-    if (!bullet) return;
-    try {
-      patterns.push(new RegExp(bullet[1]));
-    } catch (error) {
-      errors.push(`line ${i + 1}: ${section} bullet \`${bullet[1]}\` is not a valid regex (${error.message})`);
-    }
-  });
-  return { patterns, errors };
-}
-var init_path_rules = __esm({
-  "scripts/review/path-rules.ts"() {
-    "use strict";
-  }
-});
-
-// scripts/review/routing-signals.ts
-function changeRegions(hunks) {
-  let regions = 0;
-  let end = -Infinity;
-  let lines = 0;
-  const close = () => {
-    if (end > -Infinity) regions += Math.max(1, Math.ceil(lines / REGION_LINES));
-  };
-  for (const hunk of [...hunks].sort((a, b) => a.newStart - b.newStart)) {
-    if (hunk.newStart - end > REGION_GAP) {
-      close();
-      lines = 0;
-    }
-    lines += nonTrivialLines([hunk]);
-    end = Math.max(end, hunk.newStart + Math.max(hunk.newCount, 1) - 1);
-  }
-  close();
-  return regions;
-}
-function trivialLines(lines) {
-  let inBlock = false;
-  return lines.map((line) => {
-    const trimmed = line.trim();
-    if (!trimmed) return true;
-    if (DIRECTIVE.test(line)) return false;
-    if (inBlock) {
-      const at2 = line.indexOf("*/");
-      if (at2 < 0) return true;
-      inBlock = false;
-      return !line.slice(at2 + 2).trim();
-    }
-    if (BLOCK_WHOLE.test(line)) {
-      inBlock = !line.includes("*/", line.indexOf("/*") + 2);
-      return true;
-    }
-    return LINE_COMMENT.test(line) || HTML_WHOLE.test(line) || CLOSE_ONLY.test(line) || STAR_ALONE.test(line);
-  });
-}
-function changeSignals(changes) {
-  let regions = 0;
-  let capped = 0;
-  for (const { hunks } of changes.open) {
-    const count = hunks.length ? changeRegions(hunks) : 1;
-    if (count > REGION_CAP) capped++;
-    regions += Math.min(count, REGION_CAP);
-  }
-  return {
-    files: changes.open.length,
-    regions,
-    renames: changes.groups.filter((group) => !group.boundary).length,
-    lines: nonTrivialLines(changes.open.flatMap(({ hunks }) => hunks)),
-    capped
-  };
-}
-var REGION_GAP, REGION_LINES, REGION_CAP, LINE_COMMENT, BLOCK_WHOLE, HTML_WHOLE, CLOSE_ONLY, STAR_ALONE, DIRECTIVE, nonTrivialLines;
-var init_routing_signals = __esm({
-  "scripts/review/routing-signals.ts"() {
-    "use strict";
-    REGION_GAP = 10;
-    REGION_LINES = 40;
-    REGION_CAP = 4;
-    LINE_COMMENT = /^\s*(?:\/\/|#(?:\s|$)(?!\s*(?:if|ifdef|ifndef|else|elif|endif|define|undef|include|import|pragma|error|warning|line)\b)|--(?:\s|$))/;
-    BLOCK_WHOLE = /^\s*\/\*(?:(?!\*\/).)*(?:\*\/\s*)?$/;
-    HTML_WHOLE = /^\s*<!--(?:(?!-->).)*(?:-->\s*)?$/;
-    CLOSE_ONLY = /^\s*(?:\*\/|-->)\s*$/;
-    STAR_ALONE = /^\s*\*(?:\s*$|\s+@\w)/;
-    DIRECTIVE = /@ts-|eslint|prettier-ignore|biome-ignore|istanbul|c8 ignore|noqa|type:\s*ignore|pragma|go:[a-z]|nolint|rubocop|pylint|mypy|@flow/i;
-    nonTrivialLines = (hunks) => hunks.reduce((n, hunk) => n + [hunk.removed, hunk.added].reduce((m, lines) => m + trivialLines(lines).filter((t) => !t).length, 0), 0);
-  }
-});
-
-// scripts/review/depth.ts
-function levelOverride(values2, warn = console.error) {
-  const set = LEVEL_FLAGS.filter((flag2) => values2[flag2] === true);
-  if (set.length > 1) return { error: `choose one of ${LEVEL_FLAGS.filter((f) => f !== "quick").map((f) => `--${f}`).join(", ")}` };
-  if (!set.length) return {};
-  if (set[0] === "quick") warn(QUICK_DEPRECATION);
-  return { level: set[0] === "quick" ? "lite" : set[0] };
-}
-function riskPathRules(notes) {
-  return pathRules(notes, "Risk paths");
-}
-function signalsReason(signals, renames = []) {
-  const cap = signals.capped ? ` (at most ${REGION_CAP} counted per file)` : "";
-  const overLite = signals.regions + signals.renames <= LITE_CHANGES && signals.lines > LITE_LINES ? ` (more than ${LITE_LINES} for Lite)` : "";
-  const counts = (other) => `${plural(signals.regions, `${other}change region`)} in ${plural(signals.files, "file")}${cap}, ${plural(signals.lines, "non-trivial line")}${overLite}`;
-  if (!renames.some((group) => !group.boundary)) return counts("");
-  return `${renameReason(renames)}; ${signals.files ? counts("other ") : "no other changes"}`;
-}
-function chooseDepth(signals, paths, patterns, override, renames = [], units = [], shared = []) {
-  const risk = riskPath(paths, patterns);
-  const changes = signals.regions + signals.renames;
-  const broad = changes >= DEEP_CHANGES && (signals.files > 1 || units.length > 1) && signals.lines > 0;
-  const level = risk || broad ? "deep" : changes <= LITE_CHANGES && signals.lines <= LITE_LINES && units.length <= 1 && !shared.length ? "lite" : "standard";
-  const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : "";
-  const unitReason = units.length > 1 ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(", ")}${moreUnits})` : "";
-  const first = shared[0];
-  const dependentCount = first?.dependents.length ?? 0;
-  const callers = dependentCount ? ` (declared as a dependency by ${dependentCount} workspace unit${dependentCount === 1 ? "" : "s"})` : "";
-  const sharedReason = first ? `; shared path ${JSON.stringify(first.path)}${callers}${shared.length > 1 ? ` and ${shared.length - 1} more` : ""}` : "";
-  const reason = `${risk ? `risk path ${risk}; ` : ""}${signalsReason(signals, renames)}${unitReason}${sharedReason}`;
-  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
-}
-function renameLabel(group) {
-  const shown = group.substitutions.slice(0, 2).map(({ from, to }) => `\`${from} \u2192 ${to}\``).join(", ");
-  const more = group.substitutions.length - 2;
-  return more > 0 ? `${shown} and ${more} more` : shown;
-}
-function renameReason(renames) {
-  const collapsed = renames.filter((group) => !group.boundary);
-  const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(", ");
-  const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : "";
-  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown}${more}`;
-}
-function sizeNote(diffBytes, history) {
-  const sizes = history.map((sample) => sample.diffBytes);
-  if (!sizes.length) return diffBytes >= BIG_DIFF_BYTES ? `a big PR (${formatBytes(diffBytes)} of diff)` : null;
-  const times = diffBytes / Math.max(median(sizes), 1);
-  return times >= 2 ? `a big PR (${formatBytes(diffBytes)} of diff, ${Math.round(times)}\xD7 the usual size here)` : null;
-}
-function compareToUsual(inputTokens, level, history) {
-  const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens);
-  if (!same.length) return null;
-  const times = inputTokens / median(same);
-  const what = `your usual ${levelName(level)} review here`;
-  return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}\xD7 ${what}` };
-}
-var LEVELS, STORED_LEVELS, isStoredLevel, LEVEL_FLAGS, QUICK_DEPRECATION, ULTRA_HINT, DEFAULT_RISK_PATHS, riskPatterns, riskPath, LITE_CHANGES, LITE_LINES, DEEP_CHANGES, plural, STANDARD_OUTPUT, STANDARD_PLAN_CASES, HEADLESS_CODEX_INLINE, BIG_DIFF_BYTES, TOKEN_NOTE, median, levelName, formatBytes;
-var init_depth = __esm({
-  "scripts/review/depth.ts"() {
-    "use strict";
-    init_path_rules();
-    init_routing_signals();
-    LEVELS = ["lite", "standard", "deep", "ultra"];
-    STORED_LEVELS = [...LEVELS, "quick"];
-    isStoredLevel = (level) => STORED_LEVELS.includes(level);
-    LEVEL_FLAGS = ["lite", "standard", "deep", "ultra", "quick"];
-    QUICK_DEPRECATION = "warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.";
-    ULTRA_HINT = "Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.";
-    DEFAULT_RISK_PATHS = [
-      /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
-      // ORM and migration tool directories, and Prisma schema files
-      /(?:^|\/)(?:prisma|drizzle|alembic|flyway|liquibase)(?:\/|$)|\.prisma$/i,
-      // Rails' db/schema.rb and structure.sql, and SQL files named or filed under schema: schema.sql, db-schema.sql, schema/user.sql
-      /(?:^|\/)(?:schema\.rb|structure\.sql)$|(?:^|[/._-])schema(?:[._-][^/]*)?\.sql$|(?:^|\/)schema\/(?:[^/]+\/)*[^/]+\.sql$/i,
-      // A schema under a db or database directory: src/db/schema.ts, packages/database/schema/users.ts
-      /(?:^|\/)(?:db|database)\/(?:[^/]+\/)*?(?:[^/]*[._-])?schema(?:[/._-]|$)/i,
-      // A code file named exactly schema, or in a schema directory: src/lib/schema.ts (Drizzle), models/schema.py, src/schema/index.ts
-      /(?:^|\/)schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:[cm]?[jt]sx?|py|rb|go|rs|kt|java|cs|php|exs?)$/i,
-      // API contracts: protobuf files; GraphQL schemas, not client queries (schema.graphql, user.schema.gql, schema/*.graphql, *.graphqls)
-      /\.proto$|\.graphqls$|(?:^|[/.])schema(?:\/(?:[^/]+\/)*[^/]+)?\.(?:graphql|gql)$/i,
-      // OpenAPI and Swagger spec files, not their UI assets or guides: openapi.yaml, api/openapi.schema.yaml, swagger/v1.json
-      /(?:^|[/._-])(?:openapi|swagger)(?:[._-][^/]*)?\.(?:ya?ml|json)$|(?:^|\/)(?:openapi|swagger)\/(?:[^/]+\/)*[^/]+\.(?:ya?ml|json)$/i
-    ];
-    riskPatterns = (notes) => riskPathRules(notes).patterns;
-    riskPath = (paths, patterns) => paths.find((path) => DEFAULT_RISK_PATHS.some((pattern) => pattern.test(path)) || patterns.some((pattern) => pattern.test(path)));
-    LITE_CHANGES = 3;
-    LITE_LINES = 60;
-    DEEP_CHANGES = 16;
-    plural = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
-    STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 };
-    STANDARD_PLAN_CASES = 10;
-    HEADLESS_CODEX_INLINE = "headless codex exec cannot spawn agents: multi_agent is deprecated and multi_agent_v2 is off";
-    BIG_DIFF_BYTES = 2e5;
-    TOKEN_NOTE = "Token counts are estimates, and they count cached re-reads at full size, though those cost much less.";
-    median = (xs) => {
-      const sorted = [...xs].sort((a, b) => a - b);
-      return sorted[Math.floor(sorted.length / 2)];
-    };
-    levelName = (level) => level[0].toUpperCase() + level.slice(1);
-    formatBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
-  }
-});
-
 // scripts/review/fingerprint.ts
 import { createHash as createHash2 } from "node:crypto";
 function fingerprint(finding) {
@@ -1126,11 +1130,11 @@ function findingStats(db, filter) {
   const byRule = /* @__PURE__ */ new Map();
   const byModel = /* @__PURE__ */ new Map();
   const count = (rule, models, add2) => {
-    for (const [table3, keys] of [[byRule, [rule]], [byModel, models.length ? models : ["unknown"]]]) {
+    for (const [table2, keys] of [[byRule, [rule]], [byModel, models.length ? models : ["unknown"]]]) {
       for (const key of keys) {
-        const counts = table3.get(key) ?? zero();
+        const counts = table2.get(key) ?? zero();
         add2(counts);
-        table3.set(key, counts);
+        table2.set(key, counts);
       }
     }
   };
@@ -1145,7 +1149,7 @@ function findingStats(db, filter) {
   for (const { rule, models } of unknown.values()) count(rule, models, (c) => {
     c.unknown++;
   });
-  const rows = (table3, name) => [...table3].sort(([a], [b]) => a.localeCompare(b)).map(([key, counts]) => ({ [name]: key, ...counts }));
+  const rows = (table2, name) => [...table2].sort(([a], [b]) => a.localeCompare(b)).map(([key, counts]) => ({ [name]: key, ...counts }));
   return {
     schema: 1,
     runs: {
@@ -7816,12 +7820,12 @@ var require_core = __commonJS({
           return this;
         }
         keywordMetaschema.call(this, def);
-        const definition = {
+        const definition2 = {
           ...def,
           type: (0, dataType_1.getJSONTypes)(def.type),
           schemaType: (0, dataType_1.getJSONTypes)(def.schemaType)
         };
-        (0, util_1.eachItem)(keyword, definition.type.length === 0 ? (k) => addRule.call(this, k, definition) : (k) => definition.type.forEach((t) => addRule.call(this, k, definition, t)));
+        (0, util_1.eachItem)(keyword, definition2.type.length === 0 ? (k) => addRule.call(this, k, definition2) : (k) => definition2.type.forEach((t) => addRule.call(this, k, definition2, t)));
         return this;
       }
       getKeyword(keyword) {
@@ -8014,9 +8018,9 @@ var require_core = __commonJS({
         throw new Error('$data keyword must have "code" or "validate" function');
       }
     }
-    function addRule(keyword, definition, dataType) {
+    function addRule(keyword, definition2, dataType) {
       var _a;
-      const post = definition === null || definition === void 0 ? void 0 : definition.post;
+      const post = definition2 === null || definition2 === void 0 ? void 0 : definition2.post;
       if (dataType && post)
         throw new Error('keyword with "post" flag cannot have "type"');
       const { RULES: RULES2 } = this;
@@ -8026,22 +8030,22 @@ var require_core = __commonJS({
         RULES2.rules.push(ruleGroup);
       }
       RULES2.keywords[keyword] = true;
-      if (!definition)
+      if (!definition2)
         return;
       const rule = {
         keyword,
         definition: {
-          ...definition,
-          type: (0, dataType_1.getJSONTypes)(definition.type),
-          schemaType: (0, dataType_1.getJSONTypes)(definition.schemaType)
+          ...definition2,
+          type: (0, dataType_1.getJSONTypes)(definition2.type),
+          schemaType: (0, dataType_1.getJSONTypes)(definition2.schemaType)
         }
       };
-      if (definition.before)
-        addBeforeRule.call(this, ruleGroup, rule, definition.before);
+      if (definition2.before)
+        addBeforeRule.call(this, ruleGroup, rule, definition2.before);
       else
         ruleGroup.rules.push(rule);
       RULES2.all[keyword] = rule;
-      (_a = definition.implements) === null || _a === void 0 ? void 0 : _a.forEach((kwd) => this.addKeyword(kwd));
+      (_a = definition2.implements) === null || _a === void 0 ? void 0 : _a.forEach((kwd) => this.addKeyword(kwd));
     }
     function addBeforeRule(ruleGroup, rule, before) {
       const i = ruleGroup.rules.findIndex((_rule) => _rule.keyword === before);
@@ -14314,12 +14318,12 @@ function statsSummary(doc) {
   else {
     const columns = ["findings", "filed", "dismissed", "resolved", "unknown"];
     const kinds = [["contradicted", "CONTRADICTED"], ["decided", "DECIDED"], ["not-worth-it", "NOT WORTH IT"], ["unknown", "UNTYPED"]];
-    const table3 = (title, rows) => [
+    const table2 = (title, rows) => [
       [title, ...columns.map((c) => c.toUpperCase()), ...kinds.map(([, label]) => label)].join("	"),
       ...rows.map(({ name, counts }) => [name, ...columns.map((c) => counts[c]), ...kinds.map(([kind]) => counts.dismissedByKind[kind])].join("	"))
     ];
-    lines.push("", ...table3("RULE", byRule.map(({ rule, ...counts }) => ({ name: rule, counts }))));
-    lines.push("", ...table3("MODEL", byModel.map(({ model, ...counts }) => ({ name: model, counts }))));
+    lines.push("", ...table2("RULE", byRule.map(({ rule, ...counts }) => ({ name: rule, counts }))));
+    lines.push("", ...table2("MODEL", byModel.map(({ model, ...counts }) => ({ name: model, counts }))));
     lines.push("", "CONTRADICTED, DECIDED and NOT WORTH IT split DISMISSED by kind; UNTYPED counts dismissals recorded before kinds.");
   }
   const suggestions = doc.nonFindingSuggestions ?? [];
@@ -14803,7 +14807,7 @@ function renderViews(model, reviewPages = {}) {
     }).join("");
     return `<figure><svg role="img" aria-labelledby="${id}-t ${id}-d" viewBox="0 0 ${width} ${height}" width="100%" preserveAspectRatio="xMinYMin meet"><title id="${id}-t">${esc(title)}</title><desc id="${id}-d">${esc(description)}</desc><line class="axis" x1="${labelWidth}" x2="${labelWidth}" y1="0" y2="${height}"/>${marks}</svg>${series.length > 1 ? legend(series) : ""}</figure>`;
   };
-  const table3 = (caption, head, body, numeric = []) => `<div class="scroll"><table><caption>${esc(caption)}</caption><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${body.map((row) => `<tr>${row.map((cell2, i) => i === 0 ? `<th scope="row">${esc(cell2)}</th>` : `<td${numeric.includes(i) ? ' class="num"' : ""}>${esc(cell2)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  const table2 = (caption, head, body, numeric = []) => `<div class="scroll"><table><caption>${esc(caption)}</caption><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${body.map((row) => `<tr>${row.map((cell2, i) => i === 0 ? `<th scope="row">${esc(cell2)}</th>` : `<td${numeric.includes(i) ? ' class="num"' : ""}>${esc(cell2)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   const details = (summary, body) => `<details><summary>${esc(summary)}</summary>${body}</details>`;
   const section = (id, title, counts2, missing, body) => `<section aria-labelledby="${id}"><h2 id="${id}">${esc(title)}</h2><p class="counts"><strong>What this counts:</strong> ${esc(counts2)}</p><div class="gaps"><strong>Missing measurements:</strong>${missing.length ? `<ul>${missing.map((m) => `<li>${esc(m)}</li>`).join("")}</ul>` : model.header.runs ? " none in these reviews." : " nothing to measure yet."}</div>${body}</section>`;
   const nothing = (what) => `<p class="empty">${esc(what)}</p>`;
@@ -14836,7 +14840,7 @@ function renderViews(model, reviewPages = {}) {
         missing: "no usage record"
       })),
       tv.max
-    ) + details(`Table: ${level} reviews`, table3(
+    ) + details(`Table: ${level} reviews`, table2(
       `Tokens by category for ${level} reviews`,
       ["Review", "Diff size", "Uncached input", "Cache writes", "Cache reads", "Output", "Total", "Tokens per KB of diff", "Estimated input at start"],
       runs.map((run2) => {
@@ -14866,7 +14870,7 @@ function renderViews(model, reviewPages = {}) {
     })),
     bv.max
   );
-  const breakdownTable = (key, series, noun) => details(`Table: tokens by ${noun}`, table3(
+  const breakdownTable = (key, series, noun) => details(`Table: tokens by ${noun}`, table2(
     `Tokens by ${noun} per review`,
     ["Review", "Finished", ...series, "Total"],
     bv.runs.map((run2) => [
@@ -14931,7 +14935,7 @@ function renderViews(model, reviewPages = {}) {
       rv.byRule.map((r) => ({ label: r.name, segments: r.rate === null ? null : [r.rate], value: rateLabel(r), missing: "no tracked findings" })),
       1,
       percent
-    ) + table3(
+    ) + table2(
       `Hits and outcomes per rule (over ${plural3(rv.runsWithFindings, "review")} with structured findings)`,
       ["Rule", "Raised in reviews", "PR findings", "Filed", "Dismissed", "Dismissed by kind", "Resolved", "Unknown", "Dismissal rate"],
       rv.byRule.map((r) => {
@@ -14939,7 +14943,7 @@ function renderViews(model, reviewPages = {}) {
         return [name, `${r.raisedIn} of ${rv.runsWithFindings}`, ...rest];
       }),
       [1, 2, 3, 4, 6, 7, 8]
-    ) + details("Table: outcomes per model", table3(
+    ) + details("Table: outcomes per model", table2(
       "Outcomes per source model",
       ["Model", "PR findings", "Filed", "Dismissed", "Dismissed by kind", "Resolved", "Unknown", "Dismissal rate"],
       rv.byModel.map(counts),
@@ -14961,7 +14965,7 @@ function renderViews(model, reviewPages = {}) {
       sv.rows.map((row) => ({ label: row.stage, segments: row.counts, value: `${row.counts.reduce((a, b) => a + b, 0)}`, missing: "" })),
       Math.max(1, ...sv.rows.map((row) => row.counts.reduce((a, b) => a + b, 0))),
       String
-    ) + details("Table: stage states", table3("Final stage states per stage", ["Stage", ...sv.states], sv.rows.map((row) => [row.stage, ...row.counts]), sv.states.map((_, i) => i + 1))) + `<h3>Failures</h3>${sv.failures.length ? table3("Stages left failed", ["Review", "Stage", "Reason"], sv.failures.map((f) => [f.run, f.stage, f.reason ?? "no reason recorded"])) : nothing("No stage was left failed.")}<h3>Skips</h3>${sv.skips.length ? table3("Skipped stages by reason", ["Stage", "Reason", "Reviews", "Which"], sv.skips.map((s) => [s.stage, s.reason ?? "no reason recorded", s.runs.length, s.runs.join(", ")]), [2]) : nothing("No stage was skipped.")}` : nothing(header.runs ? "No stage records in these reviews." : noRuns)
+    ) + details("Table: stage states", table2("Final stage states per stage", ["Stage", ...sv.states], sv.rows.map((row) => [row.stage, ...row.counts]), sv.states.map((_, i) => i + 1))) + `<h3>Failures</h3>${sv.failures.length ? table2("Stages left failed", ["Review", "Stage", "Reason"], sv.failures.map((f) => [f.run, f.stage, f.reason ?? "no reason recorded"])) : nothing("No stage was left failed.")}<h3>Skips</h3>${sv.skips.length ? table2("Skipped stages by reason", ["Stage", "Reason", "Reviews", "Which"], sv.skips.map((s) => [s.stage, s.reason ?? "no reason recorded", s.runs.length, s.runs.join(", ")]), [2]) : nothing("No stage was skipped.")}` : nothing(header.runs ? "No stage records in these reviews." : noRuns)
   ));
   const per1k = (r) => r === null ? "no tokens" : r.toFixed(3);
   parts.push(section(
@@ -14973,7 +14977,7 @@ function renderViews(model, reviewPages = {}) {
       ...yv.runs.noStatuses ? [`${plural3(yv.runs.noStatuses, "review")} that predate${yv.runs.noStatuses === 1 ? "s" : ""} finding statuses ${yv.runs.noStatuses === 1 ? "is" : "are"} left out.`] : [],
       ...yv.levels.some((l) => l.stages.some((r) => r.stage === "unattributed")) ? ['Findings whose review did not record a source stage count under "unattributed", which has no tokens.'] : []
     ] : ["This document has no stage measurements."],
-    !header.runs ? nothing(noRuns) : yv && yv.levels.length ? yv.levels.map(({ level, total, stages }) => `<h3>Level: ${esc(level)}</h3>` + table3(
+    !header.runs ? nothing(noRuns) : yv && yv.levels.length ? yv.levels.map(({ level, total, stages }) => `<h3>Level: ${esc(level)}</h3>` + table2(
       `Findings per input token by stage, ${level} reviews (over ${plural3(total.runs, "review")})`,
       ["Stage", "Reviews", "Input tokens", "Findings", "Accepted", "Filed", "Resolved", "Dismissed", "Open", "Confirmed", "Disputed", "Accepted per 1k input"],
       [...stages, { stage: "all stages", ...total }].map((r) => [
@@ -15001,11 +15005,11 @@ function renderViews(model, reviewPages = {}) {
     "Lite: routed share and misses",
     "Reviews by level, routed automatically or overridden by a flag (counted apart). A Lite review is escalated when a full review at a deeper level of the same PR follows it, on its head or a head that only adds commits. A Blocker or Should fix that review raised on a line Lite's diff covered is a Lite miss.",
     lv ? lv.runs.unrecorded ? [`${plural3(lv.runs.unrecorded, "review")} from before routing was recorded ${lv.runs.unrecorded === 1 ? "is" : "are"} left out.`] : [] : ["This document has no routing measurements."],
-    !header.runs ? nothing(noRuns) : lv && lv.runs.recorded && up ? table3("Reviews by level, and Lite misses", ["How the level was chosen", "Reviews", ...levelNames, "Lite reviews suggesting deeper", "Escalated", "Escalated as suggested", "Lite misses"], [
+    !header.runs ? nothing(noRuns) : lv && lv.runs.recorded && up ? table2("Reviews by level, and Lite misses", ["How the level was chosen", "Reviews", ...levelNames, "Lite reviews suggesting deeper", "Escalated", "Escalated as suggested", "Lite misses"], [
       ["Routed", lv.routed.total, ...levelNames.map((l) => share(lv.routed[l], lv.routed.total)), "", "", "", ""],
       ["Overridden", lv.overridden.total, ...levelNames.map((l) => share(lv.overridden[l], lv.overridden.total)), "", "", "", ""],
       ["Lite", lv.liteRuns.total, "", "", "", "", lv.liteRuns.suggested, up.total, up.suggested, up.misses]
-    ], [1, 2, 3, 4, 5, 6, 7, 8, 9]) + (up.items.length ? table3(
+    ], [1, 2, 3, 4, 5, 6, 7, 8, 9]) + (up.items.length ? table2(
       "Escalations: the deeper review's findings on lines Lite covered",
       ["Lite review", "Deeper review", "Level", "Same head", "Suggested by Lite", "Blocker", "Should fix", "Test improvement", "Follow-up", "Misses"],
       up.items.map((e) => [
@@ -15512,6 +15516,12 @@ var init_testing_report = __esm({
         heading: testingHeading(review).replace(/^# /, "").replace(/, $/, "").replace(/\\([\\`*_[\]|])/g, "$1").replace(/&(amp|lt|gt);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">" })[e]),
         verdict: testingOutcome(review),
         notCodeReview: NOT_A_CODE_REVIEW
+      }),
+      layout: "cases",
+      pageLayout: { purposeRow: `${TESTING_NAME}: the change tried on the running app`, summary: "What it should do", checks: "Hand-off checklist", verdictClass: "qa" },
+      outcome: (review) => ({
+        text: `${TESTING_NAME}, not a code review \xB7 ${testingOutcome(review)}`,
+        failed: (review.testing?.cases ?? []).some((c) => outcomeOf(c, review.manualChecks ?? []) === "failed") || (review.manualChecks ?? []).some((check) => check.result?.status === "fail")
       })
     };
   }
@@ -15532,7 +15542,8 @@ __export(review_page_exports, {
 import { existsSync as existsSync12, readFileSync as readFileSync14 } from "node:fs";
 import { join as join13, resolve as resolve4 } from "node:path";
 function reviewPageDoc(review, run2, now2 = /* @__PURE__ */ new Date()) {
-  const { heading, verdict, notCodeReview } = reviewReportProfile(review).view.pageLabels(review);
+  const { view } = reviewReportProfile(review);
+  const { heading, verdict, notCodeReview } = view.pageLabels(review);
   return {
     version: 1,
     generatedAt: now2.toISOString(),
@@ -15544,6 +15555,7 @@ function reviewPageDoc(review, run2, now2 = /* @__PURE__ */ new Date()) {
       notCodeReview,
       outcomes: Object.fromEntries((review.testing?.cases ?? []).map((item) => [item.id, caseOutcome(item, review.manualChecks ?? [])]))
     },
+    layout: { ...view.pageLayout, cases: view.layout === "cases" },
     review,
     run: run2
   };
@@ -15639,10 +15651,10 @@ function renderReviewPage(doc) {
     flush();
     return out.join("");
   };
-  const { review, run: run2, labels } = doc;
+  const { review, run: run2, labels, layout } = doc;
   const subject = review.subject;
   const origin = subject.origin ?? "https://github.com";
-  const qa = labels.notCodeReview !== null;
+  const byCases = layout.cases;
   const presentation = review.presentation ?? { stageNotes: [], scopeUnknown: false };
   const local = Boolean(presentation.localHead) || subject.kind === "uncommitted";
   const RISKS3 = ["H", "M", "L"];
@@ -15672,12 +15684,12 @@ function renderReviewPage(doc) {
   const all = usage ? usage.tokens.input + usage.tokens.cacheWrite + usage.tokens.cacheRead + usage.tokens.output : 0;
   const budget = review.coverage?.budget;
   const cost = (usage ? `${esc(tokens2(all))} tokens over ${esc(plural3(usage.calls, "call"))}<span class="sub">${esc(`uncached input ${tokens2(usage.tokens.input)} \xB7 cache writes ${tokens2(usage.tokens.cacheWrite)} \xB7 cache reads ${tokens2(usage.tokens.cacheRead)} \xB7 output ${tokens2(usage.tokens.output)}`)}</span>` + (usage.gaps.length ? `<span class="sub">${esc(`Collection gaps, so the total may be low: ${usage.gaps.join(" ")}`)}</span>` : "") : `<span class="missing">${esc(run2 ? `no usage record; reviewkit status ${run2.id} --verbose --record saves it while host logs exist` : "no run metadata")}</span>`) + (budget ? `<span class="sub">${esc(`Budget ${tokens2(budget.tokens)} tokens${budget.used !== null ? `, ${tokens2(budget.used)} used` : ""}${budget.decision ? `, decided to ${budget.decision}` : ""}`)}</span>` : "");
-  const verdictClass = qa ? "qa" : review.verdict.blocking ? "blocking" : review.verdict.counts["Should fix"] ? "asks" : "clear";
+  const verdictClass = layout.verdictClass ?? (review.verdict.blocking ? "blocking" : review.verdict.counts["Should fix"] ? "asks" : "clear");
   const verdictNotes = presentation.stageNotes.filter((note) => /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note));
   parts.push(`<section aria-labelledby="about"><h2 id="about" class="visually-hidden">About this review</h2><p class="verdict v-${verdictClass}">${esc(labels.verdict)}</p>` + (review.verdict.fastApproval ? `<p>${esc(`Fast approval: ${review.verdict.fastApproval.outcome}`)}</p>` : "") + (verdictNotes.length || presentation.scopeUnknown ? `<ul class="notes">${verdictNotes.map((note) => `<li>${inline(note)}</li>`).join("")}${presentation.scopeUnknown ? "<li>Scope unknown: no expected paths were stated.</li>" : ""}</ul>` : "") + (presentation.header ? `<div class="prose">${blocks(presentation.header)}</div>` : "") + facts([
     ["Target", target],
     ["Level", `${esc(level)}${review.mode === "headless" ? " \xB7 headless, advisory" : ""} \xB7 ${esc(review.phase)}`],
-    ["Purpose", qa ? "QA: the change tried on the running app" : "Code review"],
+    ["Purpose", esc(layout.purposeRow)],
     ["Routing", esc(routing2)],
     ["Cost", cost],
     ["Run", esc(`${review.reviewId}${run2?.finishedAt ? `, finished ${time(run2.finishedAt)}` : run2 ? `, ${run2.state}` : ""}`)],
@@ -15686,14 +15698,14 @@ function renderReviewPage(doc) {
   const summary = review.summary ?? [];
   parts.push(section(
     "summary",
-    qa ? "What it should do" : "What this change does",
+    layout.summary,
     (summary.length ? `<ul>${summary.map((line) => `<li>${inline(line)}</li>`).join("")}</ul>` : nothing("No summary.")) + ((review.changes ?? []).length ? `<details><summary>${esc(`How it's built: ${plural3(review.changes.length, "change")}`)}</summary><div class="scroll"><table><thead><tr><th scope="col">Change</th><th scope="col">Where</th><th scope="col">${esc(presentation.changesLabel ?? "Explained by")}</th></tr></thead><tbody>` + review.changes.map((c) => `<tr><td>${inline(c.change)}</td><td>${c.locations.map((l) => source(l.path, l.startLine, l.endLine, l.revision)).join("<br>")}</td><td>${inline(c.explainedBy)}</td></tr>`).join("") + "</tbody></table></div></details>" : "") + (presentation.summaryNotes ? `<details><summary>More about the change</summary><div class="prose">${blocks(presentation.summaryNotes)}</div></details>` : "")
   ));
   const CATEGORIES2 = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
   const SECTIONS = { Blocker: "Blockers", "Should fix": "Should fix", "Test improvement": "Test improvements", "Follow-up": "Follow-ups" };
   const WHY = { Blocker: "Why this is a blocker", "Should fix": "Why ask before approving" };
   const statusOf2 = (id) => run2?.findingStatus.findings[id];
-  if (!qa) {
+  if (!byCases) {
     const findings = review.findings;
     const statuses = (f) => {
       const s = statusOf2(f.findingId);
@@ -15741,7 +15753,7 @@ function renderReviewPage(doc) {
       "Grouped by category and sorted by risk (H, M, L). Each title expands to its evidence, fix and source. Status is the finding's lifecycle across this PR's reviews (new, still there) and the reviewer's decision (filed, dismissed)."
     ));
   }
-  if (!qa) {
+  if (!byCases) {
     const guide = review.readingGuide ?? [];
     const GROUPS = ["Read closely", "Skim", "Safe to skip"];
     const max = Math.max(1, ...guide.map((entry) => entry.changed));
@@ -15759,7 +15771,7 @@ function renderReviewPage(doc) {
       guide.length ? `Every changed file, by where attention goes: ${plural3(guide.length, "file")}, ${plural3(total, "changed line")}. Bars share one scale; a file's evidence says why it is in its group.` : ""
     ));
   }
-  if (qa) {
+  if (byCases) {
     const cases2 = byRisk2(review.testing?.cases ?? []);
     const checks3 = review.manualChecks ?? [];
     parts.push(section(
@@ -15776,12 +15788,12 @@ function renderReviewPage(doc) {
     ));
   }
   const checks2 = byRisk2(review.manualChecks ?? []);
-  if (checks2.length || qa) {
+  if (checks2.length || byCases) {
     const key = `reviewkit:${subject.repository}:${review.reviewId}:${subject.head}:checks`;
     const tick = (id, text3) => `<li><label><input type="checkbox" data-tick="${esc(id)}"> <span>${esc(text3)}</span></label></li>`;
     parts.push(section(
       "checks",
-      qa ? "Hand-off checklist" : "Check manually",
+      layout.checks,
       checks2.length ? `<div class="checklist" data-storage-key="${esc(key)}"><p class="counts">Ticks are kept in this browser only (localStorage) and never sent anywhere; they don't change the review or checklist.md. <button type="button" data-clear-ticks>Clear ticks</button></p>` + checks2.map((check) => {
         const result = check.result && check.result.status !== "pending" ? `<p class="result s-${esc(check.result.status)}">${esc(`Recorded: ${check.result.status}${check.result.notes ? `: ${check.result.notes}` : ""}${check.result.checkedBy ? ` (${check.result.checkedBy})` : ""}`)}</p>` : "";
         const brk = "notApplicable" in check.breakCondition ? `<p class="sub">${esc(`Break it: not applicable (${check.breakCondition.notApplicable})`)}</p>` : `<h4>Try to break it</h4><ol>${check.breakCondition.steps.map((step, i) => tick(`${check.id}:b${i + 1}`, step)).join("")}</ol><p><strong>Expected:</strong> ${esc(check.breakCondition.expected)}</p>`;
@@ -15804,7 +15816,7 @@ function renderReviewPage(doc) {
     cov.push(box(`Revert check: ${rc ? rc.applicable ? plural3(rc.cases.length, "test case") : "not applicable" : "no result"}`, rc ? (rc.applicable ? "" : `<p>${esc(`Not applicable: ${rc.reason ?? "no reason recorded"}`)}</p>`) + (rc.summary ? `<p>${esc(Object.entries(rc.summary).map(([verdict, n]) => `${verdict} ${n}`).join(" \xB7 "))}</p>` : "") + (rc.cases.length ? `<div class="scroll"><table><thead><tr><th scope="col">Test</th><th scope="col">Verdict</th></tr></thead><tbody>` + rc.cases.map((c) => `<tr><th scope="row">${esc(c.file)}<span class="sub">${esc(c.name)}</span></th><td class="verdict-cell rv-${esc(c.verdict)}">${esc(`${c.verdict}${c.verdict === "still-passes" ? c.isNew ? " (new case)" : " (edited case)" : ""}`)}</td></tr>`).join("") + "</tbody></table></div>" : "") : nothing("No revert-check result for this head in the run's workspace (it did not run, or cleanup removed it).")));
   }
   const v = review.verification;
-  if (v && !qa) cov.push(`<p>${esc(`Verification: ${v.checked} checked, ${v.refuted} refuted${v.model ? ` on ${v.model}` : ""}${v.notRun ? `; not run (${v.notRun})` : ""}${v.scope === "all" ? "; every finding in scope" : ""}`)}</p>`);
+  if (v && !byCases) cov.push(`<p>${esc(`Verification: ${v.checked} checked, ${v.refuted} refuted${v.model ? ` on ${v.model}` : ""}${v.notRun ? `; not run (${v.notRun})` : ""}${v.scope === "all" ? "; every finding in scope" : ""}`)}</p>`);
   const notes = presentation.stageNotes.filter(Boolean);
   if (notes.length) cov.push(box(`Coverage notes: ${notes.length}`, `<ul>${notes.map((note) => `<li>${inline(note)}</li>`).join("")}</ul>`));
   if (presentation.exclusions) cov.push(`<p>${inline(presentation.exclusions)}</p>`);
@@ -16664,7 +16676,9 @@ var init_report = __esm({
       closeout: (review, reportPath, command) => codeCloseout(review, reportPath, command),
       githubCheck: (review) => checkOf(review),
       exportRefusal: () => void 0,
-      pageLabels: (review) => codePageLabels(review)
+      pageLabels: (review) => codePageLabels(review),
+      layout: "findings",
+      pageLayout: { purposeRow: "Code review", summary: "What this change does", checks: "Check manually" }
     };
   }
 });
@@ -16679,14 +16693,14 @@ function standardScope(stage) {
   if (stage === "report") return 'Standard scope: consolidate what the stages found; do not investigate new risks. The renderer reads "## Needs Deep" from plan.md, explain.md and audit.md for its "Deep suggested" line.';
   return null;
 }
-function standardInstructions(stage, testing) {
+function standardInstructions(stage, codeFindings) {
   const scope = standardScope(stage);
   const deepFile = NEEDS_DEEP_FILES[stage];
   return [
-    ...scope && !(testing && stage === "report") ? [scope] : [],
+    ...scope && (codeFindings || stage !== "report") ? [scope] : [],
     ...stage === "plan" ? [`At Standard, plan at most ${STANDARD_PLAN_CASES} cases, ranked by risk, the High ones first. This replaces the skill's case count. A risk that doesn't fit gets one line under "## Needs Deep" instead of a case.`] : [],
     ...deepFile ? [standardSearchRule(deepFile)] : [],
-    ...OUTPUT_STAGES.includes(stage) && !testing ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : []
+    ...OUTPUT_STAGES.includes(stage) && codeFindings ? [`Output budget (budget.output): keep each finding's evidence to at most ${STANDARD_OUTPUT.evidenceSentences} sentences and its fix to ${STANDARD_OUTPUT.fixSentences}, with one path:line each.${stage === "report" ? ` Aim for at most ${STANDARD_OUTPUT.reportLines} lines in report.md; check report warns past it. Caps and Also noted keep the findings; never drop one to fit.` : ""}`] : []
   ];
 }
 function subagentLayout({ subagents, host, headless }) {
@@ -16709,21 +16723,17 @@ function reviewStages(level) {
       return { stages: STAGES, absentReason: "none" };
   }
 }
-function stagePlan(purpose, level) {
-  if (purpose === TESTING_PURPOSE) return { stages: TESTING_STAGES, absentReason: TESTING_SKIP_REASON, followsStageSettings: false };
-  if (!level) return { stages: STAGES, absentReason: "none", followsStageSettings: true };
-  return { ...reviewStages(level), followsStageSettings: level !== "lite" };
-}
 function buildReport(purpose, level) {
-  const testing = purpose === TESTING_PURPOSE;
+  const { codeFindings, label, view } = definition(purpose);
   const standard = level === "standard";
   return {
     // A getter: report.ts and testing-report.ts load this module, so their views may not exist yet while it loads.
     get view() {
-      return testing ? TESTING_REPORT : CODE_REVIEW_REPORT;
+      return view();
     },
-    codeFindings: PURPOSE_TRAITS[purpose].codeFindings,
-    sections: testing ? [] : CODE_REVIEW_SECTIONS,
+    codeFindings,
+    ...label ? { label } : {},
+    sections: codeFindings ? CODE_REVIEW_SECTIONS : [],
     ...level === "lite" ? { leftOut: LITE_NOTE, verifierOff: "Lite" } : {},
     ...standard ? { scopeNote: STANDARD_NOTE } : {},
     suggestsDeep: standard,
@@ -16731,7 +16741,7 @@ function buildReport(purpose, level) {
     verificationScope: standard ? "demoted-blockers" : "claims",
     verifiesEveryFinding: level === "ultra",
     fastApproval: level === "lite",
-    ...standard && !testing ? { lengthTarget: STANDARD_OUTPUT.reportLines } : {}
+    ...standard && codeFindings ? { lengthTarget: STANDARD_OUTPUT.reportLines } : {}
   };
 }
 function perStage(of) {
@@ -16741,7 +16751,9 @@ function perStage(of) {
   }));
 }
 function build(purpose, level) {
-  const testing = purpose === TESTING_PURPOSE;
+  const own = definition(purpose);
+  const findings = own.codeFindings;
+  const plan = own.plan ?? levelPlan(level);
   const standard = level === "standard";
   const singlePass = level === "lite" ? LITE_PASS : void 0;
   const fullStages = (of) => Object.fromEntries(STAGES.map((stage) => [stage, of(stage)]));
@@ -16751,40 +16763,38 @@ function build(purpose, level) {
     purpose,
     level,
     ...level ? LEVEL_TRAITS[level] : NO_LEVEL,
-    ...PURPOSE_TRAITS[purpose],
-    ...stagePlan(purpose, level),
+    ...purpose === DEFAULT_PURPOSE ? {} : { recordedPurpose: purpose },
+    ...own.label ? { label: own.label } : {},
+    codeFindings: findings,
+    history: own.history,
+    ...plan,
     skills: fullStages((stage) => stage === singlePass ? LITE_SKILL : SKILLS[stage]),
-    inputs: fullStages((stage) => stage === singlePass ? lite : testing && TESTING_INPUTS[stage] || all[stage]),
+    inputs: fullStages((stage) => stage === singlePass ? lite : own.inputs?.[stage] ?? all[stage]),
     limits: fullStages((stage) => stage === singlePass ? ["additionalFiles"] : [.../* @__PURE__ */ new Set([...STAGE_LIMITS[stage] ?? [], ...standard ? STANDARD_LIMITS[stage] ?? [] : []])]),
-    instructions: perStage((stage) => [...testing ? [TESTING_INSTRUCTION] : [], ...standard ? standardInstructions(stage, testing) : []]),
+    instructions: perStage((stage) => [...own.instruction ? [own.instruction] : [], ...standard ? standardInstructions(stage, findings) : []]),
     closingInstructions: perStage((stage) => stage === singlePass ? [LITE_INSTRUCTION] : []),
     ...standard ? { outputBudget: { budget: STANDARD_OUTPUT, stages: OUTPUT_STAGES } } : {},
     ...singlePass ? { singlePass } : {},
     explainScope: standard ? "targeted" : "full",
-    verifiesFindings: !testing && !singlePass,
-    readsSettled: !testing,
-    executeOnDemand: standard && !testing,
+    verifiesFindings: findings && !singlePass,
+    readsSettled: findings,
+    // On demand after an audit: a run without one (a QA run) executes because that is what it is for.
+    executeOnDemand: standard && plan.stages.includes("audit"),
     report: buildReport(purpose, level)
   };
 }
-function profiles() {
-  table ??= {
-    levelled: new Map(PURPOSES.flatMap((purpose) => STORED_LEVELS.map((level) => [`${purpose} ${level}`, build(purpose, level)]))),
-    unlevelled: { review: build("review", void 0), testing: build(TESTING_PURPOSE, void 0) }
-  };
-  return table;
-}
 function resolveProfile(purpose, level) {
   if (!isStoredLevel(level)) throw new Error(`invalid review level: ${level}`);
-  return profiles().levelled.get(`${purpose} ${level}`);
+  definition(purpose);
+  return cached(purpose, level);
 }
 function reviewHistorySql(alias = "") {
   const column = `json_extract(${alias ? `${alias}.` : ""}config_json, '$.purpose')`;
-  const excluded = PURPOSES.filter((purpose) => !PURPOSE_TRAITS[purpose].history.countsAsReview).map((purpose) => PURPOSE_TRAITS[purpose].recordedPurpose ?? "");
+  const excluded = [...purposes].filter(([name, own]) => name !== DEFAULT_PURPOSE && !own.history.countsAsReview).map(([name]) => name);
   if (!excluded.length) return "1";
   return excluded.length === 1 ? `COALESCE(${column}, '') <> '${excluded[0]}'` : `COALESCE(${column}, '') NOT IN (${excluded.map((p) => `'${p}'`).join(", ")})`;
 }
-var PURPOSES, SKILLS, inputs, STAGE_LIMITS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_PASS, LITE_SKILL, liteInputs, LITE_INSTRUCTION, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, CODE_REVIEW_SECTIONS, LITE_NOTE, STANDARD_NOTE, STANDARD_NEARBY, NO_LEVEL, onePass, DEEP, LEVEL_TRAITS, levelTraits, coreStages, without, TESTING_STAGES, PURPOSE_TRAITS, table, purposeOf, profileOf, countsAsReview, reportProfile, runReportProfile, reviewReportProfile;
+var SKILLS, inputs, STAGE_LIMITS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_PASS, LITE_SKILL, liteInputs, LITE_INSTRUCTION, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, CODE_REVIEW_SECTIONS, LITE_NOTE, STANDARD_NOTE, STANDARD_NEARBY, NO_LEVEL, onePass, DEEP, LEVEL_TRAITS, levelTraits, coreStages, without, DEFAULT_PURPOSE, BUILT_IN_PURPOSES, PURPOSES, purposes, definition, startLevels, levelPlan, profileCache, cached, purposeNamed, purposeOf, profileOf, countsAsReview, reportProfile, runReportProfile, reviewReportProfile;
 var init_profiles = __esm({
   "scripts/review/profiles.ts"() {
     "use strict";
@@ -16795,7 +16805,6 @@ var init_profiles = __esm({
     init_settled();
     init_testing();
     init_testing_report();
-    PURPOSES = ["review", TESTING_PURPOSE];
     SKILLS = {
       plan: "review-plan",
       explain: "review-explain",
@@ -16893,23 +16902,58 @@ var init_profiles = __esm({
         headlessEffort: "medium"
       },
       deep: { ...NO_LEVEL, ...DEEP, typicalInput: 15e5 },
-      ultra: { ...NO_LEVEL, ...DEEP, typicalInput: 18e5, additions: true, alwaysConfirms: true }
+      ultra: {
+        ...NO_LEVEL,
+        ...DEEP,
+        typicalInput: 18e5,
+        additions: true,
+        alwaysConfirms: true,
+        about: "Never picked automatically: Deep with its own budget, and optional extras such as the mutation check."
+      }
     };
     levelTraits = (level) => isStoredLevel(level) ? LEVEL_TRAITS[level] : NO_LEVEL;
     coreStages = () => STAGES.filter((stage) => !isOptInStage(stage));
     without = (stages, left) => stages.filter((stage) => !left.includes(stage));
-    TESTING_STAGES = ["plan", "execute", "report", "handoff", "finish"];
-    PURPOSE_TRAITS = {
-      review: { codeFindings: true, history: { countsAsReview: true } },
-      // A QA run looks for no findings, leaves no reviewed head, and is nobody's baseline or estimate sample.
-      testing: { recordedPurpose: TESTING_PURPOSE, label: TESTING_NAME, codeFindings: false, history: { countsAsReview: false } }
+    DEFAULT_PURPOSE = "review";
+    BUILT_IN_PURPOSES = {
+      [DEFAULT_PURPOSE]: { codeFindings: true, history: { countsAsReview: true }, startsAt: LEVELS, view: () => CODE_REVIEW_REPORT },
+      // A QA run (testing.ts) has no explanation, audit or nearby at any level: execute works from the plan, and it always
+      // has execute and hand-off, whatever the settings say. It looks for no findings, leaves no reviewed head, and is
+      // nobody's baseline or estimate sample.
+      [TESTING_PURPOSE]: {
+        label: TESTING_NAME,
+        codeFindings: false,
+        history: { countsAsReview: false },
+        startsAt: ["standard", "deep"],
+        plan: { stages: ["plan", "execute", "report", "handoff", "finish"], absentReason: TESTING_SKIP_REASON, followsStageSettings: false },
+        inputs: TESTING_INPUTS,
+        instruction: TESTING_INSTRUCTION,
+        view: () => TESTING_REPORT
+      }
     };
-    purposeOf = (run2) => run2.config?.purpose === TESTING_PURPOSE ? TESTING_PURPOSE : "review";
-    profileOf = (run2) => isStoredLevel(run2.level) ? resolveProfile(purposeOf(run2), run2.level) : profiles().unlevelled[purposeOf(run2)];
-    countsAsReview = (run2) => PURPOSE_TRAITS[purposeOf(run2)].history.countsAsReview;
-    reportProfile = (purpose, level) => level !== void 0 && isStoredLevel(level) ? resolveProfile(purpose, level).report : profiles().unlevelled[purpose].report;
+    PURPOSES = Object.keys(BUILT_IN_PURPOSES);
+    purposes = new Map(Object.entries(BUILT_IN_PURPOSES));
+    definition = (purpose) => {
+      const found = purposes.get(purpose);
+      if (!found) throw new Error(`unknown purpose: ${purpose}`);
+      return found;
+    };
+    startLevels = (purpose) => definition(purpose).startsAt;
+    levelPlan = (level) => level ? { ...reviewStages(level), followsStageSettings: level !== "lite" } : { stages: STAGES, absentReason: "none", followsStageSettings: true };
+    profileCache = /* @__PURE__ */ new Map();
+    cached = (purpose, level) => {
+      const key = `${purpose} ${level ?? "-"}`;
+      let profile = profileCache.get(key);
+      if (!profile) profileCache.set(key, profile = build(purpose, level));
+      return profile;
+    };
+    purposeNamed = (name) => name && purposes.has(name) ? name : DEFAULT_PURPOSE;
+    purposeOf = (run2) => purposeNamed(run2.config?.purpose);
+    profileOf = (run2) => cached(purposeOf(run2), isStoredLevel(run2.level) ? run2.level : void 0);
+    countsAsReview = (run2) => definition(purposeOf(run2)).history.countsAsReview;
+    reportProfile = (purpose, level) => cached(purpose, level !== void 0 && isStoredLevel(level) ? level : void 0).report;
     runReportProfile = (run2) => reportProfile(purposeOf(run2), run2.level);
-    reviewReportProfile = (review) => reportProfile(review.purpose === TESTING_PURPOSE ? TESTING_PURPOSE : "review", review.level);
+    reviewReportProfile = (review) => reportProfile(purposeNamed(review.purpose), review.level);
   }
 });
 
@@ -19432,23 +19476,23 @@ function filesMarkdown(input) {
     `
 ## Excluded (not shown)
 Left out of source.diff and tests.diff by ${excluded.map((glob) => `\`${glob}\``).join(", ")}. Read one at the PR head with \`git show ${input.head}:<path>\` when a lead needs it.`,
-    ...excludedOthers.length ? [table2(excludedOthers)] : [],
+    ...excludedOthers.length ? [table(excludedOthers)] : [],
     ...excludedTests.length ? [`- ${excludedTests.length} test file(s) (${changedLines(excludedTests)} lines), not listed: the planner must not read tests.`] : []
   ].join("\n") : "";
   return [
     `# Changed files \u2014 ${input.label}`,
     `
 ## Source
-${table2(ofKind(files, "source"))}`,
+${table(ofKind(files, "source"))}`,
     `
 ## Config
-${table2(ofKind(files, "config"))}`,
+${table(ofKind(files, "config"))}`,
     `
 ## Docs
-${table2(ofKind(files, "docs"))}`,
+${table(ofKind(files, "docs"))}`,
     `
 ## Generated (not shown in diffs)
-${table2(ofKind(files, "generated"))}`,
+${table(ofKind(files, "generated"))}`,
     `
 ## Tests
 ${ofKind(files, "test").length} file(s) changed \u2014 listed in tests.diff, which the planner must not read.`,
@@ -19700,7 +19744,7 @@ function writeWorkspace(outDir, input, io) {
   writeFileSync8(join20(outDir, "report-prose.json"), "{}\n");
   return { meta, files: written, cuts, reportCuts, fastApproval };
 }
-var table2, bullets;
+var table, bullets;
 var init_start_workspace = __esm({
   "scripts/review/start-workspace.ts"() {
     "use strict";
@@ -19718,7 +19762,7 @@ var init_start_workspace = __esm({
     init_start_diff();
     init_target();
     init_workspaces();
-    table2 = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
+    table = (rows) => rows.length ? rows.map((f) => `- \`${f.path}\` (+${f.add}/-${f.del})`).join("\n") : "_none_";
     bullets = (xs) => xs.length ? xs.map((x) => `- ${x}`).join("\n") : "_none_";
   }
 });
@@ -19766,7 +19810,7 @@ function main14(args) {
   }
   const testing = values2[TESTING_FLAG] === true;
   if (testing) {
-    const problem = testingOptionProblem({ level: override.level, sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === "string" ? intent : void 0 });
+    const problem = testingOptionProblem({ level: override.level, startsAt: startLevels(TESTING_PURPOSE), sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === "string" ? intent : void 0 });
     if (problem) usageError(problem);
   }
   const session = coordinatorSession(values2.session);

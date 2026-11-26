@@ -785,4 +785,6 @@ export const CODE_REVIEW_REPORT: ReportView = {
   githubCheck: (review) => checkOf(review),
   exportRefusal: () => undefined,
   pageLabels: (review) => codePageLabels(review),
+  layout: 'findings',
+  pageLayout: { purposeRow: 'Code review', summary: 'What this change does', checks: 'Check manually' },
 }

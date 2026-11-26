@@ -36,7 +36,7 @@ import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
 import { getRun, openRepoDb, reviewRecordOf, runsOf, stagesOf, usageCollectionOf, type Db, type Run } from './state'
 import { caseOutcome } from './testing-report'
-import { reviewReportProfile } from './profiles'
+import { reviewReportProfile, type PageLayout } from './profiles'
 import type { Tokens } from './usage'
 
 export const REVIEW_PAGE_USAGE = 'usage: reviewkit report <run|pr> --html [--open] [--out <file>]'
@@ -87,13 +87,16 @@ export interface ReviewPageDoc {
     /** A QA case's outcome in words, by case id. */
     outcomes: Record<string, string>
   }
+  /** How the review's report lays it out (`ReportView.layout` and `pageLayout`): the page runs in the browser, so it reads this rather than a profile. */
+  layout: PageLayout & { cases: boolean }
   review: Review
   run: RunMeta | null
 }
 
 /** The document a review page embeds. */
 export function reviewPageDoc(review: Review, run: RunMeta | null, now = new Date()): ReviewPageDoc {
-  const { heading, verdict, notCodeReview } = reviewReportProfile(review).view.pageLabels(review)
+  const { view } = reviewReportProfile(review)
+  const { heading, verdict, notCodeReview } = view.pageLabels(review)
   return {
     version: 1,
     generatedAt: now.toISOString(),
@@ -105,6 +108,7 @@ export function reviewPageDoc(review: Review, run: RunMeta | null, now = new Dat
       notCodeReview,
       outcomes: Object.fromEntries((review.testing?.cases ?? []).map((item) => [item.id, caseOutcome(item, review.manualChecks ?? [])])),
     },
+    layout: { ...view.pageLayout, cases: view.layout === 'cases' },
     review,
     run,
   }
@@ -200,11 +204,11 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
     return out.join('')
   }
 
-  const { review, run, labels } = doc
+  const { review, run, labels, layout } = doc
   const subject = review.subject
   const origin = subject.origin ?? 'https://github.com'
-  // The page runs in the browser and can't read a profile: the server-side labels say whether this is a QA review.
-  const qa = labels.notCodeReview !== null
+  // The report's layout, from its profile on the server: findings by category, or cases tried and handed off.
+  const byCases = layout.cases
   const presentation = review.presentation ?? { stageNotes: [], scopeUnknown: false }
   const local = Boolean(presentation.localHead) || subject.kind === 'uncommitted'
   const RISKS = ['H', 'M', 'L']
@@ -250,7 +254,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
       (usage.gaps.length ? `<span class="sub">${esc(`Collection gaps, so the total may be low: ${usage.gaps.join(' ')}`)}</span>` : '')
     : `<span class="missing">${esc(run ? `no usage record; reviewkit status ${run.id} --verbose --record saves it while host logs exist` : 'no run metadata')}</span>`) +
     (budget ? `<span class="sub">${esc(`Budget ${tokens(budget.tokens)} tokens${budget.used !== null ? `, ${tokens(budget.used)} used` : ''}${budget.decision ? `, decided to ${budget.decision}` : ''}`)}</span>` : '')
-  const verdictClass = qa ? 'qa' : review.verdict.blocking ? 'blocking' : review.verdict.counts['Should fix'] ? 'asks' : 'clear'
+  const verdictClass = layout.verdictClass ?? (review.verdict.blocking ? 'blocking' : review.verdict.counts['Should fix'] ? 'asks' : 'clear')
   const verdictNotes = presentation.stageNotes.filter((note) => /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note))
   parts.push(`<section aria-labelledby="about"><h2 id="about" class="visually-hidden">About this review</h2>` +
     `<p class="verdict v-${verdictClass}">${esc(labels.verdict)}</p>` +
@@ -260,7 +264,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
     facts([
       ['Target', target],
       ['Level', `${esc(level)}${review.mode === 'headless' ? ' · headless, advisory' : ''} · ${esc(review.phase)}`],
-      ['Purpose', qa ? 'QA: the change tried on the running app' : 'Code review'],
+      ['Purpose', esc(layout.purposeRow)],
       ['Routing', esc(routing)],
       ['Cost', cost],
       ['Run', esc(`${review.reviewId}${run?.finishedAt ? `, finished ${time(run.finishedAt)}` : run ? `, ${run.state}` : ''}`)],
@@ -269,7 +273,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
 
   // ---- what the change does ----
   const summary = review.summary ?? []
-  parts.push(section('summary', qa ? 'What it should do' : 'What this change does',
+  parts.push(section('summary', layout.summary,
     (summary.length ? `<ul>${summary.map((line) => `<li>${inline(line)}</li>`).join('')}</ul>` : nothing('No summary.')) +
     ((review.changes ?? []).length ? `<details><summary>${esc(`How it's built: ${plural(review.changes!.length, 'change')}`)}</summary><div class="scroll"><table><thead><tr><th scope="col">Change</th><th scope="col">Where</th><th scope="col">${esc(presentation.changesLabel ?? 'Explained by')}</th></tr></thead><tbody>` +
       review.changes!.map((c) => `<tr><td>${inline(c.change)}</td><td>${c.locations.map((l) => source(l.path, l.startLine, l.endLine, l.revision)).join('<br>')}</td><td>${inline(c.explainedBy)}</td></tr>`).join('') +
@@ -281,7 +285,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
   const SECTIONS: Record<string, string> = { Blocker: 'Blockers', 'Should fix': 'Should fix', 'Test improvement': 'Test improvements', 'Follow-up': 'Follow-ups' }
   const WHY: Record<string, string> = { Blocker: 'Why this is a blocker', 'Should fix': 'Why ask before approving' }
   const statusOf = (id: string) => run?.findingStatus.findings[id]
-  if (!qa) {
+  if (!byCases) {
     const findings = review.findings
     const statuses = (f: typeof findings[number]) => {
       const s = statusOf(f.findingId)
@@ -337,7 +341,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
   }
 
   // ---- reading guide (code review) ----
-  if (!qa) {
+  if (!byCases) {
     const guide = review.readingGuide ?? []
     const GROUPS = ['Read closely', 'Skim', 'Safe to skip']
     const max = Math.max(1, ...guide.map((entry) => entry.changed))
@@ -360,7 +364,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
   }
 
   // ---- QA: the plan and its probes ----
-  if (qa) {
+  if (byCases) {
     const cases = byRisk(review.testing?.cases ?? [])
     const checks = review.manualChecks ?? []
     parts.push(section('cases', 'Plan and probes',
@@ -378,10 +382,10 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
 
   // ---- manual checks: the hand-off checklist ----
   const checks = byRisk(review.manualChecks ?? [])
-  if (checks.length || qa) {
+  if (checks.length || byCases) {
     const key = `reviewkit:${subject.repository}:${review.reviewId}:${subject.head}:checks`
     const tick = (id: string, text: string) => `<li><label><input type="checkbox" data-tick="${esc(id)}"> <span>${esc(text)}</span></label></li>`
-    parts.push(section('checks', qa ? 'Hand-off checklist' : 'Check manually',
+    parts.push(section('checks', layout.checks,
       checks.length ? `<div class="checklist" data-storage-key="${esc(key)}">` +
         `<p class="counts">Ticks are kept in this browser only (localStorage) and never sent anywhere; they don't change the review or checklist.md. <button type="button" data-clear-ticks>Clear ticks</button></p>` +
         checks.map((check) => {
@@ -423,7 +427,7 @@ export function renderReviewPage(doc: ReviewPageDoc): string {
       : nothing('No revert-check result for this head in the run\'s workspace (it did not run, or cleanup removed it).')))
   }
   const v = review.verification
-  if (v && !qa) cov.push(`<p>${esc(`Verification: ${v.checked} checked, ${v.refuted} refuted${v.model ? ` on ${v.model}` : ''}${v.notRun ? `; not run (${v.notRun})` : ''}${v.scope === 'all' ? '; every finding in scope' : ''}`)}</p>`)
+  if (v && !byCases) cov.push(`<p>${esc(`Verification: ${v.checked} checked, ${v.refuted} refuted${v.model ? ` on ${v.model}` : ''}${v.notRun ? `; not run (${v.notRun})` : ''}${v.scope === 'all' ? '; every finding in scope' : ''}`)}</p>`)
   const notes = presentation.stageNotes.filter(Boolean)
   if (notes.length) cov.push(box(`Coverage notes: ${notes.length}`, `<ul>${notes.map((note) => `<li>${inline(note)}</li>`).join('')}</ul>`))
   if (presentation.exclusions) cov.push(`<p>${inline(presentation.exclusions)}</p>`)

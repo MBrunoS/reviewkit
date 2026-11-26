@@ -19,7 +19,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { existsSync, mkdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
-import { countsAsReview, levelTraits, profileOf, reviewHistorySql } from './profiles'
+import { countsAsReview, levelTraits, profileOf, reviewHistorySql, type RecordedPurpose } from './profiles'
 import { reviewProblems, type Review } from './check-review'
 import { loadConfig, mergeConfig, type ReviewConfig } from './config'
 import { isStoredLevel, type UsageSample } from './depth'
@@ -177,8 +177,8 @@ export interface RunConfig {
   coverage?: Coverage
   /** The Lite run this full, deeper run followed (#97). Absent when it followed none. */
   escalates?: Escalation
-  /** `testing` for a testing run (testing.ts, #59). Absent for a code review. */
-  purpose?: 'testing'
+  /** The run's purpose by name (profiles.ts), such as `testing` for a QA run (#59). Absent for a code review. */
+  purpose?: RecordedPurpose | (string & {})
 }
 
 export function projectConfigOf(run: Pick<Run, 'root' | 'config'>): ReviewConfig {
