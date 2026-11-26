@@ -10573,9 +10573,73 @@ var init_path_rules = __esm({
 });
 
 // scripts/review/routing-signals.ts
+function changeRegions(hunks) {
+  let regions = 0;
+  let end = -Infinity;
+  let lines = 0;
+  const close = () => {
+    if (end > -Infinity) regions += Math.max(1, Math.ceil(lines / REGION_LINES));
+  };
+  for (const hunk of [...hunks].sort((a, b) => a.newStart - b.newStart)) {
+    if (hunk.newStart - end > REGION_GAP) {
+      close();
+      lines = 0;
+    }
+    lines += nonTrivialLines([hunk]);
+    end = Math.max(end, hunk.newStart + Math.max(hunk.newCount, 1) - 1);
+  }
+  close();
+  return regions;
+}
+function trivialLines(lines) {
+  let inBlock = false;
+  return lines.map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return true;
+    if (DIRECTIVE.test(line)) return false;
+    if (inBlock) {
+      const at2 = line.indexOf("*/");
+      if (at2 < 0) return true;
+      inBlock = false;
+      return !line.slice(at2 + 2).trim();
+    }
+    if (BLOCK_WHOLE.test(line)) {
+      inBlock = !line.includes("*/", line.indexOf("/*") + 2);
+      return true;
+    }
+    return LINE_COMMENT.test(line) || HTML_WHOLE.test(line) || CLOSE_ONLY.test(line) || STAR_ALONE.test(line);
+  });
+}
+function changeSignals(changes) {
+  let regions = 0;
+  let capped = 0;
+  for (const { hunks } of changes.open) {
+    const count = hunks.length ? changeRegions(hunks) : 1;
+    if (count > REGION_CAP) capped++;
+    regions += Math.min(count, REGION_CAP);
+  }
+  return {
+    files: changes.open.length,
+    regions,
+    renames: changes.groups.filter((group) => !group.boundary).length,
+    lines: nonTrivialLines(changes.open.flatMap(({ hunks }) => hunks)),
+    capped
+  };
+}
+var REGION_GAP, REGION_LINES, REGION_CAP, LINE_COMMENT, BLOCK_WHOLE, HTML_WHOLE, CLOSE_ONLY, STAR_ALONE, DIRECTIVE, nonTrivialLines;
 var init_routing_signals = __esm({
   "scripts/review/routing-signals.ts"() {
     "use strict";
+    REGION_GAP = 10;
+    REGION_LINES = 40;
+    REGION_CAP = 4;
+    LINE_COMMENT = /^\s*(?:\/\/|#(?:\s|$)(?!\s*(?:if|ifdef|ifndef|else|elif|endif|define|undef|include|import|pragma|error|warning|line)\b)|--(?:\s|$))/;
+    BLOCK_WHOLE = /^\s*\/\*(?:(?!\*\/).)*(?:\*\/\s*)?$/;
+    HTML_WHOLE = /^\s*<!--(?:(?!-->).)*(?:-->\s*)?$/;
+    CLOSE_ONLY = /^\s*(?:\*\/|-->)\s*$/;
+    STAR_ALONE = /^\s*\*(?:\s*$|\s+@\w)/;
+    DIRECTIVE = /@ts-|eslint|prettier-ignore|biome-ignore|istanbul|c8 ignore|noqa|type:\s*ignore|pragma|go:[a-z]|nolint|rubocop|pylint|mypy|@flow/i;
+    nonTrivialLines = (hunks) => hunks.reduce((n, hunk) => n + [hunk.removed, hunk.added].reduce((m, lines) => m + trivialLines(lines).filter((t) => !t).length, 0), 0);
   }
 });
 
@@ -10583,7 +10647,81 @@ var init_routing_signals = __esm({
 function riskPathRules(notes) {
   return pathRules(notes, "Risk paths");
 }
-var LEVELS, STORED_LEVELS, isStoredLevel, DEFAULT_RISK_PATHS, riskPatterns, riskPath, STANDARD_OUTPUT, STANDARD_PLAN_CASES;
+function signalsReason(signals, renames = []) {
+  const cap = signals.capped ? ` (at most ${REGION_CAP} counted per file)` : "";
+  const overLite = signals.regions + signals.renames <= LITE_CHANGES && signals.lines > LITE_LINES ? ` (more than ${LITE_LINES} for Lite)` : "";
+  const counts = (other) => `${plural(signals.regions, `${other}change region`)} in ${plural(signals.files, "file")}${cap}, ${plural(signals.lines, "non-trivial line")}${overLite}`;
+  if (!renames.some((group) => !group.boundary)) return counts("");
+  return `${renameReason(renames)}; ${signals.files ? counts("other ") : "no other changes"}`;
+}
+function chooseDepth(signals, paths, patterns, override, renames = [], units = [], shared = []) {
+  const risk = riskPath(paths, patterns);
+  const changes = signals.regions + signals.renames;
+  const broad = changes >= DEEP_CHANGES && (signals.files > 1 || units.length > 1) && signals.lines > 0;
+  const level = risk || broad ? "deep" : changes <= LITE_CHANGES && signals.lines <= LITE_LINES && units.length <= 1 && !shared.length ? "lite" : "standard";
+  const moreUnits = units.length > 4 ? `, and ${units.length - 4} more` : "";
+  const unitReason = units.length > 1 ? ` across ${units.length} workspace units (${units.slice(0, 4).map((unit) => JSON.stringify(unit)).join(", ")}${moreUnits})` : "";
+  const first = shared[0];
+  const dependentCount = first?.dependents.length ?? 0;
+  const callers = dependentCount ? ` (declared as a dependency by ${dependentCount} workspace unit${dependentCount === 1 ? "" : "s"})` : "";
+  const sharedReason = first ? `; shared path ${JSON.stringify(first.path)}${callers}${shared.length > 1 ? ` and ${shared.length - 1} more` : ""}` : "";
+  const reason = `${risk ? `risk path ${risk}; ` : ""}${signalsReason(signals, renames)}${unitReason}${sharedReason}`;
+  return override ? { level: override, reason: `--${override} override (automatic: ${level}, ${reason})`, risk: false } : { level, reason, risk: risk !== void 0 };
+}
+function renameLabel(group) {
+  const shown = group.substitutions.slice(0, 2).map(({ from, to }) => `\`${from} \u2192 ${to}\``).join(", ");
+  const more = group.substitutions.length - 2;
+  return more > 0 ? `${shown} and ${more} more` : shown;
+}
+function renameReason(renames) {
+  const collapsed = renames.filter((group) => !group.boundary);
+  const shown = collapsed.slice(0, 2).map((group) => `${renameLabel(group)} in ${group.hunks} places`).join(", ");
+  const more = collapsed.length > 2 ? ` and ${collapsed.length - 2} more` : "";
+  return `mechanical rename${collapsed.length > 1 ? "s" : ""} ${shown}${more}`;
+}
+function explanationLayout(level, { subagents, host, headless }) {
+  if (level === "lite" || level === "quick") return { inline: true, reason: `${levelName(level)} is one pass` };
+  if (level === "standard") return { inline: true, reason: "Standard runs explain inline, before plan" };
+  if (!subagents) return { inline: true, reason: "subagents are off in settings" };
+  if (headless && host === "codex") return { inline: true, reason: HEADLESS_CODEX_INLINE };
+  return { inline: false };
+}
+function inlineExplanationBefore86(level, diffBytes) {
+  return level === "quick" || level === "lite" || deepWorkflow(level) && diffBytes <= 64 * 1024;
+}
+function sizeNote(diffBytes, history) {
+  const sizes = history.map((sample) => sample.diffBytes);
+  if (!sizes.length) return diffBytes >= BIG_DIFF_BYTES ? `a big PR (${formatBytes(diffBytes)} of diff)` : null;
+  const times = diffBytes / Math.max(median(sizes), 1);
+  return times >= 2 ? `a big PR (${formatBytes(diffBytes)} of diff, ${Math.round(times)}\xD7 the usual size here)` : null;
+}
+function compareToUsual(inputTokens, level, history) {
+  const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens);
+  if (!same.length) return null;
+  const times = inputTokens / median(same);
+  const what = `your usual ${levelName(level)} review here`;
+  return { times, text: times >= 0.8 && times <= 1.25 ? `about ${what}` : `${times.toFixed(1)}\xD7 ${what}` };
+}
+function scaleFactor(level, sampleInput, sampleDiffBytes, diffBytes) {
+  if (sampleInput <= 0) return 1;
+  const fixed = Math.min(BASELINE[level], sampleInput);
+  return (fixed + (sampleInput - fixed) * (diffBytes + 16384) / (sampleDiffBytes + 16384)) / sampleInput;
+}
+function confirmation(inputTokens, level, diffBytes, history) {
+  const usual = compareToUsual(inputTokens, level, history);
+  const size = sizeNote(diffBytes, history);
+  if (level === "ultra") return { usual: usual?.text ?? null, size, confirm: true, why: "Ultra always requires confirmation" };
+  const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES;
+  const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ""}` : `${size}, with no past ${levelName(level)} review here to compare`;
+  return { usual: usual?.text ?? null, size, confirm, why };
+}
+function estimateInput(level, diffBytes, history) {
+  const comparable = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes)).sort((a, b) => a - b);
+  const predicted = comparable.length ? comparable[Math.floor(comparable.length / 2)] : BASELINE[level] + 12 * diffBytes;
+  const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
+  return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
+}
+var LEVELS, STORED_LEVELS, isStoredLevel, DEFAULT_RISK_PATHS, riskPatterns, riskPath, LITE_CHANGES, LITE_LINES, DEEP_CHANGES, plural, deepWorkflow, STANDARD_OUTPUT, STANDARD_PLAN_CASES, HEADLESS_CODEX_INLINE, BIG_DIFF_BYTES, median, levelName, formatBytes, BASELINE;
 var init_depth = __esm({
   "scripts/review/depth.ts"() {
     "use strict";
@@ -10609,8 +10747,22 @@ var init_depth = __esm({
     ];
     riskPatterns = (notes) => riskPathRules(notes).patterns;
     riskPath = (paths, patterns) => paths.find((path) => DEFAULT_RISK_PATHS.some((pattern2) => pattern2.test(path)) || patterns.some((pattern2) => pattern2.test(path)));
+    LITE_CHANGES = 3;
+    LITE_LINES = 60;
+    DEEP_CHANGES = 16;
+    plural = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
+    deepWorkflow = (level) => level === "deep" || level === "ultra";
     STANDARD_OUTPUT = { evidenceSentences: 2, fixSentences: 1, reportLines: 50 };
     STANDARD_PLAN_CASES = 10;
+    HEADLESS_CODEX_INLINE = "headless codex exec cannot spawn agents: multi_agent is deprecated and multi_agent_v2 is off";
+    BIG_DIFF_BYTES = 2e5;
+    median = (xs) => {
+      const sorted = [...xs].sort((a, b) => a - b);
+      return sorted[Math.floor(sorted.length / 2)];
+    };
+    levelName = (level) => level[0].toUpperCase() + level.slice(1);
+    formatBytes = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+    BASELINE = { lite: 5e4, quick: 15e4, standard: 65e4, deep: 15e5, ultra: 18e5 };
   }
 });
 
@@ -10626,6 +10778,10 @@ var init_spawn = __esm({
 // scripts/review/config.ts
 import { appendFileSync, existsSync, mkdirSync, readFileSync as readFileSync2 } from "node:fs";
 import { isAbsolute, join } from "node:path";
+function projectRunsApp(root) {
+  const file = join(root, PROJECT_NOTES_PATH);
+  return existsSync(file) && /^##\s+Running the app\s*$/m.test(readFileSync2(file, "utf8"));
+}
 function mergeConfig(partial) {
   return {
     ...DEFAULT_CONFIG,
@@ -10736,6 +10892,16 @@ function classifyPath(path, cfg = DEFAULT_CONFIG) {
   if (hit(CONFIG_PATTERNS, x.config)) return "config";
   return "source";
 }
+function excludeProblem(pattern2) {
+  if (pathPattern(pattern2)) return void 0;
+  return 'is not a valid glob: use a repository-relative path pattern such as "vendor/**" or "fixtures/", without a leading "/" or "!", a backslash, or "." and ".." segments';
+}
+function excludePatterns(cfg, flags = []) {
+  return [.../* @__PURE__ */ new Set([...cfg.exclude, ...flags])];
+}
+function isExcluded(path, patterns, cfg = DEFAULT_CONFIG) {
+  return patterns.length > 0 && classifyPath(path, cfg) !== "generated" && patterns.some((pattern2) => matchesPath(path, pattern2));
+}
 var TEST_PATTERNS, GENERATED_PATTERNS, DOCS_PATTERNS, CONFIG_PATTERNS, compiled;
 var init_paths = __esm({
   "scripts/review/paths.ts"() {
@@ -10780,13 +10946,26 @@ var init_paths = __esm({
 });
 
 // scripts/review/testing.ts
-var TESTING_NAME, TESTING_FLAG, TESTING_PURPOSE, TESTING_SKIP_REASON, NOT_A_CODE_REVIEW, isTestingRun, notTestingSql, NEEDS_RUNNING_THE_APP;
+function testingSkips(settings) {
+  const skip = {};
+  for (const stage of TESTING_SKIPS) skip[stage] = TESTING_SKIP_REASON;
+  return { skip, overridden: ["execute", "handoff"].filter((stage) => !settings[stage].run) };
+}
+function testingOptionProblem(values) {
+  const flag = `--${TESTING_FLAG}`;
+  if (values.level === "lite" || values.level === "ultra") return `reviewkit run start: ${flag} runs at Standard, or Deep with --deep; --${values.level} doesn't apply`;
+  if (values.sinceLast) return `reviewkit run start: ${flag} always tests the whole change; drop --since-last`;
+  if (values.uncommitted && values.intent === void 0) return `reviewkit run start: ${flag} on uncommitted work needs --intent "<one line>": ${TESTING_NAME} tests against a stated intent`;
+  return void 0;
+}
+var TESTING_NAME, TESTING_FLAG, TESTING_PURPOSE, TESTING_SKIPS, TESTING_SKIP_REASON, NOT_A_CODE_REVIEW, isTestingRun, notTestingSql, NEEDS_RUNNING_THE_APP;
 var init_testing = __esm({
   "scripts/review/testing.ts"() {
     "use strict";
     TESTING_NAME = "QA";
     TESTING_FLAG = "qa";
     TESTING_PURPOSE = "testing";
+    TESTING_SKIPS = ["explain", "audit", "nearby"];
     TESTING_SKIP_REASON = `${TESTING_NAME} run: no code review`;
     NOT_A_CODE_REVIEW = "Not a code review: the code and its tests were not reviewed, and no code findings were looked for.";
     isTestingRun = (run) => run.config?.purpose === TESTING_PURPOSE;
@@ -10844,8 +11023,29 @@ var init_fingerprint = __esm({
 });
 
 // scripts/review/target.ts
+function prOf(key) {
+  const m = /^pr-([1-9]\d*)$/.exec(key);
+  return m ? Number(m[1]) : void 0;
+}
 function kindOf(key) {
   return key.slice(0, key.indexOf("-"));
+}
+function commitKey(head) {
+  return `commit-${short(head)}`;
+}
+function rangeKey(base, head) {
+  return `range-${short(base)}-${short(head)}`;
+}
+function uncommittedKey(snapshot3) {
+  return `uncommitted-${short(snapshot3)}`;
+}
+function describeTarget(key) {
+  const pr = prOf(key);
+  if (pr !== void 0) return `PR #${pr}`;
+  const [kind, ...shas] = key.split("-");
+  if (kind === "range") return `range ${shas[0]}..${shas[1]}`;
+  if (kind === "uncommitted") return `uncommitted changes (snapshot ${shas[0]})`;
+  return `commit ${shas[0]}`;
 }
 function parseRunIdOf(id) {
   const m = new RegExp(`^(?:([1-9]\\d*)|(${KEY}))-([1-9]\\d*)$`).exec(id);
@@ -10902,7 +11102,21 @@ function nextStages(run, stages) {
     done
   };
 }
-var STAGES, PREREQUISITES, REQUIRED, isOptInStage, defaultState, satisfied, parseRunId, workspaceOf;
+function plannedSkips(level, settings) {
+  const skips = {};
+  if (level === "lite") {
+    for (const stage of LITE_SKIPS) skips[stage] = "Lite";
+    return skips;
+  }
+  for (const stage of ["nearby", "execute", "handoff"]) {
+    const s = settings[stage];
+    if (!s.run) skips[stage] = s.reason ?? "turned off";
+    else if (level === "quick" && stage !== "handoff") skips[stage] = "Quick";
+    else if (level === "standard" && stage === "nearby") skips[stage] = STANDARD_NEARBY;
+  }
+  return skips;
+}
+var STAGES, PREREQUISITES, REQUIRED, isOptInStage, defaultState, satisfied, parseRunId, workspaceOf, LITE_SKIPS, STANDARD_NEARBY;
 var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
@@ -10926,6 +11140,8 @@ var init_runs = __esm({
     satisfied = (s) => s === "done" || s === "skipped";
     parseRunId = parseRunIdOf;
     workspaceOf = (target, seq) => `.review/${target}/runs/${seq}`;
+    LITE_SKIPS = ["plan", "explain", "audit", "execute", "nearby", "handoff"];
+    STANDARD_NEARBY = "Standard: runs at Deep and Ultra";
   }
 });
 
@@ -19274,7 +19490,7 @@ function evidenceOf(db, run) {
   return rows.map((row) => ({ evidenceId: row.evidence_id, run: row.run_id, stage: row.stage, test: row.test === 1, record: JSON.parse(row.record) }));
 }
 function uncheckedOf(db, run) {
-  return evidenceOf(db, run).flatMap(({ stage, record: record2 }) => record2.kind === "unchecked" && !record2.resolved ? [{ stage, what: record2.what, reason: record2.reason, required: record2.required }] : []);
+  return evidenceOf(db, run).flatMap(({ stage, record: record3 }) => record3.kind === "unchecked" && !record3.resolved ? [{ stage, what: record3.what, reason: record3.reason, required: record3.required }] : []);
 }
 var init_evidence = __esm({
   "scripts/review/evidence.ts"() {
@@ -19400,7 +19616,167 @@ var init_manual_checklist = __esm({
 });
 
 // scripts/review/mechanical.ts
-var MECHANICAL_FILE, KEYWORDS;
+function lineSubstitutions(before, after) {
+  const a = before.match(TOKEN) ?? [];
+  const b = after.match(TOKEN) ?? [];
+  if (a.length !== b.length) return null;
+  const out = [];
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    if (!IDENT.test(a[i]) || !IDENT.test(b[i])) return null;
+    out.push([a[i], b[i]]);
+  }
+  return out;
+}
+function explained(hunk, map) {
+  if (!hunk.removed.length || hunk.removed.length !== hunk.added.length) return null;
+  const used = /* @__PURE__ */ new Set();
+  for (let i = 0; i < hunk.removed.length; i++) {
+    if (squash(applyMap(hunk.removed[i], map)) !== squash(hunk.added[i])) return null;
+    for (const name of identifiersOf(hunk.removed[i])) if (map.has(name)) used.add(name);
+  }
+  return used.size ? used : null;
+}
+function stringContents(line) {
+  const out = [];
+  let quote = "";
+  let current = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (!quote) {
+      if (c === "/" && line[i + 1] === "/") break;
+      if (c === '"' || c === "'" || c === "`") {
+        quote = c;
+        current = "";
+      }
+    } else if (c === "\\") {
+      current += line.slice(i, i + 2);
+      i++;
+    } else if (c === quote) {
+      out.push(current);
+      quote = "";
+    } else current += c;
+  }
+  if (quote) out.push(current);
+  return out;
+}
+function boundaryOf(name, lines) {
+  if (name.length >= 4 && ENV_NAME.test(name)) return { name, reason: "looks like an env var name" };
+  for (const { path, line, text: text2 } of lines) {
+    if (!hasWord(text2, name)) continue;
+    const at2 = { path, line };
+    if (DATA_FILE.test(path)) return { name, reason: "is in a data or config file", at: at2 };
+    if (PROSE_FILE.test(path)) continue;
+    if (EXPORT_LINE.test(text2)) return { name, reason: "is on an exported or public line", at: at2 };
+    if (stringContents(text2).some((s) => hasWord(s, name))) return { name, reason: "is in a string or quoted key", at: at2 };
+    if (new RegExp(`\\benv\\.${word(name)}(?![\\w$])`).test(text2)) return { name, reason: "is read from the environment", at: at2 };
+  }
+  return void 0;
+}
+function declares(line, name) {
+  const n = `${word(name)}(?![\\w$])`;
+  return new RegExp(`(?<![\\w$])(?:${DECLARING})\\s+\\*?\\s*${n}`).test(line) || new RegExp(`(?<![\\w$])func\\s*\\([^)]*\\)\\s*${n}`).test(line) || new RegExp(`^\\s*${MODIFIERS}${n}\\s*(?:<[^>]*>)?\\s*\\(.*\\)[^(){]*\\{`).test(line) || new RegExp(`(?:(?<![\\w$.])|(?<![\\w$])(?:this|self)\\.)${n}\\s*(?::(?!:)|=(?![=>]))`).test(line);
+}
+function declared(name, lines) {
+  const code = lines.filter(({ path, text: text2 }) => !PROSE_FILE.test(path) && hasWord(text2, name));
+  return !code.length || code.some(({ text: text2 }) => declares(text2, name));
+}
+function mechanicalChanges(diff2, paths, isNew = () => true) {
+  const entries = filesOf(diff2).map((file) => ({
+    paths: [...new Set([file.from, file.to].filter((p) => p !== null))],
+    head: file.to ?? file.from ?? "",
+    hunks: file.hunks
+  }));
+  const hunks = entries.flatMap((entry) => entry.hunks.map((hunk) => ({ entry, hunk })));
+  const targets = /* @__PURE__ */ new Map();
+  const sources = /* @__PURE__ */ new Map();
+  for (const { hunk } of hunks) {
+    if (hunk.removed.length !== hunk.added.length) continue;
+    hunk.removed.forEach((line, i) => {
+      for (const [from, to] of lineSubstitutions(line, hunk.added[i]) ?? []) {
+        targets.set(from, (targets.get(from) ?? /* @__PURE__ */ new Set()).add(to));
+        sources.set(to, (sources.get(to) ?? /* @__PURE__ */ new Set()).add(from));
+      }
+    });
+  }
+  const map = /* @__PURE__ */ new Map();
+  for (const [from, tos] of targets) {
+    const [to] = tos;
+    if (tos.size === 1 && sources.get(to).size === 1 && renamable(from) && renamable(to)) map.set(from, to);
+  }
+  const checked = /* @__PURE__ */ new Map();
+  const fresh = (name) => {
+    if (!checked.has(name)) checked.set(name, isNew(name));
+    return checked.get(name);
+  };
+  let components;
+  for (; ; ) {
+    const parent = /* @__PURE__ */ new Map();
+    const find = (x) => {
+      while (parent.get(x) !== x) x = parent.get(x);
+      return x;
+    };
+    const mechanical = [];
+    for (const item of hunks) {
+      const used = explained(item.hunk, map);
+      if (!used) continue;
+      const names = [...used];
+      for (const name of names) if (!parent.has(name)) parent.set(name, name);
+      for (const name of names.slice(1)) parent.set(find(name), find(names[0]));
+      mechanical.push({ item, used: names });
+    }
+    const byRoot = /* @__PURE__ */ new Map();
+    for (const { item, used } of mechanical) {
+      const root = find(used[0]);
+      const group = byRoot.get(root) ?? { hunks: [], names: /* @__PURE__ */ new Set() };
+      group.hunks.push(item);
+      for (const name of used) group.names.add(name);
+      byRoot.set(root, group);
+    }
+    components = [...byRoot.values()].filter((group) => group.hunks.length >= 2);
+    const stale = components.flatMap((group) => {
+      const lines = group.hunks.flatMap(({ entry, hunk }) => hunk.removed.map((text2) => ({ path: entry.head, text: text2 })));
+      return [...group.names].filter((name) => !fresh(map.get(name)) || !declared(name, lines));
+    });
+    if (!stale.length) break;
+    for (const name of stale) map.delete(name);
+  }
+  const inGroup = new Set(components.flatMap((group) => group.hunks.map(({ hunk }) => hunk)));
+  const groups = components.map((group) => {
+    const lines = group.hunks.flatMap(({ entry, hunk }) => hunk.removed.map((text2, i) => ({ path: entry.head, line: hunk.newStart + i, text: text2 })));
+    const substitutions = [...group.names].map((from) => ({
+      from,
+      to: map.get(from),
+      count: lines.reduce((n, { text: text2 }) => n + identifiersOf(text2).filter((word2) => word2 === from).length, 0)
+    })).sort((a, b) => b.count - a.count || a.from.localeCompare(b.from));
+    const boundary = substitutions.map(({ from }) => boundaryOf(from, lines)).find(Boolean);
+    return {
+      substitutions,
+      hunks: group.hunks.length,
+      files: [...new Set(group.hunks.map(({ entry }) => entry.head))].sort(),
+      ...boundary ? { boundary } : {}
+    };
+  });
+  const collapsed = new Set(components.filter((_, i) => !groups[i].boundary).flatMap((group) => group.hunks.map(({ hunk }) => hunk)));
+  let places = groups.filter((group) => !group.boundary).length;
+  const kept = /* @__PURE__ */ new Set();
+  const quiet = /* @__PURE__ */ new Set();
+  const open = [];
+  for (const entry of entries) {
+    const left = entry.hunks.filter((hunk) => !collapsed.has(hunk));
+    places += entry.hunks.length ? left.length : 1;
+    for (const path of entry.paths) (entry.hunks.length && !left.length ? quiet : kept).add(path);
+    if (left.length || !entry.hunks.length) open.push({ path: entry.head, hunks: left });
+  }
+  return {
+    groups: [...groups.filter((g) => !g.boundary), ...groups.filter((g) => g.boundary)],
+    residual: hunks.filter(({ hunk }) => !inGroup.has(hunk)).map(({ entry, hunk }) => ({ path: entry.head, line: Math.max(1, hunk.newStart) })),
+    places,
+    open,
+    riskPaths: paths.filter((path) => kept.has(path) || !quiet.has(path))
+  };
+}
+var MECHANICAL_FILE, KEYWORDS, IDENT, TOKEN, renamable, squash, applyMap, identifiersOf, DATA_FILE, PROSE_FILE, EXPORT_LINE, ENV_NAME, word, hasWord, DECLARING, MODIFIERS;
 var init_mechanical = __esm({
   "scripts/review/mechanical.ts"() {
     "use strict";
@@ -19416,6 +19792,20 @@ var init_mechanical = __esm({
   switch case default match goto with as lambda pass go chan map range select defer
   int long short byte char float double decimal string str bool boolean number bigint symbol object any unknown never
 `.split(/\s+/).filter(Boolean));
+    IDENT = /^[A-Za-z_$][\w$]*$/;
+    TOKEN = /\d[\w.]*|[A-Za-z_$][\w$]*|\S/g;
+    renamable = (word2) => word2.length >= 2 && IDENT.test(word2) && !KEYWORDS.has(word2);
+    squash = (line) => line.replace(/\s+/g, "");
+    applyMap = (line, map) => line.replace(TOKEN, (token) => IDENT.test(token) ? map.get(token) ?? token : token);
+    identifiersOf = (line) => (line.match(TOKEN) ?? []).filter((token) => IDENT.test(token));
+    DATA_FILE = /\.(?:json5?|ya?ml|toml|sql|graphql|gql|proto|prisma|env|properties|ini|csv)$|(?:^|\/)\.env(?:\.[^/]*)?$/i;
+    PROSE_FILE = /\.(?:md|mdx|markdown|txt|rst|adoc)$/i;
+    EXPORT_LINE = /^\s*export\b|\bmodule\.exports\b|^\s*exports\.|\bpub(?:\([\w ]+\))?\s|\bpublic\s/;
+    ENV_NAME = /^[A-Z][A-Z0-9]*_[A-Z0-9_]+$/;
+    word = (name) => name.replace(/\$/g, "\\$");
+    hasWord = (text2, name) => new RegExp(`(?<![\\w$])${word(name)}(?![\\w$])`).test(text2);
+    DECLARING = "function\\s*\\*?|def|fn|func|class|struct|interface|type|enum|trait|const|let|var|val|module|record|typedef|namespace|object|protocol|alias|macro";
+    MODIFIERS = "(?:(?:public|private|protected|static|async|override|readonly|get|set)\\s+)*";
   }
 });
 
@@ -19553,8 +19943,8 @@ function summaryMarkdown(content, subject, local) {
 
 ${content.summaryNotes}` : "");
 }
-function completeReview(record2) {
-  const { review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide } = record2;
+function completeReview(record3) {
+  const { review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide } = record3;
   const content = prose.trivial ? { summary: [], changes: [], changesLabel: "Explained by" } : parseSummary(prose.summary ?? "", review.subject);
   return {
     ...review,
@@ -19862,11 +20252,11 @@ function mergeBudget(budget, partial, strict) {
     if (key === "headless" && HEADLESS_BUDGET_POLICIES.includes(value)) {
       budget.headless = value;
     } else if (key === "tokens" && isObject(value)) {
-      for (const [level, tokens] of withQuickAsLite(value)) {
+      for (const [level, tokens2] of withQuickAsLite(value)) {
         if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`);
-        } else if (tokens === null) clear(budget.tokens, level, defaults.tokens);
-        else if (positive(tokens)) budget.tokens[level] = tokens;
+        } else if (tokens2 === null) clear(budget.tokens, level, defaults.tokens);
+        else if (positive(tokens2)) budget.tokens[level] = tokens2;
         else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`);
       }
     } else if (key === "limits" && isObject(value)) {
@@ -19922,11 +20312,45 @@ function mutationStage(run) {
   if (kindOf(run.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
   return mutationSetting(run.config?.stages);
 }
+function secondExplainStage(run, host = run.config?.host) {
+  const config = run.config;
+  if (run.level !== "ultra" || !config?.stages.secondExplain) return { run: false };
+  if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
+  if (run.mode === "headless" && host === "codex") return { run: false, reason: "headless Codex cannot dispatch a distinct explainer model" };
+  if (host) {
+    const { explain, explainDeep } = config.models[host];
+    if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
+      return { run: false, reason: "the configured explain and explainDeep models must be known and distinct" };
+    }
+  }
+  return { run: true };
+}
 function ultraVerification(run, host) {
   const config = run.config;
   if (run.level !== "ultra" || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run.mode === "headless" && host === "codex") return void 0;
   const model = config.models[host]?.verifyUltra;
   return knownModel(model) ? { model } : void 0;
+}
+function effectiveStages(settings, projectRunsApp2) {
+  const off = SETTINGS_OFF;
+  const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off };
+  return {
+    subagents: settings.subagents,
+    nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
+    verifyFindings: verifySetting(settings.stages.verifyFindings, settings.subagents),
+    revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
+    mutation: mutationSetting(settings.stages),
+    secondExplain: !settings.stages.secondExplain ? { run: false, reason: off } : settings.subagents ? { run: true } : { run: false, reason: "subagents are off" },
+    higherLimits: settings.stages.higherLimits ? { run: true } : { run: false, reason: off },
+    fullCallChains: settings.stages.fullCallChains ? { run: true } : { run: false, reason: off },
+    mediumRiskVariants: settings.stages.mediumRiskVariants ? { run: true } : { run: false, reason: off },
+    strongVerifier: settings.stages.strongVerifier ? { run: true } : { run: false, reason: off },
+    securityLens: settings.stages.securityLens ? { run: true } : { run: false, reason: off },
+    dataLens: settings.stages.dataLens ? { run: true } : { run: false, reason: off },
+    migrationsLens: settings.stages.migrationsLens ? { run: true } : { run: false, reason: off },
+    execute: appOnly(settings.stages.execute),
+    handoff: settings.stages.handoff ? { run: true } : { run: false, reason: off }
+  };
 }
 var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount, SETTINGS_OFF;
 var init_settings = __esm({
@@ -19972,10 +20396,35 @@ var init_settings = __esm({
 });
 
 // scripts/review/rates.ts
+import { readFileSync as readFileSync5 } from "node:fs";
+function ratesFrom(path) {
+  const data = JSON.parse(readFileSync5(path, "utf8"));
+  const date = data?.asOf && Date.parse(data.asOf);
+  if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
+    throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
+  }
+  return data;
+}
+function estimateCost(summary, rates) {
+  if (!summary?.rows.length) return { amount: null, missingModels: [] };
+  let amount = 0;
+  const missing = /* @__PURE__ */ new Set();
+  for (const { model, tokens: tokens2 } of summary.rows) {
+    if (!knownModel(model) || !Object.hasOwn(rates.models, model)) {
+      missing.add(model || "unknown");
+      continue;
+    }
+    for (const kind of tokenKinds) amount += tokens2[kind] / 1e6 * rates.models[model][kind];
+  }
+  return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() };
+}
+var tokenKinds, formatAmount;
 var init_rates = __esm({
   "scripts/review/rates.ts"() {
     "use strict";
     init_verification();
+    tokenKinds = ["input", "cacheWrite", "cacheRead", "output"];
+    formatAmount = (n) => n >= 1 || n === 0 ? n.toFixed(2) : n.toPrecision(2);
   }
 });
 
@@ -20039,9 +20488,9 @@ function budgetRowOf(db, run) {
 }
 function budgetNote(db, run) {
   const row = budgetRowOf(db, run.key);
-  const tokens = tokensOf(db, run);
-  if (!row || tokens === null || row.decision === null && (row.used === null || row.used < tokens)) return "";
-  const used = row.used === null ? "usage unmeasured" : `~${formatTokens(row.used)} of ${formatTokens(tokens)} input tokens`;
+  const tokens2 = tokensOf(db, run);
+  if (!row || tokens2 === null || row.decision === null && (row.used === null || row.used < tokens2)) return "";
+  const used = row.used === null ? "usage unmeasured" : `~${formatTokens(row.used)} of ${formatTokens(tokens2)} input tokens`;
   const what = row.decision === "finish" ? "optional work stopped" : row.decision === "continue" ? "continued past it" : "spent";
   return `Review budget: ${used} (soft limit, checked between stages); ${what}`;
 }
@@ -20198,7 +20647,7 @@ __export(settled_exports, {
   renderComments: () => renderComments,
   settledProblems: () => settledProblems
 });
-import { existsSync as existsSync4, readFileSync as readFileSync5 } from "node:fs";
+import { existsSync as existsSync4, readFileSync as readFileSync6 } from "node:fs";
 import { join as join5 } from "node:path";
 function nonFindingEntries(text2) {
   const lines = text2.split(/\r?\n/);
@@ -20217,7 +20666,7 @@ function nonFindingEntries(text2) {
 }
 function nonFindingHeadings(root) {
   const file = join5(root, ORG_NON_FINDINGS_PATH);
-  return existsSync4(file) ? nonFindingEntries(readFileSync5(file, "utf8")).entries.map(({ heading }) => heading) : [];
+  return existsSync4(file) ? nonFindingEntries(readFileSync6(file, "utf8")).entries.map(({ heading }) => heading) : [];
 }
 function commentsQueryArgs(prUrl) {
   const url = new URL(prUrl);
@@ -20389,7 +20838,7 @@ var init_settled = __esm({
 // scripts/review/report.ts
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync as existsSync5, readFileSync as readFileSync6, renameSync as renameSync2, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { existsSync as existsSync5, readFileSync as readFileSync7, renameSync as renameSync2, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { join as join6 } from "node:path";
 function focusReasonsFor(value, guide) {
   const fix = "focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)";
@@ -20430,7 +20879,7 @@ function mutationNote(run, ws, profile) {
   const stage = mutationStage(run);
   if (!stage.run) return `Mutation check: skipped (${stage.reason ?? "disabled"})`;
   try {
-    const result = JSON.parse(readFileSync6(join6(ws, "mutation-check.json"), "utf8"));
+    const result = JSON.parse(readFileSync7(join6(ws, "mutation-check.json"), "utf8"));
     if (result.base === run.base && result.head === run.head && !result.failed) {
       if (result.applicable === false) return "Mutation check: no eligible test or mutation ran";
       const { ran, skippedByCap, skippedByTime, verdicts } = result;
@@ -20599,7 +21048,7 @@ ${lines.join("\n")}`;
 }
 function readMeta(ws) {
   try {
-    return JSON.parse(readFileSync6(join6(ws, "meta.json"), "utf8"));
+    return JSON.parse(readFileSync7(join6(ws, "meta.json"), "utf8"));
   } catch {
     return void 0;
   }
@@ -20609,6 +21058,10 @@ function overridesNote({ thread, nonFinding }) {
 }
 function settledNote({ what, thread, nonFinding }) {
   return thread ? `- Already raised in review: ${plain3(what)} \xB7 [review thread](${thread})` : `- Not a problem here, per non-findings entry \u201C${plain3(nonFinding ?? "")}\u201D: ${plain3(what)}`;
+}
+function renderRecord(record3) {
+  if (record3.review && completeSpec(record3.review.specVersion)) return renderReview(record3.review);
+  return "prose" in record3 ? render2(record3) : record3.markdown;
 }
 function renderReview(review) {
   return reviewReportProfile(review).view.render(review);
@@ -20656,7 +21109,7 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
   const { origin, repository } = subject;
   const findings = findingsOf(db, run.key);
   const explainFile = join6(ws, "explain.md");
-  const explain = existsSync5(explainFile) ? readFileSync6(explainFile, "utf8") : void 0;
+  const explain = existsSync5(explainFile) ? readFileSync7(explainFile, "utf8") : void 0;
   const removals = removedBehaviourVerdicts(explain ?? "");
   const gaps = removals.filter((r) => isGap(r.verdict));
   for (const finding of findings) {
@@ -20831,9 +21284,9 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
     if (dropped.length) console.warn(`warning: dropped focusReasons for ${dropped.map((path) => JSON.stringify(path)).join(", ")}: no longer under Read closely`);
     prose.focusReasons = reasons;
   }
-  const record2 = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, readingGuide, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
+  const record3 = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, readingGuide, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
   const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`);
-  validateRenderInputs(record2);
+  validateRenderInputs(record3);
   const viewOptions = {
     final: values.final === true,
     origin,
@@ -20843,9 +21296,9 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
     guide: readingGuide ? { entries: readingGuide, location: guideLocation(review.subject, Boolean(local.localHead) || review.subject.kind === "uncommitted"), why: prose.focusReasons } : void 0,
     manualChecks: checks2
   };
-  const authoredProblems = prose.trivial ? [] : markdownProblems(ws, render2(record2), viewOptions);
+  const authoredProblems = prose.trivial ? [] : markdownProblems(ws, render2(record3), viewOptions);
   if (authoredProblems.length) throw new Error(authoredProblems.join("\n"));
-  Object.assign(review, completeReview(record2));
+  Object.assign(review, completeReview(record3));
   const problems = reviewProblems(review);
   if (problems.length) throw new Error(problems.join("\n"));
   const report = renderReview(review);
@@ -20853,7 +21306,7 @@ function renderCodeReviewRun(db, run, ws, { subject, title, prose, final, verifi
   if (issues.length) throw new Error(issues.join("\n"));
   publish(ws, report, review, checklist);
   recordArtifacts(db, run, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
-  saveReviewRecord(db, run.key, record2);
+  saveReviewRecord(db, run.key, record3);
   return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
 }
 function checklistFor(ws, prose, saved, label) {
@@ -20900,7 +21353,7 @@ var init_report = __esm({
     init_state();
     init_settled();
     init_verification();
-    readIfThere = (path) => existsSync5(path) ? readFileSync6(path, "utf8") : void 0;
+    readIfThere = (path) => existsSync5(path) ? readFileSync7(path, "utf8") : void 0;
     NEEDS_DEEP_BY = [
       { stage: "plan", who: "the planner" },
       { stage: "explain", who: "the explainer" },
@@ -21356,7 +21809,7 @@ var init_profiles = __esm({
 
 // scripts/review/check-report.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
-import { existsSync as existsSync6, readFileSync as readFileSync7 } from "node:fs";
+import { existsSync as existsSync6, readFileSync as readFileSync8 } from "node:fs";
 import { join as join7 } from "node:path";
 function copiedTextProblem(text2) {
   const id = PLAN_ID.exec(text2.replace(/`[^`]*`/g, ""));
@@ -21528,7 +21981,7 @@ function recordedLinks(ws) {
   const file = join7(ws, "review.json");
   if (!existsSync6(file)) return void 0;
   try {
-    const { findings } = JSON.parse(readFileSync7(file, "utf8"));
+    const { findings } = JSON.parse(readFileSync8(file, "utf8"));
     return gapLinks(Array.isArray(findings) ? findings : []);
   } catch {
     return { covered: [], disputed: [] };
@@ -21541,7 +21994,7 @@ function markdownProblems(ws, report, opts) {
     ...opts,
     gapLinks: opts.gapLinks ?? recordedLinks(ws),
     // explain.md may be deleted by the trim, after the check has already run.
-    explain: existsSync6(explainFile) ? readFileSync7(explainFile, "utf8") : void 0
+    explain: existsSync6(explainFile) ? readFileSync8(explainFile, "utf8") : void 0
   });
 }
 function isPublished(root, commit) {
@@ -21761,7 +22214,7 @@ var init_check_review = __esm({
 
 // scripts/review/state.ts
 import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync7, mkdirSync as mkdirSync3, readFileSync as readFileSync8, readlinkSync } from "node:fs";
+import { existsSync as existsSync7, mkdirSync as mkdirSync3, readFileSync as readFileSync9, readlinkSync } from "node:fs";
 import { dirname as dirname2, join as join8 } from "node:path";
 function projectConfigOf(run) {
   return run.config?.project ? mergeConfig(run.config.project) : loadConfig(run.root);
@@ -21770,8 +22223,8 @@ function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
   return row && JSON.parse(row.record);
 }
-function saveReviewRecord(db, key, record2) {
-  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record2));
+function saveReviewRecord(db, key, record3) {
+  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
 }
 function reviewRecords(db) {
   db.exec(`
@@ -21783,8 +22236,8 @@ function reviewRecords(db) {
   `);
   for (const row of db.prepare("SELECT * FROM runs WHERE state = 'finished'").iterate()) {
     const run = toRun(row);
-    const record2 = readLegacyReview(run);
-    if (record2.review || record2.markdown !== void 0) saveReviewRecord(db, run.key, record2);
+    const record3 = readLegacyReview(run);
+    if (record3.review || record3.markdown !== void 0) saveReviewRecord(db, run.key, record3);
   }
 }
 function readLegacyReview(run) {
@@ -21792,7 +22245,7 @@ function readLegacyReview(run) {
   let review;
   let markdown;
   try {
-    const parsed = JSON.parse(readFileSync8(join8(ws, "review.json"), "utf8"));
+    const parsed = JSON.parse(readFileSync9(join8(ws, "review.json"), "utf8"));
     if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run.pr && parsed.subject.head === run.head && parsed.subject.base === run.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
@@ -21800,7 +22253,7 @@ function readLegacyReview(run) {
     }
   }
   try {
-    markdown = readFileSync8(join8(ws, "report.md"), "utf8");
+    markdown = readFileSync9(join8(ws, "report.md"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") {
       console.warn(`reviewkit: could not import report.md for run ${run.id}: ${error.message}`);
@@ -22017,6 +22470,45 @@ function recordArtifactHashes(db, run, artifacts) {
   const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
   for (const artifact of artifacts) save2.run(run.key, artifact.path, artifact.sha256);
 }
+function lastFinished(db, repo, pr) {
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${notTestingSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
+  return row && toRun(row);
+}
+function usageHistory(db, repo, except) {
+  const rows = allRows(db.prepare(
+    `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
+     WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
+       AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${notTestingSql("r2")})`
+  ), repo, except ?? null);
+  return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }));
+}
+function stageHistory(db, repo) {
+  const rows = allRows(db.prepare(
+    `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
+     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL AND ${notTestingSql("r")} ORDER BY r.pr, r.seq DESC`
+  ), repo);
+  const seen = /* @__PURE__ */ new Set();
+  const samples = [];
+  const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'");
+  for (const row of rows) {
+    const record3 = JSON.parse(row.record);
+    const config = JSON.parse(row.config_json);
+    const kind = `${row.pr}:${row.incremental}`;
+    if (seen.has(kind) || record3.schema !== 1 || !record3.summary?.rows.length || record3.phase === "draft" || !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue;
+    seen.add(kind);
+    const level = row.level;
+    samples.push({
+      pr: row.pr,
+      level,
+      incremental: row.incremental === 1,
+      diffBytes: config.diffBytes,
+      explainInline: config.explainInline ?? (!config.subagents || inlineExplanationBefore86(level, config.diffBytes)),
+      done: allRows(done, row.key).map(({ stage }) => stage),
+      rows: record3.summary.rows
+    });
+  }
+  return samples;
+}
 function finishedRuns(db, repo) {
   const rows = allRows(db.prepare(`
     SELECT r.*, COALESCE(
@@ -22205,7 +22697,7 @@ CREATE TABLE run_sequences (
     Refused = class extends Error {
     };
     leaseExpired = (run) => run.headlessLeaseUntil !== void 0 && run.headlessLeaseUntil <= Date.now();
-    sha256 = (path) => createHash4("sha256").update(readFileSync8(path)).digest("hex");
+    sha256 = (path) => createHash4("sha256").update(readFileSync9(path)).digest("hex");
   }
 });
 
@@ -25394,21 +25886,21 @@ var getWidth = (string) => {
   return getStringWidth(plainText);
 };
 var getTokens = (string) => {
-  const tokens = [];
+  const tokens2 = [];
   forEachSegment(string, (plainText) => {
     if (ASCII_PRINTABLE_REGEX.test(plainText)) {
       for (const character of plainText) {
-        tokens.push({ value: character, width: 1 });
+        tokens2.push({ value: character, width: 1 });
       }
       return;
     }
     for (const { segment } of segmenter2.segment(plainText)) {
-      tokens.push({ value: segment, width: getStringWidth(segment) });
+      tokens2.push({ value: segment, width: getStringWidth(segment) });
     }
   }, (escape4) => {
-    tokens.push({ value: escape4, width: 0 });
+    tokens2.push({ value: escape4, width: 0 });
   });
-  return tokens;
+  return tokens2;
 };
 var splitWords = (string) => {
   let currentWord = { value: "", plainText: "" };
@@ -25424,8 +25916,8 @@ var splitWords = (string) => {
   }, (escape4) => {
     currentWord.value += escape4;
   });
-  for (const word of words) {
-    word.width = getStringWidth(word.plainText);
+  for (const word2 of words) {
+    word2.width = getStringWidth(word2.plainText);
   }
   return words;
 };
@@ -25598,18 +26090,18 @@ var applyLeadingSgrResets = (string, startIndex, activeStyles) => {
 };
 var getClosingSgrSequence = (activeStyles) => [...activeStyles].reverse().map((activeStyle) => wrapAnsiCode(activeStyle.close)).join("");
 var getOpeningSgrSequence = (activeStyles) => activeStyles.map((activeStyle) => wrapAnsiCode(activeStyle.open)).join("");
-var wrapWord = (rows, word, columns, rowWidth) => {
-  const tokens = getTokens(word);
+var wrapWord = (rows, word2, columns, rowWidth) => {
+  const tokens2 = getTokens(word2);
   let visible = rowWidth;
-  for (let index = 0; index < tokens.length; index++) {
-    const token = tokens[index];
+  for (let index = 0; index < tokens2.length; index++) {
+    const token = tokens2[index];
     if (token.width > 0 && visible > 0 && visible + token.width > columns) {
       rows.push("");
       visible = 0;
     }
     rows[rows.length - 1] += token.value;
     visible += token.width;
-    if (visible === columns && index < tokens.length - 1) {
+    if (visible === columns && index < tokens2.length - 1) {
       rows.push("");
       visible = 0;
     }
@@ -25729,7 +26221,7 @@ var exec = (string, columns, options = {}) => {
   let rowLength = 0;
   let trimmedRowIndex = -1;
   let isFirstWord = true;
-  for (const word of words) {
+  for (const word2 of words) {
     const rowIndex = rows.length - 1;
     if (options.trim !== false && trimmedRowIndex !== rowIndex) {
       const row = rows[rowIndex];
@@ -25754,31 +26246,31 @@ var exec = (string, columns, options = {}) => {
         rowLength++;
       }
     }
-    if (options.hard && options.wordWrap !== false && word.width > columns) {
+    if (options.hard && options.wordWrap !== false && word2.width > columns) {
       const remainingColumns = columns - rowLength;
-      const breaksStartingThisLine = 1 + Math.floor((word.width - remainingColumns - 1) / columns);
-      const breaksStartingNextLine = Math.floor((word.width - 1) / columns);
+      const breaksStartingThisLine = 1 + Math.floor((word2.width - remainingColumns - 1) / columns);
+      const breaksStartingNextLine = Math.floor((word2.width - 1) / columns);
       if (breaksStartingNextLine < breaksStartingThisLine) {
         rows.push("");
         rowLength = 0;
       }
-      rowLength = wrapWord(rows, word.value, columns, rowLength);
+      rowLength = wrapWord(rows, word2.value, columns, rowLength);
       continue;
     }
-    if (rowLength + word.width > columns && rowLength > 0 && word.width > 0) {
+    if (rowLength + word2.width > columns && rowLength > 0 && word2.width > 0) {
       if (options.wordWrap === false && rowLength < columns) {
-        rowLength = wrapWord(rows, word.value, columns, rowLength);
+        rowLength = wrapWord(rows, word2.value, columns, rowLength);
         continue;
       }
       rows.push("");
       rowLength = 0;
     }
-    if (rowLength + word.width > columns && options.wordWrap === false) {
-      rowLength = wrapWord(rows, word.value, columns, rowLength);
+    if (rowLength + word2.width > columns && options.wordWrap === false) {
+      rowLength = wrapWord(rows, word2.value, columns, rowLength);
       continue;
     }
-    rows[rows.length - 1] += word.value;
-    rowLength += word.width;
+    rows[rows.length - 1] += word2.value;
+    rowLength += word2.width;
   }
   if (options.trim !== false) {
     rows = rows.map((row) => stringVisibleTrimSpacesRight(row));
@@ -26665,7 +27157,7 @@ function parseControlStringCode(string, index) {
 function parseAnsiCode(string, index) {
   return parseControlStringCode(string, index) || parseCsiCode(string, index);
 }
-function appendAnsiTokens(string, index, tokens) {
+function appendAnsiTokens(string, index, tokens2) {
   while (index < string.length) {
     const nextCodePoint = string.codePointAt(index);
     if (!ESCAPES2.has(nextCodePoint)) {
@@ -26675,7 +27167,7 @@ function appendAnsiTokens(string, index, tokens) {
     if (!escapeCode) {
       break;
     }
-    tokens.push(escapeCode.token);
+    tokens2.push(escapeCode.token);
     index = escapeCode.endIndex;
   }
   return index;
@@ -26696,7 +27188,7 @@ function parseCharacterTokenWithRawSegmentation(index, graphemeSegments) {
   };
 }
 function tokenizeAnsiWithVisibleSegmentation(string, { endCharacter = Infinity } = {}) {
-  const tokens = [];
+  const tokens2 = [];
   let visibleString = "";
   let index = 0;
   while (index < string.length) {
@@ -26704,22 +27196,22 @@ function tokenizeAnsiWithVisibleSegmentation(string, { endCharacter = Infinity }
     if (ESCAPES2.has(codePoint)) {
       const code = parseAnsiCode(string, index);
       if (code) {
-        tokens.push(code.token);
+        tokens2.push(code.token);
         index = code.endIndex;
         continue;
       }
     }
     const value = String.fromCodePoint(codePoint);
     visibleString += value;
-    tokens.push({ type: "text", value, visibleEnd: visibleString.length });
+    tokens2.push({ type: "text", value, visibleEnd: visibleString.length });
     index += value.length;
   }
   const graphemes = [];
   let tokenIndex = 0;
   let visibleCount = 0;
   for (const { segment, index: segmentIndex } of GRAPHEME_SEGMENTER.segment(visibleString)) {
-    while (tokens[tokenIndex].type !== "text") {
-      graphemes.push(tokens[tokenIndex]);
+    while (tokens2[tokenIndex].type !== "text") {
+      graphemes.push(tokens2[tokenIndex]);
       tokenIndex++;
     }
     if (segmentIndex > 0 && visibleCount >= endCharacter) {
@@ -26729,18 +27221,18 @@ function tokenizeAnsiWithVisibleSegmentation(string, { endCharacter = Infinity }
     const visibleEnd = segmentIndex + segment.length;
     do {
       tokenIndex++;
-    } while (tokens[tokenIndex - 1].visibleEnd !== visibleEnd);
+    } while (tokens2[tokenIndex - 1].visibleEnd !== visibleEnd);
     const visibleWidth = stringWidth(segment);
     graphemes.push({
       type: "character",
       value: segment,
       visibleWidth,
-      parts: tokens.slice(startIndex, tokenIndex)
+      parts: tokens2.slice(startIndex, tokenIndex)
     });
     visibleCount += visibleWidth;
   }
-  while (tokenIndex < tokens.length) {
-    graphemes.push(tokens[tokenIndex]);
+  while (tokenIndex < tokens2.length) {
+    graphemes.push(tokens2[tokenIndex]);
     tokenIndex++;
   }
   return graphemes;
@@ -26750,13 +27242,13 @@ function areValuesInSameGrapheme(leftValue, rightValue) {
   return segment.index < leftValue.length;
 }
 function tokenizeAnsi(string, { endCharacter = Infinity } = {}) {
-  const tokens = [];
+  const tokens2 = [];
   const graphemeSegments = GRAPHEME_SEGMENTER.segment(string);
   let index = 0;
   let visibleCount = 0;
   let previousCharacter;
   while (index < string.length) {
-    index = appendAnsiTokens(string, index, tokens);
+    index = appendAnsiTokens(string, index, tokens2);
     if (index === string.length) {
       break;
     }
@@ -26767,12 +27259,12 @@ function tokenizeAnsi(string, { endCharacter = Infinity } = {}) {
     if (previousCharacter && visibleCount >= endCharacter) {
       break;
     }
-    tokens.push(characterToken.token);
+    tokens2.push(characterToken.token);
     index = characterToken.endIndex;
     visibleCount += characterToken.token.visibleWidth;
     previousCharacter = characterToken;
   }
-  return tokens;
+  return tokens2;
 }
 
 // node_modules/.pnpm/slice-ansi@10.0.1/node_modules/slice-ansi/index.js
@@ -27239,10 +27731,10 @@ function diffAnsiCodes(from, to) {
 }
 
 // node_modules/.pnpm/@alcalzone+ansi-tokenize@0.3.2/node_modules/@alcalzone/ansi-tokenize/build/styledChars.js
-function styledCharsFromTokens(tokens) {
+function styledCharsFromTokens(tokens2) {
   let codes = [];
   const ret = [];
-  for (const token of tokens) {
+  for (const token of tokens2) {
     if (token.type === "ansi") {
       codes = reduceAnsiCodesIncremental(codes, [token]);
     } else if (token.type === "char") {
@@ -27654,18 +28146,18 @@ var hasAnsiControlCharacters = (text2) => {
   }
   return false;
 };
-var malformedFromIndex = (tokens, text2, textStartIndex, fromIndex) => {
+var malformedFromIndex = (tokens2, text2, textStartIndex, fromIndex) => {
   if (fromIndex > textStartIndex) {
-    tokens.push({ type: "text", value: text2.slice(textStartIndex, fromIndex) });
+    tokens2.push({ type: "text", value: text2.slice(textStartIndex, fromIndex) });
   }
-  tokens.push({ type: "invalid", value: text2.slice(fromIndex) });
-  return tokens;
+  tokens2.push({ type: "invalid", value: text2.slice(fromIndex) });
+  return tokens2;
 };
 var tokenizeAnsi2 = (text2) => {
   if (!hasAnsiControlCharacters(text2)) {
     return [{ type: "text", value: text2 }];
   }
-  const tokens = [];
+  const tokens2 = [];
   let textStartIndex = 0;
   for (let index = 0; index < text2.length; ) {
     const character = text2[index];
@@ -27675,17 +28167,17 @@ var tokenizeAnsi2 = (text2) => {
     if (character === escapeCharacter) {
       const followingCharacter = text2[index + 1];
       if (followingCharacter === void 0) {
-        return malformedFromIndex(tokens, text2, textStartIndex, index);
+        return malformedFromIndex(tokens2, text2, textStartIndex, index);
       }
       if (followingCharacter === "[") {
         const csiSequence = readCsiSequence(text2, index + 2);
         if (csiSequence === void 0) {
-          return malformedFromIndex(tokens, text2, textStartIndex, index);
+          return malformedFromIndex(tokens2, text2, textStartIndex, index);
         }
         if (index > textStartIndex) {
-          tokens.push({ type: "text", value: text2.slice(textStartIndex, index) });
+          tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
         }
-        tokens.push({
+        tokens2.push({
           type: "csi",
           value: text2.slice(index, csiSequence.endIndex),
           parameterString: csiSequence.parameterString,
@@ -27700,12 +28192,12 @@ var tokenizeAnsi2 = (text2) => {
       if (escapeControlString !== void 0) {
         const controlStringTerminatorIndex = findControlStringTerminatorIndex(text2, index + 2, escapeControlString.allowBellTerminator);
         if (controlStringTerminatorIndex === void 0) {
-          return malformedFromIndex(tokens, text2, textStartIndex, index);
+          return malformedFromIndex(tokens2, text2, textStartIndex, index);
         }
         if (index > textStartIndex) {
-          tokens.push({ type: "text", value: text2.slice(textStartIndex, index) });
+          tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
         }
-        tokens.push({
+        tokens2.push({
           type: escapeControlString.type,
           value: text2.slice(index, controlStringTerminatorIndex)
         });
@@ -27716,19 +28208,19 @@ var tokenizeAnsi2 = (text2) => {
       const escapeSequence = readEscapeSequence(text2, index + 1);
       if (escapeSequence === void 0) {
         if (isEscapeIntermediateCharacter(followingCharacter)) {
-          return malformedFromIndex(tokens, text2, textStartIndex, index);
+          return malformedFromIndex(tokens2, text2, textStartIndex, index);
         }
         if (index > textStartIndex) {
-          tokens.push({ type: "text", value: text2.slice(textStartIndex, index) });
+          tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
         }
         index++;
         textStartIndex = index;
         continue;
       }
       if (index > textStartIndex) {
-        tokens.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens.push({
+      tokens2.push({
         type: "esc",
         value: text2.slice(index, escapeSequence.endIndex),
         intermediateString: escapeSequence.intermediateString,
@@ -27741,12 +28233,12 @@ var tokenizeAnsi2 = (text2) => {
     if (character === csiCharacter) {
       const csiSequence = readCsiSequence(text2, index + 1);
       if (csiSequence === void 0) {
-        return malformedFromIndex(tokens, text2, textStartIndex, index);
+        return malformedFromIndex(tokens2, text2, textStartIndex, index);
       }
       if (index > textStartIndex) {
-        tokens.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens.push({
+      tokens2.push({
         type: "csi",
         value: text2.slice(index, csiSequence.endIndex),
         parameterString: csiSequence.parameterString,
@@ -27761,12 +28253,12 @@ var tokenizeAnsi2 = (text2) => {
     if (c1ControlString !== void 0) {
       const controlStringTerminatorIndex = findControlStringTerminatorIndex(text2, index + 1, c1ControlString.allowBellTerminator);
       if (controlStringTerminatorIndex === void 0) {
-        return malformedFromIndex(tokens, text2, textStartIndex, index);
+        return malformedFromIndex(tokens2, text2, textStartIndex, index);
       }
       if (index > textStartIndex) {
-        tokens.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens.push({
+      tokens2.push({
         type: c1ControlString.type,
         value: text2.slice(index, controlStringTerminatorIndex)
       });
@@ -27776,18 +28268,18 @@ var tokenizeAnsi2 = (text2) => {
     }
     if (character === stringTerminatorCharacter) {
       if (index > textStartIndex) {
-        tokens.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens.push({ type: "st", value: character });
+      tokens2.push({ type: "st", value: character });
       index++;
       textStartIndex = index;
       continue;
     }
     if (isC1ControlCharacter(character)) {
       if (index > textStartIndex) {
-        tokens.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens.push({ type: "c1", value: character });
+      tokens2.push({ type: "c1", value: character });
       index++;
       textStartIndex = index;
       continue;
@@ -27795,9 +28287,9 @@ var tokenizeAnsi2 = (text2) => {
     index++;
   }
   if (textStartIndex < text2.length) {
-    tokens.push({ type: "text", value: text2.slice(textStartIndex) });
+    tokens2.push({ type: "text", value: text2.slice(textStartIndex) });
   }
-  return tokens;
+  return tokens2;
 };
 
 // node_modules/.pnpm/ink@8.0.0_@types+react@19.3.3_react@19.3.1/node_modules/ink/build/sanitize-ansi.js
@@ -32784,7 +33276,7 @@ var import_react35 = __toESM(require_react(), 1);
 init_args();
 
 // scripts/tui/app.tsx
-var import_react40 = __toESM(require_react(), 1);
+var import_react41 = __toESM(require_react(), 1);
 
 // scripts/tui/model.ts
 init_reading_guide();
@@ -32850,8 +33342,8 @@ function wrap(text2, width) {
   const lines = [];
   for (const paragraph of text2.replace(/\t/g, " ").split("\n")) {
     let line = "";
-    for (const word of paragraph.split(" ").filter(Boolean)) {
-      let rest = word;
+    for (const word2 of paragraph.split(" ").filter(Boolean)) {
+      let rest = word2;
       while (rest.length > size) {
         if (line) {
           lines.push(line);
@@ -32894,14 +33386,14 @@ init_findings();
 init_lifecycle();
 init_profiles();
 import { execFile } from "node:child_process";
-import { existsSync as existsSync9, readFileSync as readFileSync10 } from "node:fs";
+import { existsSync as existsSync9, readFileSync as readFileSync11 } from "node:fs";
 import { dirname as dirname3, join as join10 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // scripts/review/revert-job.ts
 init_settings();
 init_target();
-import { existsSync as existsSync8, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync9, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync8, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync10, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join9 } from "node:path";
 var REVERT_LOCK = "revert-check.lock";
 function revertOff(run, settingOn) {
@@ -32919,7 +33411,7 @@ function pidAlive(pid) {
     return error.code === "EPERM";
   }
   try {
-    const stat = readFileSync9(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync10(`/proc/${pid}/stat`, "utf8");
     return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
   } catch {
     return true;
@@ -32936,7 +33428,7 @@ function newestOwner(dir) {
   if (generation === 0) return void 0;
   let pid = 0;
   try {
-    pid = JSON.parse(readFileSync9(join9(dir, String(generation)), "utf8")).pid;
+    pid = JSON.parse(readFileSync10(join9(dir, String(generation)), "utf8")).pid;
   } catch {
   }
   return { generation, pid, released: names.includes(`${generation}.released`) };
@@ -32983,7 +33475,7 @@ function revertOf(run, stages, settingOn) {
     if (liveJob(ws)) return { state: "running", text: "the PR's tests, with its source reverted" };
     const file = join10(ws, "revert-check.json");
     if (existsSync9(file)) {
-      const saved = JSON.parse(readFileSync10(file, "utf8"));
+      const saved = JSON.parse(readFileSync11(file, "utf8"));
       if (saved.applicable === false) return { state: "done", text: `not applicable: ${saved.reason ?? "no reason given"}` };
       const counts = Object.entries(saved.summary ?? {}).filter(([, n]) => typeof n === "number" && n > 0).map(([verdict, n]) => `${n} ${verdict}`);
       return { state: "done", text: counts.length ? counts.join(" \xB7 ") : "no changed test case ran" };
@@ -33027,11 +33519,11 @@ function progressOf(db, run, measured, settingOn) {
     ...profileNote(profile, row2.stage) ? { note: profileNote(profile, row2.stage) } : {}
   }));
   const row = budgetRowOf(db, run.key);
-  const tokens = tokensOf(db, run);
+  const tokens2 = tokensOf(db, run);
   const fresh = measured ?? null;
-  const used = tokens !== null && run.state === "active" ? fresh : fresh ?? row?.used ?? null;
+  const used = tokens2 !== null && run.state === "active" ? fresh : fresh ?? row?.used ?? null;
   const { status } = assess({
-    tokens,
+    tokens: tokens2,
     used,
     decision: row?.decision ?? null,
     mode: run.mode,
@@ -33070,7 +33562,7 @@ function reviewOfRun(db, run) {
   if (!existsSync9(file)) return void 0;
   let review;
   try {
-    review = JSON.parse(readFileSync10(file, "utf8"));
+    review = JSON.parse(readFileSync11(file, "utf8"));
   } catch (error) {
     throw new Error(`reviewkit ui: run ${run.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run.id} --show\` prints its report`);
   }
@@ -33430,9 +33922,9 @@ function handoffSections(review) {
   return [
     {
       heading: `Cases (${cases2.length})`,
-      items: cases2.map(({ item, outcome, word }) => ({
+      items: cases2.map(({ item, outcome, word: word2 }) => ({
         id: `case:${item.id}`,
-        search: [item.id, item.title, item.scenario, item.evidence, word],
+        search: [item.id, item.title, item.scenario, item.evidence, word2],
         head: (selected) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { color: outcome === "failed" ? TONE.bad : outcome === "worked" ? TONE.good : MUTED, children: [
             OUTCOME_GLYPH[outcome],
@@ -33445,7 +33937,7 @@ function handoffSections(review) {
           /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Text, { bold: selected, children: item.title }),
           /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { color: MUTED, children: [
             "  ",
-            word
+            word2
           ] })
         ] }),
         details: () => [
@@ -33513,7 +34005,7 @@ var import_jsx_runtime5 = __toESM(require_jsx_runtime(), 1);
 var HELP = {
   findings: "j/k move \xB7 enter expand \xB7 e editor \xB7 f file \xB7 d dismiss \xB7 / filter \xB7 ? help \xB7 q quit",
   other: "j/k move \xB7 enter expand \xB7 e editor \xB7 / filter \xB7 tab switch \xB7 ? help \xB7 q quit",
-  picker: "j/k move \xB7 enter open \xB7 / filter \xB7 esc back \xB7 q quit",
+  picker: "j/k move \xB7 enter open \xB7 n new review \xB7 / filter \xB7 esc back \xB7 q quit",
   progress: "j/k scroll \xB7 r runs \xB7 q quit \xB7 updates every second",
   progressDone: "enter open the report \xB7 r runs \xB7 q quit"
 };
@@ -33527,6 +34019,7 @@ var KEYS = [
   ["f", "finding file: record that you filed it, and where"],
   ["d", "finding dismiss: contradicted, decided or not worth it"],
   ["r", "pick another run, finished or still going"],
+  ["n", "in the run list: start a new review"],
   ["?", "this help"],
   ["q, Ctrl-C", "quit"]
 ];
@@ -33718,8 +34211,14 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
 // scripts/tui/screens/RunPicker.tsx
 var import_react38 = __toESM(require_react(), 1);
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
+function pickerHelp({ back, start }) {
+  let help = HELP.picker;
+  if (!back) help = help.replace(" \xB7 esc back", "");
+  if (!start) help = help.replace(" \xB7 n new review", "");
+  return help;
+}
 var when = (iso) => iso ? iso.slice(0, 16).replace("T", " ") : "-";
-function RunPicker({ runs, current, width, height, onOpen, onBack }) {
+function RunPicker({ runs, current, width, height, onOpen, onBack, onNew }) {
   const { exit } = useApp();
   const [filter, setFilter] = (0, import_react38.useState)("");
   const [filtering, setFiltering] = (0, import_react38.useState)(false);
@@ -33743,6 +34242,7 @@ function RunPicker({ runs, current, width, height, onOpen, onBack }) {
     if (input === "q") return exit();
     if (key.escape) return filter ? setFilter("") : onBack?.();
     if (input === "/") return setFiltering(true);
+    if (input === "n" && onNew) return onNew();
     if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, shown.length - 1));
     if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
     if ((key.return || input === " ") && shown[at2]) return onOpen(shown[at2].id);
@@ -33769,7 +34269,7 @@ function RunPicker({ runs, current, width, height, onOpen, onBack }) {
       ] }),
       run.id === current ? /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: "  (open)" }) : null
     ] })
-  })) : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: runs.length ? `Nothing matches /${filter}.` : "No reviews in this repository yet. Start one with /review <N> in Claude Code or $review <N> in Codex; `reviewkit doctor` checks the setup first." }) }];
+  })) : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: runs.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? "n starts one here, or " : "Start one with "}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.` }) }];
   return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, wrap: "truncate-end", children: "ReviewKit \xB7 reviews in this repository" }) }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, wrap: "truncate-end", children: [
@@ -33785,7 +34285,7 @@ function RunPicker({ runs, current, width, height, onOpen, onBack }) {
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { inverse: true, children: " " })
     ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, children: [
       filter ? `/${filter} \xB7 ` : "",
-      onBack ? HELP.picker : HELP.picker.replace(" \xB7 esc back", "")
+      pickerHelp({ back: Boolean(onBack), start: Boolean(onNew) })
     ] }) })
   ] });
 }
@@ -33869,7 +34369,7 @@ function runLine(progress, now2) {
   }
 }
 function tokensLine(budget, gaps, measuredAgo) {
-  const tokens = budget.tokens === null ? "" : formatTokens(budget.tokens);
+  const tokens2 = budget.tokens === null ? "" : formatTokens(budget.tokens);
   const when2 = measuredAgo === void 0 ? "" : ` \xB7 ${budget.measured ? "measured" : "checked"} ${duration(measuredAgo)} ago`;
   const used = budget.used === null ? void 0 : `~${formatTokens(budget.used)}${budget.measured ? "" : " (last recorded)"}`;
   const unknown = measuredAgo === void 0 ? "not measured yet" : gaps[0]?.replace(/\.$/, "") ?? "no usage in the host logs yet";
@@ -33878,12 +34378,12 @@ function tokensLine(budget, gaps, measuredAgo) {
     case "none":
       return { text: `${used ? `${used} input tokens` : unknown} \xB7 no token budget${used ? "" : recorded}${when2}` };
     case "unmeasured":
-      return { text: `? of ${tokens} input tokens \xB7 ${unknown}${recorded}${when2}` };
+      return { text: `? of ${tokens2} input tokens \xB7 ${unknown}${recorded}${when2}` };
     case "within":
-      return { text: `${used} of ${tokens} input tokens \xB7 within the soft budget${when2}`, tone: "good" };
+      return { text: `${used} of ${tokens2} input tokens \xB7 within the soft budget${when2}`, tone: "good" };
     case "spent": {
       const next = budget.decision === "continue" ? "; continued past it" : budget.decision === "finish" ? "; optional work stopped" : budget.checkpoint ? "; the agent asks at its next `next` or `work` call" : "";
-      return { text: `${used} of ${tokens} input tokens \xB7 budget spent${next}${when2}`, tone: budget.decision ? "warn" : "bad" };
+      return { text: `${used} of ${tokens2} input tokens \xB7 budget spent${next}${when2}`, tone: budget.decision ? "warn" : "bad" };
     }
   }
 }
@@ -33992,7 +34492,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   }
   const line = runLine(progress, now2);
   const lineGlyph = line.tone === "accent" ? STAGE_GLYPH.running : TONE_GLYPH[line.tone];
-  const tokens = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now2 - usage.at : void 0);
+  const tokens2 = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now2 - usage.at : void 0);
   const title = `ReviewKit \xB7 ${progress.run.subject} \xB7 ${progress.run.level}${progress.run.qa ? " QA" : ""}`;
   const right = `run ${progress.run.id}`;
   const stageWidth = Math.max(...progress.stages.map((s) => s.stage.length)) + 1;
@@ -34025,7 +34525,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     ] }) }),
     /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { wrap: "truncate-end", children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, children: "Tokens  " }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: colour(tokens.tone), children: tokens.text })
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: colour(tokens2.tone), children: tokens2.text })
     ] }) }),
     /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { wrap: "truncate-end", children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, children: "Revert  " }),
@@ -34039,26 +34539,1359 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   ] });
 }
 
-// scripts/tui/app.tsx
+// scripts/tui/screens/StartWizard.tsx
+var import_react40 = __toESM(require_react(), 1);
+init_depth();
+
+// scripts/tui/start.ts
+init_depth();
+init_paths();
+init_runs();
+init_rates();
+
+// scripts/review/start-target.ts
+import { execFileSync as execFileSync7, spawnSync as spawnSync2 } from "node:child_process";
+init_args();
+init_paths();
+init_repo();
+init_settled();
+init_spawn();
+init_target();
+import { copyFileSync, existsSync as existsSync11, mkdtempSync as mkdtempSync2, rmSync as rmSync4, statSync as statSync2, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join as join11 } from "node:path";
+var TargetUnresolved = class extends Error {
+};
+var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
+function inferTarget(args) {
+  const { positionals, values } = args;
+  if (positionals.length || values.commit !== void 0 || values.range !== void 0 || values.uncommitted === true) return args;
+  const git = (...cmd) => execFileSync7("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
+  const picked = (note, target) => {
+    console.log(`No target given: ${note}`);
+    return target;
+  };
+  if (values.staged === true || values.intent !== void 0) {
+    return picked("reviewing uncommitted work.", { positionals: [], values: { ...values, uncommitted: true } });
+  }
+  let dirty;
+  try {
+    dirty = git("status", "--porcelain", "--untracked-files=normal") !== "";
+  } catch {
+    usageError("reviewkit run start: run it inside the repository to review, or name a target");
+  }
+  const lookup = spawnSync2("gh", ["pr", "view", "--json", "number,state,headRefOid,headRefName"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (lookup.status === 0) {
+    const found = JSON.parse(lookup.stdout);
+    if (found.state === "OPEN") {
+      const notes = [`reviewing PR #${found.number}, the open PR for branch ${found.headRefName}.`];
+      let unpushed = 0;
+      try {
+        unpushed = Number(git("rev-list", "--count", `${found.headRefOid}..HEAD`));
+      } catch {
+      }
+      if (unpushed) notes.push(`This branch has ${unpushed} commit${unpushed === 1 ? "" : "s"} the PR doesn't: push to include ${unpushed === 1 ? "it" : "them"}.`);
+      if (dirty) notes.push("You also have uncommitted changes: --uncommitted reviews those.");
+      return picked(notes.join(" "), { positionals: [String(found.number)], values });
+    }
+  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr ?? "")) {
+    const why = (lookup.stderr || lookup.error?.message || "gh failed").trim().split("\n")[0];
+    console.warn(`warning: couldn't look up this branch's PR (${why}); looking for local work instead`);
+  }
+  if (dirty) {
+    return picked(
+      'no open PR for this branch, so reviewing uncommitted work. Without --intent "<one line>" it runs at Lite.',
+      { positionals: [], values: { ...values, uncommitted: true } }
+    );
+  }
+  let upstream;
+  try {
+    upstream = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
+  } catch {
+    usageError("reviewkit run start: no open PR for this branch, no uncommitted changes, and origin has no default branch set (`git remote set-head origin --auto`). Name a target: <pr>, --commit, --range or --uncommitted");
+  }
+  let ahead = 0;
+  try {
+    ahead = Number(git("rev-list", "--count", `${upstream}..HEAD`));
+  } catch {
+  }
+  if (!ahead) usageError(`reviewkit run start: nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond ${upstream}`);
+  return picked(
+    `no open PR for this branch and no uncommitted changes, so reviewing its ${ahead} commit${ahead === 1 ? "" : "s"} since ${upstream}.`,
+    { positionals: [], values: { ...values, range: `${upstream}..HEAD` } }
+  );
+}
+function parseRange(range) {
+  const ends = range.includes("...") ? null : /^(.+?)\.\.(.+)$/.exec(range);
+  return ends ? { from: ends[1], to: ends[2] } : null;
+}
+function parseCommitLog(log) {
+  return log.split("").map((entry) => entry.replace(/^\n/, "")).filter(Boolean).map((entry) => {
+    const [sha, subject, body] = entry.split("\0");
+    return { sha, subject, body: (body ?? "").trim() };
+  });
+}
+function repositoryUrlOf(remote) {
+  const [host, owner, name] = normaliseRemote(remote).split("/");
+  if (host === "file" || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`);
+  return `https://${host}/${owner}/${name}`;
+}
+function resolveLocal(request, sh, pinned, take = snapshot2) {
+  const rev = (name) => {
+    if (!name || name.startsWith("-")) throw new TargetUnresolved(`${JSON.stringify(name)} is not a commit`);
+    try {
+      return sh("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`]);
+    } catch {
+      throw new TargetUnresolved(`${name} is not a commit in this repository`);
+    }
+  };
+  let base;
+  let head;
+  let key;
+  let uncommitted;
+  if ("uncommitted" in request) {
+    base = rev(pinned?.base ?? "HEAD");
+    head = pinned ? rev(pinned.head) : take(base, request.staged);
+    key = uncommittedKey(head);
+    uncommitted = { staged: request.staged, ...request.intent ? { intent: request.intent } : {} };
+  } else if ("commit" in request) {
+    head = rev(request.commit);
+    const [, parent] = sh("git", ["rev-list", "--parents", "-n", "1", head]).split(" ");
+    if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`);
+    base = parent;
+    key = commitKey(head);
+  } else {
+    const ends = parseRange(request.range);
+    if (!ends) throw new TargetUnresolved(`--range takes <base>..<head>, not ${JSON.stringify(request.range)}`);
+    head = rev(ends.to);
+    const from = rev(ends.from);
+    try {
+      base = sh("git", ["merge-base", from, head]);
+    } catch {
+      throw new TargetUnresolved(`${ends.from} and ${ends.to} share no history`);
+    }
+    if (base === head) throw new TargetUnresolved(`${request.range} has no commits: ${ends.to} is already in ${ends.from}`);
+    key = rangeKey(base, head);
+  }
+  const commits = uncommitted ? [] : parseCommitLog(sh("git", ["log", "--reverse", "--format=%H%x00%s%x00%b%x1e", `${base}..${head}`]));
+  let remote;
+  try {
+    remote = sh("git", ["remote", "get-url", "origin"]);
+  } catch {
+    throw new TargetUnresolved("this repository has no origin remote; report links need its GitHub repository");
+  }
+  return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {} };
+}
+function snapshot2(parent, staged) {
+  const fixed = "ReviewKit", at2 = "@0 +0000";
+  const run = (args, env3 = process.env) => execFileSync7("git", args, { encoding: "utf8", env: env3, stdio: noInput() }).trim();
+  let tree;
+  if (staged) tree = run(["write-tree"]);
+  else {
+    const dir = mkdtempSync2(join11(tmpdir(), "reviewkit-index-"));
+    try {
+      const index = run(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+      const copy = join11(dir, "index");
+      if (existsSync11(index)) {
+        const stat = statSync2(index);
+        copyFileSync(index, copy);
+        utimesSync(copy, stat.atime, stat.mtime);
+      }
+      const env3 = { ...process.env, GIT_INDEX_FILE: copy };
+      run(["add", "-A", "--", ":/"], env3);
+      tree = run(["write-tree"], env3);
+    } finally {
+      rmSync4(dir, { recursive: true, force: true });
+    }
+  }
+  if (tree === run(["rev-parse", `${parent}^{tree}`])) {
+    throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
+  }
+  return run(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
+    ...process.env,
+    GIT_AUTHOR_NAME: fixed,
+    GIT_AUTHOR_EMAIL: "reviewkit@localhost",
+    GIT_AUTHOR_DATE: at2,
+    GIT_COMMITTER_NAME: fixed,
+    GIT_COMMITTER_EMAIL: "reviewkit@localhost",
+    GIT_COMMITTER_DATE: at2
+  });
+}
+function viewPr(pr, sh) {
+  return JSON.parse(sh("gh", ["pr", "view", pr, "--json", PR_VIEW_FIELDS]));
+}
+
+// scripts/tui/start.ts
+init_testing();
+var MAX_VALUE = 200;
+var REV = /^[A-Za-z0-9._/~^@{}+:-]+$/;
+var hasControl = (value) => safeText(value) !== value || /[\u0000-\u001F\u007F-\u009F]/.test(value);
+function plainProblem(value, what) {
+  if (!value) return `${what} is empty`;
+  if (value.length > MAX_VALUE) return `${what} is longer than ${MAX_VALUE} characters`;
+  if (hasControl(value)) return `${what} has control or invisible characters`;
+  if (value.startsWith("-")) return `${what} can't start with "-": it would be read as a flag`;
+  return void 0;
+}
+function prProblem(value) {
+  return /^[1-9]\d{0,8}$/.test(value) ? void 0 : "a PR is a number, such as 42";
+}
+function revProblem(value, what = "a commit") {
+  return plainProblem(value, what) ?? (REV.test(value) ? void 0 : `${what} is a revision such as abc1234, HEAD~1 or origin/main, with no spaces or quotes`);
+}
+function rangeProblem(value) {
+  const plain5 = plainProblem(value, "a range");
+  if (plain5) return plain5;
+  const ends = parseRange(value);
+  if (!ends) return "a range is <base>..<head>, such as origin/main..HEAD";
+  return revProblem(ends.from, "its base") ?? revProblem(ends.to, "its head");
+}
+function intentProblem(value) {
+  if (!value.trim()) return void 0;
+  return plainProblem(value.trim(), "the intent") ?? (/[\r\n]/.test(value) ? "the intent is one line" : void 0);
+}
+function excludeGlobProblem(value) {
+  return plainProblem(value, "the glob") ?? (/\s/.test(value) ? "the glob has a space: add one pattern at a time" : excludeProblem(value));
+}
+var isUnstated = (target) => target.kind === "uncommitted" && !target.intent;
+function levelProblem(level, target, purpose) {
+  if (level === "auto") return void 0;
+  if (purpose === "qa" && (level === "lite" || level === "ultra")) return `${TESTING_NAME} runs at Standard, or Deep`;
+  if (isUnstated(target) && level !== "lite") return "uncommitted work without an intent runs at Lite only: give a one-line intent with the target";
+  return void 0;
+}
+function qaProblem(runsApp, target) {
+  if (!runsApp) return NEEDS_RUNNING_THE_APP.replace(/^reviewkit run start: /, "");
+  if (target && isUnstated(target)) return `${TESTING_NAME} on uncommitted work needs a one-line intent: it tests against a stated intent`;
+  return void 0;
+}
+var fullProblem = (target) => target.kind === "pr" ? void 0 : "commits, ranges and uncommitted work are always reviewed whole";
+function fixedLevel(target, purpose) {
+  if (isUnstated(target)) return { level: "lite", why: "uncommitted work without an intent" };
+  if (purpose === "qa") return { level: "standard", why: `${TESTING_NAME} runs at Standard unless you pick Deep` };
+  return void 0;
+}
+function startArgv(choice) {
+  const { target, level, purpose, full, existing, exclude } = choice;
+  const fail = (problem) => {
+    throw new Error(`can't start: ${problem}`);
+  };
+  const check2 = (problem) => {
+    if (problem) fail(problem);
+  };
+  const argv = ["run", "start"];
+  switch (target.kind) {
+    case "pr":
+      check2(prProblem(String(target.pr)));
+      argv.push(String(target.pr));
+      break;
+    case "commit":
+      check2(revProblem(target.rev));
+      argv.push("--commit", target.rev);
+      break;
+    case "range":
+      check2(rangeProblem(target.range));
+      argv.push("--range", target.range);
+      break;
+    case "uncommitted":
+      argv.push("--uncommitted");
+      if (target.staged) argv.push("--staged");
+      if (target.intent !== void 0) {
+        check2(intentProblem(target.intent));
+        if (target.intent.trim()) argv.push("--intent", target.intent.trim());
+      }
+      break;
+    default:
+      fail("unknown target");
+  }
+  if (level !== "auto") {
+    if (!LEVELS.includes(level)) fail(`unknown level ${String(level)}`);
+    check2(levelProblem(level, target, purpose));
+    argv.push(`--${level}`);
+  }
+  if (purpose === "qa") {
+    const intent = target.kind === "uncommitted" ? target.intent?.trim() || void 0 : void 0;
+    check2(testingOptionProblem({ level: level === "auto" ? void 0 : level, uncommitted: target.kind === "uncommitted", intent }));
+    argv.push(`--${TESTING_FLAG}`);
+  }
+  if (full) {
+    check2(fullProblem(target));
+    argv.push("--full");
+  }
+  if (existing === "join") argv.push("--join");
+  else if (existing === "replace") argv.push("--replace");
+  for (const glob of exclude) {
+    check2(excludeGlobProblem(glob));
+    argv.push("--exclude", glob);
+  }
+  for (const [i, arg] of argv.entries()) {
+    const isValue = i >= 2 && !/^--[a-z-]+$/.test(arg);
+    if (isValue && arg.startsWith("-")) fail(`${JSON.stringify(arg)} would be read as a flag`);
+  }
+  return argv;
+}
+function shellQuote(arg) {
+  return /^[A-Za-z0-9_@%+=:,./~^-]+$/.test(arg) && !arg.startsWith("~") ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+var commandLine = (argv) => ["reviewkit", ...argv].map(shellQuote).join(" ");
+function startedRun(stdout) {
+  const match = /→ (joined )?run (\S+?), workspace /.exec(stdout);
+  return match && parseRunId(match[2]) ? { id: match[2], joined: Boolean(match[1]) } : void 0;
+}
+function targetText(target) {
+  switch (target.kind) {
+    case "pr":
+      return `PR #${target.pr}`;
+    case "commit":
+      return `commit ${target.rev}`;
+    case "range":
+      return `range ${target.range}`;
+    case "uncommitted":
+      return `${target.staged ? "staged" : "uncommitted"} changes${target.intent?.trim() ? `: "${target.intent.trim()}"` : ""}`;
+  }
+}
+var levelText = (level) => level === "auto" ? "Automatic" : levelName(level);
+var purposeText = (purpose) => purpose === "qa" ? TESTING_NAME : "code review";
+function nextSteps(id, { waiting } = {}) {
+  return [
+    `Run ${id} is set up, and nothing reviews it yet: an agent session does the review. In the repository, ask your agent to resume it:`,
+    `  Claude Code: /reviewkit:review resume run ${id}   (/review with a manual install)`,
+    `  Codex: $review resume run ${id}`,
+    ...waiting ? ["The run waits for you to confirm its estimate: the agent asks before any stage begins."] : [],
+    "Run progress follows it here while the agent works. To cancel it instead: reviewkit run cancel " + id
+  ];
+}
+var tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1e3))}k`;
+function estimateText(estimate) {
+  const basis = estimate.basis === "total" && !estimate.samples ? "a rough guess" : `${estimate.samples} past review${estimate.samples === 1 ? "" : "s"}`;
+  const cost = estimate.cost?.amount != null ? ` \xB7 ~${formatAmount(estimate.cost.amount)} ${estimate.cost.currency}` : "";
+  return `~${tokens(estimate.inputTokens)} tokens \xB7 ${basis}${cost}${estimate.confirm ? " \xB7 asks first" : ""}`;
+}
+
+// scripts/tui/screens/StartWizard.tsx
 var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
+var STEPS = ["target", "purpose", "level", "confirm"];
+var EXISTING = ["refuse", "join", "replace"];
+var EXISTING_TEXT = { refuse: "stop and say so (default)", join: "join it (--join)", replace: "replace it (--replace)" };
+var previewInput = (choice) => ({
+  target: choice.target.kind === "uncommitted" ? { kind: "uncommitted", staged: choice.target.staged } : choice.target,
+  purpose: choice.purpose,
+  full: choice.full,
+  exclude: choice.exclude
+});
+var keyOf = (input) => JSON.stringify(input);
+var FIELD = {
+  pr: { ask: "PR number", check: prProblem },
+  commit: { ask: "Commit (a SHA, HEAD~1, a branch)", check: (text2) => revProblem(text2) },
+  range: { ask: "Range <base>..<head>", check: rangeProblem },
+  intent: { ask: "What it is for, one line (enter alone: Lite only)", check: intentProblem },
+  exclude: { ask: "Leave out files matching (a glob such as vendor/**)", check: excludeGlobProblem }
+};
+function StartWizard({ starter, width, height, onBack, onStarted }) {
+  const { exit } = useApp();
+  const [step, setStep] = (0, import_react40.useState)("target");
+  const [cursor, setCursor] = (0, import_react40.useState)(0);
+  const [detected, setDetected] = (0, import_react40.useState)({ state: "looking" });
+  const [target, setTarget] = (0, import_react40.useState)();
+  const [purpose, setPurpose] = (0, import_react40.useState)("review");
+  const [level, setLevel] = (0, import_react40.useState)("auto");
+  const [full, setFull] = (0, import_react40.useState)(false);
+  const [existing, setExisting] = (0, import_react40.useState)("refuse");
+  const [exclude, setExclude] = (0, import_react40.useState)([]);
+  const [advanced, setAdvanced] = (0, import_react40.useState)(false);
+  const [prompt, setShownPrompt] = (0, import_react40.useState)();
+  const live2 = (0, import_react40.useRef)(void 0);
+  const setPrompt = (next) => {
+    live2.current = next;
+    setShownPrompt(next);
+  };
+  const [previews, setPreviews] = (0, import_react40.useState)({});
+  const [outcome, setOutcome] = (0, import_react40.useState)();
+  const [runsApp] = (0, import_react40.useState)(() => starter.runsApp());
+  const abort = (0, import_react40.useRef)(new AbortController());
+  const lastRow = (0, import_react40.useRef)(0);
+  (0, import_react40.useEffect)(() => () => abort.current.abort(), []);
+  const remember = (input, entry) => setPreviews((all) => ({ ...all, [keyOf(input)]: entry }));
+  (0, import_react40.useEffect)(() => {
+    starter.preview({ purpose: "review", full: false, exclude: [] }, abort.current.signal).then(
+      (preview) => {
+        if (abort.current.signal.aborted) return;
+        setDetected({ state: "found", preview });
+        remember(previewInput({ target: preview.target, purpose: "review", full: false, exclude: [] }), { data: preview });
+      },
+      (error) => {
+        if (!abort.current.signal.aborted) setDetected({ state: "none", why: safeText(error.message) });
+      }
+    );
+  }, [starter]);
+  const choiceSoFar = target && { target, purpose, full, exclude };
+  const wanted = choiceSoFar && previewInput(choiceSoFar);
+  const current = wanted && previews[keyOf(wanted)];
+  (0, import_react40.useEffect)(() => {
+    if (!wanted || previews[keyOf(wanted)]) return;
+    remember(wanted, {});
+    starter.preview(wanted, abort.current.signal).then(
+      (data) => {
+        if (!abort.current.signal.aborted) remember(wanted, { data });
+      },
+      (error) => {
+        if (!abort.current.signal.aborted) remember(wanted, { error: safeText(error.message) });
+      }
+    );
+  }, [wanted && keyOf(wanted)]);
+  const choice = target && { target, level, purpose, full, existing, exclude };
+  let argv;
+  let argvProblem;
+  try {
+    argv = choice && startArgv(choice);
+  } catch (error) {
+    argvProblem = error.message;
+  }
+  const go = (next) => {
+    setStep(next);
+    setCursor(0);
+  };
+  const pickTarget = (picked) => {
+    setTarget(picked);
+    if (fullProblem(picked)) setFull(false);
+    if (levelProblem(level, picked, purpose)) setLevel("auto");
+    if (purpose === "qa" && qaProblem(runsApp, picked)) setPurpose("review");
+    go("purpose");
+  };
+  const options = (() => {
+    if (step === "target") {
+      const found = detected.state === "looking" ? { id: "detected", label: "Looking for what to review\u2026", note: "git and gh, in the background", disabled: "still looking: the branch's open PR, else uncommitted work, else its commits", details: [] } : detected.state === "none" ? { id: "detected", label: "Nothing found to review on its own", disabled: detected.why } : { id: "detected", label: `${detected.preview.label} (found)`, details: detected.preview.notes.length ? detected.preview.notes : ["What run start with no target would review."] };
+      return [
+        found,
+        { id: "pr", label: "A pull request\u2026", details: ["Its description, linked issues and review threads come with it."] },
+        { id: "commit", label: "One commit\u2026", details: ["Against its first parent; its message is the intent."] },
+        { id: "range", label: "A range of commits\u2026", details: ["The commits in <head> that <base> lacks, as git log <base>..<head> lists them."] },
+        { id: "uncommitted", label: "Uncommitted work", details: ["Staged and unstaged changes, and new files, against HEAD. Snapshotted, so later edits don't change it."] },
+        { id: "staged", label: "Only what is staged", details: ["The index against HEAD."] }
+      ];
+    }
+    if (step === "purpose") {
+      const qa = qaProblem(runsApp, target);
+      return [
+        { id: "review", label: "Code review", details: ["Problems in the code: findings ready to paste as PR comments."] },
+        { id: "qa", label: "QA", details: ["Plans test cases, tries the riskiest on a private copy of the app, and leaves a checklist for what only a person can check. No code review."], ...qa ? { disabled: qa } : {} }
+      ];
+    }
+    if (step === "level") {
+      const data = current?.data;
+      const fixed = target && fixedLevel(target, purpose);
+      const estimate = (of) => data?.estimates.find((e) => e.level === of);
+      const auto = fixed?.level ?? data?.route?.level;
+      const autoEstimate = auto && estimate(auto);
+      return [
+        {
+          id: "auto",
+          label: auto ? `Automatic \u2192 ${levelName(auto)}` : "Automatic",
+          note: autoEstimate ? estimateText(autoEstimate) : void 0,
+          details: [
+            fixed ? `Why: ${fixed.why}.` : data?.route ? `Why: ${data.route.reason}.` : current?.error ? "Routing waits for the preview." : "Working out the route\u2026",
+            ...data?.unchanged && !full ? [`No commits since run ${data.unchanged}: run start only points at that review. Pick a level, or Full review under Advanced, to review it again in full.`] : []
+          ]
+        },
+        ...LEVELS.map((of) => {
+          const e = estimate(of);
+          const problem = target && levelProblem(of, target, purpose);
+          return {
+            id: of,
+            label: levelName(of),
+            note: e ? estimateText(e) : void 0,
+            details: [
+              ...e?.usual ? [`${levelName(of)} estimate: ${e.usual}.`] : [],
+              ...e?.confirm && e.why ? [`run start asks you to confirm first: ${e.why}.`] : [],
+              ...e?.cost?.unavailable ? [`No amount: ${e.cost.unavailable}.`] : [],
+              ...of === "ultra" ? ["Never picked automatically: Deep with its own budget, and optional extras such as the mutation check."] : []
+            ],
+            ...problem ? { disabled: problem } : {}
+          };
+        })
+      ];
+    }
+    if (step === "confirm") {
+      const fullWhy = target && fullProblem(target);
+      return [
+        { id: "start", label: "Start the review", details: argvProblem ? [argvProblem] : ["Runs the command below, then says how to hand the run to your agent."], ...argvProblem ? { disabled: argvProblem } : {} },
+        { id: "advanced", label: `${advanced ? GLYPH.open : GLYPH.closed} Advanced`, note: advanced ? void 0 : "exclude files, full review, a run already going" },
+        ...advanced ? [
+          { id: "exclude", label: "  Exclude", note: exclude.length ? exclude.join(" ") : "none", details: ["enter adds a glob; x removes the last. Added to the project's own exclude, for this run only."] },
+          { id: "full", label: "  Full review", note: full ? "on (--full)" : "off", details: ["A reviewed PR gets only the commits since its last finished review; --full reviews all of it again."], ...fullWhy ? { disabled: fullWhy } : {} },
+          { id: "existing", label: "  A run already going", note: EXISTING_TEXT[existing], details: ["For the same head of this change. Replace only once you know its agent has stopped."] }
+        ] : []
+      ];
+    }
+    return [];
+  })();
+  const at2 = Math.min(cursor, Math.max(0, options.length - 1));
+  const selected = options[at2];
+  const begin = () => {
+    if (!argv) return;
+    go("starting");
+    starter.start(argv).then(
+      (result) => {
+        setOutcome(result);
+        go("done");
+      },
+      (error) => {
+        setOutcome({ code: 1, stdout: "", stderr: "", error: safeText(error.message) });
+        go("done");
+      }
+    );
+  };
+  const started = outcome && outcome.code === 0 ? startedRun(outcome.stdout) : void 0;
+  const choose = () => {
+    if (!selected || selected.disabled) return;
+    if (step === "target") {
+      if (selected.id === "detected" && detected.state === "found") {
+        const found = detected.preview.target;
+        return found.kind === "uncommitted" ? setPrompt({ field: "intent", ask: FIELD.intent.ask, text: "", staged: found.staged }) : pickTarget(found);
+      }
+      if (selected.id === "pr" || selected.id === "commit" || selected.id === "range") return setPrompt({ field: selected.id, ask: FIELD[selected.id].ask, text: "" });
+      if (selected.id === "uncommitted" || selected.id === "staged") return setPrompt({ field: "intent", ask: FIELD.intent.ask, text: "", staged: selected.id === "staged" });
+    }
+    if (step === "purpose") {
+      setPurpose(selected.id);
+      if (target && levelProblem(level, target, selected.id)) setLevel("auto");
+      return go("level");
+    }
+    if (step === "level") {
+      setLevel(selected.id);
+      return go("confirm");
+    }
+    if (step === "confirm") {
+      if (selected.id === "start") return begin();
+      if (selected.id === "advanced") return setAdvanced((open) => !open);
+      if (selected.id === "exclude") return setPrompt({ field: "exclude", ask: FIELD.exclude.ask, text: "" });
+      if (selected.id === "full") return setFull((on) => !on);
+      if (selected.id === "existing") return setExisting((now2) => EXISTING[(EXISTING.indexOf(now2) + 1) % EXISTING.length]);
+    }
+  };
+  const submit = (entry) => {
+    const text3 = entry.text.trim();
+    const problem = FIELD[entry.field].check(text3);
+    if (problem) return setPrompt({ ...entry, error: problem });
+    setPrompt(void 0);
+    if (entry.field === "pr") return pickTarget({ kind: "pr", pr: Number(text3) });
+    if (entry.field === "commit") return pickTarget({ kind: "commit", rev: text3 });
+    if (entry.field === "range") return pickTarget({ kind: "range", range: text3 });
+    if (entry.field === "intent") return pickTarget({ kind: "uncommitted", staged: entry.staged === true, ...text3 ? { intent: text3 } : {} });
+    if (entry.field === "exclude" && !exclude.includes(text3)) setExclude([...exclude, text3]);
+  };
+  use_input_default((input, key) => {
+    if (live2.current) {
+      const now2 = live2.current;
+      if (key.escape) return setPrompt(void 0);
+      if (key.return) return submit(now2);
+      const next = edited(now2.text, input, key);
+      if (next !== void 0) setPrompt({ ...now2, text: next, error: void 0 });
+      return;
+    }
+    if (step === "starting") return;
+    if (step === "done") {
+      if (input === "q") return exit();
+      if (key.return && started) return onStarted(started.id);
+      if (key.escape || key.return) return go("confirm");
+      if (input === "j" || key.downArrow) return setCursor((c) => Math.min(c + 1, lastRow.current));
+      if (input === "k" || key.upArrow) return setCursor((c) => Math.max(0, c - 1));
+      return;
+    }
+    if (input === "q") return exit();
+    if (key.escape) {
+      const index = STEPS.indexOf(step);
+      return index === 0 ? onBack() : go(STEPS[index - 1]);
+    }
+    if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, options.length - 1));
+    if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
+    if (input === "x" && step === "confirm" && selected?.id === "exclude") return setExclude(exclude.slice(0, -1));
+    if (key.return || input === " ") return choose();
+  });
+  const inner = Math.max(10, width - 4);
+  const summary = [
+    target ? targetText(target) : void 0,
+    STEPS.indexOf(step) > 0 || step === "starting" || step === "done" ? purposeText(purpose) : void 0,
+    step === "confirm" || step === "starting" || step === "done" ? levelText(level) : void 0
+  ].filter(Boolean).join(" \xB7 ");
+  const rows = [];
+  const text2 = (key, line, color, bold = false) => rows.push({ key, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color, bold, children: line }) });
+  let focus = [0, 0];
+  if (step === "level" || step === "confirm") {
+    const data = current?.data;
+    if (!current || !current.data && !current.error) text2("pending", "Working out the level and estimates: git and gh run in the background\u2026", MUTED);
+    else if (current.error) for (const [i, line] of wrap(`Couldn't preview: ${current.error}`, width - 2).entries()) text2(`err:${i}`, `${i ? "  " : `${TONE_GLYPH.warn} `}${line}`, TONE.warn);
+    else if (data) {
+      if (data.problem) for (const [i, line] of wrap(data.problem, width - 2).entries()) text2(`problem:${i}`, `${i ? "  " : `${TONE_GLYPH.warn} `}${line}`, TONE.warn);
+      if (data.change) {
+        const since = data.incremental ? ` \xB7 incremental: the commits since run ${data.incremental.run} (${data.incremental.since})` : "";
+        text2("change", truncate(`${data.label}: ${data.change.files} file${data.change.files === 1 ? "" : "s"}, ${data.change.lines} lines changed${data.change.excluded ? `, ${data.change.excluded} excluded` : ""}${since}`, width), MUTED);
+      }
+    }
+    if (step === "confirm" && data?.estimates.length) {
+      const effective = level === "auto" ? (target && fixedLevel(target, purpose)?.level) ?? data.route?.level : level;
+      const e = effective && data.estimates.find((x) => x.level === effective);
+      if (e) text2("estimate", truncate(`${levelText(level)}${level === "auto" && effective ? ` \u2192 ${levelName(effective)}` : ""}: ${estimateText(e)}`, width), MUTED);
+    }
+    text2("gap", " ");
+  }
+  if (step === "starting") {
+    text2("running", `Running ${argv ? commandLine(argv) : "run start"}`, ACCENT, true);
+    for (const [i, line] of wrap("run start fetches a PR first, captures the diff, routes it and writes the run's workspace. It takes a few seconds; nothing reviews it yet.", width - 2).entries()) text2(`about:${i}`, line, MUTED);
+  } else if (step === "done" && outcome) {
+    const ok = outcome.code === 0;
+    const head = started ? `${TONE_GLYPH.good} ${started.joined ? "Joined" : "Started"} run ${started.id}` : ok ? `${TONE_GLYPH.warn} run start made no run` : `${TONE_GLYPH.bad} run start refused (exit ${outcome.code})`;
+    text2("head", head, started ? TONE.good : ok ? TONE.warn : TONE.bad, true);
+    if (started) {
+      for (const [n, entry] of nextSteps(started.id, { waiting: /Confirmation required/.test(outcome.stdout) }).entries()) {
+        const command2 = entry.startsWith("  ");
+        for (const [w, line] of wrap(entry.trim(), width - (command2 ? 6 : 2)).entries()) text2(`next:${n}:${w}`, `${command2 ? "    " : ""}${line}`, command2 ? ACCENT : void 0);
+      }
+      text2("gap2", " ");
+    }
+    const printed = [outcome.error, outcome.stderr, outcome.stdout].filter(Boolean).join("\n").trim();
+    for (const [i, line] of printed.split("\n").flatMap((l) => wrap(l, width - 2)).entries()) text2(`out:${i}`, line, started ? MUTED : void 0);
+    lastRow.current = Math.max(0, rows.length - 1);
+    const top = Math.min(cursor, lastRow.current);
+    focus = [top, Math.min(rows.length - 1, top + Math.max(1, height - 8) - 1)];
+  } else {
+    for (const [i, option] of options.entries()) {
+      const isAt = i === at2;
+      const first = rows.length;
+      const labelWidth = Math.min(28, Math.max(14, ...options.map((o) => o.label.length + 2)));
+      rows.push({
+        key: `o:${option.id}`,
+        node: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: isAt ? ACCENT : void 0, bold: isAt, children: isAt ? `${GLYPH.cursor} ` : "  " }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: option.disabled ? MUTED : isAt ? ACCENT : void 0, bold: isAt && !option.disabled, children: option.label.padEnd(labelWidth) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: option.disabled ? option.id === "detected" && option.note || "unavailable" : option.note ?? "" })
+        ] })
+      });
+      if (isAt) {
+        const lines = [...option.disabled ? [`Unavailable: ${option.disabled}`] : [], ...option.details ?? []];
+        for (const [d, detail] of lines.entries()) {
+          for (const [w, line] of wrap(detail, inner).entries()) rows.push({ key: `d:${option.id}:${d}:${w}`, node: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: d === 0 && option.disabled ? TONE.warn : MUTED, children: `    ${line}` }) });
+        }
+        focus = [first, rows.length - 1];
+      }
+    }
+  }
+  const command = argv ? commandLine(argv) : target ? "" : "reviewkit run start";
+  const commandLines = command ? wrap(`$ ${command}`, width).slice(0, 3) : [truncate(argvProblem ?? "", width)];
+  const stepIndex = STEPS.indexOf(step);
+  const right = stepIndex >= 0 ? `step ${stepIndex + 1}/${STEPS.length} \xB7 ${step}` : step === "starting" ? "starting" : "started";
+  const promptError = prompt?.error ? truncate(`${TONE_GLYPH.bad} ${prompt.error}`, width) : void 0;
+  const bodyHeight = Math.max(1, height - 6 - commandLines.length - (promptError ? 1 : 0));
+  const footer = prompt ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { bold: true, children: [
+      prompt.ask,
+      ":"
+    ] }),
+    " ",
+    prompt.text,
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { inverse: true, children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: "  enter ok \xB7 esc cancel" })
+  ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: step === "starting" ? "run start is working\u2026" : step === "done" ? started ? "enter follow its progress \xB7 j/k scroll \xB7 q quit" : "enter or esc back to the options \xB7 j/k scroll \xB7 q quit" : `j/k move \xB7 enter choose${step === "confirm" && selected?.id === "exclude" ? " \xB7 x remove" : ""} \xB7 esc back \xB7 q quit` });
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate("ReviewKit \xB7 start a review", Math.max(1, width - right.length - 2)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: width >= 50 ? right : "" })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: summary || "What to review, code review or QA, and how deep." }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Rule, { width }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows, focus, height: bodyHeight, width }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Rule, { width }),
+    commandLines.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: argv ? ACCENT : MUTED, wrap: "truncate-end", children: line }) }, `cmd:${i}`)),
+    promptError ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: promptError }) }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Footer, { width, left: footer })
+  ] });
+}
+
+// scripts/tui/start-preview.ts
+init_package();
+init_config();
+init_depth();
+import { execFile as execFile2, execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
+import { copyFileSync as copyFileSync2, existsSync as existsSync12, mkdtempSync as mkdtempSync3, readFileSync as readFileSync13, rmSync as rmSync5, statSync as statSync3, utimesSync as utimesSync2 } from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
+import { dirname as dirname4, join as join13 } from "node:path";
+import { fileURLToPath as fileURLToPath3, pathToFileURL } from "node:url";
+
+// scripts/review/estimate.ts
+init_depth();
+init_rates();
+init_runs();
+init_usage();
+var zero2 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+var sum = (rows) => {
+  const total = zero2();
+  for (const { tokens: tokens2 } of rows) for (const kind of tokenKinds) total[kind] += tokens2[kind];
+  return total;
+};
+var scaled = (tokens2, by) => Object.fromEntries(tokenKinds.map((kind) => [kind, Math.round(tokens2[kind] * by)]));
+var runStage = (stage) => STAGES.includes(stage);
+var routed = (stage) => stage === "explain" || stage === "nearby";
+function stagesToEstimate(skip, secondExplain = false, lenses = false) {
+  const skipped = new Set(Array.isArray(skip) ? skip : Object.keys(skip));
+  return STAGES2.filter((stage) => !skipped.has(stage) && (stage !== "second-explain" || secondExplain) && (stage !== "lenses" || lenses));
+}
+function estimateReview(input) {
+  const { level, incremental, diffBytes, explainInline, history, stageHistory: stageHistory2, rates } = input;
+  const skipped = (Array.isArray(input.skip) ? input.skip : Object.keys(input.skip)).filter((stage) => runStage(stage));
+  const comparable = stageHistory2.filter((sample) => sample.level === level && sample.incremental === incremental);
+  const stages = stagesToEstimate(skipped, input.secondExplain, input.lenses).map((stage) => {
+    const candidates = comparable.filter((sample) => !runStage(stage) || sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)).filter((sample) => !routed(stage) || sample.explainInline === explainInline).map((sample) => {
+      const by = scaleFactor(level, inputOf(sum(sample.rows)), sample.diffBytes, diffBytes);
+      const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens3 }) => ({ agent, model, tokens: scaled(tokens3, by) }));
+      return { rows, input: inputOf(sum(rows)) };
+    }).sort((a, b) => a.input - b.input);
+    const median2 = candidates[Math.floor(candidates.length / 2)];
+    return { stage, samples: candidates.length, tokens: median2 ? sum(median2.rows) : null, rows: median2?.rows ?? [] };
+  });
+  const missingStages = stages.filter(({ tokens: tokens3 }) => tokens3 === null).map(({ stage }) => stage);
+  const whole = estimateInput(level, diffBytes, history);
+  const known = stages.filter(({ tokens: tokens3 }) => tokens3);
+  const knownInput = Math.ceil(inputOf(sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 })))) / 1e3) * 1e3;
+  const basis = !known.length ? "total" : missingStages.length ? "fallback" : "stages";
+  const inputTokens = basis === "stages" ? knownInput : Math.max(whole.inputTokens, basis === "fallback" ? knownInput : 0);
+  const tokens2 = basis === "stages" ? sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 }))) : null;
+  const estimate = {
+    schema: 1,
+    madeAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),
+    level,
+    incremental,
+    diffBytes,
+    explainInline,
+    skipped,
+    basis,
+    inputTokens,
+    samples: basis === "stages" ? Math.min(...stages.map(({ samples }) => samples)) : whole.samples,
+    tokens: tokens2,
+    stages,
+    missingStages,
+    wholeReview: { inputTokens: whole.inputTokens, samples: whole.samples },
+    ...confirmation(inputTokens, level, diffBytes, history)
+  };
+  if (rates) {
+    const rows = stages.flatMap(({ rows: rows2 }) => rows2);
+    const cost = basis === "stages" ? estimateCost({ rows }, rates) : { amount: null, missingModels: [] };
+    estimate.cost = {
+      currency: rates.currency,
+      source: rates.source,
+      asOf: rates.asOf,
+      amount: cost.amount,
+      unavailable: basis !== "stages" ? `no per-stage history for ${missingStages.join(", ")}` : cost.missingModels.length ? `no rates for ${cost.missingModels.join(", ")}` : cost.amount === null ? "no recorded tokens" : null,
+      missingModels: cost.missingModels,
+      models: [...new Set(rows.map(({ model }) => model))].sort()
+    };
+  }
+  return estimate;
+}
+
+// scripts/tui/start-preview.ts
+init_mechanical();
+init_paths();
+init_rates();
+init_report();
+init_repo();
+init_routing_signals();
+init_run_context();
+init_settings();
+
+// scripts/review/shared-paths.ts
+init_path_rules();
+
+// scripts/review/workspaces.ts
+init_scope();
+init_spawn();
+import { execFileSync as execFileSync8 } from "node:child_process";
+import { lstatSync, readFileSync as readFileSync12 } from "node:fs";
+import { join as join12, posix as posix2 } from "node:path";
+var ROOT_UNIT = ".";
+var MANIFEST = "package.json";
+var PNPM_WORKSPACE = "pnpm-workspace.yaml";
+function workspaceFiles(root, revision) {
+  const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
+  return execFileSync8("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+    stdio: noInput()
+  }).split("\0").filter(Boolean);
+}
+function readManifest(root, file, revision) {
+  try {
+    if (revision) return execFileSync8("git", ["show", `${revision}:${file}`], {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024,
+      stdio: noInput()
+    });
+    const path = join12(root, file);
+    if (lstatSync(path).isFile()) return readFileSync12(path, "utf8");
+  } catch {
+  }
+}
+function record2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function readPackage(root, file, revision) {
+  const text2 = readManifest(root, file, revision);
+  if (text2 === void 0) return void 0;
+  try {
+    const value = JSON.parse(text2);
+    if (record2(value)) return value;
+  } catch {
+  }
+}
+function packageUnit(root, manifest) {
+  const names = (value) => record2(value) ? Object.keys(value) : [];
+  return {
+    root,
+    name: typeof manifest?.name === "string" ? manifest.name : void 0,
+    dependencies: [.../* @__PURE__ */ new Set([...names(manifest?.dependencies), ...names(manifest?.devDependencies)])].sort()
+  };
+}
+function npmPatterns(workspaces) {
+  const value = record2(workspaces) ? workspaces.packages : workspaces;
+  return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+}
+function pnpmPatterns(text2) {
+  const lines = text2.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const key = /^ *(?:packages|"packages"|'packages')\s*:\s*/;
+  const start = lines.findIndex((line) => key.test(line));
+  if (start < 0) return [];
+  const scalar = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,[\]\r\n]+/y;
+  const string = (text3) => {
+    if (text3.startsWith("'")) return text3.slice(1, -1).replace(/''/g, "'");
+    if (text3.startsWith('"')) {
+      try {
+        return JSON.parse(text3);
+      } catch {
+        return "";
+      }
+    }
+    return text3.replace(/\s+#.*$/, "").trim();
+  };
+  const tail = lines[start].replace(key, "");
+  if (tail.startsWith("[")) {
+    const body = [tail.slice(1), ...lines.slice(start + 1)].join("\n");
+    const patterns2 = [];
+    let offset = 0;
+    while (offset < body.length) {
+      const trivia = /^(?:\s|,|#[^\n]*)*/.exec(body.slice(offset))?.[0] ?? "";
+      offset += trivia.length;
+      if (body[offset] === "]") return patterns2;
+      scalar.lastIndex = offset;
+      const item = scalar.exec(body);
+      if (!item) break;
+      const pattern2 = string(item[0]);
+      if (pattern2) patterns2.push(pattern2);
+      offset = scalar.lastIndex;
+    }
+    return [];
+  }
+  if (tail && !tail.startsWith("#")) return [];
+  const patterns = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*(?:#|$)/.test(line)) continue;
+    const entry = /^\s*-\s+(.+)/.exec(line);
+    if (!entry) break;
+    scalar.lastIndex = 0;
+    const value = entry[1].trim();
+    const item = value.startsWith('"') || value.startsWith("'") ? scalar.exec(value)?.[0] ?? "" : value;
+    const pattern2 = string(item);
+    if (pattern2) patterns.push(pattern2);
+  }
+  return patterns;
+}
+function discoverWorkspaces(root, paths, unitPatterns = [], revision) {
+  const rootManifest = paths.includes(MANIFEST) ? readPackage(root, MANIFEST, revision) : void 0;
+  const pnpm = paths.includes(PNPM_WORKSPACE) ? readManifest(root, PNPM_WORKSPACE, revision) : void 0;
+  const patterns = pnpm === void 0 ? npmPatterns(rootManifest?.workspaces) : pnpmPatterns(pnpm);
+  const includes = patterns.filter((pattern2) => !pattern2.startsWith("!"));
+  const excludes = patterns.filter((pattern2) => pattern2.startsWith("!")).map((pattern2) => pattern2.slice(1));
+  const matches2 = (path, globs) => globs.some((glob) => matchesPath(path, glob.replace(/^\.\//, "").replace(/\/$/, "")));
+  const units = [];
+  if (includes.length) for (const file of new Set(paths)) {
+    const path = posix2.dirname(file);
+    if (posix2.basename(file) !== MANIFEST || path === ROOT_UNIT) continue;
+    if (path.split("/").includes("node_modules") || !matches2(path, includes) || matches2(path, excludes)) continue;
+    units.push(packageUnit(path, readPackage(root, file, revision)));
+  }
+  units.sort((a, b) => b.root.length - a.root.length || a.root.localeCompare(b.root));
+  const overrides = unitPatterns.map((pattern2) => new RegExp(pattern2));
+  return {
+    units,
+    rootPackage: rootManifest ? packageUnit(ROOT_UNIT, rootManifest) : void 0,
+    overrides,
+    unmatchedPatterns: unitPatterns.filter((_, i) => !paths.some((file) => overrides[i].test(file)))
+  };
+}
+function workspacePackage(path, map) {
+  return map.units.find(({ root }) => path.startsWith(`${root}/`));
+}
+function workspaceUnit(path, map) {
+  const override = map.overrides.find((pattern2) => pattern2.test(path));
+  return override ? `/${override.source}/` : workspacePackage(path, map)?.root ?? ROOT_UNIT;
+}
+
+// scripts/review/shared-paths.ts
+var sharedDirectory = /^(?:shared|common|lib|utils|util)\//;
+function sharedPathRules(notes) {
+  const include = pathRules(notes, "Shared paths");
+  const exclude = pathRules(notes, "Not shared");
+  return { include: include.patterns, exclude: exclude.patterns, errors: [...include.errors, ...exclude.errors] };
+}
+function sharedWorkspacePackages(workspaces) {
+  const packages = workspaces.rootPackage ? [...workspaces.units, workspaces.rootPackage] : workspaces.units;
+  const rootsByName = new Map(workspaces.units.filter(({ name }) => name).map(({ name, root }) => [name, root]));
+  const dependents = /* @__PURE__ */ new Map();
+  for (const { dependencies, root } of packages) {
+    for (const name of dependencies) {
+      const dependencyRoot = rootsByName.get(name);
+      if (!dependencyRoot || dependencyRoot === root) continue;
+      const roots = dependents.get(dependencyRoot) ?? /* @__PURE__ */ new Set();
+      roots.add(root);
+      dependents.set(dependencyRoot, roots);
+    }
+  }
+  return new Map([...dependents].sort(([a], [b]) => a.localeCompare(b)).map(([root, roots]) => [root, [...roots].sort()]));
+}
+function sharedPaths(paths, workspaces, rules) {
+  const sharedPackages = sharedWorkspacePackages(workspaces);
+  const matches2 = [];
+  for (const path of new Set(paths)) {
+    const unit = workspacePackage(path, workspaces);
+    const dependents = unit ? sharedPackages.get(unit.root) ?? [] : [];
+    const builtIn = sharedDirectory.test(path) || unit && sharedDirectory.test(path.slice(unit.root.length + 1));
+    if (dependents.length || rules.include.some((pattern2) => pattern2.test(path)) || builtIn && !rules.exclude.some((pattern2) => pattern2.test(path))) matches2.push({ path, dependents });
+  }
+  return matches2;
+}
+
+// scripts/tui/start-preview.ts
+init_spawn();
+
+// scripts/review/start-diff.ts
+init_paths();
+function gitDiff(sh, headless) {
+  return (args) => sh("git", [
+    "--literal-pathspecs",
+    "diff",
+    ...headless ? ["--no-ext-diff", "--no-textconv"] : [],
+    ...args
+  ], !args.includes("-z"));
+}
+function parseNumstat(raw, cfg, excluded) {
+  return raw.split("\0").filter(Boolean).map((line) => {
+    const [add, del, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(line).slice(1);
+    return { path, add, del, kind: classifyPath(path, cfg), excluded: isExcluded(path, excluded, cfg) };
+  });
+}
+var ofKind = (files, kind) => files.filter((f) => f.kind === kind && !f.excluded);
+var changedLines = (rows) => rows.reduce((n, f) => n + (Number(f.add) || 0) + (Number(f.del) || 0), 0);
+var visibleFiles = (files) => files.filter((f) => !f.excluded && (f.kind === "source" || f.kind === "config" || f.kind === "docs"));
+var routedFiles = (files) => files.filter((f) => f.kind !== "generated" && !f.excluded).map((f) => f.path);
+function captureDiff(diff2, base, head, cfg, excluded) {
+  const files = parseNumstat(diff2(["--no-renames", "--numstat", "-z", base, head]), cfg, excluded);
+  const diffOf = (paths, renameMode) => paths.length ? diff2([renameMode, base, head, "--", ...paths]) : "";
+  const visible = visibleFiles(files);
+  const sourceDiff = diffOf(visible.map((f) => f.path), "--find-renames=100%");
+  const testsDiff = diffOf(ofKind(files, "test").map((f) => f.path), "--no-renames");
+  const routedPaths = routedFiles(files);
+  const routingDiff = routedPaths.length ? diff2(["--find-renames", "--ignore-all-space", "--unified=0", base, head, "--", ...routedPaths]) : "";
+  return { files, excludedFiles: files.filter((f) => f.excluded), visible, sourceDiff, testsDiff, routedPaths, routingDiff };
+}
+function chooseBaseline(input) {
+  const { last, mergeBase, head } = input;
+  const filesGone = last !== void 0 && !input.hasReport;
+  const compatible = last && !filesGone && last.mergeBase === mergeBase && input.isAncestor(last.head, head) ? last : void 0;
+  const relevel = compatible !== void 0 && compatible.head === head && input.level !== void 0 && !input.headless;
+  return { filesGone, compatible, relevel, previous: relevel ? void 0 : compatible };
+}
+
+// scripts/review/start-routing.ts
+init_depth();
+init_lite_misses();
+init_runs();
+function workspacesTouched(root, candidates, units, head, base) {
+  const headInventory = candidates.length ? workspaceFiles(root, head) : [];
+  const headMap = discoverWorkspaces(root, headInventory, units, head);
+  const headPaths = new Set(headInventory);
+  const baseMap = candidates.some((path) => !headPaths.has(path)) ? discoverWorkspaces(root, workspaceFiles(root, base), units, base) : headMap;
+  return { headPaths, head: headMap, base: baseMap };
+}
+function unitsTouched(candidates, workspaces, rules) {
+  const { headPaths, head, base } = workspaces;
+  const units = [...new Set(candidates.map((path) => workspaceUnit(path, headPaths.has(path) ? head : base)))].sort();
+  const shared = [
+    ...sharedPaths(candidates.filter((path) => headPaths.has(path)), head, rules),
+    ...base === head ? [] : sharedPaths(candidates.filter((path) => !headPaths.has(path)), base, rules)
+  ].sort((a, b) => a.path.localeCompare(b.path));
+  return { units, shared };
+}
+function routeRun(input) {
+  const { changes, riskPaths, patterns, renames, units, shared, unstated, testing, override } = input;
+  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? "lite" : override ?? (testing ? "standard" : void 0), renames, units, shared);
+  const automatic = chooseDepth(changes, riskPaths, patterns, void 0, renames, units, shared);
+  const routing = { source: unstated || override || testing ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
+  return { depth, routing };
+}
+function startSkips(input) {
+  const skip = input.testingSkip ?? plannedSkips(input.level, input.effective);
+  if (input.headless) {
+    skip.execute = "headless review does not run PR code";
+    skip.handoff = "headless Phase A";
+  }
+  return skip;
+}
+
+// scripts/tui/start-preview.ts
+init_state();
+init_target();
+init_testing();
+init_ultra_lenses();
+function readOnlyDb(root) {
+  const path = dbPath();
+  if (!existsSync12(path)) return void 0;
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("PRAGMA query_only = ON; PRAGMA busy_timeout = 5000;");
+    const row = db.prepare("SELECT id FROM repos WHERE key = ?").get(repoKey(root));
+    if (row) return { db, repo: row.id };
+  } catch {
+  }
+  db.close();
+  return void 0;
+}
+function previewSnapshot(parent, staged) {
+  const fixed = "ReviewKit", at2 = "@0 +0000";
+  const dir = mkdtempSync3(join13(tmpdir2(), "reviewkit-preview-index-"));
+  try {
+    const run = (args, env4 = process.env) => execFileSync9("git", args, { encoding: "utf8", env: env4, stdio: noInput() }).trim();
+    const index = run(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+    const copy = join13(dir, "index");
+    if (existsSync12(index)) {
+      const stat = statSync3(index);
+      copyFileSync2(index, copy);
+      utimesSync2(copy, stat.atime, stat.mtime);
+    }
+    const env3 = { ...process.env, GIT_INDEX_FILE: copy };
+    if (!staged) run(["add", "-A", "--", ":/"], env3);
+    const tree = run(["write-tree"], env3);
+    if (tree === run(["rev-parse", `${parent}^{tree}`])) {
+      throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
+    }
+    return run(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
+      ...process.env,
+      GIT_AUTHOR_NAME: fixed,
+      GIT_AUTHOR_EMAIL: "reviewkit@localhost",
+      GIT_AUTHOR_DATE: at2,
+      GIT_COMMITTER_NAME: fixed,
+      GIT_COMMITTER_EMAIL: "reviewkit@localhost",
+      GIT_COMMITTER_DATE: at2
+    });
+  } finally {
+    rmSync5(dir, { recursive: true, force: true });
+  }
+}
+function detectTarget() {
+  const { positionals, values } = inferTarget({ positionals: [], values: {} });
+  if (positionals[0]) return { kind: "pr", pr: Number(positionals[0]) };
+  if (typeof values.range === "string") return { kind: "range", range: values.range };
+  return { kind: "uncommitted", staged: false };
+}
+var isAncestor = (ancestor, head) => spawnSync3("git", ["merge-base", "--is-ancestor", ancestor, head], { stdio: "ignore" }).status === 0;
+function previewStart(input) {
+  const notes = [];
+  const note = (line) => {
+    notes.push(line);
+  };
+  const target = input.target ?? detectTarget();
+  const sh = (cmd, args, trim = true) => {
+    const output = execFileSync9(cmd, args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+    return trim ? output.trim() : output;
+  };
+  const root = repoRoot();
+  const testing = input.purpose === "qa";
+  const local = target.kind === "commit" ? { commit: target.rev } : target.kind === "range" ? { range: target.range } : target.kind === "uncommitted" ? { uncommitted: true, staged: target.staged } : void 0;
+  const fallbackLabel = target.kind === "pr" ? `PR #${target.pr}` : target.kind === "commit" ? `commit ${target.rev}` : target.kind === "range" ? `range ${target.range}` : `${target.staged ? "staged" : "uncommitted"} changes`;
+  const stop = (problem, label2 = fallbackLabel) => ({ target, label: label2, notes, problem, estimates: [] });
+  const cfg = loadConfig(root);
+  for (const glob of [...cfg.exclude, ...input.exclude]) {
+    const problem = excludeProblem(glob);
+    if (problem) return stop(`exclude ${JSON.stringify(glob)} ${problem}`);
+  }
+  const excluded = excludePatterns(cfg, input.exclude);
+  const settings = loadSettings();
+  let key;
+  let head;
+  let mergeBase;
+  if (local) {
+    let resolved;
+    try {
+      resolved = resolveLocal(local, sh, void 0, previewSnapshot);
+    } catch (error) {
+      if (error instanceof TargetUnresolved) return stop(error.message);
+      throw error;
+    }
+    ;
+    ({ key, head, base: mergeBase } = resolved);
+  } else {
+    const pr = String(target.pr);
+    key = prKey(Number(pr));
+    let view;
+    try {
+      view = viewPr(pr, sh);
+    } catch (error) {
+      return stop(`gh couldn't read PR #${pr}: ${(error.stderr || error.message).trim().split("\n")[0]}`);
+    }
+    head = view.headRefOid;
+    try {
+      sh("git", ["cat-file", "-e", `${head}^{commit}`]);
+    } catch {
+      return stop(`PR #${pr}'s head ${short(head)} isn't in this clone yet. run start fetches it; the level and estimates show once it is here (git fetch origin pull/${pr}/head)`, describeTarget(key));
+    }
+    try {
+      mergeBase = sh("git", ["merge-base", `origin/${view.baseRefName}`, head]);
+    } catch {
+      return stop(`origin/${view.baseRefName}, PR #${pr}'s base, isn't in this clone or shares no history with its head. run start fetches it`, describeTarget(key));
+    }
+  }
+  const label = describeTarget(key);
+  const opened = readOnlyDb(root);
+  try {
+    const sinceLast = !local && !input.full && !testing;
+    const last = sinceLast && opened ? lastFinished(opened.db, opened.repo, Number(key.slice(3))) : void 0;
+    const hasReport = last !== void 0 && (() => {
+      const record3 = opened && reviewRecordOf(opened.db, last.key);
+      return record3 !== void 0 && renderRecord(record3) !== void 0 || existsSync12(join13(last.root, last.workspace, "report.md"));
+    })();
+    const { previous } = chooseBaseline({ last, hasReport, mergeBase, head, isAncestor, level: void 0, headless: false });
+    const unchanged = previous && previous.head === head ? previous.id : void 0;
+    const builtOn = unchanged ? void 0 : previous;
+    const incremental = builtOn !== void 0;
+    const base = builtOn ? builtOn.head : mergeBase;
+    const diff2 = gitDiff(sh, false);
+    const capture = captureDiff(diff2, base, head, cfg, excluded);
+    const newName = (name) => {
+      try {
+        sh("git", ["grep", "-q", "-w", "-F", "-e", name, base, "--"]);
+        return false;
+      } catch (error) {
+        return error.status === 1;
+      }
+    };
+    const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName);
+    const changes = changeSignals(mechanical);
+    const notesFile = join13(root, PROJECT_NOTES_PATH);
+    const projectNotes = existsSync12(notesFile) ? readFileSync13(notesFile, "utf8") : "";
+    const risk = riskPathRules(projectNotes);
+    for (const e of risk.errors) note(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
+    const nonMechanical = new Set(mechanical.riskPaths);
+    const unitCandidates = capture.visible.filter(({ path, kind }) => kind !== "docs" && nonMechanical.has(path)).map(({ path }) => path);
+    const workspaces = workspacesTouched(root, unitCandidates, cfg.paths.units, head, base);
+    const sharedRules = sharedPathRules(projectNotes);
+    for (const e of sharedRules.errors) note(`warning: ${PROJECT_NOTES_PATH} ${e}; skipped it. Fix it, then check with \`reviewkit check config\``);
+    const { units, shared } = unitsTouched(unitCandidates, workspaces, sharedRules);
+    const { depth } = routeRun({
+      changes,
+      riskPaths: mechanical.riskPaths,
+      patterns: risk.patterns,
+      override: void 0,
+      unstated: false,
+      testing: false,
+      renames: mechanical.groups,
+      units,
+      shared
+    });
+    const diffBytes = Buffer.byteLength(capture.sourceDiff) + Buffer.byteLength(capture.testsDiff);
+    const history = opened ? usageHistory(opened.db, opened.repo) : [];
+    const samples = opened ? stageHistory(opened.db, opened.repo) : [];
+    let rates;
+    if (settings.rates) {
+      try {
+        rates = ratesFrom(settings.rates);
+      } catch (error) {
+        note(`warning: rates file ${settings.rates} not used: ${error.message}`);
+      }
+    }
+    const effective = effectiveStages(settings, projectRunsApp(root));
+    const estimates = LEVELS.map((level) => {
+      const layout2 = explanationLayout(level, { subagents: settings.subagents, headless: false });
+      const skip = startSkips({ level, effective, testingSkip: testing ? testingSkips(effective).skip : void 0, headless: false });
+      const config = {
+        schema: 1,
+        version: package_default.version,
+        host: null,
+        diffBytes,
+        project: cfg,
+        subagents: settings.subagents,
+        explainInline: layout2.inline,
+        stages: settings.stages,
+        models: settings.models
+      };
+      const second = secondExplainStage({ level, mode: "interactive", config });
+      if (second.reason) skip["second-explain"] = second.reason;
+      const estimate = estimateReview({
+        level,
+        incremental,
+        diffBytes,
+        skip,
+        history,
+        stageHistory: samples,
+        rates,
+        explainInline: layout2.inline,
+        secondExplain: level === "ultra" && second.run,
+        lenses: level === "ultra" && enabledLenses(level, settings.stages).length > 0
+      });
+      return {
+        level,
+        inputTokens: estimate.inputTokens,
+        basis: estimate.basis,
+        samples: estimate.samples,
+        usual: estimate.usual,
+        confirm: estimate.confirm,
+        why: estimate.why,
+        ...estimate.cost ? { cost: { amount: estimate.cost.amount, currency: estimate.cost.currency, unavailable: estimate.cost.unavailable } } : {}
+      };
+    });
+    const routed2 = capture.files.filter((f) => !f.excluded && f.kind !== "generated");
+    return {
+      target,
+      label,
+      notes,
+      change: { files: routed2.length, lines: changedLines(routed2), excluded: capture.excludedFiles.length },
+      ...builtOn ? { incremental: { run: builtOn.id, since: short(builtOn.head) } } : {},
+      ...unchanged ? { unchanged } : {},
+      route: { level: depth.level, reason: depth.reason, risk: depth.risk },
+      estimates
+    };
+  } finally {
+    opened?.db.close();
+  }
+}
+function previewChild(json) {
+  const lines = [];
+  const keep = (...args) => {
+    lines.push(args.map(String).join(" ").replace(/^No target given: /, ""));
+  };
+  console.log = keep;
+  console.warn = keep;
+  try {
+    const result = previewStart(JSON.parse(json));
+    result.notes = [.../* @__PURE__ */ new Set([...lines, ...result.notes])];
+    process.stdout.write(JSON.stringify(result));
+  } catch (error) {
+    process.stderr.write(`${error.message}
+`);
+    process.exitCode = 1;
+  }
+}
+function tuiBundle(from = dirname4(fileURLToPath3(import.meta.url))) {
+  const file = [join13(from, "reviewkit-tui.mjs"), join13(from, "..", "..", "dist", "reviewkit-tui.mjs")].find((path) => existsSync12(path));
+  if (!file) throw new Error("reviewkit ui: dist/reviewkit-tui.mjs not found, so the start can't be previewed");
+  return file;
+}
+var firstLine = (text2, fallback) => text2.split("\n").map((line) => line.trim()).find(Boolean)?.replace(/^reviewkit run start: /, "") ?? fallback;
+function previewEnv(root, objects) {
+  const own = execFileSync9("git", ["rev-parse", "--path-format=absolute", "--git-path", "objects"], { cwd: root, encoding: "utf8", stdio: noInput("pipe") }).trim();
+  const alternates = [own, process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(":");
+  return { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" };
+}
+function previewInChild(root, input, signal, bundle = tuiBundle()) {
+  return new Promise((resolve3, reject) => {
+    let objects;
+    let env3;
+    try {
+      objects = mkdtempSync3(join13(tmpdir2(), "reviewkit-preview-objects-"));
+      env3 = previewEnv(root, objects);
+    } catch (error) {
+      return reject(error);
+    }
+    const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`;
+    execFile2(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script, JSON.stringify(input)],
+      { cwd: root, env: env3, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 6e4 },
+      (error, stdout, stderr) => {
+        rmSync5(objects, { recursive: true, force: true });
+        if (error) return reject(new Error(firstLine(stderr, error.message.split("\n")[0])));
+        try {
+          resolve3(JSON.parse(stdout));
+        } catch {
+          reject(new Error("the preview printed no result"));
+        }
+      }
+    );
+  });
+}
+function runCli(root, argv, signal, bundle = cliBundle()) {
+  return new Promise((resolve3) => {
+    execFile2(
+      process.execPath,
+      ["--disable-warning=ExperimentalWarning", bundle, ...argv],
+      { cwd: root, signal, maxBuffer: 64 * 1024 * 1024, timeout: 30 * 6e4 },
+      (error, stdout, stderr) => {
+        const code = error ? typeof error.code === "number" ? error.code : 1 : 0;
+        resolve3({ code, stdout, stderr: stderr || (error && !stdout ? error.message : "") });
+      }
+    );
+  });
+}
+function openStarter(root) {
+  return {
+    runsApp: () => projectRunsApp(root),
+    preview: (input, signal) => previewInChild(root, input, signal),
+    start: (argv, signal) => runCli(root, argv, signal)
+  };
+}
+function safeStarter(starter) {
+  const clean2 = (error) => {
+    throw new Error(safeText(error instanceof Error ? error.message : String(error)));
+  };
+  return {
+    runsApp: () => starter.runsApp(),
+    preview: (input, signal) => {
+      try {
+        return starter.preview(input, signal).then(sanitize, clean2);
+      } catch (error) {
+        return Promise.reject(new Error(safeText(error.message)));
+      }
+    },
+    start: (argv, signal) => {
+      try {
+        return starter.start(argv, signal).then(sanitize, clean2);
+      } catch (error) {
+        return Promise.reject(new Error(safeText(error.message)));
+      }
+    }
+  };
+}
+
+// scripts/tui/app.tsx
+var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
 var MIN_SIZE = { columns: 40, rows: 10 };
 function TooSmall({ width }) {
   const { exit } = useApp();
   use_input_default((input) => {
     if (input === "q") exit();
   });
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
 }
-function App2({ source: given, initial, watch, size, pollMs, measureMs }) {
-  const source = (0, import_react40.useMemo)(() => safeSource(given), [given]);
+function App2({ source: given, starter: givenStarter, initial, watch, start, size, pollMs, measureMs }) {
+  const source = (0, import_react41.useMemo)(() => safeSource(given), [given]);
+  const starter = (0, import_react41.useMemo)(() => givenStarter && safeStarter(givenStarter), [givenStarter]);
   const terminal = use_window_size_default();
   const width = size?.columns ?? terminal.columns ?? 80;
   const height = size?.rows ?? terminal.rows ?? 24;
-  const [opened, setOpened] = (0, import_react40.useState)(() => initial && sanitize(initial));
-  const [screen, setScreen] = (0, import_react40.useState)(() => watch !== void 0 ? { name: "progress", id: watch } : initial ? { name: "browser" } : { name: "picker" });
-  const [runs, setRuns] = (0, import_react40.useState)(() => screen.name === "picker" ? [...source.active(), ...source.recent()] : []);
-  const [error, setError] = (0, import_react40.useState)();
-  const [back, setBack] = (0, import_react40.useState)();
+  const [opened, setOpened] = (0, import_react41.useState)(() => initial && sanitize(initial));
+  const [screen, setScreen] = (0, import_react41.useState)(() => watch !== void 0 ? { name: "progress", id: watch } : initial ? { name: "browser" } : start && givenStarter ? { name: "start" } : { name: "picker" });
+  const [runs, setRuns] = (0, import_react41.useState)(() => screen.name === "picker" || screen.name === "start" ? [...source.active(), ...source.recent()] : []);
+  const [error, setError] = (0, import_react41.useState)();
+  const [back, setBack] = (0, import_react41.useState)();
   const list = () => setRuns([...source.active(), ...source.recent()]);
   const pick = () => {
     list();
@@ -34077,13 +35910,32 @@ function App2({ source: given, initial, watch, size, pollMs, measureMs }) {
       setScreen({ name: "picker" });
     }
   };
-  if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(TooSmall, { width });
+  if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(TooSmall, { width });
+  if (screen.name === "start" && starter) {
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+      StartWizard,
+      {
+        starter,
+        width,
+        height,
+        onBack: () => {
+          list();
+          setBack(void 0);
+          setScreen({ name: "picker" });
+        },
+        onStarted: (id) => {
+          setBack(void 0);
+          setScreen({ name: "progress", id });
+        }
+      }
+    );
+  }
   if (screen.name === "progress") {
-    return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(RunProgress, { source, id: screen.id, width, height, pollMs, measureMs, onReport: report, onPick: pick }, screen.id);
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(RunProgress, { source, id: screen.id, width, height, pollMs, measureMs, onReport: report, onPick: pick }, screen.id);
   }
   if (screen.name === "picker" || !opened) {
-    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
         RunPicker,
         {
           runs,
@@ -34099,13 +35951,17 @@ function App2({ source: given, initial, watch, size, pollMs, measureMs }) {
             }
             report(id);
           },
-          onBack: back && back.name !== "picker" ? () => setScreen(back) : void 0
+          onBack: back && back.name !== "picker" && back.name !== "start" ? () => setScreen(back) : void 0,
+          onNew: starter ? () => {
+            setError(void 0);
+            setScreen({ name: "start" });
+          } : void 0
         }
       ),
-      error ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: error }) : null
+      error ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: TONE.bad, wrap: "truncate-end", children: error }) : null
     ] });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
     ReportBrowser,
     {
       opened,
@@ -34120,7 +35976,7 @@ function App2({ source: given, initial, watch, size, pollMs, measureMs }) {
 }
 
 // scripts/tui/index.tsx
-var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
 async function main({ positionals }) {
   if (positionals.length > 1) usageError("usage: reviewkit ui [<run|pr>]");
   const source = openSource();
@@ -34133,7 +35989,8 @@ async function main({ positionals }) {
       if (run.state === "finished") initial = source.open(id);
       else watch = id;
     }
-    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime10.jsx)(App2, { source, initial, watch }), {
+    const none = id === void 0 && !source.active().length;
+    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime11.jsx)(App2, { source, starter: openStarter(source.root), initial, watch, start: none }), {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,
@@ -34149,5 +36006,6 @@ async function main({ positionals }) {
   }
 }
 export {
-  main
+  main,
+  previewChild
 };

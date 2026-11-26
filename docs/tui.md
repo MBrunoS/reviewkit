@@ -1,8 +1,8 @@
 # Browsing a review in the terminal
 
-> **Audience:** anyone following a review or reading a finished one in a terminal, instead of polling `reviewkit status` or scrolling `report.md`. It covers how to open the TUI, what run progress and each tab of the report show, the keys, and what it changes.
+> **Audience:** anyone starting, following or reading a review in a terminal, instead of composing `run start` flags, polling `reviewkit status` or scrolling `report.md`. It covers how to open the TUI, the start wizard, what run progress and each tab of the report show, the keys, and what it changes.
 
-`reviewkit ui` opens a finished review full screen, or the progress of a run still going. Plain `reviewkit`, typed in a terminal inside a repository, opens it too. Anywhere else plain `reviewkit` prints the help as before: without a terminal, outside a repository, with `TERM=dumb`, or with `CI` set (some agents' shell tools run in a terminal, and the browser would wait for keys). Hooks and headless runs never see the browser.
+`reviewkit ui` opens a finished review full screen, or the progress of a run still going. In a repository with no review yet, it opens the start wizard. Plain `reviewkit`, typed in a terminal inside a repository, opens it too. Anywhere else plain `reviewkit` prints the help as before: without a terminal, outside a repository, with `TERM=dumb`, or with `CI` set (some agents' shell tools run in a terminal, and the browser would wait for keys). Hooks and headless runs never see the browser.
 
 ```sh
 reviewkit ui          # the newest finished review in this repository
@@ -10,7 +10,24 @@ reviewkit ui 42       # the newest run of PR 42: its progress while it runs, els
 reviewkit ui 42-3     # that run: its progress, or its review once finished
 ```
 
-`r` lists the runs still going, then the finished reviews `reviewkit status` lists, newest first. A run still going opens in run progress, a finished one in the report.
+`r` lists the runs still going, then the finished reviews `reviewkit status` lists, newest first. A run still going opens in run progress, a finished one in the report. `n` in that list starts a new review.
+
+## Starting a review
+
+The start wizard asks the three questions of [Choosing a review](choosing-a-review.md), one step each, and ends on the exact `reviewkit run start …` command it runs. That command is always at the bottom of the screen, so what you pick is also how you would type it.
+
+1. **Target.** It first finds what `run start` with no target would review: the branch's open PR, else uncommitted work, else the branch's commits since the default branch, with what `run start` says about its pick. Or pick a PR, one commit, a range, uncommitted work or only what is staged. Uncommitted work asks for its one-line intent; leave it empty and only Lite runs.
+2. **Purpose.** Code review or QA. QA is unavailable, with the reason, when `.reviewkit/project.md` has no `## Running the app` section, or for uncommitted work without an intent.
+3. **Level.** Automatic, with the level routing picks and why, then Lite, Standard, Deep and Ultra, each with its estimate: the input tokens, how many past reviews in this repository it rests on (or "a rough guess" with none), the amount when you set rates, and "asks first" when `run start` would ask you to confirm it. A level the target or purpose rules out says why.
+4. **Confirm.** The level's estimate and the command. **Advanced** unfolds the rest: files to exclude (one glob at a time, added to the project's own `exclude`), a full review of a PR already reviewed (`--full`), and what to do when a run is already going for the same head: stop and say so (the default), join it (`--join`) or replace it (`--replace`, once you know its agent has stopped).
+
+`enter` chooses, `esc` goes back a step (from the first step, to the list of runs), `q` or Ctrl-C quits.
+
+**What the preview reads and writes.** Routing and the estimates come from `run start`'s own code (target, diff, routing and estimate), run in a separate process so the keys keep answering while git and gh work. It writes nothing: no ref, no state database row, no workspace, no git object in your repository, not even an index refresh. Uncommitted work is snapshotted the way `run start` does it, so it is the same snapshot, but into a temporary object directory that is removed afterwards. A PR isn't fetched: the preview uses the PR's head and base as this clone has them, and when the head isn't here yet it says so and shows no estimate; `run start` fetches it. Each new combination of target, purpose, `--full` and excludes is previewed once.
+
+**Typed values.** A PR is a number; a commit or range is a revision such as `abc1234`, `HEAD~1` or `origin/main..HEAD`; an exclude is a glob. None of them may start with `-`, hold a space (the intent aside), or hold control or invisible characters. The wizard runs `reviewkit run start` with the arguments as a list, so no shell ever reads them, and the command it shows is quoted so a shell would read it back the same.
+
+**After `run start`.** `run start` only sets the run up: its target, diff, level and workspace. An agent reviews it, stage by stage, and asks you along the way (an estimate to confirm, the budget, the hand-off). So once the run exists the wizard says how to hand it over: in the repository, ask your agent to resume it, `/reviewkit:review resume run <run>` in Claude Code (`/review` with a manual install) or `$review resume run <run>` in Codex. The review skill takes over a run no session owns ([resume](../skills/review/references/resume.md)). `enter` then follows the run in run progress. When `run start` makes no run (a PR with no commits since its last review, a run already going), the wizard shows what it said; `esc` goes back to the options. A headless review (`reviewkit review <N> --headless`) starts its own run, so the wizard doesn't offer it for the run it just made.
 
 ## Run progress
 
@@ -40,6 +57,6 @@ On the Findings tab, `f` records that you filed the selected finding, with an op
 
 ## Terminals
 
-It draws on the terminal's alternate screen, so your scrollback is untouched, in the terminal's own 16 colours, so a light or dark theme applies its palette. With `NO_COLOR` set it draws no colour, and `›` marks the selected row. Below 40×10 it says the terminal is too small; long lines are cut to the width. Text from a review is drawn as text only: escape sequences, control characters and invisible format characters in it (colours, links, clears, clipboard writes, bidi overrides) are removed before they reach the terminal.
+It draws on the terminal's alternate screen, so your scrollback is untouched, in the terminal's own 16 colours, so a light or dark theme applies its palette. With `NO_COLOR` set it draws no colour, and `›` marks the selected row. Below 40×10 it says the terminal is too small; long lines are cut to the width. Text from a review, and what git, gh and `run start` print, is drawn as text only: escape sequences, control characters and invisible format characters in it (colours, links, clears, clipboard writes, bidi overrides) are removed before they reach the terminal.
 
-The report browser and run progress are the first screens of [#124](https://github.com/MBrunoS/reviewkit/issues/124). The start wizard, and history and settings, come later.
+The report browser, run progress and the start wizard are the first screens of [#124](https://github.com/MBrunoS/reviewkit/issues/124). History and settings come later.

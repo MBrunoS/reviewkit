@@ -23,11 +23,11 @@ export function makeRepo(dir: string): string {
  * started, the report done, the review kept in the database, then finished.
  * `finish: false` leaves it active.
  */
-export function seedRun(dbFile: string, root: string, review: Review, { finish = true, head = 'h1' } = {}): Run {
+export function seedRun(dbFile: string, root: string, review: Review, { finish = true, head = 'h1', mergeBase = 'b' } = {}): Run {
   const db = openDb(dbFile)
   try {
     const repo = ensureRepo(db, repoKey(root))
-    const started = startRun(db, { repo, pr: 7, root, base: 'b', mergeBase: 'b', head, level: 'standard', incremental: false, previous: null, skip: {} })
+    const started = startRun(db, { repo, pr: 7, root, base: mergeBase, mergeBase, head, level: 'standard', incremental: false, previous: null, skip: {} })
     if (!('started' in started)) throw new Error('expected a new run')
     const run = started.started
     if (!finish) return run

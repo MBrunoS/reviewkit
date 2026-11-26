@@ -6,7 +6,7 @@ import type { Row } from './Viewport'
 export const HELP = {
   findings: 'j/k move · enter expand · e editor · f file · d dismiss · / filter · ? help · q quit',
   other: 'j/k move · enter expand · e editor · / filter · tab switch · ? help · q quit',
-  picker: 'j/k move · enter open · / filter · esc back · q quit',
+  picker: 'j/k move · enter open · n new review · / filter · esc back · q quit',
   progress: 'j/k scroll · r runs · q quit · updates every second',
   progressDone: 'enter open the report · r runs · q quit',
 } as const
@@ -21,6 +21,7 @@ export const KEYS: readonly (readonly [string, string])[] = [
   ['f', 'finding file: record that you filed it, and where'],
   ['d', 'finding dismiss: contradicted, decided or not worth it'],
   ['r', 'pick another run, finished or still going'],
+  ['n', 'in the run list: start a new review'],
   ['?', 'this help'],
   ['q, Ctrl-C', 'quit'],
 ]
