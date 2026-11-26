@@ -21,7 +21,7 @@ import { finishRefusal } from '../review/finish-refusal'
 import { activeRuns, finishedRuns, getRun, leaseExpired, openRepoDb, reviewRecordOf, runDetails, runsOf, stagesOf, type Db, type Run } from '../review/state'
 import { isTargetKey } from '../review/target'
 import { inputOf, type UsageSummary } from '../review/usage'
-import { safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
+import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
 import { runGroup, withoutSession } from './process-group'
 import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
@@ -68,8 +68,8 @@ export interface TargetSummary {
   subject: string
   /** Every run of it, every state and purpose, newest first. */
   runs: RunSummary[]
-  /** Its findings now, merged across its code reviews: those still open, and those a newer run resolved. Undefined without a finished code review. */
-  findings?: { open: number; resolved: number }
+  /** Its findings now, merged across its code reviews, by findingFate: open, dismissed, and resolved by a newer run. Undefined without a finished code review. */
+  findings?: { open: number; dismissed: number; resolved: number }
   /** When it was last active: the newest start or finish of its runs. */
   lastActive: string
 }
@@ -119,7 +119,7 @@ export interface ReviewSource {
   measure(id: string, signal?: AbortSignal): Promise<Usage>
   /** Record a decision as `finding file|dismiss` does; returns the lines that command prints. Throws when refused. */
   decide(id: string, findingIds: string[], decision: Decision, reason?: string, kind?: string): Promise<string[]>
-  /** The targets of this repository with a run still going or finished, by when they were last active. */
+  /** Every target of this repository with a run, in any state, by when it was last active. */
   targets(): TargetSummary[]
   /** One target's review, by its run number key (`pr`). Throws when it has no run here. */
   openTarget(pr: number): OpenedTarget
@@ -280,7 +280,7 @@ export const ACT_TIMEOUT_MS = 2 * 60_000
  */
 export function actInChild(root: string, id: string, command: RunCommand, { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<string[]> {
   return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'run', command, id],
-    { cwd: root, env: withoutSession(process.env), timeoutMs, killOnExit: false }).then(({ code, stdout, stderr, error, stopped }) => {
+    { cwd: root, env: withoutSession(process.env), timeoutMs, killOnExit: false, label: `run ${command}` }).then(({ code, stdout, stderr, error, stopped }) => {
     if (stopped) throw new Error(`reviewkit run ${command} ${stopped}`)
     const said = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
     if (code !== 0) {
@@ -414,10 +414,10 @@ export function openSource(root = repoRoot()): ReviewSource {
       return [recorded, ...(suggestions.length ? ['Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry'] : [])]
     },
     targets() {
-      // The targets history lists: those with a run still going or finished, as it listed runs before.
-      const done = finishedRuns(db, repo)
-      const counts = new Map(done.map((run) => [run.id, run.findingCount]))
-      const prs = [...new Set([...activeRuns(db, repo), ...done].map((run) => run.pr))]
+      // Every target with a run, whatever state its runs are in: interrupted only (a headless lease ran out) or
+      // cancelled only, too, so x, F and R reach an interrupted run and a cancelled review stays listed.
+      const counts = new Map(finishedRuns(db, repo).map((run) => [run.id, run.findingCount]))
+      const prs = (db.prepare('SELECT DISTINCT pr FROM runs WHERE repo = ?').all(repo) as { pr: number }[]).map((row) => row.pr)
       return prs.map((pr): TargetSummary => {
         const runs = runsOf(db, repo, pr).map((run) => summaryOf({ ...run, findingCount: counts.get(run.id) ?? 0 }))
         // Counting needs no finding's details: they aren't joined here.
@@ -425,7 +425,7 @@ export function openSource(root = repoRoot()): ReviewSource {
         const reviewed = view.runs.some((run) => run.state === 'finished')
         return {
           pr, target: runs[0].target, subject: runs[0].subject, runs,
-          ...(reviewed ? { findings: { open: findings.filter((f) => f.open).length, resolved: findings.filter((f) => f.status === 'resolved').length } } : {}),
+          ...(reviewed ? { findings: findingCounts(findings) } : {}),
           lastActive: runs.map(activeAt).sort().at(-1)!,
         }
       }).sort((a, b) => b.lastActive.localeCompare(a.lastActive))

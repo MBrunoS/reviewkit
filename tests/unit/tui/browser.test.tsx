@@ -436,3 +436,104 @@ describe('run commands on a review', () => {
     app.unmount()
   })
 })
+
+describe('keys with ctrl in a prompt', () => {
+  it('picks no dismissal kind on ctrl-n or ctrl-d, and confirms no run command on ctrl-y', async () => {
+    const going: FixtureRun = { id: '7-3', review: codeReview(), state: 'active', createdAt: '2026-11-22T08:15:00.000Z' }
+    const { source, decisions, acted } = twoRuns([going])
+    const app = render(<App source={source} initial={{ pr: 7, run: '7-1' }} size={SIZES[0]} />)
+    const { frame, press } = drive(app)
+    await settle()
+    await press('1')
+    expect(await press('d')).toContain('Dismiss as: c contradicted · d decided · n not-worth-it')
+    // ctrl-d and ctrl-n arrive as d and n with ctrl: neither is decided nor not-worth-it.
+    expect(await press('\u0004')).not.toContain('Where it was decided')
+    expect(await press('\u000E')).not.toContain('Why (optional)')
+    await press(KEY.enter)
+    expect(decisions).toEqual([])
+    await press(KEY.escape)
+    // ctrl-y is not y: the run is left as it is.
+    expect(await press('x')).toContain('Cancel run 7-3?')
+    expect(await press('\u0019')).toContain('run 7-3 left as it is')
+    expect(acted).toEqual([])
+    expect(frame()).not.toContain('cancelled')
+    app.unmount()
+  })
+})
+
+describe('history and the review, kept in step', () => {
+  it('counts a dismissed finding as dismissed, in history and on the Findings tab, and says so when all are decided', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    const dismissed = await press('d', 'n', KEY.enter)
+    expect(dismissed).toMatch(/Findings 4 /)
+    expect(await press('r')).toMatch(/PR #7\s+1 run\s+standard\s+finished\s+4 open · 1 dismissed/)
+    app.unmount()
+
+    // Every finding dismissed: decided, not "no findings".
+    const all = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const again = render(<App source={all.source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    const view = drive(again)
+    await settle()
+    for (const f of codeReview().findings) await all.source.decide('7-1', [f.findingId], 'dismiss', undefined, 'not-worth-it')
+    const history = await view.press('r')
+    expect(history).toContain('✓ 5 dismissed')
+    expect(history).not.toContain('no findings')
+    again.unmount()
+  })
+
+  it('keeps an interrupted review in Still going and a cancelled one in Finished, and the cursor on the review x cancelled', async () => {
+    const runs: FixtureRun[] = [
+      { id: '7-1', review: codeReview() },
+      { id: '8-1', review: codeReview(), state: 'interrupted', createdAt: '2026-11-22T08:00:00.000Z' },
+      { id: '10-1', review: codeReview(), state: 'active', createdAt: '2026-11-19T08:00:00.000Z' },
+      { id: '11-1', review: codeReview(), state: 'abandoned', createdAt: '2026-11-18T08:00:00.000Z' },
+    ]
+    const { source, acted } = fixtureSource(runs)
+    // As run cancel does: the run is cancelled when the list is read again.
+    const act = source.act
+    source.act = async (id, command) => { runs.find((run) => run.id === id)!.state = 'abandoned'; return act(id, command) }
+    const app = render(<App source={source} size={SIZES[0]} />)
+    const { frame, press } = drive(app)
+    await settle()
+    const list = frame()
+    expect(list).toMatch(/Still going 2[\s\S]*PR #8\s+1 run\s+standard\s+! interrupted[\s\S]*PR #10[\s\S]*Finished 2[\s\S]*PR #7[\s\S]*PR #11\s+1 run\s+standard\s+! cancelled\s+no report · cancelled/)
+    // PR #10, second in Still going, is cancelled: it moves to the end of Finished, and stays selected.
+    await press('j')
+    expect(await press('x')).toContain('Cancel run 10-1?')
+    const after = await press('y')
+    expect(acted).toEqual([{ id: '10-1', command: 'cancel' }])
+    expect(after).toMatch(/Still going 1[\s\S]*Finished 3[\s\S]*PR #7[\s\S]*› PR #10\s+1 run\s+standard\s+! cancelled[\s\S]*PR #11/)
+    // x on the interrupted review reaches its run.
+    expect(await press('k', 'k', 'x')).toContain('Cancel run 8-1?')
+    app.unmount()
+  })
+
+  it('opens the latest report on its report, not on the stages of a newer run still going', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), state: 'active', createdAt: '2026-11-22T08:00:00.000Z' }])
+    const app = render(<App source={source} home size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    const report = await press('3')
+    expect(report).toContain('review  ›  PR #7')
+    expect(report).toContain('Tenant check is skipped on the retry path')
+    app.unmount()
+  })
+
+  it('opens history with why when a review can\'t be read, from Home too', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    // Read before it breaks: history still lists it.
+    const targets = source.targets()
+    source.targets = () => targets
+    source.openTarget = () => { throw new Error('reviewkit ui: PR #7 can\'t be read now') }
+    const app = render(<App source={source} home size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    const shown = await press('3')
+    expect(shown).toContain('reviewkit  history')
+    expect(shown).toContain("reviewkit ui: PR #7 can't be read now")
+    app.unmount()
+  })
+})

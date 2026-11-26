@@ -215,6 +215,25 @@ export function raisedText(finding: MergedLike, short = false): string {
   return `${first}, still there in ${runRef(finding.lastRaised)}`
 }
 
+/**
+ * Where a merged finding stands, as history and the Findings tab's count both
+ * read it: resolved (a newer run no longer raised it), dismissed (the latest
+ * decision, or a dismissal on a run from before statuses), else open (new,
+ * still there, filed or unknown: what is left to do).
+ */
+export function findingFate(finding: Pick<MergedLike, 'status' | 'decision'>): 'open' | 'dismissed' | 'resolved' {
+  if (finding.status === 'resolved') return 'resolved'
+  if (finding.status === 'dismissed' || (finding.status === 'unknown' && finding.decision?.status === 'dismissed')) return 'dismissed'
+  return 'open'
+}
+
+/** How many of a target's merged findings are open, dismissed and resolved (findingFate). */
+export function findingCounts(findings: Pick<MergedLike, 'status' | 'decision'>[]): { open: number; dismissed: number; resolved: number } {
+  const counts = { open: 0, dismissed: 0, resolved: 0 }
+  for (const finding of findings) counts[findingFate(finding)]++
+  return counts
+}
+
 export const resolvedText = (finding: MergedLike): string => (finding.resolvedBy ? `resolved in ${runRef(finding.resolvedBy)}` : 'resolved')
 
 /** Where a run stands, in a word: running, interrupted, finished, cancelled. */

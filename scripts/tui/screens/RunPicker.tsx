@@ -60,10 +60,18 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
   const going = (target: TargetSummary) => Boolean(goingRun(target))
   // Those with a run still going first, then the rest; each as source.targets() orders them, last active first.
   const ordered = [...targets.filter(going), ...targets.filter((target) => !going(target))]
-  const shown = ordered.filter((target) => matches(filter, target.subject, target.target, statusOf(target).text, ...target.runs.flatMap((run) => [run.id, runLevelText(run), run.head, runState(run)])))
-  const [cursor, setCursor] = useState(() => Math.max(0, shown.findIndex((target) => target.pr === current)))
-  const at = Math.min(cursor, Math.max(0, shown.length - 1))
+  const listed = (by: string) => ordered.filter((target) => matches(by, target.subject, target.target, statusOf(target).text, ...target.runs.flatMap((run) => [run.id, runLevelText(run), run.head, runState(run)])))
+  const shown = listed(filter)
+  // The cursor follows its target, by `pr`, so a target moving sections (x, F) or the list being read again keeps it
+  // selected; `index` is where it was, for when that target is no longer listed.
+  const [cursor, setCursorAt] = useState<{ pr?: number; index: number }>(() => {
+    const index = Math.max(0, shown.findIndex((target) => target.pr === current))
+    return { pr: shown[index]?.pr, index }
+  })
+  const found = cursor.pr === undefined ? -1 : shown.findIndex((target) => target.pr === cursor.pr)
+  const at = found >= 0 ? found : Math.min(cursor.index, Math.max(0, shown.length - 1))
   const selected = shown[at]
+  const setCursor = (index: number) => setCursorAt({ pr: shown[index]?.pr, index })
   const runCommands = useRunCommands({ source, run: selected && goingRun(selected), setToast, copy, onChanged })
 
   /** `c`: the selected review, what it reviewed and where it stands, then its runs. */
@@ -85,7 +93,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
     if (filtering) {
       if (key.return || key.escape) { if (key.escape) setFilter(''); return setFiltering(false) }
       const next = edited(filter, input, key)
-      if (next !== undefined) { setFilter(next); setCursor(0) }
+      if (next !== undefined) { setFilter(next); setCursorAt({ pr: listed(next)[0]?.pr, index: 0 }) }
       return
     }
     // A run command's confirmation takes the next key, before anything else.
@@ -215,11 +223,21 @@ function standOf(target: TargetSummary): { text: string; color?: string } {
 /** The body's rows from which the selected review gets a pane under the list. */
 const DETAIL_FROM = 22
 
-/** Its findings now, and their colour: open and resolved across its code reviews, done for a QA review, or where its run still going stands. */
+/**
+ * Its findings now, and their colour: open, dismissed and resolved across its
+ * code reviews (findingFate, as the Findings tab counts them), done for a QA
+ * review, no report yet while a run goes, or how its runs stopped (cancelled,
+ * interrupted) when none finished.
+ */
 function statusOf(target: TargetSummary): { text: string; color?: string } {
   const counts = target.findings
-  if (!counts) return target.runs.some((run) => run.state === 'finished') ? { text: `${TONE_GLYPH.good} done`, color: TONE.good } : { text: 'no report yet', color: MUTED }
-  if (!counts.open && !counts.resolved) return { text: `${TONE_GLYPH.good} no findings`, color: TONE.good }
-  if (!counts.open) return { text: `${TONE_GLYPH.good} ${counts.resolved} resolved`, color: TONE.good }
-  return { text: `${counts.open} open${counts.resolved ? ` · ${counts.resolved} resolved` : ''}` }
+  if (!counts) {
+    if (target.runs.some((run) => run.state === 'finished')) return { text: `${TONE_GLYPH.good} done`, color: TONE.good }
+    return goingRun(target) ? { text: 'no report yet', color: MUTED } : { text: `no report · ${runState(target.runs[0])}`, color: MUTED }
+  }
+  const { open, dismissed, resolved } = counts
+  if (!open && !dismissed && !resolved) return { text: `${TONE_GLYPH.good} no findings`, color: TONE.good }
+  const decided = [...(dismissed ? [`${dismissed} dismissed`] : []), ...(resolved ? [`${resolved} resolved`] : [])]
+  if (!open) return { text: `${TONE_GLYPH.good} ${decided.join(' · ')}`, color: TONE.good }
+  return { text: [`${open} open`, ...decided].join(' · ') }
 }

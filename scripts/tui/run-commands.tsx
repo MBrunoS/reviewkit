@@ -102,7 +102,8 @@ export function useRunCommands({ source, run, setToast, copy, onChanged }: {
   const handle = (input: string, key: Key): boolean => {
     if (asking) {
       setAsking(undefined)
-      if (input === 'y' || input === 'Y') act(asking.id, asking.command)
+      // ctrl-y arrives as y with ctrl: only y itself confirms.
+      if ((input === 'y' || input === 'Y') && !key.ctrl && !key.meta) act(asking.id, asking.command)
       else setToast({ text: `run ${asking.id} left as it is` })
       return true
     }

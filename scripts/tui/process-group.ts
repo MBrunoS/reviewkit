@@ -7,7 +7,8 @@
  * process group, and a stop signals the whole group: SIGTERM, then SIGKILL
  * after a grace period. The TUI's exit kills every group still running,
  * except one spawned with `killOnExit: false` (run start, which writes the
- * run): a normal exit waits for it to finish. A group in its own process
+ * run, and run cancel or finish): a normal exit waits for it to finish, and
+ * says which command it waits for. A group in its own process
  * group no longer gets the terminal's ctrl-c, so while one is kept the TUI
  * handles SIGINT, SIGTERM and SIGHUP itself: it stops every group, waits for
  * the kept ones to close, then dies of the same signal.
@@ -20,8 +21,8 @@ export const KILL_GRACE_MS = 2_000
 
 /** The groups still running, so the TUI's exit takes them with it. */
 const running = new Set<ChildProcess>()
-/** The groups spawned with `killOnExit: false`, still running: a normal exit waits for them, a signal stops them. */
-const kept = new Set<ChildProcess>()
+/** The groups spawned with `killOnExit: false`, still running, each with the command it runs: a normal exit waits for them, a signal stops them. */
+const kept = new Map<ChildProcess, string>()
 let exitHook = false
 
 /** Signal `child`'s process group (on Windows, `child` alone). */
@@ -38,6 +39,17 @@ export function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
 /** How many groups spawned with `killOnExit: false` are still running. */
 export const keptGroups = (): number => kept.size
 
+/** The commands of the groups spawned with `killOnExit: false` still running (`run start`, `run cancel`), each once. */
+export const keptCommands = (): string[] => [...new Set(kept.values())]
+
+/** What the TUI says on exit while it waits for `commands` (keptCommands): `run start is still running; …`. */
+export function waitingMessage(commands: string[]): string {
+  const names = commands.length ? commands : ['a command']
+  const several = names.length > 1
+  const list = several ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]
+  return `reviewkit ui: ${list} ${several ? 'are' : 'is'} still running; waiting for ${several ? 'them' : 'it'} to finish (ctrl-c stops ${several ? 'them' : 'it'})`
+}
+
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 /** The signal that stopped the kept groups, re-raised once they have closed. */
 let dying: NodeJS.Signals | undefined
@@ -47,8 +59,8 @@ const stopping: ChildProcess[] = []
 function onSignal(signal: NodeJS.Signals): void {
   if (dying) return
   dying = signal
-  stopping.push(...kept)
-  for (const child of [...kept, ...running]) stopGroup(child)
+  stopping.push(...kept.keys())
+  for (const child of [...kept.keys(), ...running]) stopGroup(child)
   if (!kept.size) die()
 }
 
@@ -67,9 +79,9 @@ function die(): void {
   process.kill(process.pid, dying)
 }
 
-function keep(child: ChildProcess): void {
+function keep(child: ChildProcess, label: string): void {
   if (!kept.size && !dying) for (const name of SIGNALS) process.on(name, onSignal)
-  kept.add(child)
+  kept.set(child, label)
   const gone = () => {
     if (!kept.delete(child) || kept.size) return
     if (dying) die()
@@ -79,11 +91,15 @@ function keep(child: ChildProcess): void {
   child.on('error', gone)
 }
 
-/** `command args` as the leader of its own process group, killed with the TUI unless `killOnExit` is false. */
-export function spawnGroup(command: string, args: readonly string[], options: Omit<SpawnOptions, 'detached'>, { killOnExit = true }: { killOnExit?: boolean } = {}): ChildProcess {
+/**
+ * `command args` as the leader of its own process group, killed with the TUI
+ * unless `killOnExit` is false. `label` names a kept one on exit (`run start`):
+ * the command as a person would know it, else `command`'s own name.
+ */
+export function spawnGroup(command: string, args: readonly string[], options: Omit<SpawnOptions, 'detached'>, { killOnExit = true, label }: { killOnExit?: boolean; label?: string } = {}): ChildProcess {
   const child = spawn(command, args, { ...options, detached: process.platform !== 'win32' })
   if (!killOnExit) {
-    keep(child)
+    keep(child, label ?? command)
     return child
   }
   running.add(child)
@@ -111,8 +127,10 @@ export interface GroupOutcome { code: number | null; stdout: string; stderr: str
  * `maxBuffer` stops the whole group (stopGroup). It never rejects: the outcome
  * says what happened.
  */
-export function runGroup(command: string, args: readonly string[], { cwd, env, signal, timeoutMs, maxBuffer = 64 * 1024 * 1024, killOnExit }: {
+export function runGroup(command: string, args: readonly string[], { cwd, env, signal, timeoutMs, maxBuffer = 64 * 1024 * 1024, killOnExit, label }: {
   cwd: string
+  /** What a kept group is called on exit (spawnGroup). */
+  label?: string
   env?: NodeJS.ProcessEnv
   signal?: AbortSignal
   timeoutMs: number
@@ -121,7 +139,7 @@ export function runGroup(command: string, args: readonly string[], { cwd, env, s
 }): Promise<GroupOutcome> {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve({ code: null, stdout: '', stderr: '', stopped: 'was stopped' })
-    const child = spawnGroup(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }, { killOnExit })
+    const child = spawnGroup(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] }, { killOnExit, label })
     let stdout = ''
     let stderr = ''
     let stopped: string | undefined

@@ -6,8 +6,9 @@ import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { runStatus } from '../../../scripts/review/lifecycle'
 import { getRun, openDb, openRepoDb, saveUsageCollection } from '../../../scripts/review/state'
+import { keptCommands, waitingMessage } from '../../../scripts/tui/process-group'
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
-import { ACTIONS } from '../../../scripts/tui/screens/ReportBrowser'
+import { ACTIONS, countOf } from '../../../scripts/tui/screens/ReportBrowser'
 import { RUN_ACTIONS, RUN_LOCAL_ACTIONS } from '../../../scripts/tui/run-commands'
 import { initialRun, openSource } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
@@ -122,6 +123,41 @@ describe('the TUI data source', () => {
     }
   })
 
+  it('lists every target with a run: one only interrupted, or only cancelled, too', () => {
+    const file = process.env.REVIEWKIT_STATE_DB!
+    seedRun(file, root, codeReview(), { head: 'h1' })
+    // PR 8's only run was cancelled; PR 9's only run is interrupted, its headless lease run out.
+    const cancelled = seedActive(file, root, { head: 'h8' })
+    const db = openDb(file)
+    db.prepare("UPDATE runs SET pr = 8, state = 'abandoned', disposition = 'cancelled' WHERE key = ?").run(cancelled.key)
+    db.close()
+    const interrupted = seedActive(file, root, { head: 'h9', mode: 'headless' })
+    const again = openDb(file)
+    again.prepare("UPDATE runs SET pr = 9, state = 'interrupted', disposition = 'interrupted' WHERE key = ?").run(interrupted.key)
+    again.close()
+    const source = openSource(root)
+    try {
+      const targets = source.targets()
+      expect(targets.map((target) => [target.pr, target.runs.map((run) => run.state)]).sort()).toEqual([[7, ['finished']], [8, ['abandoned']], [9, ['interrupted']]])
+      expect(targets.find((target) => target.pr === 7)?.findings).toEqual({ open: 5, dismissed: 0, resolved: 0 })
+      expect(targets.find((target) => target.pr === 8)?.findings).toBeUndefined()
+    } finally {
+      source.close()
+    }
+  })
+
+  it('counts a dismissed finding as dismissed in history and off the Findings tab\'s count', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const source = openSource(root)
+    try {
+      await source.decide(run.id, [BLOCKER], 'dismiss', 'not worth it', 'not-worth-it')
+      expect(source.targets()[0].findings).toEqual({ open: 4, dismissed: 1, resolved: 0 })
+      expect(countOf('Findings', source.openTarget(7))).toBe(4)
+    } finally {
+      source.close()
+    }
+  })
+
   it('cancels and finishes a run as `reviewkit run cancel|finish` do, in a child process, and passes on their refusal', async () => {
     const first = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h1' })
     const going = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h2', finish: false })
@@ -130,7 +166,12 @@ describe('the TUI data source', () => {
       await expect(source.act(going.id, 'finish')).rejects.toThrow(/has no finished report yet/)
       let ticks = 0
       const timer = setInterval(() => { ticks++ }, 5)
-      expect(await source.act(going.id, 'cancel')).toEqual([`run ${going.id}: cancelled`])
+      const cancelling = source.act(going.id, 'cancel')
+      // Kept on exit, and named: quitting now says run cancel is still running, not run start.
+      expect(keptCommands()).toEqual(['run cancel'])
+      expect(waitingMessage(keptCommands())).toBe('reviewkit ui: run cancel is still running; waiting for it to finish (ctrl-c stops it)')
+      expect(await cancelling).toEqual([`run ${going.id}: cancelled`])
+      expect(keptCommands()).toEqual([])
       clearInterval(timer)
       expect(ticks).toBeGreaterThan(0)
       expect(source.openTarget(7).runs.at(-1)).toMatchObject({ id: going.id, state: 'abandoned' })

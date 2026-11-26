@@ -160,17 +160,26 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   const pick = () => { list(); setError(undefined); push({ name: 'picker' }) }
   const settings = setup ? () => push({ name: 'settings' }) : undefined
   const usage = () => { setError(undefined); push({ name: 'usage' }) }
-  /** Open a target's review, on `tab` or its default (defaultTab), with the run `run` selected. */
-  const review = (pr: number, { run, tab }: { run?: string; tab?: string } = {}) => {
+  /**
+   * Open a target's review, on `tab` or its default (defaultTab), with the run
+   * `run` selected; `report` opens it on its first report tab (Findings, or a
+   * QA run's hand-off), even while a newer run goes. When it can't be read,
+   * history opens, with why under it, wherever this was asked from.
+   */
+  const review = (pr: number, { run, tab, report }: { run?: string; tab?: string; report?: boolean } = {}) => {
     setError(undefined)
     const target = load(pr)
-    if (!target) return
+    if (!target) {
+      // Not through pick, which clears the error load just set.
+      list()
+      return push({ name: 'picker' })
+    }
     lastReview.current = pr
-    push({ name: 'run', pr, tab: tab ?? defaultTab(target, run), ...(run ? { run } : {}) })
+    push({ name: 'run', pr, tab: tab ?? (report ? targetTabs(target)[0] : defaultTab(target, run)), ...(run ? { run } : {}) })
   }
   /** A run's target, from the runs listed. */
   const prOf = (id: string) => runs.find((run) => run.id === id)?.pr
-  const report = (id: string) => { const pr = prOf(id); if (pr !== undefined) review(pr) }
+  const report = (id: string) => { const pr = prOf(id); if (pr !== undefined) review(pr, { report: true }) }
   const follow = (id: string) => { const pr = prOf(id); if (pr !== undefined) review(pr, { run: id, tab: STAGES }) }
   const newReview = starter ? () => { setError(undefined); push({ name: 'start' }) } : undefined
   const goHome = () => {
@@ -330,9 +339,11 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
             let pr: number | undefined
             try { pr = source.progress(id).run.pr } catch { /* not readable yet: history lists it */ }
             const target = pr === undefined ? undefined : load(pr)
-            if (pr === undefined || !target) return setStack((all) => [...all.slice(0, -1), { name: 'picker' }])
+            // In place of the wizard, and once: a review already on the stack (another target's) goes, so the sidebar's Review and esc find this one.
+            const instead = (next: Screen) => setStack((all) => [...all.slice(0, -1).filter((s) => s.name !== next.name), next])
+            if (pr === undefined || !target) return instead({ name: 'picker' })
             lastReview.current = pr
-            setStack((all) => [...all.slice(0, -1), { name: 'run', pr, tab: STAGES, run: id }])
+            instead({ name: 'run', pr, tab: STAGES, run: id })
           }}
         />
       )

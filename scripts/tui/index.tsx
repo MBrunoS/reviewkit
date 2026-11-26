@@ -14,8 +14,8 @@ import { usageError, type Args } from '../review/args'
 import { App } from './app'
 import { parseRunId } from '../review/runs'
 import { initialRun, openSource, safeSource } from './source'
-import { keptGroups } from './process-group'
-import { openStarter, RUN_START_WAITING } from './start-preview'
+import { keptCommands, keptGroups, waitingMessage } from './process-group'
+import { openStarter } from './start-preview'
 import { openSetup } from './setup'
 import { MODE, PLAIN, screenColors } from './theme'
 
@@ -64,8 +64,8 @@ export async function main({ positionals }: Args): Promise<void> {
     await app.waitUntilExit().finally(() => {
       if (recolor) { restore(); process.off('exit', restore) }
     })
-    // ctrl-c closed the wizard while run start writes the run: this process waits for it (process-group.ts).
-    if (keptGroups()) console.error(RUN_START_WAITING)
+    // Closed while run start writes the run, or run cancel or finish changes it: this process waits for it (process-group.ts), and says which.
+    if (keptGroups()) console.error(waitingMessage(keptCommands()))
   } finally {
     source.close()
   }

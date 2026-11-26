@@ -14,7 +14,7 @@ import { useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { checkoutFile, openInEditor } from '../editor'
 import { copiedMessage } from '../clipboard'
-import { layoutOf, mergedFindingMarkdown, mergedFindingsMarkdown, mergedTitle, safeText, subjectText, verdictOf, wrap, type Review } from '../model'
+import { findingCounts, layoutOf, mergedFindingMarkdown, mergedFindingsMarkdown, mergedTitle, safeText, subjectText, verdictOf, wrap, type Review } from '../model'
 import type { OpenedTarget, ReviewSource, RunSummary } from '../source'
 import { ACCENT, C, MUTED, riskTone, TONE } from '../theme'
 import { useRunCommands } from '../run-commands'
@@ -91,7 +91,8 @@ export function targetTabs(target: OpenedTarget): string[] {
 
 export function countOf(tab: string, target: OpenedTarget): number | undefined {
   const review = target.latest?.review
-  if (tab === 'Findings') return target.findings.filter((f) => f.status !== 'resolved').length
+  // Those still open, as history counts them (findingFate): a dismissed or resolved finding is decided.
+  if (tab === 'Findings') return findingCounts(target.findings).open
   if (tab === RUNS) return target.runs.length
   if (!review) return undefined
   if (tab === 'Reading guide') return review.readingGuide?.length ?? 0
@@ -261,6 +262,8 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     }
     if (mode.name === 'kind') {
       if (key.escape) return setMode({ name: 'browse' })
+      // ctrl-n and ctrl-d arrive as n and d with ctrl: not a choice.
+      if (key.ctrl || key.meta) return
       const choice = KINDS.find((k, i) => input === k.key || input === String(i + 1))
       if (choice) setMode({ name: 'reason', on: mode.on, action: 'dismiss', kind: choice.kind, ask: choice.ask, text: '' })
       return

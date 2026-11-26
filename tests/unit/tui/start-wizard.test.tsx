@@ -189,6 +189,41 @@ describe('the start wizard', () => {
     view.close()
   }, 60_000)
 
+  it('replaces the review it was opened from with the run it starts, so esc and the sidebar\'s Review find the new one', async () => {
+    seedRun(join(dir, 'state.db'), repo.root, codeReview())
+    branchWork()
+    // 60 columns: no sidebar, so esc goes back down the stack.
+    const narrow = { columns: 60, rows: 20 }
+    const source = openSource(repo.root)
+    const app = render(<App source={source} starter={openStarter(repo.root)} initial={{ pr: 7 }} size={narrow} pollMs={200} measureMs={60_000} />)
+    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+    const view = { frame, press: async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() } }
+    const until = async (text: string | RegExp) => {
+      const deadline = Date.now() + 20_000
+      while (!(typeof text === 'string' ? frame().includes(text) : text.test(frame()))) {
+        if (Date.now() > deadline) throw new Error(`timed out waiting for ${String(text)} in:\n${frame()}`)
+        await settle(50)
+      }
+      return frame()
+    }
+    expect(frame()).toContain('PR #7')
+    await view.press('\u000E')
+    await until('(found)')
+    await pick(view, 'Commits')
+    await view.press(KEY.enter, KEY.enter, KEY.enter)
+    await until('Automatic → Lite')
+    await view.press(KEY.enter)
+    await view.press(KEY.enter)
+    await until(/Started run range-/)
+    expect(await view.press(KEY.enter)).toMatch(/review  ›  [0-9a-f]{7}\.\.[0-9a-f]{7}/)
+    // PR 7's review went from under it: esc goes to history, not back to PR 7.
+    const under = await view.press(KEY.escape)
+    expect(under).toContain('reviewkit  history')
+    expect(under).not.toMatch(/review  ›  PR #7/)
+    app.unmount()
+    source.close()
+  }, 60_000)
+
   it('opens from the run picker with n, and esc goes back to it', async () => {
     seedRun(join(dir, 'state.db'), repo.root, codeReview())
     branchWork()

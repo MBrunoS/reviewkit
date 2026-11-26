@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Mark, Review } from '../../../scripts/tui/model'
+import { findingCounts, type Mark, type Review } from '../../../scripts/tui/model'
 import type { Decision, MergedFinding, OpenedRun, ReviewSource, RunCommand, RunSummary, TargetSummary } from '../../../scripts/tui/source'
 
 const fixtures = join(__dirname, '..', '..', 'fixtures', 'reviews-v0.8')
@@ -103,7 +103,7 @@ export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals =
         const reviewed = opened.runs.some((run) => run.codeFindings && run.state === 'finished')
         return {
           pr, target: `pr-${pr}`, subject: `PR #${pr}`, runs: [...opened.runs].reverse(),
-          ...(reviewed ? { findings: { open: opened.findings.filter((f) => f.open).length, resolved: opened.findings.filter((f) => f.status === 'resolved').length } } : {}),
+          ...(reviewed ? { findings: findingCounts(opened.findings) } : {}),
           lastActive: opened.runs.map((run) => run.finishedAt ?? run.createdAt).sort().at(-1)!,
         }
       }).sort((a, b) => b.lastActive.localeCompare(a.lastActive))
