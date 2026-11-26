@@ -521,6 +521,70 @@ describe('run start on local targets', () => {
   })
 })
 
+describe('run start from a subdirectory', () => {
+  // Regression tests, not characterization: before git ran from the top of the
+  // repository, a start from src/auth diffed and routed only src/auth.
+  beforeEach(() => {
+    commit('Base', BASE_FILES)
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
+  })
+
+  /** Start a run from `dir` under the repository and return what it captured and routed. */
+  function capturedFrom(dir: string, ...args: string[]) {
+    const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'run', 'start', ...args, '--host', 'claude'],
+      { encoding: 'utf8', cwd: join(repo, dir), env })
+    expect(result.status, result.stderr).toBe(0)
+    const run = state((db, repoId) => getRun(db, repoId, startedId(result))!)
+    const ws = join(repo, run.workspace)
+    const file = (name: string) => readFileSync(join(ws, name), 'utf8')
+    const meta = JSON.parse(file('meta.json'))
+    return {
+      head: run.head, base: run.base, level: run.level, depth: meta.depth, diffBytes: meta.diffBytes,
+      source: file('source.diff'), tests: file('tests.diff'), files: file('files.md'), callers: file('callers.md'),
+    }
+  }
+
+  /** The same start from the top and from src/auth captures the same change. */
+  function sameFromSubdirectory(...args: string[]) {
+    const fromTop = capturedFrom('.', ...args)
+    const fromSub = capturedFrom('src/auth', ...args, '--replace')
+    expect(fromSub).toEqual(fromTop)
+    for (const path of ['src/task.ts', 'src/auth/session.ts']) expect(fromSub.source).toContain(`+++ b/${path}`)
+    expect(fromSub.tests).toContain('+++ b/src/task.test.ts')
+    return fromSub
+  }
+
+  it('reviews all uncommitted work, untracked files included', () => {
+    put('src/task.ts', edit(BASE_FILES['src/task.ts'], [3]))
+    put('src/auth/session.ts', edit(BASE_FILES['src/auth/session.ts'], [1]))
+    put('src/task.test.ts', "import { task0, task3 } from './task'\n")
+    put('src/new.ts', 'export const fresh = task3\n')
+    put('src/auth/token.ts', 'export const token = 1\n')
+    const captured = sameFromSubdirectory('--uncommitted')
+    for (const path of ['src/new.ts', 'src/auth/token.ts']) expect(captured.source).toContain(`+++ b/${path}`)
+  })
+
+  it('reviews everything staged with --staged, and only that', () => {
+    put('src/task.ts', edit(BASE_FILES['src/task.ts'], [3]))
+    put('src/auth/session.ts', edit(BASE_FILES['src/auth/session.ts'], [1]))
+    put('src/task.test.ts', "import { task0, task3 } from './task'\n")
+    put('src/list.ts', edit(BASE_FILES['src/list.ts'], [3]))
+    git('add', 'src/task.ts', 'src/auth/session.ts', 'src/task.test.ts')
+    const captured = sameFromSubdirectory('--uncommitted', '--staged')
+    expect(captured.source).not.toContain('src/list.ts')
+  })
+
+  it('reviews a whole commit', () => {
+    const head = commit('Save one task and the session', {
+      'src/task.ts': edit(BASE_FILES['src/task.ts'], [3]),
+      'src/auth/session.ts': edit(BASE_FILES['src/auth/session.ts'], [1]),
+      'src/task.test.ts': "import { task0, task3 } from './task'\n",
+    })
+    const captured = sameFromSubdirectory('--commit', head)
+    expect(captured.head).toBe(head)
+  })
+})
+
 describe('run start for a headless review', () => {
   it('starts a headless run with its own skips and session, writes the workspace and hands it to the agent', async () => {
     commit('Base', BASE_FILES)

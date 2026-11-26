@@ -260,8 +260,11 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const { replace, headless, expectedHead } = options
   const log = headless ? console.error : console.log
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never' } : process.env
+  // From the top of the repository: git reads pathspecs, and `git grep` its
+  // search, relative to the current directory, so a start from a subdirectory
+  // would capture only that part of the change.
   const sh: Sh = (cmd, args, trim = true) => {
-    const output = execFileSync(cmd, args, { env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
+    const output = execFileSync(cmd, args, { cwd: root, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
     return trim ? output.trim() : output
   }
   const cfg = loadConfig(root)
