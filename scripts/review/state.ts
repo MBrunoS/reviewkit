@@ -985,6 +985,16 @@ export function waitForReviewer(db: Db, key: number, session: string, waitingFor
   })
 }
 
+/**
+ * Let `run finish` close a run out from the command line: no owner, no
+ * reviewer wait, so the finish steps that follow run unowned. Only inside the
+ * transaction that finishes the run, after its checks: finishing clears both
+ * anyway, and a refusal rolls this back with the rest.
+ */
+export function releaseForCloseout(db: Db, key: number): void {
+  db.prepare('UPDATE runs SET coordinator_session = NULL, waiting_for = NULL WHERE key = ?').run(key)
+}
+
 export function resumeRun(db: Db, key: number, session: string, recover?: string): Run {
   return transaction(db, () => {
     const run = runByKey(db, key)

@@ -100,6 +100,12 @@ export const RUN_COMMANDS: Record<string, Command> = {
     audience: 'user',
     load: async () => ({ main: (await import('./run-start')).cancel }),
   },
+  finish: {
+    usage: 'run finish <run>',
+    summary: 'finish a delivered review that needs nothing more from you',
+    audience: 'user',
+    load: () => import('./run-finish'),
+  },
   wait: {
     usage: 'run wait <run> [--session <uuid>] --reason confirmation|reviewer',
     summary: 'record a wait for confirmation or reviewer input',
@@ -152,7 +158,7 @@ export const CHECK_COMMANDS: Record<string, Command> = {
  */
 export const COMMANDS: Record<string, Command | CommandGroup> = {
   run: {
-    usage: 'run <start|cancel|wait|resume> [options]',
+    usage: 'run <start|cancel|finish|wait|resume> [options]',
     summary: 'start or manage a review run',
     subcommands: RUN_COMMANDS,
   },
@@ -435,9 +441,8 @@ export function helpText({ audience = 'user', all = false }: { audience?: Audien
     'usage: reviewkit <command> [args]',
     '',
     ...(audience === 'agent' && !all ? plumbing : [
-      // One line, so every command a person types still fits one 24-line screen.
+      // One line, right above the list, so every command a person types still fits one 24-line screen.
       'Run /review <N> in Claude Code or $review <N> in Codex. Which fits: docs/choosing-a-review.md',
-      '',
       ...user,
       ...(all ? ['', ...plumbing] : []),
     ]),
