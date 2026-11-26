@@ -106,24 +106,24 @@ describe('stage specs', () => {
   const names = (spec: { inputs: string[] }) => spec.inputs.map((path) => path.split('/').pop())
 
   it('gives execute the plan, not an audit, and marks every stage of a testing run', () => {
-    const execute = stageSpec(testing, 'execute', 'claude', mergeSettings({}), root, 1000)
+    const execute = stageSpec(testing, 'execute', 'claude', mergeSettings({}), root)
     expect(execute).toMatchObject({ purpose: 'testing' })
     expect(names(execute)).toEqual(['meta.json', 'plan.md', 'project.md'])
     expect(execute.instructions.join(' ')).toContain('purpose is "testing"')
-    const report = stageSpec(testing, 'report', 'claude', mergeSettings({}), root, 1000)
+    const report = stageSpec(testing, 'report', 'claude', mergeSettings({}), root)
     expect(names(report)).toEqual(['meta.json', 'intent.md', 'plan.md', 'execute.md'])
     expect(report).not.toHaveProperty('verification')
-    expect(names(stageSpec(testing, 'handoff', 'claude', mergeSettings({}), root, 1000))).not.toContain('audit.md')
+    expect(names(stageSpec(testing, 'handoff', 'claude', mergeSettings({}), root))).not.toContain('audit.md')
   })
 
   it('leaves code-review specs without a purpose and with their audit inputs', () => {
     for (const stage of STAGES) {
-      const spec = stageSpec(run, stage, 'claude', mergeSettings({}), root, 1000)
+      const spec = stageSpec(run, stage, 'claude', mergeSettings({}), root)
       expect(spec).not.toHaveProperty('purpose')
       expect(spec.instructions.join(' ')).not.toContain('purpose is "testing"')
     }
-    expect(names(stageSpec(run, 'execute', 'claude', mergeSettings({}), root, 1000))).toEqual(['meta.json', 'plan.md', 'audit.md', 'project.md'])
-    expect(stageSpec(run, 'report', 'claude', mergeSettings({}), root, 1000)).toHaveProperty('verification')
+    expect(names(stageSpec(run, 'execute', 'claude', mergeSettings({}), root))).toEqual(['meta.json', 'plan.md', 'audit.md', 'project.md'])
+    expect(stageSpec(run, 'report', 'claude', mergeSettings({}), root)).toHaveProperty('verification')
   })
 
   it('never skips a testing run’s execute for want of audit leads; a Standard code review still does', () => {

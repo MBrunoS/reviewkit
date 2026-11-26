@@ -4,7 +4,6 @@
  * `status` and `finding status` read; filing and dismissing is
  * `finding file|dismiss` (decideFindings). Never report.md.
  */
-import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -21,6 +20,7 @@ import { activeRuns, finishedRuns, getRun, leaseExpired, openRepoDb, reviewRecor
 import { isTargetKey } from '../review/target'
 import { inputOf, type UsageSummary } from '../review/usage'
 import { safeText, sanitize, type Mark, type Review } from './model'
+import { runGroup } from './process-group'
 import type { RevertProgress, RunProgress, StageProgress, Usage } from './progress'
 
 /** One run, as the run picker lists it: a finished review (the rows of `reviewkit status`), or one still going. */
@@ -203,31 +203,33 @@ export function cliBundle(from = dirname(fileURLToPath(import.meta.url))): strin
   return file
 }
 
+/** How long one token measurement may take before it is stopped. */
+export const MEASURE_TIMEOUT_MS = 5 * 60_000
+
 /**
  * `reviewkit status <run> --verbose --json` in a child process: the usage code
  * `status --verbose` runs (usage.ts, read-only without --record), with the
- * log reading's time and memory kept off the TUI's process, so keys stay responsive.
+ * log reading's time and memory kept off the TUI's process, so keys stay
+ * responsive. The child leads its own process group (process-group.ts): an
+ * abort (leaving run progress), the timeout or the TUI's exit stops the git
+ * or gh it waits on too.
  */
-function measureInChild(root: string, id: string, active: boolean, signal?: AbortSignal): Promise<Usage> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      process.execPath, ['--disable-warning=ExperimentalWarning', cliBundle(), 'status', id, '--verbose', '--json'],
-      { cwd: root, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60_000 },
-      (error, stdout) => {
-        // It exits 1 when nothing could be attributed, and still prints the collection's gaps.
-        let out: Partial<UsageSummary> & { collection?: { gaps?: string[]; fromRecord?: boolean } }
-        try {
-          out = JSON.parse(stdout)
-        } catch {
-          return reject(new Error(`tokens not measured: ${error?.message.split('\n')[0] ?? 'no output from reviewkit status'}`))
-        }
-        const gaps = out.collection?.gaps ?? []
-        // status prefers a saved record when the live logs are missing or smaller; checkpoint() reads the live logs
-        // only, so for a run still going a saved record is no measurement.
-        if (active && out.collection?.fromRecord) return resolve({ used: null, gaps: ['Only a saved usage record was found; the live host logs are missing or incomplete.', ...gaps] })
-        resolve({ used: out.total ? inputOf(out.total.tokens) : null, gaps })
-      },
-    )
+export function measureInChild(root: string, id: string, active: boolean, signal?: AbortSignal, { bundle = cliBundle(), timeoutMs = MEASURE_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<Usage> {
+  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status', id, '--verbose', '--json'],
+    { cwd: root, signal, timeoutMs }).then(({ stdout, error, stopped }) => {
+    if (stopped) throw new Error(`tokens not measured: reviewkit status ${stopped}`)
+    // It exits 1 when nothing could be attributed, and still prints the collection's gaps.
+    let out: Partial<UsageSummary> & { collection?: { gaps?: string[]; fromRecord?: boolean } }
+    try {
+      out = JSON.parse(stdout)
+    } catch {
+      throw new Error(`tokens not measured: ${error?.message.split('\n')[0] ?? 'no output from reviewkit status'}`)
+    }
+    const gaps = out.collection?.gaps ?? []
+    // status prefers a saved record when the live logs are missing or smaller; checkpoint() reads the live logs
+    // only, so for a run still going a saved record is no measurement.
+    if (active && out.collection?.fromRecord) return { used: null, gaps: ['Only a saved usage record was found; the live host logs are missing or incomplete.', ...gaps] }
+    return { used: out.total ? inputOf(out.total.tokens) : null, gaps }
   })
 }
 

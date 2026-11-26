@@ -276,7 +276,7 @@ var init_depth = __esm({
     QUICK_DEPRECATION = "warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.";
     ULTRA_HINT = "Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.";
     DEFAULT_RISK_PATHS = [
-      /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
+      /(?:^|[/._-])(?:auth|oauth2?|authn|authz|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
       // ORM and migration tool directories, and Prisma schema files
       /(?:^|\/)(?:prisma|drizzle|alembic|flyway|liquibase)(?:\/|$)|\.prisma$/i,
       // Rails' db/schema.rb and structure.sql, and SQL files named or filed under schema: schema.sql, db-schema.sql, schema/user.sql
@@ -21925,7 +21925,7 @@ function routing(run2, stage, host, settings, trivialCandidate, noNearbyLeads) {
   if (trivialCandidate) return { background: false, reason: "trivial candidate: the plan may skip it" };
   return { background: true };
 }
-function stageSpec(run2, stage, host, settings, root, _diffBytes, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings, ledger2, planStarted = false, tests = testPatterns()) {
+function stageSpec(run2, stage, host, settings, root, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings, ledger2, planStarted = false, tests = testPatterns()) {
   const findingsKnown = run2.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
   if (!isStoredLevel(run2.level)) throw new Error(`invalid review level: ${run2.level}`);
   const profile = profileOf(run2);
@@ -22084,7 +22084,6 @@ function buildSpec(db, repo, run2, name, host, { ledger: ledger2, ctx = specCont
     host,
     ctx.settings,
     toolRoot(),
-    ctx.meta.diffBytes,
     ctx.trivialCandidate,
     previous,
     noNearbyLeadsFor(run2, name, ctx.stages),

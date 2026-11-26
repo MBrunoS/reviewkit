@@ -40,7 +40,7 @@ A non-trivial line is a changed line, in source, tests or docs, that isn't blank
 
 Built-in risk paths:
 
-- auth, authentication, authorization, permissions, tenancy, migrations and payments, as a path segment or file name part;
+- auth, OAuth (`oauth`, `oauth2`), authn, authz, authentication, authorization, permissions, tenancy, migrations and payments, as a path segment or file name part (`src/oauth/callback.ts`, `src/authz/policy.ts`; not `author.ts` or `authoring.md`);
 - database and ORM schemas: Prisma, Drizzle, Alembic, Flyway and Liquibase directories, `.prisma` files, `schema.rb`, `structure.sql`, SQL files named `schema` or under a `schema/` directory, and a `schema` file or directory under a `db` or `database` directory;
 - a code file named exactly `schema` (`src/lib/schema.ts`, `models/schema.py`) or in a `schema/` directory (`src/schema/index.ts`), whatever directory it is in. That includes a frontend `src/schema/` directory of zod or yup form schemas;
 - API contracts: `.proto` files; GraphQL schemas (`schema.graphql`, `user.schema.gql`, `.graphql` files under a `schema/` directory, `.graphqls` files), but not client query files such as `src/queries/getUser.graphql`; and OpenAPI and Swagger spec files (`.yaml`, `.yml` or `.json` named `openapi` or `swagger`, or under an `openapi/` or `swagger/` directory), but not their UI assets or guides.

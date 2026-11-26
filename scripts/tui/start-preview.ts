@@ -27,7 +27,7 @@
  * - The child process leads its own process group: leaving the wizard stops
  *   it and the gh or git it waits on, which would otherwise run to the end.
  */
-import { execFile, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -46,7 +46,7 @@ import type { Db } from '../review/state'
 import { describeTarget, prKey, short } from '../review/target'
 import { TESTING_PURPOSE } from '../review/testing'
 import { safeText, sanitize } from './model'
-import { spawnGroup, stopGroup } from './process-group'
+import { runGroup } from './process-group'
 import { cliBundle } from './source'
 import type { Purpose, TargetChoice } from './start'
 
@@ -307,54 +307,26 @@ const MAX_OUTPUT = 64 * 1024 * 1024
  * the gh or git it waits on too.
  */
 export function previewInChild(root: string, input: PreviewInput, signal?: AbortSignal, bundle = tuiBundle(), timeoutMs = PREVIEW_TIMEOUT_MS): Promise<StartPreview> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) return reject(new Error('the preview was stopped'))
-    let objects: string
-    let env: NodeJS.ProcessEnv
+  if (signal?.aborted) return Promise.reject(new Error('the preview was stopped'))
+  let objects: string
+  let env: NodeJS.ProcessEnv
+  try {
+    objects = mkdtempSync(join(tmpdir(), 'reviewkit-preview-objects-'))
+    env = previewEnv(root, objects)
+  } catch (error) {
+    return Promise.reject(error)
+  }
+  const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`
+  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script, JSON.stringify(input)],
+    { cwd: root, env, signal, timeoutMs, maxBuffer: MAX_OUTPUT }).then(({ code, stdout, stderr, error, stopped }) => {
+    rmSync(objects, { recursive: true, force: true })
+    if (stopped) throw new Error(`the preview ${stopped}`)
+    if (error || code !== 0) throw new Error(firstLine(stderr, error?.message ?? `the preview exited with ${code}`))
     try {
-      objects = mkdtempSync(join(tmpdir(), 'reviewkit-preview-objects-'))
-      env = previewEnv(root, objects)
-    } catch (error) {
-      return reject(error)
+      return JSON.parse(stdout) as StartPreview
+    } catch {
+      throw new Error('the preview printed no result')
     }
-    const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`
-    const child = spawnGroup(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script, JSON.stringify(input)],
-      { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
-    let stdout = ''
-    let stderr = ''
-    let stopped: string | undefined
-    const stop = (why: string) => {
-      if (stopped) return
-      stopped = why
-      stopGroup(child)
-    }
-    child.stdout!.setEncoding('utf8')
-    child.stderr!.setEncoding('utf8')
-    child.stdout!.on('data', (chunk: string) => {
-      stdout += chunk
-      if (stdout.length > MAX_OUTPUT) stop('printed too much')
-    })
-    child.stderr!.on('data', (chunk: string) => { if (stderr.length < MAX_OUTPUT) stderr += chunk })
-    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1000)} s`), timeoutMs)
-    const onAbort = () => stop('was stopped')
-    signal?.addEventListener('abort', onAbort, { once: true })
-    let settled = false
-    const done = (code: number | null, error?: Error) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-      rmSync(objects, { recursive: true, force: true })
-      if (stopped) return reject(new Error(`the preview ${stopped}`))
-      if (error || code !== 0) return reject(new Error(firstLine(stderr, error?.message ?? `the preview exited with ${code}`)))
-      try {
-        resolve(JSON.parse(stdout) as StartPreview)
-      } catch {
-        reject(new Error('the preview printed no result'))
-      }
-    }
-    child.on('error', (error) => done(null, error))
-    child.on('close', (code) => done(code))
   })
 }
 
@@ -376,17 +348,25 @@ export function withoutSession(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 /** What `reviewkit run start` did: its exit code and what it printed. */
 export interface StartOutcome { code: number; stdout: string; stderr: string }
 
-/** `reviewkit <argv>` in a child process, with the argument array as is: no shell reads it. */
-export function runCli(root: string, argv: string[], signal?: AbortSignal, bundle = cliBundle()): Promise<StartOutcome> {
-  return new Promise((resolve) => {
-    execFile(
-      process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...argv],
-      { cwd: root, env: withoutSession(process.env), signal, maxBuffer: 64 * 1024 * 1024, timeout: 30 * 60_000 },
-      (error, stdout, stderr) => {
-        const code = error ? (typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 1) : 0
-        resolve({ code, stdout, stderr: stderr || (error && !stdout ? error.message : '') })
-      },
-    )
+/** How long the wizard's run start may take before it is stopped. */
+export const START_TIMEOUT_MS = 30 * 60_000
+
+/**
+ * `reviewkit <argv>` in a child process, with the argument array as is: no
+ * shell reads it. The child leads its own process group (process-group.ts),
+ * so an abort of `signal`, or the timeout, stops the gh or git it waits on
+ * too. Unlike the preview, it is not killed when the TUI exits: run start
+ * writes the run, and stopping it halfway would leave a half-started one. The
+ * wizard passes no signal and ignores q while it runs, and after Ink exits
+ * (ctrl-c) the TUI's process waits for it to finish.
+ */
+export function runCli(root: string, argv: string[], signal?: AbortSignal, bundle = cliBundle(), timeoutMs = START_TIMEOUT_MS): Promise<StartOutcome> {
+  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...argv],
+    { cwd: root, env: withoutSession(process.env), signal, timeoutMs, killOnExit: false }).then(({ code, stdout, stderr, error, stopped }) => {
+    const name = `reviewkit ${argv.slice(0, 2).join(' ')}`
+    if (stopped) return { code: code || 1, stdout, stderr: [stderr.trimEnd(), `${name} ${stopped}`].filter(Boolean).join('\n') }
+    const failed = error?.message ?? (code === 0 ? undefined : `${name} exited with ${code ?? 'a signal'}`)
+    return { code: code === 0 ? 0 : code || 1, stdout, stderr: stderr || (failed && !stdout ? failed : '') }
   })
 }
 

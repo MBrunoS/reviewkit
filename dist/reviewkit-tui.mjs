@@ -10757,7 +10757,7 @@ var init_depth = __esm({
     STORED_LEVELS = [...LEVELS, "quick"];
     isStoredLevel = (level) => STORED_LEVELS.includes(level);
     DEFAULT_RISK_PATHS = [
-      /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
+      /(?:^|[/._-])(?:auth|oauth2?|authn|authz|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
       // ORM and migration tool directories, and Prisma schema files
       /(?:^|\/)(?:prisma|drizzle|alembic|flyway|liquibase)(?:\/|$)|\.prisma$/i,
       // Rails' db/schema.rb and structure.sql, and SQL files named or filed under schema: schema.sql, db-schema.sql, schema/user.sql
@@ -33543,7 +33543,6 @@ init_check_review();
 init_findings();
 init_lifecycle();
 init_profiles();
-import { execFile } from "node:child_process";
 import { existsSync as existsSync9, readFileSync as readFileSync11 } from "node:fs";
 import { dirname as dirname3, join as join10 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
@@ -33606,6 +33605,76 @@ init_settings();
 init_state();
 init_target();
 init_usage();
+
+// scripts/tui/process-group.ts
+import { spawn } from "node:child_process";
+var KILL_GRACE_MS = 2e3;
+var running = /* @__PURE__ */ new Set();
+var exitHook = false;
+function signalGroup(child, signal) {
+  if (child.pid === void 0) return;
+  try {
+    if (process.platform === "win32") child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch {
+  }
+}
+function spawnGroup(command, args, options, { killOnExit = true } = {}) {
+  const child = spawn(command, args, { ...options, detached: process.platform !== "win32" });
+  if (!killOnExit) return child;
+  running.add(child);
+  child.on("close", () => running.delete(child));
+  child.on("error", () => running.delete(child));
+  if (!exitHook) {
+    exitHook = true;
+    process.on("exit", () => {
+      for (const live2 of running) signalGroup(live2, "SIGKILL");
+    });
+  }
+  return child;
+}
+function stopGroup(child) {
+  signalGroup(child, "SIGTERM");
+  setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS).unref();
+}
+function runGroup(command, args, { cwd: cwd2, env: env3, signal, timeoutMs, maxBuffer = 64 * 1024 * 1024, killOnExit }) {
+  return new Promise((resolve3) => {
+    if (signal?.aborted) return resolve3({ code: null, stdout: "", stderr: "", stopped: "was stopped" });
+    const child = spawnGroup(command, args, { cwd: cwd2, env: env3, stdio: ["ignore", "pipe", "pipe"] }, { killOnExit });
+    let stdout = "";
+    let stderr = "";
+    let stopped;
+    const stop = (why) => {
+      if (stopped) return;
+      stopped = why;
+      stopGroup(child);
+    };
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (stdout.length > maxBuffer) stop("printed too much");
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < maxBuffer) stderr += chunk;
+    });
+    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
+    const onAbort = () => stop("was stopped");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    let settled2 = false;
+    const done = (code, error) => {
+      if (settled2) return;
+      settled2 = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve3({ code, stdout, stderr, ...error ? { error } : {}, ...stopped ? { stopped } : {} });
+    };
+    child.on("error", (error) => done(null, error));
+    child.on("close", (code) => done(code));
+  });
+}
+
+// scripts/tui/source.ts
 function labelOf(run) {
   const { label, codeFindings } = profileOf(run);
   return { ...label ? { label } : {}, codeFindings };
@@ -33733,24 +33802,23 @@ function cliBundle(from = dirname3(fileURLToPath2(import.meta.url))) {
   if (!file) throw new Error("reviewkit ui: dist/reviewkit.mjs not found, so tokens can't be measured");
   return file;
 }
-function measureInChild(root, id, active, signal) {
-  return new Promise((resolve3, reject) => {
-    execFile(
-      process.execPath,
-      ["--disable-warning=ExperimentalWarning", cliBundle(), "status", id, "--verbose", "--json"],
-      { cwd: root, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 6e4 },
-      (error, stdout) => {
-        let out;
-        try {
-          out = JSON.parse(stdout);
-        } catch {
-          return reject(new Error(`tokens not measured: ${error?.message.split("\n")[0] ?? "no output from reviewkit status"}`));
-        }
-        const gaps = out.collection?.gaps ?? [];
-        if (active && out.collection?.fromRecord) return resolve3({ used: null, gaps: ["Only a saved usage record was found; the live host logs are missing or incomplete.", ...gaps] });
-        resolve3({ used: out.total ? inputOf(out.total.tokens) : null, gaps });
-      }
-    );
+var MEASURE_TIMEOUT_MS = 5 * 6e4;
+function measureInChild(root, id, active, signal, { bundle = cliBundle(), timeoutMs = MEASURE_TIMEOUT_MS } = {}) {
+  return runGroup(
+    process.execPath,
+    ["--disable-warning=ExperimentalWarning", bundle, "status", id, "--verbose", "--json"],
+    { cwd: root, signal, timeoutMs }
+  ).then(({ stdout, error, stopped }) => {
+    if (stopped) throw new Error(`tokens not measured: reviewkit status ${stopped}`);
+    let out;
+    try {
+      out = JSON.parse(stdout);
+    } catch {
+      throw new Error(`tokens not measured: ${error?.message.split("\n")[0] ?? "no output from reviewkit status"}`);
+    }
+    const gaps = out.collection?.gaps ?? [];
+    if (active && out.collection?.fromRecord) return { used: null, gaps: ["Only a saved usage record was found; the live host logs are missing or incomplete.", ...gaps] };
+    return { used: out.total ? inputOf(out.total.tokens) : null, gaps };
   });
 }
 function openSource(root = repoRoot()) {
@@ -35193,39 +35261,6 @@ function Settings({ setup, width, height, onBack, onPick }) {
 
 // scripts/tui/setup.ts
 init_settings();
-
-// scripts/tui/process-group.ts
-import { spawn } from "node:child_process";
-var KILL_GRACE_MS = 2e3;
-var running = /* @__PURE__ */ new Set();
-var exitHook = false;
-function signalGroup(child, signal) {
-  if (child.pid === void 0) return;
-  try {
-    if (process.platform === "win32") child.kill(signal);
-    else process.kill(-child.pid, signal);
-  } catch {
-  }
-}
-function spawnGroup(command, args, options) {
-  const child = spawn(command, args, { ...options, detached: process.platform !== "win32" });
-  running.add(child);
-  child.on("close", () => running.delete(child));
-  child.on("error", () => running.delete(child));
-  if (!exitHook) {
-    exitHook = true;
-    process.on("exit", () => {
-      for (const live2 of running) signalGroup(live2, "SIGKILL");
-    });
-  }
-  return child;
-}
-function stopGroup(child) {
-  signalGroup(child, "SIGTERM");
-  setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS).unref();
-}
-
-// scripts/tui/setup.ts
 var DOCTOR_TIMEOUT_MS = 12e4;
 function doctorInChild(root, signal, { bundle = cliBundle(), timeoutMs = DOCTOR_TIMEOUT_MS } = {}) {
   return new Promise((resolve3, reject) => {
@@ -36061,7 +36096,7 @@ init_paths();
 init_repo();
 init_run_context();
 init_spawn();
-import { execFile as execFile2, execFileSync as execFileSync9 } from "node:child_process";
+import { execFileSync as execFileSync9 } from "node:child_process";
 import { copyFileSync as copyFileSync2, existsSync as existsSync13, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync3, utimesSync as utimesSync2 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { dirname as dirname4, join as join14 } from "node:path";
@@ -36609,59 +36644,29 @@ function previewEnv(root, objects) {
 var PREVIEW_TIMEOUT_MS = 5 * 6e4;
 var MAX_OUTPUT = 64 * 1024 * 1024;
 function previewInChild(root, input, signal, bundle = tuiBundle(), timeoutMs = PREVIEW_TIMEOUT_MS) {
-  return new Promise((resolve3, reject) => {
-    if (signal?.aborted) return reject(new Error("the preview was stopped"));
-    let objects;
-    let env3;
+  if (signal?.aborted) return Promise.reject(new Error("the preview was stopped"));
+  let objects;
+  let env3;
+  try {
+    objects = mkdtempSync3(join14(tmpdir2(), "reviewkit-preview-objects-"));
+    env3 = previewEnv(root, objects);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`;
+  return runGroup(
+    process.execPath,
+    ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script, JSON.stringify(input)],
+    { cwd: root, env: env3, signal, timeoutMs, maxBuffer: MAX_OUTPUT }
+  ).then(({ code, stdout, stderr, error, stopped }) => {
+    rmSync5(objects, { recursive: true, force: true });
+    if (stopped) throw new Error(`the preview ${stopped}`);
+    if (error || code !== 0) throw new Error(firstLine(stderr, error?.message ?? `the preview exited with ${code}`));
     try {
-      objects = mkdtempSync3(join14(tmpdir2(), "reviewkit-preview-objects-"));
-      env3 = previewEnv(root, objects);
-    } catch (error) {
-      return reject(error);
+      return JSON.parse(stdout);
+    } catch {
+      throw new Error("the preview printed no result");
     }
-    const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`;
-    const child = spawnGroup(
-      process.execPath,
-      ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script, JSON.stringify(input)],
-      { cwd: root, env: env3, stdio: ["ignore", "pipe", "pipe"] }
-    );
-    let stdout = "";
-    let stderr = "";
-    let stopped;
-    const stop = (why) => {
-      if (stopped) return;
-      stopped = why;
-      stopGroup(child);
-    };
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-      if (stdout.length > MAX_OUTPUT) stop("printed too much");
-    });
-    child.stderr.on("data", (chunk) => {
-      if (stderr.length < MAX_OUTPUT) stderr += chunk;
-    });
-    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
-    const onAbort = () => stop("was stopped");
-    signal?.addEventListener("abort", onAbort, { once: true });
-    let settled2 = false;
-    const done = (code, error) => {
-      if (settled2) return;
-      settled2 = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      rmSync5(objects, { recursive: true, force: true });
-      if (stopped) return reject(new Error(`the preview ${stopped}`));
-      if (error || code !== 0) return reject(new Error(firstLine(stderr, error?.message ?? `the preview exited with ${code}`)));
-      try {
-        resolve3(JSON.parse(stdout));
-      } catch {
-        reject(new Error("the preview printed no result"));
-      }
-    };
-    child.on("error", (error) => done(null, error));
-    child.on("close", (code) => done(code));
   });
 }
 var SESSION_ENV = ["REVIEWKIT_SESSION", "REVIEWKIT_HEADLESS_RUN", "REVIEWKIT_HEADLESS_STAGE"];
@@ -36670,17 +36675,17 @@ function withoutSession(env3) {
   for (const name of SESSION_ENV) delete clean2[name];
   return clean2;
 }
-function runCli(root, argv, signal, bundle = cliBundle()) {
-  return new Promise((resolve3) => {
-    execFile2(
-      process.execPath,
-      ["--disable-warning=ExperimentalWarning", bundle, ...argv],
-      { cwd: root, env: withoutSession(process.env), signal, maxBuffer: 64 * 1024 * 1024, timeout: 30 * 6e4 },
-      (error, stdout, stderr) => {
-        const code = error ? typeof error.code === "number" ? error.code : 1 : 0;
-        resolve3({ code, stdout, stderr: stderr || (error && !stdout ? error.message : "") });
-      }
-    );
+var START_TIMEOUT_MS = 30 * 6e4;
+function runCli(root, argv, signal, bundle = cliBundle(), timeoutMs = START_TIMEOUT_MS) {
+  return runGroup(
+    process.execPath,
+    ["--disable-warning=ExperimentalWarning", bundle, ...argv],
+    { cwd: root, env: withoutSession(process.env), signal, timeoutMs, killOnExit: false }
+  ).then(({ code, stdout, stderr, error, stopped }) => {
+    const name = `reviewkit ${argv.slice(0, 2).join(" ")}`;
+    if (stopped) return { code: code || 1, stdout, stderr: [stderr.trimEnd(), `${name} ${stopped}`].filter(Boolean).join("\n") };
+    const failed = error?.message ?? (code === 0 ? void 0 : `${name} exited with ${code ?? "a signal"}`);
+    return { code: code === 0 ? 0 : code || 1, stdout, stderr: stderr || (failed && !stdout ? failed : "") };
   });
 }
 function openStarter(root) {

@@ -7,7 +7,7 @@ import type { Review } from '../review/check-review'
 import type { ManualCheck } from '../review/manual-checklist'
 import { reviewReportProfile } from '../review/profiles'
 import { READING_GROUPS } from '../review/reading-guide'
-import { outcomeOf, OUTCOME_WORDS, testingOutcome, type Outcome, type TestingCase } from '../review/testing-report'
+import { outcomeOf, OUTCOME_WORDS, type Outcome, type TestingCase } from '../review/testing-report'
 
 export type { Review }
 export type ReviewFinding = Review['findings'][number]

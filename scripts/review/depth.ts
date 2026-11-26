@@ -37,7 +37,7 @@ export const ULTRA_HINT = 'Ultra is available with --ultra: it is never picked a
  * contract schemas match. A project widens these under `## Risk paths`.
  */
 export const DEFAULT_RISK_PATHS: readonly RegExp[] = [
-  /(?:^|[/._-])(?:auth|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
+  /(?:^|[/._-])(?:auth|oauth2?|authn|authz|authentication|authorization|permissions?|tenancy|migrations?|payments?)(?:[/._-]|$)/i,
   // ORM and migration tool directories, and Prisma schema files
   /(?:^|\/)(?:prisma|drizzle|alembic|flyway|liquibase)(?:\/|$)|\.prisma$/i,
   // Rails' db/schema.rb and structure.sql, and SQL files named or filed under schema: schema.sql, db-schema.sql, schema/user.sql
