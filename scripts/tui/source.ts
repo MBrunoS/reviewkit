@@ -11,6 +11,7 @@ import { assess, budgetRowOf, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
 import { runStatus } from '../review/lifecycle'
+import { repoOverview, type RepoOverview } from '../review/overview'
 import { profileOf, type RunProfile } from '../review/profiles'
 import { liveJob, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
@@ -75,6 +76,12 @@ export interface ReviewSource {
   measure(id: string, signal?: AbortSignal): Promise<Usage>
   /** Record a decision as `finding file|dismiss` does; returns the lines that command prints. Throws when refused. */
   decide(id: string, findingIds: string[], decision: Decision, reason?: string, kind?: string): Promise<string[]>
+  /**
+   * This repository's tokens, run outcomes and finding fates over all its
+   * reviews (overview.ts), for the Usage screen. Absent where the source has
+   * none (a fixture): the screen then says it can't be read.
+   */
+  overview?(): RepoOverview
   close(): void
 }
 
@@ -281,6 +288,7 @@ export function openSource(root = repoRoot()): ReviewSource {
       const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind)
       return [recorded, ...(suggestions.length ? ['Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry'] : [])]
     },
+    overview: () => repoOverview(db, repo),
     close: () => db.close(),
   }
 }
@@ -344,6 +352,7 @@ export function safeSource(source: ReviewSource): ReviewSource {
       (lines) => sanitize(lines),
       (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
     ),
+    ...(source.overview ? { overview: () => clean(() => source.overview!()) } : {}),
     close: () => source.close(),
   }
 }

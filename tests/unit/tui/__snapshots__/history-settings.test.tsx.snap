@@ -55,13 +55,13 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
     c             copy the selected run: its id, target, …
     C             copy the list of runs, as filtered
     /             filter the rows; enter keeps it, esc cl…
+    u             usage: tokens, runs and findings over e…
     s             settings and doctor, read-only
     ctrl-p, :     the command palette: type to filter, en…
     ?             this help; esc or ? closes it
     q, Ctrl-C     quit; a review goes on without it
 
     Shell: reviewkit status
-
 
 
 
@@ -121,7 +121,7 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │  ● Finished 1
   … │  › PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
-    │
+  … │
     │
     │
     │
@@ -154,7 +154,7 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │  ● Finished 1
   … │  › PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
-    │
+  … │
     │
     │
     │
@@ -187,9 +187,10 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │    ↑ / ↓, j / k   move
   … │    enter, space   open the run: its report once finished, else its progress
-    │    c              copy the selected run: its id, target, head, level, times and findings
+  … │    c              copy the selected run: its id, target, head, level, times and findings
     │    C              copy the list of runs, as filtered
     │    /              filter the rows; enter keeps it, esc clears it
+    │    u              usage: tokens, runs and findings over every review here
     │    s              settings and doctor, read-only
     │    ctrl-p, :      the command palette: type to filter, enter runs, esc closes
     │    esc (sidebar)  in the sidebar: back to the screen; enter opens the selected one
@@ -197,7 +198,6 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
     │    q, Ctrl-C      quit; a review goes on without it
     │
     │    The same list from a shell: reviewkit status
-    │
     │
     │
     │
@@ -220,7 +220,7 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │  ● Still going 1
   … │  › PR #7    #3  deep         ▶ running                                          Nov 22 08:15
-    │
+  … │
     │  ● Finished 2
     │    PR #7    #1  standard     5 findings                                         Nov 20 10:00
     │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
@@ -253,7 +253,7 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │  ● Still going 1
   … │    PR #7    #3  deep         ▶ running                                          Nov 22 08:15
-    │
+  … │
     │  ● Finished 2
     │  › PR #7    #1  standard     5 findings                                         Nov 20 10:00
     │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
@@ -400,8 +400,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  In force   Doctor
   … │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
   … │  Is this machine and repository ready for a review
-▌ … │
-    │    ✓ node      Node v22.13.0
+  … │
+▌ … │    ✓ node      Node v22.13.0
     │    ✓ git       git 2.47.0, in /home/reviewer/tasks
     │    ✓ Origin    github.com/example/tasks
     │    · Project   no .reviewkit/ files; reviews use the defaults
@@ -433,8 +433,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  In force   Doctor
   … │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
   … │  Is this machine and repository ready for a review
-▌ … │
-    │  Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs,
+  … │
+▌ … │  Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs,
     │  your settings and this repository's setup. \`gh auth status\` asks GitHub, so it can take a
     │  few seconds.
     │
@@ -466,8 +466,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  Keys: Settings and doctor
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   … │    ↑ / ↓, j / k        scroll
-▌ … │    g / G, PgUp / PgDn  first, last, half a page
-    │    ← / →, 1-6          switch tabs: stages, budget, models, general, in force, doctor (h / …
+  … │    g / G, PgUp / PgDn  first, last, half a page
+▌ … │    ← / →, 1-6          switch tabs: stages, budget, models, general, in force, doctor (h / …
     │    space, enter        switch a setting on or off, pick the next choice, or type a number o…
     │    ctrl-s, w           save every change, as reviewkit settings set --json does
     │    u                   undo the change to the selected setting
@@ -499,8 +499,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  In force   Doctor
   … │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
   … │  Your settings, and what they mean in this repository
-▌ … │
-    │    File      /home/reviewer/.config/reviewkit/settings.json
+  … │
+▌ … │    File      /home/reviewer/.config/reviewkit/settings.json
     │
     │  Optional stages: what a review here runs
     │    ✓ Nearby                runs
@@ -532,8 +532,8 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   … │  In force   Doctor
   … │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
   … │  Your settings, and what they mean in this repository
-▌ … │
-    │    ✓ Handoff               runs
+  … │
+▌ … │    ✓ Handoff               runs
     │    ✓ Subagents             on: model-specific subagents may run
     │
     │  Models

@@ -6,7 +6,7 @@ import { Shell, shellBody, useShell } from './Shell'
 import { Viewport, type Row } from './Viewport'
 
 /** The screens, as `?` names them. */
-export type HelpScreen = 'home' | 'history' | 'report' | 'progress' | 'start' | 'settings'
+export type HelpScreen = 'home' | 'history' | 'report' | 'progress' | 'start' | 'settings' | 'usage'
 
 export const SCREEN_NAMES: Record<HelpScreen, string> = {
   home: 'Home',
@@ -15,6 +15,7 @@ export const SCREEN_NAMES: Record<HelpScreen, string> = {
   progress: 'Review: stages',
   start: 'Start a review',
   settings: 'Settings and doctor',
+  usage: 'Usage',
 }
 
 /**
@@ -29,6 +30,7 @@ export const HELP = {
   picker: ['↑/↓ move', 'enter open', 'n new review', 's settings', '/ filter', 'esc back', 'c copy', 'C copy all'],
   progress: ['↑/↓ move', 'r history', 's settings', 'esc back', 'c copy', 'C copy all', 'updates every second'],
   progressDone: ['↑/↓ move', '←/→ tabs', 'r history', 's settings', 'esc back', 'c copy', 'C copy all'],
+  usage: ['↑/↓ move', '←/→ tabs', 'c copy', 'C copy all', 'r history', 's settings', 'esc back'],
   settings: ['↑/↓ scroll', '←/→ switch', 'c copy', 'R check again', 'r history', 'esc back'],
   settingsEdit: ['↑/↓ move', 'space change', 'enter edit', 'ctrl-s save', 'c copy', 'u undo', '←/→ switch', 'esc back'],
   // esc back before the step's own keys, so a narrow footer keeps it with `? help · q quit`.
@@ -63,7 +65,7 @@ interface Key {
   on: readonly HelpScreen[]
 }
 
-const ALL: readonly HelpScreen[] = ['home', 'history', 'report', 'progress', 'start', 'settings']
+const ALL: readonly HelpScreen[] = ['home', 'history', 'report', 'progress', 'start', 'settings', 'usage']
 
 /** Every key, and the screens it works on. The keys that work everywhere come last. */
 export const KEYS: readonly Key[] = [
@@ -93,11 +95,22 @@ export const KEYS: readonly Key[] = [
   { keys: 'd', does: 'finding dismiss: contradicted, decided or not worth it', on: ['report'] },
   { keys: 'n', does: 'start a new review', on: ['home', 'history'] },
   { keys: 'ctrl-n', does: 'start a new review, from any screen', on: ['home', 'history', 'report', 'progress', 'settings'] },
+  { keys: 'u', does: 'usage: tokens, runs and findings over every review here', on: ['home', 'history', 'report', 'progress'] },
   { keys: 'c', does: 'copy the command, once there is a target; once the run is made, how to hand it to your agent', on: ['start'] },
   { keys: 'v', does: 'show the whole command; v or esc goes back', on: ['start'] },
   { keys: 'x', does: 'remove the last exclude', on: ['start'] },
   { keys: 'space', does: 'in the commits: mark one end of a range; enter on the other takes the range', on: ['start'] },
   { keys: '/', does: 'in the PRs and commits: filter the list', on: ['start'] },
+  { keys: '↑ / ↓, j / k', does: 'select a row', on: ['usage'] },
+  { keys: '← / →, h / l', does: 'switch tabs: tokens, runs, findings; 1-3 and [ / ] too', on: ['usage'] },
+  { keys: 'g / G', does: 'first, last', on: ['usage'] },
+  { keys: 'c', does: 'copy the selected row: a level or a stage\'s tokens, a count of runs or findings', on: ['usage'] },
+  { keys: 'C', does: 'copy the whole tab', on: ['usage'] },
+  { keys: 'r', does: 'history: every run here, finished or still going', on: ['usage'] },
+  { keys: 's', does: 'settings and doctor, read-only', on: ['usage'] },
+  { keys: 'ctrl-n', does: 'start a new review, from any screen', on: ['usage'] },
+  { keys: 'esc', does: 'the sidebar (without one, back to the screen you came from)', on: ['usage'] },
+  { keys: 'esc (sidebar)', does: 'in the sidebar: back to the screen; enter opens the selected one', on: ['usage'] },
   { keys: 'c', does: 'copy the selected setting as path = value; on in force and doctor, what the tab shows', on: ['settings'] },
   { keys: 'C', does: 'copy every setting on the tab; on in force, what reviewkit settings prints; on doctor, what reviewkit doctor prints', on: ['settings'] },
   { keys: 'R', does: 'run the doctor again', on: ['settings'] },
@@ -124,6 +137,7 @@ export function helpRows(width: number, screen: HelpScreen, hide: readonly strin
     history: ['  The same list from a shell: reviewkit status', '  Shell: reviewkit status'],
     progress: ['  The same from a shell: reviewkit status <run>', '  Shell: reviewkit status <run>'],
     settings: ['  The same from a shell: reviewkit settings, reviewkit doctor', '  Shell: reviewkit settings, doctor'],
+    usage: ['  More from a shell: reviewkit status --verbose, and --open for the analytics page', '  Shell: reviewkit status --verbose'],
   }
   const shell = cli[screen]
   return [

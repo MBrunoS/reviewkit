@@ -10,6 +10,7 @@ import { RunProgress, type StagesMemory } from './screens/RunProgress'
 import { Settings } from './screens/Settings'
 import { safeSetup, type SetupSource } from './setup'
 import { StartWizard } from './screens/StartWizard'
+import { Usage } from './screens/Usage'
 import { safeStarter, type Starter } from './start-preview'
 import { ShellContext, type NavEntry, type NavId, type ShellState } from './components/Shell'
 import { TONE } from './theme'
@@ -37,8 +38,9 @@ type Screen =
   | { name: 'run'; id: string; tab: string }
   | { name: 'start' }
   | { name: 'settings' }
+  | { name: 'usage' }
 
-const NAV_OF: Record<Screen['name'], NavId> = { home: 'home', picker: 'history', run: 'run', start: 'start', settings: 'settings' }
+const NAV_OF: Record<Screen['name'], NavId> = { home: 'home', picker: 'history', run: 'run', start: 'start', settings: 'settings', usage: 'usage' }
 
 /** The tab a run's review opens on: the report's first for a finished run with one, else Stages. */
 const STAGES = 'Stages'
@@ -124,6 +126,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   }
   const pick = () => { list(); setError(undefined); push({ name: 'picker' }) }
   const settings = setup ? () => push({ name: 'settings' }) : undefined
+  const usage = () => { setError(undefined); push({ name: 'usage' }) }
   /**
    * Open a run's review on `tab`, or its default: the report's first tab for a
    * finished run, Stages for one still going (or one that stopped without a
@@ -165,6 +168,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     { id: 'home', label: 'Home' },
     { id: 'run', label: 'Review', live: going.length > 0, ...(runs.length || screen.name === 'run' ? {} : { reason: 'no review yet' }) },
     { id: 'history', label: 'History' },
+    { id: 'usage', label: 'Usage' },
     { id: 'settings', label: 'Settings', ...(setup ? {} : { reason: 'settings can’t be read here' }) },
   ]
   const go = (id: NavId) => {
@@ -180,6 +184,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
         return id ? review(id) : undefined
       }
       case 'history': return pick()
+      case 'usage': return usage()
       case 'settings': return settings?.()
     }
   }
@@ -195,6 +200,8 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     copy: copy ?? copyText,
     // ctrl-n everywhere but the start wizard itself.
     newReview: screen.name === 'start' ? undefined : { run: newReview, reason: starter ? undefined : 'no review can start here' },
+    // `u` everywhere but Usage itself, the start wizard and settings, where `u` undoes a change.
+    usage: screen.name === 'usage' || screen.name === 'start' || screen.name === 'settings' ? undefined : usage,
   }
 
   /** A run's review: the report's tabs while it has one, then Stages, all in one strip. */
@@ -292,6 +299,10 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     }
 
     if (screen.name === 'run') return reviewScreen(screen)
+
+    if (screen.name === 'usage') {
+      return <Usage source={source} width={width} height={height} onBack={back(pick)} onPick={pick} onSettings={settings} />
+    }
 
     {
       const under = stack[stack.length - 2]

@@ -6,7 +6,7 @@ exports[`report browser actions > picks another run with r, and opens the picker
   … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ … │  ● Finished 2
   … │  › PR #7    #1  standard     5 findings · open                                  Nov 20 10:00
-    │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
+  … │    PR #7    #2  standard QA  ✓ done                                             Nov 21 09:00
     │
     │
     │
@@ -231,12 +231,12 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
     e                   open path:line in $VISUAL or $EDI…
     f                   finding file: record that you fil…
     d                   finding dismiss: contradicted, de…
+    u                   usage: tokens, runs and findings …
     r                   history: every run here, finished…
     esc                 clear the filter, else back to th…
     ctrl-p, :           the command palette: type to filt…
     tab                 move between the list and the det…
     ?                   this help; esc or ? closes it
-    q, Ctrl-C           quit; a review goes on without it
  HELP  ↑/↓ scroll · esc close · ? help · q quit"
 `;
 
@@ -292,7 +292,7 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
 ▌ … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   … │  ● Cases 6
   … │  › ✓  H  A timeout retries once  Worked
-    │    ✗  H  Two timeouts report failure  Failed
+  … │    ✗  H  Two timeouts report failure  Failed
     │    ?  H  Another tenant cannot read the task  Couldn't tell
     │    ✗  H  Offline save retries on reconnect  Failed
     │    ·  M  Retry is logged  Not tested
@@ -325,7 +325,7 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
 ▌ … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   … │  ● Cases 6
   … │    ✓  H  A timeout retries once  Worked
-    │    ✗  H  Two timeouts report failure  Failed
+  … │    ✗  H  Two timeouts report failure  Failed
     │    ?  H  Another tenant cannot read the task  Couldn't tell
     │    ✗  H  Offline save retries on reconnect  Failed
     │    ·  M  Retry is logged  Not tested
@@ -358,7 +358,7 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
 ▌ … │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
   … │  No reading guide for this run.
   … │
-    │
+  … │
     │
     │
     │
@@ -391,7 +391,7 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
 ▌ … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   … │  ● Cases 6
   … │  › ✓  H  A timeout retries once  Worked
-    │    ✗  H  Two timeouts report failure  Failed
+  … │    ✗  H  Two timeouts report failure  Failed
     │    ?  H  Another tenant cannot read the task  Couldn't tell
     │    ✗  H  Offline save retries on reconnect  Failed
     │    ·  M  Retry is logged  Not tested
@@ -424,7 +424,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
 ▌ … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   … │  ● Blockers 1
   … │     H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
-    │
+  … │
     │  ● Should fix 2
     │  ›  H  A retry can save twice  src/task.ts:12
     │     M  Timeout error is swallowed  src/task.ts:30
@@ -457,7 +457,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
 ▌ … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   … │  ● Blockers 1
   … │  ›  H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
-    │
+  … │
     │
     │
     │
@@ -490,7 +490,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
 ▌ … │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
   … │  ● Read closely 4
   … │  › src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
-    │    src/task.ts:12  +8  Should fix finding
+  … │    src/task.ts:12  +8  Should fix finding
     │    tests/task.test.ts:18  +16  Test improvement finding
     │    src/log.ts:7  +2  Follow-up finding
     │
@@ -523,7 +523,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
 ▌ … │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
   … │  ● Read closely 4
   … │  › src/api/tasks.ts:41  +24  Blocker finding; Touches tenant isolation
-    │    src/task.ts:12  +8  Should fix finding
+  … │    src/task.ts:12  +8  Should fix finding
     │    tests/task.test.ts:18  +16  Test improvement finding
     │    src/log.ts:7  +2  Follow-up finding
     │
@@ -556,7 +556,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
 ▌ … │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   … │    ↑ / ↓, j / k        move
   … │    g / G, PgUp / PgDn  first, last, half a page
-    │    enter, space        the selected row's details: into the pane under the list to scroll i…
+  … │    enter, space        the selected row's details: into the pane under the list to scroll i…
     │    ← / →, h / l        switch tabs; 1-3 and [ / ] too
     │    c                   copy the selected row as Markdown: a finding, a file of the reading …
     │    C                   copy the whole tab as Markdown: every finding, the whole reading gui…
@@ -564,6 +564,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │    e                   open path:line in $VISUAL or $EDITOR
     │    f                   finding file: record that you filed it, and where
     │    d                   finding dismiss: contradicted, decided or not worth it
+    │    u                   usage: tokens, runs and findings over every review here
     │    r                   history: every run here, finished or still going
     │    esc                 clear the filter, else back to the list, else fold the row, else the…
     │    ctrl-p, :           the command palette: type to filter, enter runs, esc closes
@@ -579,7 +580,6 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │
     │
     │
-    │
  HELP  esc close · ? help · q quit"
 `;
 
@@ -589,7 +589,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
 ▌ … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   … │  ● Blockers 1
   … │  ›  H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
-    │
+  … │
     │  ● Should fix 2
     │     H  A retry can save twice  src/task.ts:12
     │     M  Timeout error is swallowed  src/task.ts:30
@@ -622,7 +622,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
 ▌ … │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   … │  ● Blockers 1
   … │     H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
-    │
+  … │
     │  ● Should fix 2
     │  ›  H  A retry can save twice  src/task.ts:12
     │     M  Timeout error is swallowed  src/task.ts:30
