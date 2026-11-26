@@ -16,7 +16,7 @@ reviewkit ui 42-3     # that run
 
 The verdict comes first: request changes, ask before approving, or nothing blocks, with the counts and the risk. A QA run shows its outcome line instead, and says it is not a code review. Below it are tabs (`tab`, `h`/`l` or the number keys):
 
-- **Findings**: Blockers, Should fix, then Also noted (test improvements and follow-ups). `enter` expands a finding to its `path:line` and quote, its evidence, what to check, why, the fix, any verification, and your decision if you made one. `e` opens `path:line` in `$VISUAL` or `$EDITOR` (vi without either), and the browser comes back when the editor exits. The path is opened in this checkout.
+- **Findings**: Blockers, Should fix, then Also noted (test improvements and follow-ups). `enter` expands a finding to its `path:line` and quote, its evidence, what to check, why, the fix, any verification, and your decision if you made one. `e` opens `path:line` in `$VISUAL` or `$EDITOR` (vi without either), and the browser comes back when the editor exits. The path is opened in this checkout, and only inside the repository: a path that leads out of it (`../`, absolute, or through a symlink) isn't opened.
 - **Reading guide**: Read closely, Skim and Safe to skip, each file with its changed lines and the evidence for its group ([How attention is assigned](the-report.md#how-attention-is-assigned)).
 - **Hand-off** (QA runs): each case, riskiest first, with what probing it showed, then the checks left for a person: steps, expected result, how to try to break it, and the result once recorded. A code review with manual checks has them in a **Manual checks** tab.
 
@@ -28,6 +28,6 @@ On the Findings tab, `f` records that you filed the selected finding, with an op
 
 ## Terminals
 
-It draws on the terminal's alternate screen, so your scrollback is untouched, in the terminal's own 16 colours, so a light or dark theme applies its palette. With `NO_COLOR` set it draws no colour, and `›` marks the selected row. Below 40×10 it says the terminal is too small; long lines are cut to the width. Text from a review is drawn as text only: escape sequences and control characters in it (colours, links, clears, clipboard writes) are removed before they reach the terminal.
+It draws on the terminal's alternate screen, so your scrollback is untouched, in the terminal's own 16 colours, so a light or dark theme applies its palette. With `NO_COLOR` set it draws no colour, and `›` marks the selected row. Below 40×10 it says the terminal is too small; long lines are cut to the width. Text from a review is drawn as text only: escape sequences, control characters and invisible format characters in it (colours, links, clears, clipboard writes, bidi overrides) are removed before they reach the terminal.
 
 The browser is the first screen of [#124](https://github.com/MBrunoS/reviewkit/issues/124). Run progress, the start wizard, and history and settings come later.

@@ -1,7 +1,7 @@
 /** What each tab of the report browser lists: findings, the reading guide, and the QA hand-off. */
 import { Text } from 'ink'
 import {
-  disputed, guideEntries, handoff, howTested, locationOf, locationText, SECTIONS, titleOf, GROUPS,
+  disputed, guideEntries, lineOf, handoff, howTested, locationOf, locationText, SECTIONS, titleOf, GROUPS,
   type Mark, type Review, type ReviewFinding,
 } from '../model'
 import { CHECK_GLYPH, GLYPH, MUTED, OUTCOME_GLYPH, riskColor, TONE } from '../theme'
@@ -62,11 +62,11 @@ export function guideSections(review: Review): Section[] {
       heading: `${group} (${inGroup.length})`,
       items: inGroup.map((entry) => ({
         id: `${group}:${entry.path}`,
-        location: { path: entry.path, line: entry.line },
+        location: { path: entry.path, line: lineOf(entry.line) },
         search: [entry.path, ...entry.evidence, entry.why],
         head: (selected: boolean) => (
           <Text>
-            <Text bold={selected}>{entry.path}:{entry.line}</Text>
+            <Text bold={selected}>{entry.path}:{lineOf(entry.line)}</Text>
             <Text color={MUTED}>  +{entry.changed}{entry.removed ? ' removed' : ''}  </Text>
             {entry.evidence.join('; ')}
           </Text>

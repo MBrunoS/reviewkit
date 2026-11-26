@@ -1,12 +1,12 @@
 // The TUI's data source against a real state database: what it reads is what status and
 // finding status read, and f/d record decisions exactly as finding file|dismiss do.
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { runStatus } from '../../../scripts/review/lifecycle'
-import { getRun, openRepoDb } from '../../../scripts/review/state'
-import { editorCommand } from '../../../scripts/tui/editor'
+import { getRun, openDb, openRepoDb } from '../../../scripts/review/state'
+import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
 import { ACTIONS } from '../../../scripts/tui/screens/ReportBrowser'
 import { initialRun, openSource } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
@@ -96,5 +96,64 @@ describe('the editor command', () => {
     expect(editorCommand({ EDITOR: 'nvim' }, '/r/a.ts', 3)).toEqual({ command: 'nvim', args: ['+3', '/r/a.ts'] })
     expect(editorCommand({ EDITOR: 'nano', VISUAL: 'code --wait' }, '/r/a.ts', 3)).toEqual({ command: 'code', args: ['--wait', '--goto', '/r/a.ts:3'] })
     expect(editorCommand({ EDITOR: '/usr/local/bin/subl' }, '/r/a.ts', 3)).toEqual({ command: '/usr/local/bin/subl', args: ['/r/a.ts:3'] })
+  })
+
+  it('passes only a positive whole line number: vi runs +<text> as an Ex command', () => {
+    for (const line of ['1|!touch PWNED', '12', 0, -3, 2.5, Number.NaN, undefined, null]) {
+      expect(editorCommand({ EDITOR: 'vim' }, '/r/a.ts', line).args, String(line)).toEqual(['+1', '/r/a.ts'])
+    }
+  })
+
+  it('opens only files inside the repository', () => {
+    const outside = join(dir, 'outside.txt')
+    writeFileSync(outside, 'secret\n')
+    mkdirSync(join(root, 'docs'))
+    symlinkSync(outside, join(root, 'docs', 'link.txt'))
+    expect(checkoutFile(root, 'src/task.ts')).toEqual({ file: join(root, 'src', 'task.ts') })
+    expect(checkoutFile(root, '../outside.txt')).toEqual({ problem: '../outside.txt is outside this repository; not opening it.' })
+    expect(checkoutFile(root, '../../../../etc/passwd')).toMatchObject({ problem: expect.stringMatching(/outside this repository/) })
+    expect(checkoutFile(root, '/etc/passwd')).toMatchObject({ problem: expect.stringMatching(/outside this repository/) })
+    expect(checkoutFile(root, 'docs/link.txt')).toEqual({ problem: 'docs/link.txt leads outside this repository; not opening it.' })
+    expect(checkoutFile(root, 'src/gone.ts')).toMatchObject({ problem: expect.stringMatching(/isn't in this checkout/) })
+  })
+})
+
+describe("a run's workspace review.json", () => {
+  /** A finished run whose database copy of the review is gone, leaving the workspace file. */
+  function workspaceOnly(review: unknown) {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    try {
+      db.prepare('DELETE FROM review_records WHERE run = ?').run(run.key)
+    } finally {
+      db.close()
+    }
+    mkdirSync(join(root, run.workspace), { recursive: true })
+    writeFileSync(join(root, run.workspace, 'review.json'), typeof review === 'string' ? review : JSON.stringify(review))
+    return run
+  }
+
+  it('is read when it is a valid review', () => {
+    const run = workspaceOnly({ ...codeReview(), reviewId: '7-1' })
+    const source = openSource(root)
+    try {
+      expect(source.open(run.id).review?.findings).toHaveLength(5)
+    } finally {
+      source.close()
+    }
+  })
+
+  it('is refused when it fails the review schema, or is not JSON', () => {
+    const bad = codeReview()
+    Object.assign(bad.findings[0], { startLine: '1|!touch PWNED' })
+    const run = workspaceOnly(bad)
+    const source = openSource(root)
+    try {
+      expect(() => source.open(run.id)).toThrow(/review\.json isn't a valid review/)
+      writeFileSync(join(root, run.workspace, 'review.json'), '{ nope')
+      expect(() => source.open(run.id)).toThrow(/review\.json isn't JSON/)
+    } finally {
+      source.close()
+    }
   })
 })

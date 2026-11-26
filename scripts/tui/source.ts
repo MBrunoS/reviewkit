@@ -6,6 +6,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
 import { runStatus } from '../review/lifecycle'
 import { repoRoot } from '../review/run-context'
@@ -54,12 +55,22 @@ function summaryOf(run: Run & { findingCount?: number }): RunSummary {
   }
 }
 
-/** The structured review a finished run keeps: the database's copy, which survives cleanup, else the workspace's review.json. */
+/** The structured review a finished run keeps: the database's copy, which survives cleanup, else the workspace's review.json once it passes the review schema. */
 export function reviewOfRun(db: Db, run: Run): Review | undefined {
   const stored = reviewRecordOf(db, run.key)?.review
   if (stored?.findings) return stored
   const file = join(run.root, run.workspace, 'review.json')
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) as Review : undefined
+  if (!existsSync(file)) return undefined
+  // The workspace copy is a file anyone can edit: check it as `check review` does before drawing it.
+  let review: unknown
+  try {
+    review = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    throw new Error(`reviewkit ui: run ${run.id}'s review.json isn't JSON (${(error as Error).message}); \`reviewkit report ${run.id} --show\` prints its report`)
+  }
+  const problems = reviewProblems(review)
+  if (problems.length) throw new Error(`reviewkit ui: run ${run.id}'s review.json isn't a valid review: ${problems[0]}`)
+  return review as Review
 }
 
 export function openSource(root = repoRoot()): ReviewSource {

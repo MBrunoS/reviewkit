@@ -156,6 +156,20 @@ describe('a terminal too small', () => {
   })
 })
 
+describe('the editor key', () => {
+  it('refuses a path outside the repository, and says so', async () => {
+    const review = codeReview()
+    Object.assign(review.findings[0], { path: '../../../../etc/passwd' })
+    const { source } = fixtureSource([{ id: '7-1', review }])
+    const app = render(<App source={source} initial={source.open('7-1')} size={SIZES[0]} />)
+    await settle()
+    app.stdin.write('e')
+    await settle()
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('../../../../etc/passwd is outside this repository; not opening it.')
+    app.unmount()
+  })
+})
+
 describe('review text in the terminal', () => {
   it('draws escape sequences in review text as nothing: no links, clipboard, colour, hidden text or clears', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: hostileReview() }])
@@ -171,7 +185,7 @@ describe('review text in the terminal', () => {
     for (const frame of frames) expect(frame).not.toMatch(INJECTED)
     const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
     // The text around the escapes still shows.
-    for (const text of ['Tenant', 'click here', 'red', 'hidden', 'Fix', 'Guide', 'refused  here']) expect(all).toContain(text)
+    for (const text of ['Tenant', 'click here', 'red', 'hidden', 'zerowidthbidiisobommark', 'Fix', 'Guide', 'refused  here']) expect(all).toContain(text)
     app.unmount()
   })
 })

@@ -128,6 +128,20 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     expect(after).toContain('Blockers')
   })
 
+  it('gives the editor line 1 for a line that is not a number, so vi runs no command from it', () => {
+    const review = codeReview()
+    // The database copy isn't schema-checked when read; the editor must not trust its line.
+    Object.assign(review.findings[0], { path: 'src/task.ts', startLine: '1|!touch PWNED' })
+    seedRun(env.REVIEWKIT_STATE_DB!, root, review, { head: 'h2' })
+    const args = join(dir, 'editor-args')
+    const editor = join(dir, 'editor.sh')
+    writeFileSync(editor, `#!/bin/sh\nprintf '%s\\n' "$@" > '${args}'\necho EDITOR-RAN\n`)
+    chmodSync(editor, 0o755)
+    const result = drive(['ui'], [{ wait: 'Blockers' }, { sleep: 0.2 }, { send: 'e' }, { wait: 'EDITOR-RAN' }, { wait: 'opened src/task.ts:1' }, { send: 'q' }], { EDITOR: editor })
+    leftCleanly(result)
+    expect(readFileSync(args, 'utf8').split('\n').slice(0, 2)).toEqual(['+1', join(root, 'src', 'task.ts')])
+  })
+
   it('draws no colour with NO_COLOR, and colour without it', () => {
     const plain = drive(['ui'], [{ wait: 'Blockers' }, { sleep: 0.3 }, { send: 'q' }], { NO_COLOR: '1' })
     leftCleanly(plain)

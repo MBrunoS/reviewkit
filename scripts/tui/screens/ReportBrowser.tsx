@@ -3,11 +3,9 @@
  * reading guide and, for a QA run, the hand-off. `f` and `d` record the
  * reviewer's decision through the same function as `finding file|dismiss`.
  */
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { useState } from 'react'
 import { Box, Text, useApp, useInput, type Key } from 'ink'
-import { openInEditor } from '../editor'
+import { checkoutFile, openInEditor } from '../editor'
 import { isQa, safeText, type Review } from '../model'
 import type { OpenedRun, ReviewSource } from '../source'
 import { ACCENT, MUTED, TONE } from '../theme'
@@ -113,10 +111,10 @@ export function ReportBrowser({ opened, source, width, height, onPick, onReload 
   const openEditor = async () => {
     const at = selected?.location
     if (!at) return setMessage({ text: 'Nothing to open here: this row has no path:line.' })
-    const file = join(source.root, at.path)
-    if (!existsSync(file)) return setMessage({ text: `${at.path} isn't in this checkout (${source.root}).`, tone: 'warn' })
+    const found = checkoutFile(source.root, at.path)
+    if ('problem' in found) return setMessage({ text: found.problem, tone: 'warn' })
     let problem: string | undefined
-    await suspendTerminal(() => { problem = openInEditor(file, at.line) })
+    await suspendTerminal(() => { problem = openInEditor(found.file, at.line) })
     setMessage(problem ? { text: problem, tone: 'bad' } : { text: `opened ${at.path}:${at.line}` })
   }
 

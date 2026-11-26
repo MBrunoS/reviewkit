@@ -39,9 +39,12 @@ export function sectionOf(finding: ReviewFinding): SectionName {
   return SECTIONS.find((section) => (section.categories as readonly string[]).includes(finding.category))!.name
 }
 
+/** A 1-based line number, or 1 for anything that isn't one. */
+export const lineOf = (line: unknown): number => (typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : 1)
+
 /** Where a finding points, when it points at code (a scope finding doesn't). */
 export function locationOf(finding: ReviewFinding): { path: string; line: number } | undefined {
-  return 'path' in finding && finding.path ? { path: finding.path, line: finding.startLine ?? 1 } : undefined
+  return 'path' in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : undefined
 }
 
 export const locationText = (at: { path: string; line?: number } | undefined): string => (at ? `${at.path}:${at.line ?? 1}` : '')
@@ -137,13 +140,15 @@ export function matches(query: string, ...texts: (string | undefined)[]): boolea
 const ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g
 /** Every C0 and C1 control character but newline and tab, and DEL: what's left of a sequence, or a lone control. */
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g
+/** Invisible format characters (Unicode Cf) that reorder or hide text: bidi overrides and isolates, zero-width characters, the BOM. */
+const FORMAT = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g
 
 /**
  * Text from a review, the state database, a path or an error, made safe to
- * draw: escape sequences and control characters removed, so review text can't
+ * draw: escape sequences, control characters and invisible format characters removed, so review text can't
  * colour, hide, link, clear or write to the clipboard of the reader's terminal.
  */
-export const safeText = (text: string): string => text.replace(ESCAPE_SEQUENCE, '').replace(CONTROL, '')
+export const safeText = (text: string): string => text.replace(ESCAPE_SEQUENCE, '').replace(CONTROL, '').replace(FORMAT, '')
 
 /** safeText on every string in `value`: objects, arrays and maps, keys included. */
 export function sanitize<T>(value: T): T {

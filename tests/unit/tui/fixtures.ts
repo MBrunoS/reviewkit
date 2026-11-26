@@ -16,6 +16,7 @@ export const PAYLOADS = {
   clear: '\u001B[2J\u001B[H',
   csi8: '\u009B31m',
   title: '\u001B]0;pwned\u001B\\',
+  format: 'zero\u200Dwidth\u202Ebidi\u2066iso\u2069\uFEFFbom\u061Cmark',
 } as const
 const evil = Object.values(PAYLOADS).join(' ')
 
@@ -30,8 +31,8 @@ export function hostileReview(): Review {
   return review
 }
 
-/** What must never reach the terminal from review text: OSC strings, a clear, hidden text, an 8-bit CSI, the payload's own colour. */
-export const INJECTED = /\u001B\]|\u001B\[2J|\u001B\[8m|\u009B|\u001B\[31mred/
+/** What must never reach the terminal from review text: OSC strings, a clear, hidden text, an 8-bit CSI, the payload's own colour, invisible format characters. */
+export const INJECTED = /\u001B\]|\u001B\[2J|\u001B\[8m|\u009B|\u001B\[31mred|[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/
 
 /** A ReviewSource over fixture reviews instead of the state database; it records the decisions asked of it. */
 export function fixtureSource(runs: { id: string; review: Review; finishedAt?: string }[]) {

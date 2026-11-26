@@ -2098,8 +2098,8 @@ var require_react_reconciler_production = __commonJS({
           currentEntangledActionThenable = {
             status: "pending",
             value: void 0,
-            then: function(resolve2) {
-              entangledListeners.push(resolve2);
+            then: function(resolve3) {
+              entangledListeners.push(resolve3);
             }
           };
         }
@@ -2122,8 +2122,8 @@ var require_react_reconciler_production = __commonJS({
           status: "pending",
           value: null,
           reason: null,
-          then: function(resolve2) {
-            listeners.push(resolve2);
+          then: function(resolve3) {
+            listeners.push(resolve3);
           }
         };
         thenable.then(
@@ -10180,21 +10180,21 @@ var init_devtools_stub = __esm({
 var isDevToolsReachable, is_devtools_reachable_default;
 var init_is_devtools_reachable = __esm({
   "node_modules/.pnpm/ink@8.0.0_@types+react@19.3.3_react@19.3.1/node_modules/ink/build/is-devtools-reachable.js"() {
-    isDevToolsReachable = async (url = "ws://localhost:8097", timeoutMs = 2e3) => new Promise((resolve2) => {
+    isDevToolsReachable = async (url = "ws://localhost:8097", timeoutMs = 2e3) => new Promise((resolve3) => {
       const socket = new WebSocket(url);
       const timeout = setTimeout(() => {
-        resolve2(false);
+        resolve3(false);
         socket.close();
       }, timeoutMs);
       timeout.unref();
       socket.addEventListener("open", () => {
         clearTimeout(timeout);
         socket.close();
-        resolve2(true);
+        resolve3(true);
       });
       socket.addEventListener("error", () => {
         clearTimeout(timeout);
-        resolve2(false);
+        resolve3(false);
       });
     });
     is_devtools_reachable_default = isDevToolsReachable;
@@ -13694,7 +13694,7 @@ var require_compile = __commonJS({
       const schOrFunc = root.refs[ref];
       if (schOrFunc)
         return schOrFunc;
-      let _sch = resolve2.call(this, root, ref);
+      let _sch = resolve3.call(this, root, ref);
       if (_sch === void 0) {
         const schema = (_a = root.localRefs) === null || _a === void 0 ? void 0 : _a[ref];
         const { schemaId } = this.opts;
@@ -13721,7 +13721,7 @@ var require_compile = __commonJS({
     function sameSchemaEnv(s1, s2) {
       return s1.schema === s2.schema && s1.root === s2.root && s1.baseId === s2.baseId;
     }
-    function resolve2(root, ref) {
+    function resolve3(root, ref) {
       let sch;
       while (typeof (sch = this.refs[ref]) == "string")
         ref = sch;
@@ -14585,7 +14585,7 @@ var require_fast_uri = __commonJS({
       }
       return uri;
     }
-    function resolve2(baseURI, relativeURI, options) {
+    function resolve3(baseURI, relativeURI, options) {
       const schemelessOptions = options ? Object.assign({ scheme: "null" }, options) : { scheme: "null" };
       const {
         parsed: baseParsed,
@@ -14621,50 +14621,50 @@ var require_fast_uri = __commonJS({
       schemelessOptions.skipEscape = true;
       return serialize(resolved, schemelessOptions);
     }
-    function resolveComponent(base, relative2, options, skipNormalization) {
+    function resolveComponent(base, relative3, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
         base = parse(serialize(base, options), options);
-        relative2 = parse(serialize(relative2, options), options);
+        relative3 = parse(serialize(relative3, options), options);
       }
       options = options || {};
-      if (!options.tolerant && relative2.scheme) {
-        target.scheme = relative2.scheme;
-        target.userinfo = relative2.userinfo;
-        target.host = relative2.host;
-        target.port = relative2.port;
-        target.path = removeDotSegments(relative2.path || "");
-        target.query = relative2.query;
+      if (!options.tolerant && relative3.scheme) {
+        target.scheme = relative3.scheme;
+        target.userinfo = relative3.userinfo;
+        target.host = relative3.host;
+        target.port = relative3.port;
+        target.path = removeDotSegments(relative3.path || "");
+        target.query = relative3.query;
       } else {
-        if (relative2.userinfo !== void 0 || relative2.host !== void 0 || relative2.port !== void 0) {
-          target.userinfo = relative2.userinfo;
-          target.host = relative2.host;
-          target.port = relative2.port;
-          target.path = removeDotSegments(relative2.path || "");
-          target.query = relative2.query;
+        if (relative3.userinfo !== void 0 || relative3.host !== void 0 || relative3.port !== void 0) {
+          target.userinfo = relative3.userinfo;
+          target.host = relative3.host;
+          target.port = relative3.port;
+          target.path = removeDotSegments(relative3.path || "");
+          target.query = relative3.query;
         } else {
-          if (!relative2.path) {
+          if (!relative3.path) {
             target.path = base.path;
-            if (relative2.query !== void 0) {
-              target.query = relative2.query;
+            if (relative3.query !== void 0) {
+              target.query = relative3.query;
             } else {
               target.query = base.query;
             }
           } else {
-            if (relative2.path[0] === "/") {
-              target.path = removeDotSegments(relative2.path);
+            if (relative3.path[0] === "/") {
+              target.path = removeDotSegments(relative3.path);
             } else {
               const baseHasAuthority = base.userinfo !== void 0 || base.host !== void 0 || base.port !== void 0;
               if (baseHasAuthority && !base.path) {
-                target.path = "/" + relative2.path;
+                target.path = "/" + relative3.path;
               } else if (!base.path) {
-                target.path = relative2.path;
+                target.path = relative3.path;
               } else {
-                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative2.path;
+                target.path = base.path.slice(0, base.path.lastIndexOf("/") + 1) + relative3.path;
               }
               target.path = base.scheme === void 0 && !baseHasAuthority && target.path[0] !== "/" ? removeDotSegmentsRelative(target.path) : removeDotSegments(target.path);
             }
-            target.query = relative2.query;
+            target.query = relative3.query;
           }
           target.userinfo = base.userinfo;
           target.host = base.host;
@@ -14672,7 +14672,7 @@ var require_fast_uri = __commonJS({
         }
         target.scheme = base.scheme;
       }
-      target.fragment = relative2.fragment;
+      target.fragment = relative3.fragment;
       return target;
     }
     function equal(uriA, uriB, options) {
@@ -14976,7 +14976,7 @@ var require_fast_uri = __commonJS({
     var fastUri = {
       SCHEMES,
       normalize,
-      resolve: resolve2,
+      resolve: resolve3,
       resolveComponent,
       equal,
       serialize,
@@ -19786,7 +19786,6 @@ var init_report = __esm({
     init_budget();
     init_evidence();
     init_ultra_lenses();
-    init_config();
     init_reading_guide();
     init_manual_checklist();
     init_review_content();
@@ -29979,8 +29978,8 @@ var RootNodeContext_default = RootNodeContext;
 // node_modules/.pnpm/ink@8.0.0_@types+react@19.3.3_react@19.3.1/node_modules/ink/build/ink.js
 var noop = () => {
 };
-var yieldImmediate = async () => new Promise((resolve2) => {
-  setImmediate(resolve2);
+var yieldImmediate = async () => new Promise((resolve3) => {
+  setImmediate(resolve3);
 });
 var isWindowsConsole = process12.platform === "win32";
 var homeAndEraseDown = base_exports.cursorTo(0, 0) + base_exports.eraseDown;
@@ -30242,8 +30241,8 @@ var Ink = class {
       };
     }
     this.initKittyKeyboard();
-    this.exitPromise = new Promise((resolve2, reject) => {
-      this.resolveExitPromise = resolve2;
+    this.exitPromise = new Promise((resolve3, reject) => {
+      this.resolveExitPromise = resolve3;
       this.rejectExitPromise = reject;
     });
     void this.exitPromise.catch(noop);
@@ -30709,9 +30708,9 @@ var Ink = class {
     settleThrottle(this.throttledOnRender, canWriteToStdout);
     settleThrottle(this.throttledLog, canWriteToStdout);
     if (canWriteToStdout) {
-      await new Promise((resolve2) => {
+      await new Promise((resolve3) => {
         this.options.stdout.write("", () => {
-          resolve2();
+          resolve3();
         });
       });
       return;
@@ -30986,8 +30985,9 @@ var SECTIONS2 = [
 ];
 var GROUPS = READING_GROUPS;
 var isQa = (review) => review.purpose === "testing";
+var lineOf = (line) => typeof line === "number" && Number.isInteger(line) && line > 0 ? line : 1;
 function locationOf(finding) {
-  return "path" in finding && finding.path ? { path: finding.path, line: finding.startLine ?? 1 } : void 0;
+  return "path" in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
 }
 var locationText = (at) => at ? `${at.path}:${at.line ?? 1}` : "";
 var titleOf2 = (finding) => finding.title ?? finding.rule;
@@ -31066,7 +31066,8 @@ function matches(query, ...texts) {
 }
 var ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g;
 var CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
-var safeText = (text2) => text2.replace(ESCAPE_SEQUENCE, "").replace(CONTROL, "");
+var FORMAT = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+var safeText = (text2) => text2.replace(ESCAPE_SEQUENCE, "").replace(CONTROL, "").replace(FORMAT, "");
 function sanitize(value) {
   if (typeof value === "string") return safeText(value);
   if (Array.isArray(value)) return value.map(sanitize);
@@ -31076,6 +31077,7 @@ function sanitize(value) {
 }
 
 // scripts/tui/source.ts
+init_check_review();
 init_findings();
 init_lifecycle();
 init_run_context();
@@ -31101,7 +31103,16 @@ function reviewOfRun(db, run) {
   const stored = reviewRecordOf(db, run.key)?.review;
   if (stored?.findings) return stored;
   const file = join5(run.root, run.workspace, "review.json");
-  return existsSync3(file) ? JSON.parse(readFileSync4(file, "utf8")) : void 0;
+  if (!existsSync3(file)) return void 0;
+  let review;
+  try {
+    review = JSON.parse(readFileSync4(file, "utf8"));
+  } catch (error) {
+    throw new Error(`reviewkit ui: run ${run.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run.id} --show\` prints its report`);
+  }
+  const problems = reviewProblems(review);
+  if (problems.length) throw new Error(`reviewkit ui: run ${run.id}'s review.json isn't a valid review: ${problems[0]}`);
+  return review;
 }
 function openSource(root = repoRoot()) {
   const { db, repo } = openRepoDb(root);
@@ -31171,18 +31182,29 @@ function safeSource(source) {
 
 // scripts/tui/screens/ReportBrowser.tsx
 var import_react37 = __toESM(require_react(), 1);
-import { existsSync as existsSync4 } from "node:fs";
-import { join as join6 } from "node:path";
 
 // scripts/tui/editor.ts
 import { spawnSync } from "node:child_process";
-import { basename } from "node:path";
-function editorCommand(env3, file, line) {
+import { existsSync as existsSync4, realpathSync } from "node:fs";
+import { basename, isAbsolute as isAbsolute2, relative as relative2, resolve as resolve2 } from "node:path";
+function editorCommand(env3, file, at) {
+  const line = typeof at === "number" && Number.isInteger(at) && at > 0 ? at : 1;
   const [command, ...own] = (env3.VISUAL || env3.EDITOR || "vi").trim().split(/\s+/);
   const name = basename(command).replace(/\.exe$/i, "");
   if (/^(code|code-insiders|codium|cursor|windsurf)$/.test(name)) return { command, args: [...own, "--goto", `${file}:${line}`] };
   if (/^(subl|zed|hx|helix)$/.test(name)) return { command, args: [...own, `${file}:${line}`] };
   return { command, args: [...own, `+${line}`, file] };
+}
+function checkoutFile(root, path) {
+  const inside = (base, file2) => {
+    const rel = relative2(base, file2);
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute2(rel);
+  };
+  const file = resolve2(root, path);
+  if (!inside(root, file)) return { problem: `${path} is outside this repository; not opening it.` };
+  if (!existsSync4(file)) return { problem: `${path} isn't in this checkout (${root}).` };
+  if (!inside(realpathSync(root), realpathSync(file))) return { problem: `${path} leads outside this repository; not opening it.` };
+  return { file };
 }
 function openInEditor(file, line, env3 = process.env) {
   const { command, args } = editorCommand(env3, file, line);
@@ -31358,13 +31380,13 @@ function guideSections(review) {
       heading: `${group} (${inGroup.length})`,
       items: inGroup.map((entry) => ({
         id: `${group}:${entry.path}`,
-        location: { path: entry.path, line: entry.line },
+        location: { path: entry.path, line: lineOf(entry.line) },
         search: [entry.path, ...entry.evidence, entry.why],
         head: (selected) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { bold: selected, children: [
             entry.path,
             ":",
-            entry.line
+            lineOf(entry.line)
           ] }),
           /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Text, { color: MUTED, children: [
             "  +",
@@ -31559,11 +31581,11 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload }) {
   const openEditor = async () => {
     const at = selected?.location;
     if (!at) return setMessage({ text: "Nothing to open here: this row has no path:line." });
-    const file = join6(source.root, at.path);
-    if (!existsSync4(file)) return setMessage({ text: `${at.path} isn't in this checkout (${source.root}).`, tone: "warn" });
+    const found = checkoutFile(source.root, at.path);
+    if ("problem" in found) return setMessage({ text: found.problem, tone: "warn" });
     let problem;
     await suspendTerminal(() => {
-      problem = openInEditor(file, at.line);
+      problem = openInEditor(found.file, at.line);
     });
     setMessage(problem ? { text: problem, tone: "bad" } : { text: `opened ${at.path}:${at.line}` });
   };
