@@ -42,21 +42,29 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 ));
 
 // scripts/review/markdown.ts
-function markdownHeadings(lines) {
+function markdownLines(lines) {
   let fence;
-  return lines.flatMap((line, index) => {
+  const headings = [];
+  const fenced = /* @__PURE__ */ new Set();
+  lines.forEach((line, index) => {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = void 0;
-      return [];
+      fenced.add(index);
+      if (marker && marker[1][0] === fence.marker[0] && marker[1].length >= fence.marker.length && !marker[2].trim()) fence = void 0;
+      return;
     }
-    if (marker) {
-      fence = marker[1];
-      return [];
+    if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+      fence = { marker: marker[1], index };
+      fenced.add(index);
+      return;
     }
-    const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(line);
-    return heading ? [{ level: heading[1].length, title: heading[2].trim(), index }] : [];
+    const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?\s*$/.exec(line);
+    if (heading) headings.push({ level: heading[1].length, title: heading[2].trim(), index });
   });
+  return { headings, fenced, ...fence ? { unclosedFence: fence.index } : {} };
+}
+function markdownHeadings(lines) {
+  return markdownLines(lines).headings;
 }
 function sectionPattern(heading, { flags = "m", stopAt } = {}) {
   return new RegExp(`^(## ${heading})([\\s\\S]*?)(?=^## |${stopAt ? `${stopAt}|` : ""}$(?![\\s\\S]))`, flags);
@@ -82,12 +90,13 @@ function pathRules(notes, section) {
   const patterns = [];
   const errors = [];
   const lines = notes.split(/\r?\n/);
-  const headings = new Map(markdownHeadings(lines).filter(({ level }) => level <= 2).map(({ index, title }) => [index, title]));
+  const fenced = closedFences(lines);
   let inSection = false;
   lines.forEach((line, i) => {
-    const heading = headings.get(i);
-    if (heading !== void 0) inSection = heading === section;
-    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
+    if (fenced.has(i)) return;
+    const heading = HEADING.exec(line);
+    if (heading) inSection = heading[1].trimEnd() === section;
+    const bullet = inSection ? BULLET.exec(line) : null;
     if (!bullet) return;
     try {
       patterns.push(new RegExp(bullet[1]));
@@ -97,10 +106,33 @@ function pathRules(notes, section) {
   });
   return { patterns, errors };
 }
+function closedFences(lines) {
+  const { fenced, unclosedFence } = markdownLines(lines);
+  return unclosedFence === void 0 ? fenced : /* @__PURE__ */ new Set();
+}
+function pathRuleWarnings(notes) {
+  const lines = notes.split(/\r?\n/);
+  const { fenced, unclosedFence } = markdownLines(lines);
+  if (unclosedFence !== void 0) {
+    return [`line ${unclosedFence + 1}: a code fence opens here and never closes, so its fences are ignored when reading ${PATH_RULE_SECTIONS.join(", ")}. Close it with a matching fence line.`];
+  }
+  let section;
+  return lines.flatMap((line, i) => {
+    const heading = HEADING.exec(line)?.[1].trimEnd();
+    if (heading !== void 0) section = PATH_RULE_SECTIONS.includes(heading) ? heading : void 0;
+    if (!fenced.has(i) || !section) return [];
+    if (heading !== void 0) return [`line ${i + 1}: "${line.trim()}" is inside a code fence, so it starts no section`];
+    return BULLET.test(line) ? [`line ${i + 1}: a ${section} bullet is inside a code fence, so it is not a rule`] : [];
+  });
+}
+var PATH_RULE_SECTIONS, HEADING, BULLET;
 var init_path_rules = __esm({
   "scripts/review/path-rules.ts"() {
     "use strict";
     init_markdown();
+    PATH_RULE_SECTIONS = ["Risk paths", "Shared paths", "Not shared"];
+    HEADING = /^#{1,2} (.*)$/;
+    BULLET = /^\s*-\s+`([^`]+)`/;
   }
 });
 
@@ -20972,6 +21004,7 @@ function main15({ values: values2 }) {
     report.units = [...new Set(files.map((path) => workspaceUnit(path, workspaces)))].sort();
     for (const pattern of workspaces.unmatchedPatterns)
       report.warnings.push(`paths.units pattern ${JSON.stringify(pattern)} matches no file in the repository`);
+    report.warnings.push(...pathRuleWarnings(projectNotes).map((warning) => `${notes} ${warning}`));
     const eligible = files.filter((path) => {
       const kind = classifyPath(path, cfg);
       return (kind === "source" || kind === "config") && !cfg.exclude.some((pattern) => matchesPath(path, pattern));
@@ -21008,6 +21041,7 @@ var init_check_config = __esm({
     init_config();
     init_depth();
     init_paths();
+    init_path_rules();
     init_review_rules();
     init_run_context();
     init_settled();

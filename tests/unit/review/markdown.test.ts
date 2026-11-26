@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { escapeInline, sectionBody, sectionPattern } from '../../../scripts/review/markdown'
+import { escapeInline, markdownHeadings, markdownLines, sectionBody, sectionPattern } from '../../../scripts/review/markdown'
+
+describe('markdownHeadings (#42)', () => {
+  const titles = (lines: string[]) => markdownHeadings(lines).map(({ title }) => title)
+
+  it('needs a space before a closing run of #s', () => {
+    expect(titles(['## Risk paths#', '## C#', '## Risk paths ##', '## Risk paths #  ', '## Notes\r'])).toEqual(['Risk paths#', 'C#', 'Risk paths', 'Risk paths', 'Notes'])
+  })
+
+  it('treats a backtick in a backtick fence\'s info string as inline code', () => {
+    expect(titles(['```pnpm dev``` starts it', '## Risk paths'])).toEqual(['Risk paths'])
+    expect(titles(['~~~ a`b', '## Hidden', '~~~', '## Shown'])).toEqual(['Shown'])
+  })
+
+  it('reports the fenced lines and a fence that never closes', () => {
+    expect(markdownLines(['a', '```', '## x', '```', 'b'])).toEqual({ headings: [], fenced: new Set([1, 2, 3]) })
+    expect(markdownLines(['## a', '~~~~', '## b']).unclosedFence).toBe(1)
+  })
+})
 
 describe('sectionBody', () => {
   const text = '# Title\n\n## Focus\nfirst\n\n## How it\'s built (by file)\n| a |\n---\nafter rule\n## Last\nend'

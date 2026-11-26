@@ -1,18 +1,37 @@
-export function markdownHeadings(lines: string[]): { level: number; title: string; index: number }[] {
-  let fence: string | undefined
-  return lines.flatMap((line, index) => {
+export interface MarkdownHeading { level: number; title: string; index: number }
+
+/**
+ * One pass over Markdown lines, by CommonMark's rules for ATX headings and
+ * fenced code: the headings outside fences, which lines are fenced (the fence
+ * lines included), and the line of a fence that never closes. A backtick
+ * fence's info string can't hold a backtick, so "```pnpm dev``` starts it"
+ * is inline code, not a fence.
+ */
+export function markdownLines(lines: string[]): { headings: MarkdownHeading[]; fenced: Set<number>; unclosedFence?: number } {
+  let fence: { marker: string; index: number } | undefined
+  const headings: MarkdownHeading[] = []
+  const fenced = new Set<number>()
+  lines.forEach((line, index) => {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
     if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = undefined
-      return []
+      fenced.add(index)
+      if (marker && marker[1][0] === fence.marker[0] && marker[1].length >= fence.marker.length && !marker[2].trim()) fence = undefined
+      return
     }
-    if (marker) {
-      fence = marker[1]
-      return []
+    if (marker && !(marker[1][0] === '`' && marker[2].includes('`'))) {
+      fence = { marker: marker[1], index }
+      fenced.add(index)
+      return
     }
-    const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(line)
-    return heading ? [{ level: heading[1].length, title: heading[2].trim(), index }] : []
+    // A closing run of #s needs a space before it: `## C#` keeps its #.
+    const heading = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?\s*$/.exec(line)
+    if (heading) headings.push({ level: heading[1].length, title: heading[2].trim(), index })
   })
+  return { headings, fenced, ...(fence ? { unclosedFence: fence.index } : {}) }
+}
+
+export function markdownHeadings(lines: string[]): MarkdownHeading[] {
+  return markdownLines(lines).headings
 }
 
 /**

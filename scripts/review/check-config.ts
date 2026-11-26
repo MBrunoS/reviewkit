@@ -23,6 +23,7 @@ import { CONFIG_PATH, DEFAULT_CONFIG, ensureReviewDirExcluded, mergeConfig, ORG_
 import type { Args } from './args'
 import { riskPathRules } from './depth'
 import { classifyPath, excludeProblem, isBuiltInGenerated, type PathKind } from './paths'
+import { pathRuleWarnings } from './path-rules'
 import { reviewRules } from './review-rules'
 import { repoRoot } from './run-context'
 import { nonFindingEntries } from './settled'
@@ -205,6 +206,7 @@ export function main({ values }: Args): void {
     report.units = [...new Set(files.map((path) => workspaceUnit(path, workspaces)))].sort()
     for (const pattern of workspaces.unmatchedPatterns)
       report.warnings.push(`paths.units pattern ${JSON.stringify(pattern)} matches no file in the repository`)
+    report.warnings.push(...pathRuleWarnings(projectNotes).map((warning) => `${notes} ${warning}`))
     const eligible = files.filter((path) => {
       const kind = classifyPath(path, cfg)
       return (kind === 'source' || kind === 'config') && !cfg.exclude.some((pattern) => matchesPath(path, pattern))

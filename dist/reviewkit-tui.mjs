@@ -10549,21 +10549,29 @@ var init_args = __esm({
 });
 
 // scripts/review/markdown.ts
-function markdownHeadings(lines) {
+function markdownLines(lines) {
   let fence;
-  return lines.flatMap((line, index) => {
+  const headings = [];
+  const fenced = /* @__PURE__ */ new Set();
+  lines.forEach((line, index) => {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
     if (fence) {
-      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = void 0;
-      return [];
+      fenced.add(index);
+      if (marker && marker[1][0] === fence.marker[0] && marker[1].length >= fence.marker.length && !marker[2].trim()) fence = void 0;
+      return;
     }
-    if (marker) {
-      fence = marker[1];
-      return [];
+    if (marker && !(marker[1][0] === "`" && marker[2].includes("`"))) {
+      fence = { marker: marker[1], index };
+      fenced.add(index);
+      return;
     }
-    const heading2 = /^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$/.exec(line);
-    return heading2 ? [{ level: heading2[1].length, title: heading2[2].trim(), index }] : [];
+    const heading2 = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?\s*$/.exec(line);
+    if (heading2) headings.push({ level: heading2[1].length, title: heading2[2].trim(), index });
   });
+  return { headings, fenced, ...fence ? { unclosedFence: fence.index } : {} };
+}
+function markdownHeadings(lines) {
+  return markdownLines(lines).headings;
 }
 function sectionPattern(heading2, { flags = "m", stopAt } = {}) {
   return new RegExp(`^(## ${heading2})([\\s\\S]*?)(?=^## |${stopAt ? `${stopAt}|` : ""}$(?![\\s\\S]))`, flags);
@@ -10589,12 +10597,13 @@ function pathRules(notes, section) {
   const patterns = [];
   const errors = [];
   const lines = notes.split(/\r?\n/);
-  const headings = new Map(markdownHeadings(lines).filter(({ level }) => level <= 2).map(({ index, title }) => [index, title]));
+  const fenced = closedFences(lines);
   let inSection = false;
   lines.forEach((line, i) => {
-    const heading2 = headings.get(i);
-    if (heading2 !== void 0) inSection = heading2 === section;
-    const bullet = inSection ? /^\s*-\s+`([^`]+)`/.exec(line) : null;
+    if (fenced.has(i)) return;
+    const heading2 = HEADING.exec(line);
+    if (heading2) inSection = heading2[1].trimEnd() === section;
+    const bullet = inSection ? BULLET.exec(line) : null;
     if (!bullet) return;
     try {
       patterns.push(new RegExp(bullet[1]));
@@ -10604,10 +10613,17 @@ function pathRules(notes, section) {
   });
   return { patterns, errors };
 }
+function closedFences(lines) {
+  const { fenced, unclosedFence } = markdownLines(lines);
+  return unclosedFence === void 0 ? fenced : /* @__PURE__ */ new Set();
+}
+var HEADING, BULLET;
 var init_path_rules = __esm({
   "scripts/review/path-rules.ts"() {
     "use strict";
     init_markdown();
+    HEADING = /^#{1,2} (.*)$/;
+    BULLET = /^\s*-\s+`([^`]+)`/;
   }
 });
 
@@ -34769,6 +34785,7 @@ var import_react41 = __toESM(require_react(), 1);
 init_config();
 init_depth();
 init_paths();
+init_path_rules();
 
 // scripts/review/review-rules.ts
 init_markdown();
