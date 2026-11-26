@@ -291,11 +291,11 @@ describe('the run the wizard starts', () => {
 })
 
 /** A stand-in `name` that never answers, first on PATH; `hanging()` lists the sleeps it left running. */
-function hangingTool(name: string, base: number) {
+function hangingTool(name: string, base: number, { ignoreTerm = false } = {}) {
   const seconds = base + (process.pid % 1000)
   const tools = join(dir, `hang-${name}`)
   mkdirSync(tools)
-  writeFileSync(join(tools, name), `#!/bin/sh\nexec sleep ${seconds}\n`, { mode: 0o755 })
+  writeFileSync(join(tools, name), `#!/bin/sh\n${ignoreTerm ? "trap '' TERM\n" : ''}exec sleep ${seconds}\n`, { mode: 0o755 })
   process.env.PATH = `${tools}:${process.env.PATH}`
   return () => spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8' }).stdout.split('\n').filter((line) => line.trim() === `sleep ${seconds}`)
 }
@@ -412,8 +412,8 @@ describe('the TUI closing while run start runs', () => {
     expect(runs()).toEqual([{ state: 'active' }])
   }, 90_000)
 
-  it.skipIf(process.platform !== 'linux')('stops run start and the gh it waits on when the TUI gets ctrl-c, then dies of it', async () => {
-    const hanging = hangingTool('gh', 4000)
+  for (const ignoreTerm of [false, true]) it.skipIf(process.platform !== 'linux')(`stops run start and the gh it waits on when the TUI gets ctrl-c, then dies of it${ignoreTerm ? ', even a gh that ignores SIGTERM' : ''}`, async () => {
+    const hanging = hangingTool('gh', ignoreTerm ? 3000 : 4000, { ignoreTerm })
     const { child, closed } = tui(startArgv({ target: { kind: 'pr', pr: 7 }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] }))
     expect(await until(() => hanging().length === 1)).toBe(true)
     // The terminal's ctrl-c goes to its foreground group: the TUI's, which run start is not in.

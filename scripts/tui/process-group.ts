@@ -13,6 +13,7 @@
  * the kept ones to close, then dies of the same signal.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { constants } from 'node:os'
 
 /** After SIGTERM, how long a group gets before SIGKILL. */
 export const KILL_GRACE_MS = 2_000
@@ -40,19 +41,30 @@ export const keptGroups = (): number => kept.size
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 /** The signal that stopped the kept groups, re-raised once they have closed. */
 let dying: NodeJS.Signals | undefined
+/** The kept groups that signal stopped: their leaders may close before the rest of the group. */
+const stopping: ChildProcess[] = []
 
 function onSignal(signal: NodeJS.Signals): void {
   if (dying) return
   dying = signal
+  stopping.push(...kept)
   for (const child of [...kept, ...running]) stopGroup(child)
   if (!kept.size) die()
 }
 
-/** Stop handling the signals, and die of the one that came (the default action). */
+/**
+ * Stop handling the signals, and die of the one that came. Every group the
+ * signal stopped gets SIGKILL first: a leader can close while a member that
+ * ignores SIGTERM lives on, and the group id stays valid while it does.
+ * Another listener for the signal (Ink's signal-exit) would make a re-raised
+ * signal do nothing, so then the TUI exits with the shell's 128 + its number.
+ */
 function die(): void {
   for (const name of SIGNALS) process.removeListener(name, onSignal)
-  for (const live of running) signalGroup(live, 'SIGKILL')
-  if (dying) process.kill(process.pid, dying)
+  for (const live of [...stopping, ...running]) signalGroup(live, 'SIGKILL')
+  if (!dying) return
+  if (process.listenerCount(dying) > 0) process.exit(128 + constants.signals[dying])
+  process.kill(process.pid, dying)
 }
 
 function keep(child: ChildProcess): void {
