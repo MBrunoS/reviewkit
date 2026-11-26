@@ -11,7 +11,7 @@ import { truncate, wrap } from '../model'
 import type { DoctorResult, SettingsInForce, SetupSource } from '../setup'
 import { ACCENT, MUTED, TONE, TONE_GLYPH } from '../theme'
 import { Footer, Rule, TabBar } from '../components/Chrome'
-import { HELP, KeyHelp } from '../components/Help'
+import { HELP, KeyHelp, keysLine } from '../components/Help'
 import { Viewport, type Row } from '../components/Viewport'
 
 export const SETTINGS_TABS = ['Settings', 'Doctor'] as const
@@ -200,7 +200,7 @@ export function Settings({ setup, width, height, onBack, onPick }: {
     if (input === 'G' || key.end) return scrollTo(last)
   })
 
-  if (help) return <KeyHelp screen="settings" width={width} height={height} onClose={() => setHelp(false)} />
+  if (help) return <KeyHelp screen="settings" width={width} height={height} hide={SETTINGS_TABS[tab] === 'Doctor' ? [] : ['c']} onClose={() => setHelp(false)} />
 
   const right = SETTINGS_TABS[tab] === 'Doctor'
     ? doctor.state === 'running' ? 'checking…' : doctor.state === 'done' ? (doctor.result.ready ? 'ready' : 'not ready') : ''
@@ -215,7 +215,7 @@ export function Settings({ setup, width, height, onBack, onPick }: {
       <TabBar tabs={SETTINGS_TABS} active={tab} width={width} />
       <Rule width={width} />
       <Viewport rows={rows} focus={[top, Math.min(rows.length - 1, top + bodyHeight - 1)]} height={bodyHeight} width={width} />
-      <Footer width={width} left={<Text color={MUTED}>{SETTINGS_TABS[tab] === 'Doctor' ? HELP.settings : HELP.settings.replace(' · c check again', '')}</Text>} />
+      <Footer width={width} left={<Text color={MUTED}>{keysLine(HELP.settings, width, SETTINGS_TABS[tab] === 'Doctor' ? [] : ['c'])}</Text>} />
     </Box>
   )
 }

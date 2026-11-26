@@ -242,8 +242,8 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       // Settings, then the doctor in its child process, then back to run progress.
       { wait: 'Next: report' }, { send: 's' }, { wait: 'Optional stages' }, { send: '?' }, { wait: 'Keys: Settings and doctor' }, { send: '\u001B' },
       { wait: 'Optional stages' }, { send: '2' }, { wait: 'to fix before a review', timeout: 60 }, { send: '\u001B' }, { wait: 'Next: report' },
-      // The start wizard from history, and back.
-      { send: 'r' }, { wait: 'newest first' }, { send: 'n' }, { wait: 'start a review' }, { send: '?' }, { wait: 'Keys: Start a review' },
+      // esc from run progress: history. Then the start wizard from history, and back.
+      { send: '\u001B' }, { wait: 'newest first' }, { send: 'n' }, { wait: 'start a review' }, { send: '?' }, { wait: 'Keys: Start a review' },
       { send: '\u001B' }, { wait: 'start a review' }, { sleep: 0.2 }, { send: '\u001B' }, { wait: 'newest first' }, { sleep: 0.2 }, { send: 'q' },
     ], extra, fresh.root)
     if (result.timedOut) console.log(result.output.slice(-3000).replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, ''))

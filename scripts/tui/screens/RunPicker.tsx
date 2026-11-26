@@ -12,16 +12,13 @@ import { matches } from '../model'
 import type { RunSummary } from '../source'
 import { ACCENT, GLYPH, MUTED, STAGE_GLYPH, TONE } from '../theme'
 import { Footer, Rule } from '../components/Chrome'
-import { HELP, KeyHelp, withoutSettings } from '../components/Help'
+import { HELP, KeyHelp, keysLine } from '../components/Help'
 import { Viewport, type Row } from '../components/Viewport'
 import { edited } from './ReportBrowser'
 
-/** The history's keys: esc only with somewhere to go back to, n only when a review can start here, s only with settings to show. */
-function pickerHelp({ back, start, settings }: { back: boolean; start: boolean; settings: boolean }): string {
-  let help: string = withoutSettings(HELP.picker, !settings)
-  if (!back) help = help.replace(' · esc back', '')
-  if (!start) help = help.replace(' · n new review', '')
-  return help
+/** The history's keys that don't work now: esc with nowhere to go back to, n where no review can start, s without settings. */
+function hidden({ back, start, settings }: { back: boolean; start: boolean; settings: boolean }): string[] {
+  return [...(back ? [] : ['esc']), ...(start ? [] : ['n']), ...(settings ? [] : ['s'])]
 }
 
 const when = (iso: string | null) => (iso ? iso.slice(0, 16).replace('T', ' ') : '-')
@@ -70,7 +67,8 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
     if ((key.return || input === ' ') && shown[at]) return onOpen(shown[at].id)
   })
 
-  if (help) return <KeyHelp screen="history" width={width} height={height} onClose={() => setHelp(false)} />
+  const hide = hidden({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings) })
+  if (help) return <KeyHelp screen="history" width={width} height={height} hide={hide} onClose={() => setHelp(false)} />
 
   const idWidth = Math.max(4, ...runs.map((run) => run.id.length)) + 2
   const labelWidth = Math.max(12, ...runs.map((run) => runLevelText(run).length + 1))
@@ -98,10 +96,10 @@ export function RunPicker({ runs, current, width, height, onOpen, onBack, onNew,
         <Text bold wrap="truncate-end">ReviewKit · history</Text>
         <Text color={MUTED}>{width >= 60 ? opens : ''}</Text>
       </Box>
-      <Box height={1} width={width} flexShrink={0}><Text color={MUTED} wrap="truncate-end">{going ? `${going} still going · ` : ''}{runs.length - going} finished · newest first · the runs \`reviewkit status\` lists</Text></Box>
+      <Box height={1} width={width} flexShrink={0}><Text color={MUTED} wrap="truncate-end">{going ? `${going} still going · ` : ''}{`${runs.length - going} finished · newest first · as \`reviewkit status\` lists them`}</Text></Box>
       <Rule width={width} />
       <Viewport rows={rows} focus={[at, at]} height={Math.max(1, height - 4)} width={width} />
-      <Footer width={width} left={filtering ? <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse> </Text></Text> : <Text color={MUTED}>{filter ? `/${filter} · ` : ''}{pickerHelp({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings) })}</Text>} />
+      <Footer width={width} left={filtering ? <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse> </Text></Text> : <Text color={MUTED}>{filter ? `/${filter} · ` : ''}{keysLine(HELP.picker, width - (filter ? filter.length + 4 : 0), hide)}</Text>} />
     </Box>
   )
 }

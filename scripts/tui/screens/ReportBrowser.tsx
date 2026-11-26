@@ -13,7 +13,7 @@ import { Footer, Header, Rule, TabBar } from '../components/Chrome'
 import { layout, type Section } from '../components/List'
 import { findingSections, guideSections, handoffSections } from '../components/tabs'
 import { Viewport, type Row } from '../components/Viewport'
-import { HELP, KeyHelp } from '../components/Help'
+import { HELP, KeyHelp, keysLine } from '../components/Help'
 
 /**
  * What the reviewer can do from here, by the command it runs. Only commands a
@@ -161,9 +161,11 @@ export function ReportBrowser({ opened, source, width, height, onPick, onReload,
     if (input === 'g' || key.home) return setCursor(() => 0)
     if (input === 'G' || key.end) return setCursor(() => items.length - 1)
     if (key.return || input === ' ') return setExpanded((e) => !e)
+    // esc undoes the nearest thing first: the filter, then an expanded row, then the report itself, for history.
     if (key.escape) {
       if (filter) return setFilter('')
-      return setExpanded(false)
+      if (expanded) return setExpanded(false)
+      return onPick()
     }
     const switchTo = (next: number) => { setTab((next + tabs.length) % tabs.length) }
     if (key.tab && key.shift) return switchTo(tab - 1)
@@ -178,7 +180,7 @@ export function ReportBrowser({ opened, source, width, height, onPick, onReload,
     }
   })
 
-  if (mode.name === 'help') return <KeyHelp screen="report" width={width} height={height} onClose={() => setMode({ name: 'browse' })} />
+  if (mode.name === 'help') return <KeyHelp screen="report" width={width} height={height} hide={onSettings ? [] : ['s']} onClose={() => setMode({ name: 'browse' })} />
 
   const body: Row[] = rows.length ? rows : [{ key: 'empty', node: <Text color={MUTED}>{emptyText(tabName, opened, filter)}</Text> }]
   const focus = !ranges.length ? ([0, 0] as const) : ranges[cursor]
@@ -188,8 +190,10 @@ export function ReportBrowser({ opened, source, width, height, onPick, onReload,
     if (mode.name === 'kind') return <Text><Text bold>Dismiss as:</Text> {KINDS.map((k) => `${k.key} ${k.kind}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
     if (mode.name === 'reason') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
     if (message) return <Text color={message.tone ? TONE[message.tone] : undefined}>{message.text}</Text>
-    const keys = tabName === 'Findings' ? HELP.findings : HELP.other
-    return <Text color={MUTED}>{filter ? `/${filter} · ` : ''}{keys}</Text>
+    const prefix = filter ? `/${filter} · ` : ''
+    const counter = items.length ? `${cursor + 1}/${items.length}`.length + 1 : 0
+    const keys = keysLine(tabName === 'Findings' ? HELP.findings : HELP.other, width - prefix.length - counter, onSettings ? [] : ['s'])
+    return <Text color={MUTED}>{prefix}{keys}</Text>
   })()
 
   return (

@@ -34117,14 +34117,20 @@ var SCREEN_NAMES = {
   settings: "Settings and doctor"
 };
 var HELP = {
-  findings: "j/k move \xB7 enter expand \xB7 e editor \xB7 f file \xB7 d dismiss \xB7 / filter \xB7 r history \xB7 ? help \xB7 q quit",
-  other: "j/k move \xB7 enter expand \xB7 e editor \xB7 / filter \xB7 tab switch \xB7 r history \xB7 ? help \xB7 q quit",
-  picker: "j/k move \xB7 enter open \xB7 n new review \xB7 / filter \xB7 s settings \xB7 esc back \xB7 ? help \xB7 q quit",
-  progress: "j/k scroll \xB7 r history \xB7 s settings \xB7 ? help \xB7 q quit \xB7 updates every second",
-  progressDone: "enter open the report \xB7 r history \xB7 s settings \xB7 ? help \xB7 q quit",
-  settings: "j/k scroll \xB7 tab switch \xB7 c check again \xB7 r history \xB7 esc back \xB7 ? help \xB7 q quit"
+  findings: ["j/k move", "enter expand", "f file", "d dismiss", "r history", "e editor", "/ filter", "s settings", "esc back"],
+  other: ["j/k move", "enter expand", "tab switch", "r history", "e editor", "/ filter", "s settings", "esc back"],
+  picker: ["j/k move", "enter open", "n new review", "s settings", "/ filter", "esc back"],
+  progress: ["r history", "j/k scroll", "s settings", "esc back", "updates every second"],
+  progressDone: ["enter open the report", "r history", "s settings", "esc back"],
+  settings: ["j/k scroll", "tab switch", "c check again", "r history", "esc back"]
 };
-var withoutSettings = (keys, drop) => drop ? keys.replace(" \xB7 s settings", "") : keys;
+var ALWAYS = ["? help", "q quit"];
+function keysLine(keys, width, hide = []) {
+  const shown = keys.filter((entry) => !hide.includes(entry.split(" ")[0]));
+  const line = () => [...shown, ...ALWAYS].join(" \xB7 ");
+  while (shown.length && line().length > width) shown.pop();
+  return line();
+}
 var ALL = ["history", "report", "progress", "start", "settings"];
 var KEYS = [
   { keys: "j / k, \u2193 / \u2191", does: "move", on: ["history", "report", "start"] },
@@ -34146,12 +34152,16 @@ var KEYS = [
   { keys: "c", does: "run the doctor again", on: ["settings"] },
   { keys: "r", does: "history: every run here, finished or still going", on: ["report", "progress", "settings"] },
   { keys: "s", does: "settings and doctor, read-only", on: ["history", "report", "progress"] },
-  { keys: "esc", does: "back: clear a filter, fold a row, or the screen before", on: ALL },
+  { keys: "esc", does: "clear the filter, else back to the report or run progress you came from", on: ["history"] },
+  { keys: "esc", does: "clear the filter, else fold the row, else history", on: ["report"] },
+  { keys: "esc", does: "back to history", on: ["progress"] },
+  { keys: "esc", does: "back a step; from the first, history", on: ["start"] },
+  { keys: "esc", does: "back to the screen you opened it from", on: ["settings"] },
   { keys: "?", does: "this help; esc or ? closes it", on: ALL },
   { keys: "q, Ctrl-C", does: "quit; a review goes on without it", on: ALL }
 ];
-function helpRows(width, screen) {
-  const keys = KEYS.filter((key) => key.on.includes(screen));
+function helpRows(width, screen, hide = []) {
+  const keys = KEYS.filter((key) => key.on.includes(screen) && !hide.includes(key.keys));
   const keyWidth = Math.max(...keys.map(({ keys: k }) => k.length)) + 2;
   const cli = {
     report: ["  The same decisions from a shell: reviewkit finding file|dismiss <run> <id>", "  Shell: reviewkit finding file|dismiss"],
@@ -34169,9 +34179,9 @@ function helpRows(width, screen) {
     ...shell ? [{ key: "blank", node: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { children: " " }) }, { key: "cli", node: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { color: MUTED, children: width >= 70 ? shell[0] : shell[1] }) }] : []
   ];
 }
-function KeyHelp({ screen, width, height, onClose }) {
+function KeyHelp({ screen, width, height, onClose, hide }) {
   const [top, setTop] = (0, import_react37.useState)(0);
-  const rows = helpRows(width, screen);
+  const rows = helpRows(width, screen, hide);
   const bodyHeight = Math.max(1, height - 3);
   const last = Math.max(0, rows.length - bodyHeight);
   const at2 = Math.min(top, last);
@@ -34305,7 +34315,8 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload, onSett
     if (key.return || input === " ") return setExpanded((e) => !e);
     if (key.escape) {
       if (filter) return setFilter("");
-      return setExpanded(false);
+      if (expanded) return setExpanded(false);
+      return onPick();
     }
     const switchTo = (next) => {
       setTab((next + tabs.length) % tabs.length);
@@ -34321,7 +34332,7 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload, onSett
       return setMode({ name: "kind", findingId: selected.id });
     }
   });
-  if (mode.name === "help") return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(KeyHelp, { screen: "report", width, height, onClose: () => setMode({ name: "browse" }) });
+  if (mode.name === "help") return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(KeyHelp, { screen: "report", width, height, hide: onSettings ? [] : ["s"], onClose: () => setMode({ name: "browse" }) });
   const body = rows.length ? rows : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: emptyText(tabName, opened, filter) }) }];
   const focus = !ranges.length ? [0, 0] : ranges[cursor];
   const footer = (() => {
@@ -34347,9 +34358,11 @@ function ReportBrowser({ opened, source, width, height, onPick, onReload, onSett
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { inverse: true, children: " " })
     ] });
     if (message) return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: message.tone ? TONE[message.tone] : void 0, children: message.text });
-    const keys = tabName === "Findings" ? HELP.findings : HELP.other;
+    const prefix = filter ? `/${filter} \xB7 ` : "";
+    const counter = items.length ? `${cursor + 1}/${items.length}`.length + 1 : 0;
+    const keys = keysLine(tabName === "Findings" ? HELP.findings : HELP.other, width - prefix.length - counter, onSettings ? [] : ["s"]);
     return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { color: MUTED, children: [
-      filter ? `/${filter} \xB7 ` : "",
+      prefix,
       keys
     ] });
   })();
@@ -34370,11 +34383,8 @@ var runLevelText = (run) => [run.level, run.label].filter(Boolean).join(" ");
 
 // scripts/tui/screens/RunPicker.tsx
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
-function pickerHelp({ back, start, settings }) {
-  let help = withoutSettings(HELP.picker, !settings);
-  if (!back) help = help.replace(" \xB7 esc back", "");
-  if (!start) help = help.replace(" \xB7 n new review", "");
-  return help;
+function hidden({ back, start, settings }) {
+  return [...back ? [] : ["esc"], ...start ? [] : ["n"], ...settings ? [] : ["s"]];
 }
 var when = (iso) => iso ? iso.slice(0, 16).replace("T", " ") : "-";
 var HEAD_FROM = 90;
@@ -34411,7 +34421,8 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSett
     if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
     if ((key.return || input === " ") && shown[at2]) return onOpen(shown[at2].id);
   });
-  if (help) return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(KeyHelp, { screen: "history", width, height, onClose: () => setHelp(false) });
+  const hide = hidden({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings) });
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(KeyHelp, { screen: "history", width, height, hide, onClose: () => setHelp(false) });
   const idWidth = Math.max(4, ...runs.map((run) => run.id.length)) + 2;
   const labelWidth = Math.max(12, ...runs.map((run) => runLevelText(run).length + 1));
   const rows = shown.length ? shown.map((run, i) => ({
@@ -34446,8 +34457,7 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSett
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Box_default, { height: 1, width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, wrap: "truncate-end", children: [
       going ? `${going} still going \xB7 ` : "",
-      runs.length - going,
-      " finished \xB7 newest first \xB7 the runs \\`reviewkit status\\` lists"
+      `${runs.length - going} finished \xB7 newest first \xB7 as \`reviewkit status\` lists them`
     ] }) }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Rule, { width }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Viewport, { rows, focus: [at2, at2], height: Math.max(1, height - 4), width }),
@@ -34457,7 +34467,7 @@ function RunPicker({ runs, current, width, height, onOpen, onBack, onNew, onSett
       /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { inverse: true, children: " " })
     ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { color: MUTED, children: [
       filter ? `/${filter} \xB7 ` : "",
-      pickerHelp({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings) })
+      keysLine(HELP.picker, width - (filter ? filter.length + 4 : 0), hide)
     ] }) })
   ] });
 }
@@ -34521,7 +34531,7 @@ function stageDetail(stage) {
 }
 function runLine(progress, now2) {
   const elapsed = runElapsed(progress, now2);
-  const running = progress.stages.filter((s) => s.state === "running").map((s) => s.stage);
+  const running2 = progress.stages.filter((s) => s.state === "running").map((s) => s.stage);
   const ready = progress.stages.filter((s) => s.ready).map((s) => s.stage);
   switch (progress.state) {
     case "finished":
@@ -34535,7 +34545,7 @@ function runLine(progress, now2) {
     case "active":
       if (progress.activity === "waiting") return { text: `Waiting for the ${progress.waitingFor ?? "reviewer"}: answer in the agent session \xB7 ${elapsed}`, tone: "warn" };
       if (progress.activity === "draft") return { text: `Headless draft ready; finish it from an agent session \xB7 ${elapsed}`, tone: "accent" };
-      if (running.length) return { text: `Running ${running.join(", ")} \xB7 ${elapsed}`, tone: "accent" };
+      if (running2.length) return { text: `Running ${running2.join(", ")} \xB7 ${elapsed}`, tone: "accent" };
       if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work \xB7 ${elapsed}`, tone: "warn" };
       return { text: `${ready.length ? `Next: ${ready.join(", ")}` : "Between stages"} \xB7 ${elapsed}`, tone: "accent" };
   }
@@ -34654,13 +34664,13 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     if (help) return;
     if (input === "q") return exit();
     if (input === "?") return setHelp(true);
-    if (input === "r") return onPick();
+    if (input === "r" || key.escape) return onPick();
     if (input === "s" && onSettings) return onSettings();
     if (key.return && progress?.state === "finished") return onReport(id);
     if (input === "j" || key.downArrow) return setScroll(Math.min(offset + 1, maxScroll));
     if (input === "k" || key.upArrow) return setScroll(Math.max(0, offset - 1));
   });
-  if (help) return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(KeyHelp, { screen: "progress", width, height, onClose: () => setHelp(false) });
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(KeyHelp, { screen: "progress", width, height, hide: onSettings ? [] : ["s"], onClose: () => setHelp(false) });
   if (!progress) {
     return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: state.error ?? `run ${id} can't be read` }),
@@ -34689,7 +34699,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
       ] })
     };
   });
-  const footer = state.error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.bad, children: state.error }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: withoutSettings(progress.state === "finished" ? HELP.progressDone : HELP.progress, !onSettings) });
+  const footer = state.error ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE.bad, children: state.error }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: keysLine(progress.state === "finished" ? HELP.progressDone : HELP.progress, width, onSettings ? [] : ["s"]) });
   return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
       /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, wrap: "truncate-end", children: truncate(title, Math.max(1, width - right.length - 2)) }),
@@ -35066,12 +35076,12 @@ function Settings({ setup, width, height, onBack, onPick }) {
     }
   });
   const [doctor, setDoctor] = (0, import_react41.useState)({ state: "idle" });
-  const running = (0, import_react41.useRef)(void 0);
-  (0, import_react41.useEffect)(() => () => running.current?.abort(), []);
+  const running2 = (0, import_react41.useRef)(void 0);
+  (0, import_react41.useEffect)(() => () => running2.current?.abort(), []);
   const check2 = () => {
-    running.current?.abort();
+    running2.current?.abort();
     const abort = new AbortController();
-    running.current = abort;
+    running2.current = abort;
     setDoctor({ state: "running" });
     setup.doctor(abort.signal).then(
       (result) => {
@@ -35109,7 +35119,7 @@ function Settings({ setup, width, height, onBack, onPick }) {
     if (input === "g" || key.home) return scrollTo(0);
     if (input === "G" || key.end) return scrollTo(last);
   });
-  if (help) return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(KeyHelp, { screen: "settings", width, height, onClose: () => setHelp(false) });
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(KeyHelp, { screen: "settings", width, height, hide: SETTINGS_TABS[tab] === "Doctor" ? [] : ["c"], onClose: () => setHelp(false) });
   const right = SETTINGS_TABS[tab] === "Doctor" ? doctor.state === "running" ? "checking\u2026" : doctor.state === "done" ? doctor.result.ready ? "ready" : "not ready" : "" : "read-only";
   return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
     /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
@@ -35120,30 +35130,73 @@ function Settings({ setup, width, height, onBack, onPick }) {
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(TabBar, { tabs: SETTINGS_TABS, active: tab, width }),
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Rule, { width }),
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Viewport, { rows, focus: [top, Math.min(rows.length - 1, top + bodyHeight - 1)], height: bodyHeight, width }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Footer, { width, left: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: SETTINGS_TABS[tab] === "Doctor" ? HELP.settings : HELP.settings.replace(" \xB7 c check again", "") }) })
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Footer, { width, left: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: keysLine(HELP.settings, width, SETTINGS_TABS[tab] === "Doctor" ? [] : ["c"]) }) })
   ] });
 }
 
 // scripts/tui/setup.ts
 init_settings();
-import { execFile as execFile2 } from "node:child_process";
-var DOCTOR_TIMEOUT_MS = 6e4;
-function doctorInChild(root, signal) {
+import { spawn } from "node:child_process";
+var DOCTOR_TIMEOUT_MS = 12e4;
+var KILL_GRACE_MS = 2e3;
+var running = /* @__PURE__ */ new Set();
+var exitHook = false;
+function signalGroup(child, signal) {
+  if (child.pid === void 0) return;
+  try {
+    if (process.platform === "win32") child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch {
+  }
+}
+function doctorInChild(root, signal, { bundle = cliBundle(), timeoutMs = DOCTOR_TIMEOUT_MS } = {}) {
   return new Promise((resolve3, reject) => {
-    execFile2(
-      process.execPath,
-      ["--disable-warning=ExperimentalWarning", cliBundle(), "doctor", "--json"],
-      { cwd: root, signal, maxBuffer: 4 * 1024 * 1024, timeout: DOCTOR_TIMEOUT_MS },
-      (error, stdout) => {
-        try {
-          const out = JSON.parse(stdout);
-          if (!Array.isArray(out.checks)) throw new Error("no checks");
-          resolve3({ ready: Boolean(out.ready), checks: out.checks });
-        } catch {
-          reject(new Error(`reviewkit doctor didn't finish: ${error?.message.split("\n")[0] ?? "no output"}`));
-        }
+    if (signal?.aborted) return reject(new Error("reviewkit doctor was stopped"));
+    const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", bundle, "doctor", "--json"], {
+      cwd: root,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    running.add(child);
+    if (!exitHook) {
+      exitHook = true;
+      process.on("exit", () => {
+        for (const live2 of running) signalGroup(live2, "SIGKILL");
+      });
+    }
+    let stdout = "";
+    let stopped;
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (stdout.length < 4 * 1024 * 1024) stdout += chunk;
+    });
+    const stop = (why) => {
+      if (stopped) return;
+      stopped = why;
+      signalGroup(child, "SIGTERM");
+      setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS).unref();
+    };
+    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
+    const onAbort = () => stop("was stopped");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    let settled2 = false;
+    const done = (error) => {
+      if (settled2) return;
+      settled2 = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      running.delete(child);
+      if (stopped) return reject(new Error(`reviewkit doctor ${stopped}`));
+      try {
+        const out = JSON.parse(stdout);
+        if (!Array.isArray(out.checks)) throw new Error("no checks");
+        resolve3({ ready: Boolean(out.ready), checks: out.checks });
+      } catch {
+        reject(new Error(`reviewkit doctor didn't finish: ${error?.message ?? "no output"}`));
       }
-    );
+    };
+    child.on("error", (error) => done(error));
+    child.on("close", () => done());
   });
 }
 function openSetup(root) {
@@ -35163,13 +35216,13 @@ function safeSetup(setup) {
       }
     },
     doctor: (signal) => {
-      let running;
+      let running2;
       try {
-        running = setup.doctor(signal);
+        running2 = setup.doctor(signal);
       } catch (error) {
         return Promise.reject(message(error));
       }
-      return running.then((result) => sanitize(result), (error) => {
+      return running2.then((result) => sanitize(result), (error) => {
         throw message(error);
       });
     }
@@ -35822,7 +35875,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     if (input === "x" && step === "confirm" && selected?.id === "exclude") return setExclude(exclude.slice(0, -1));
     if (key.return || input === " ") return choose();
   });
-  if (help) return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(KeyHelp, { screen: "start", width, height, onClose: () => setHelp(false) });
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(KeyHelp, { screen: "start", width, height, hide: step === "confirm" && selected?.id === "exclude" ? [] : ["x"], onClose: () => setHelp(false) });
   const inner = Math.max(10, width - 4);
   const summary = [
     target ? targetText(target) : void 0,
@@ -35937,7 +35990,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
 init_package();
 init_config();
 init_depth();
-import { execFile as execFile3, execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
+import { execFile as execFile2, execFileSync as execFileSync9, spawnSync as spawnSync3 } from "node:child_process";
 import { copyFileSync as copyFileSync2, existsSync as existsSync12, mkdtempSync as mkdtempSync3, readFileSync as readFileSync13, rmSync as rmSync5, statSync as statSync3, utimesSync as utimesSync2 } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { dirname as dirname4, join as join13 } from "node:path";
@@ -36353,7 +36406,7 @@ function previewInChild(root, input, signal, bundle = tuiBundle()) {
       return reject(error);
     }
     const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`;
-    execFile3(
+    execFile2(
       process.execPath,
       ["--disable-warning=ExperimentalWarning", "--input-type=module", "-e", script, JSON.stringify(input)],
       { cwd: root, env: env3, signal, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 6e4 },
@@ -36377,7 +36430,7 @@ function withoutSession(env3) {
 }
 function runCli(root, argv, signal, bundle = cliBundle()) {
   return new Promise((resolve3) => {
-    execFile3(
+    execFile2(
       process.execPath,
       ["--disable-warning=ExperimentalWarning", bundle, ...argv],
       { cwd: root, env: withoutSession(process.env), signal, maxBuffer: 64 * 1024 * 1024, timeout: 30 * 6e4 },

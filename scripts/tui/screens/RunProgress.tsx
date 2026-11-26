@@ -16,7 +16,7 @@ import {
 import type { ReviewSource } from '../source'
 import { ACCENT, MUTED, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { Footer, Rule } from '../components/Chrome'
-import { HELP, KeyHelp, withoutSettings } from '../components/Help'
+import { HELP, KeyHelp, keysLine } from '../components/Help'
 import { Viewport, type Row } from '../components/Viewport'
 
 /** How often the database is read: often enough to look live, cheap enough to leave open all day. */
@@ -138,14 +138,14 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
     if (help) return
     if (input === 'q') return exit()
     if (input === '?') return setHelp(true)
-    if (input === 'r') return onPick()
+    if (input === 'r' || key.escape) return onPick()
     if (input === 's' && onSettings) return onSettings()
     if (key.return && progress?.state === 'finished') return onReport(id)
     if (input === 'j' || key.downArrow) return setScroll(Math.min(offset + 1, maxScroll))
     if (input === 'k' || key.upArrow) return setScroll(Math.max(0, offset - 1))
   })
 
-  if (help) return <KeyHelp screen="progress" width={width} height={height} onClose={() => setHelp(false)} />
+  if (help) return <KeyHelp screen="progress" width={width} height={height} hide={onSettings ? [] : ['s']} onClose={() => setHelp(false)} />
 
   if (!progress) {
     return (
@@ -181,7 +181,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
 
   const footer = state.error
     ? <Text color={TONE.bad}>{state.error}</Text>
-    : <Text color={MUTED}>{withoutSettings(progress.state === 'finished' ? HELP.progressDone : HELP.progress, !onSettings)}</Text>
+    : <Text color={MUTED}>{keysLine(progress.state === 'finished' ? HELP.progressDone : HELP.progress, width, onSettings ? [] : ['s'])}</Text>
 
   return (
     <Box flexDirection="column" width={width} height={height}>

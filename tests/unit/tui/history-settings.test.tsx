@@ -4,7 +4,7 @@
 // the setup source against the CLI: the same settings `reviewkit settings` prints, the same
 // checks `reviewkit doctor --json` prints, and nothing written. The doctor child runs dist/.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
@@ -16,7 +16,7 @@ import { App, type Size } from '../../../scripts/tui/app'
 import { KEYS, type HelpScreen } from '../../../scripts/tui/components/Help'
 import { runLevelText } from '../../../scripts/tui/history'
 import { SETTINGS_ACTIONS } from '../../../scripts/tui/screens/Settings'
-import { openSetup, type DoctorResult, type SetupSource } from '../../../scripts/tui/setup'
+import { doctorInChild, DOCTOR_TIMEOUT_MS, openSetup, type DoctorResult, type SetupSource } from '../../../scripts/tui/setup'
 import type { RunSummary } from '../../../scripts/tui/source'
 import type { Starter } from '../../../scripts/tui/start-preview'
 import { codeReview, fixtureSource, INJECTED, PAYLOADS, qaReview } from './fixtures'
@@ -170,6 +170,9 @@ describe('moving between the screens', () => {
     expect(await press('s', 'r')).toContain('ReviewKit · history')
     // And from history back to the report.
     expect(await press(KEY.escape)).toContain('Request changes')
+    // In the report esc folds an open row first, then goes to history.
+    expect(await press(KEY.enter, KEY.escape)).toContain('Request changes')
+    expect(await press(KEY.escape)).toContain('ReviewKit · history')
     app.unmount()
   })
 
@@ -181,6 +184,13 @@ describe('moving between the screens', () => {
     app.stdin.write('s')
     await settle()
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('ReviewKit · history')
+    // Help lists only the keys that work here: no settings, and no new review without a starter.
+    app.stdin.write('?')
+    await settle()
+    const help = stripVTControlCharacters(app.lastFrame() ?? '')
+    expect(help).toContain('Keys: History')
+    expect(help).not.toContain('settings and doctor')
+    expect(help).not.toContain('start a new review')
     app.unmount()
   })
 
@@ -303,5 +313,36 @@ describe('the setup source against the CLI', () => {
     expect(existsSync(config)).toBe(false)
     expect(existsSync(state)).toBe(false)
     expect({ files: readdirSync(dir).sort(), status: repo.git('status', '--porcelain', '--ignored') }).toEqual(before)
+  }, 60_000)
+
+  it.skipIf(process.platform === 'win32')('stops a doctor stuck on gh, and the gh it waits on, when the screen closes or it times out', async () => {
+    const repo = seedGit(join(dir, 'repo'))
+    // A gh that never answers: doctor waits on it in execFileSync.
+    const seconds = 7000 + (process.pid % 1000)
+    const tools = join(dir, 'hang')
+    mkdirSync(tools)
+    writeFileSync(join(tools, 'gh'), `#!/bin/sh\nexec sleep ${seconds}\n`, { mode: 0o755 })
+    restore = useEnv({ ...GIT_ENV, PATH: `${tools}:${process.env.PATH}`, HOME: dir, REVIEWKIT_CONFIG_DIR: join(dir, 'config'), REVIEWKIT_STATE_DB: join(dir, 'state.db') })
+    const hanging = () => spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8' }).stdout.split('\n').filter((line) => line.trim() === `sleep ${seconds}`)
+    const until = async (check: () => boolean, ms = 10_000) => {
+      const deadline = Date.now() + ms
+      while (!check() && Date.now() < deadline) await settle(100)
+      return check()
+    }
+
+    // Closing the screen aborts it.
+    const abort = new AbortController()
+    const stopped = openSetup(repo.root).doctor(abort.signal)
+    expect(await until(() => hanging().length === 1)).toBe(true)
+    abort.abort()
+    await expect(stopped).rejects.toThrow('reviewkit doctor was stopped')
+    expect(await until(() => hanging().length === 0)).toBe(true)
+
+    // So does running out of time.
+    const timedOut = doctorInChild(repo.root, undefined, { timeoutMs: 2_000 })
+    await expect(timedOut).rejects.toThrow('reviewkit doctor timed out after 2 s')
+    expect(await until(() => hanging().length === 0)).toBe(true)
+    // The TUI waits longer than doctor's seven probes at 15 seconds each.
+    expect(DOCTOR_TIMEOUT_MS).toBeGreaterThan(7 * 15_000)
   }, 60_000)
 })

@@ -304,7 +304,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   })
 
   // ── drawing ──
-  if (help) return <KeyHelp screen="start" width={width} height={height} onClose={() => setHelp(false)} />
+  if (help) return <KeyHelp screen="start" width={width} height={height} hide={step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']} onClose={() => setHelp(false)} />
 
   const inner = Math.max(10, width - 4)
   const summary = [

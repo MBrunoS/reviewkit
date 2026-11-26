@@ -2,7 +2,7 @@
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 closed 1`] = `
 "ReviewKit · history                   enter opens its report
-1 still going · 2 finished · newest first · the runs \\\`revi…
+1 still going · 2 finished · newest first · as \`reviewkit s…
 ────────────────────────────────────────────────────────────
 › 7-2   PR #7      standard QA
 
@@ -20,12 +20,12 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 
 
-/qa · j/k move · enter open · / filter · s settings · ? hel…"
+/qa · j/k move · enter open · s settings · ? help · q quit"
 `;
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 filtered 1`] = `
 "ReviewKit · history                   enter opens its report
-1 still going · 2 finished · newest first · the runs \\\`revi…
+1 still going · 2 finished · newest first · as \`reviewkit s…
 ────────────────────────────────────────────────────────────
 › 7-2   PR #7      standard QA
 
@@ -43,7 +43,7 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 
 
-/qa · j/k move · enter open · / filter · s settings · ? hel…"
+/qa · j/k move · enter open · s settings · ? help · q quit"
 `;
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 help 1`] = `
@@ -53,13 +53,13 @@ Keys: History
   j / k, ↓ / ↑  move
   enter, space  open the run: its report once finished, els…
   /             filter the rows; enter keeps it, esc clears…
-  n             start a new review
   s             settings and doctor, read-only
-  esc           back: clear a filter, fold a row, or the sc…
   ?             this help; esc or ? closes it
   q, Ctrl-C     quit; a review goes on without it
 
   Shell: reviewkit status
+
+
 
 
 
@@ -71,7 +71,7 @@ esc or ? closes the help"
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 list 1`] = `
 "ReviewKit · history               enter follows its progress
-1 still going · 2 finished · newest first · the runs \\\`revi…
+1 still going · 2 finished · newest first · as \`reviewkit s…
 ────────────────────────────────────────────────────────────
 › 7-3   PR #7      deep        ▶ running
   7-1   PR #7      standard    5 findings
@@ -89,12 +89,12 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 
 
-j/k move · enter open · / filter · s settings · ? help · q …"
+j/k move · enter open · s settings · ? help · q quit"
 `;
 
 exports[`history at 60×20 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 60x20 moved 1`] = `
 "ReviewKit · history                   enter opens its report
-1 still going · 2 finished · newest first · the runs \\\`revi…
+1 still going · 2 finished · newest first · as \`reviewkit s…
 ────────────────────────────────────────────────────────────
   7-3   PR #7      deep        ▶ running
 › 7-1   PR #7      standard    5 findings
@@ -112,12 +112,12 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
 
 
 
-j/k move · enter open · / filter · s settings · ? help · q …"
+j/k move · enter open · s settings · ? help · q quit"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 closed 1`] = `
 "ReviewKit · history                                                           enter opens its report
-1 still going · 2 finished · newest first · the runs \\\`reviewkit status\\\` lists
+1 still going · 2 finished · newest first · as \`reviewkit status\` lists them
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 › 7-2   PR #7      aaaaaaaaaaaa standard QA 2026-11-21 09:00
 
@@ -145,12 +145,12 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
 
 
 
-/qa · j/k move · enter open · / filter · s settings · ? help · q quit"
+/qa · j/k move · enter open · s settings · / filter · ? help · q quit"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 filtered 1`] = `
 "ReviewKit · history                                                           enter opens its report
-1 still going · 2 finished · newest first · the runs \\\`reviewkit status\\\` lists
+1 still going · 2 finished · newest first · as \`reviewkit status\` lists them
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 › 7-2   PR #7      aaaaaaaaaaaa standard QA 2026-11-21 09:00
 
@@ -178,7 +178,7 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
 
 
 
-/qa · j/k move · enter open · / filter · s settings · ? help · q quit"
+/qa · j/k move · enter open · s settings · / filter · ? help · q quit"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 help 1`] = `
@@ -188,13 +188,13 @@ Keys: History
   j / k, ↓ / ↑  move
   enter, space  open the run: its report once finished, else its progress
   /             filter the rows; enter keeps it, esc clears it
-  n             start a new review
   s             settings and doctor, read-only
-  esc           back: clear a filter, fold a row, or the screen before
   ?             this help; esc or ? closes it
   q, Ctrl-C     quit; a review goes on without it
 
   The same list from a shell: reviewkit status
+
+
 
 
 
@@ -216,7 +216,7 @@ esc or ? closes the help"
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 list 1`] = `
 "ReviewKit · history                                                       enter follows its progress
-1 still going · 2 finished · newest first · the runs \\\`reviewkit status\\\` lists
+1 still going · 2 finished · newest first · as \`reviewkit status\` lists them
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 › 7-3   PR #7      cccccccccccc deep        ▶ running  since 2026-11-22 08:15
   7-1   PR #7      aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings
@@ -244,12 +244,12 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
 
 
 
-j/k move · enter open · / filter · s settings · ? help · q quit"
+j/k move · enter open · s settings · / filter · ? help · q quit"
 `;
 
 exports[`history at 100×30 > lists the runs still going, then the finished reviews, with status's columns, a filter and its keys > 100x30 moved 1`] = `
 "ReviewKit · history                                                           enter opens its report
-1 still going · 2 finished · newest first · the runs \\\`reviewkit status\\\` lists
+1 still going · 2 finished · newest first · as \`reviewkit status\` lists them
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   7-3   PR #7      cccccccccccc deep        ▶ running  since 2026-11-22 08:15
 › 7-1   PR #7      aaaaaaaaaaaa standard    2026-11-20 10:00  5 findings
@@ -277,7 +277,7 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
 
 
 
-j/k move · enter open · / filter · s settings · ? help · q quit"
+j/k move · enter open · s settings · / filter · ? help · q quit"
 `;
 
 exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 doctor 1`] = `
@@ -300,7 +300,7 @@ reviewkit doctor: is this machine and repository ready for …
               review: the first one creates them
 
 ✗ 1 problem to fix before a review
-j/k scroll · tab switch · c check again · r history · esc b…"
+j/k scroll · tab switch · c check again · ? help · q quit"
 `;
 
 exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 doctorRunning 1`] = `
@@ -323,7 +323,7 @@ can take a few seconds.
 
 
 
-j/k scroll · tab switch · c check again · r history · esc b…"
+j/k scroll · tab switch · c check again · ? help · q quit"
 `;
 
 exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 help 1`] = `
@@ -335,7 +335,7 @@ Keys: Settings and doctor
   tab, h / l, 1-2     switch between Settings and Doctor
   c                   run the doctor again
   r                   history: every run here, finished or …
-  esc                 back: clear a filter, fold a row, or …
+  esc                 back to the screen you opened it from
   ?                   this help; esc or ? closes it
   q, Ctrl-C           quit; a review goes on without it
 
@@ -369,7 +369,7 @@ Optional stages: what a review here runs
   · fullCallChains      off: turned off in your reviewkit
                         settings
   · mediumRiskVariants  off: turned off in your reviewkit
-j/k scroll · tab switch · r history · esc back · ? help · q…"
+j/k scroll · tab switch · r history · ? help · q quit"
 `;
 
 exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 settingsEnd 1`] = `
@@ -392,7 +392,7 @@ Retention and rates
 Read-only here. Change them with \`reviewkit settings set
 --json\`, the review skill's settings, or by editing the
 file (docs/configuration.md).
-j/k scroll · tab switch · r history · esc back · ? help · q…"
+j/k scroll · tab switch · r history · ? help · q quit"
 `;
 
 exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 doctor 1`] = `
@@ -470,7 +470,7 @@ Keys: Settings and doctor
   tab, h / l, 1-2     switch between Settings and Doctor
   c                   run the doctor again
   r                   history: every run here, finished or still going
-  esc                 back: clear a filter, fold a row, or the screen before
+  esc                 back to the screen you opened it from
   ?                   this help; esc or ? closes it
   q, Ctrl-C           quit; a review goes on without it
 
