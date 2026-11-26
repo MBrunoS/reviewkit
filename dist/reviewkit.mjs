@@ -19814,7 +19814,7 @@ function startReview(db, repo, root, subject, options) {
   const log = headless ? console.error : console.log;
   const env = headless ? { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } : process.env;
   const sh = (cmd, args, trim = true) => {
-    const output = execFileSync13(cmd, args, { env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+    const output = execFileSync13(cmd, args, { cwd: root, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
     return trim ? output.trim() : output;
   };
   const cfg = loadConfig(root);
@@ -38175,9 +38175,9 @@ function main20({ positionals, values: values2 }) {
   const keep = values2.keep === true;
   const databaseUrl = flag2("database-url");
   const useDb = Boolean(databaseUrl);
-  const gitRaw = (args, cwd) => execFileSync15("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
-  const git2 = (args, cwd) => gitRaw(args, cwd).trim();
   const root = repoRoot();
+  const gitRaw = (args, cwd = root) => execFileSync15("git", args, { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
+  const git2 = (args, cwd) => gitRaw(args, cwd).trim();
   let cfg;
   let base;
   let head;

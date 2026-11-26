@@ -37,12 +37,12 @@ function repoWith(base: Files, head: Files) {
   return { repo, base: commit(base, 'base'), head: commit(head, 'head') }
 }
 
-/** Run the revert check and return its JSON report. */
-function revertCheck({ repo, base, head }: ReturnType<typeof repoWith>, ...flags: string[]) {
+/** Run the revert check, from `from` under the repository if given, and return its JSON report. */
+function revertCheck({ repo, base, head, from = '.' }: ReturnType<typeof repoWith> & { from?: string }, ...flags: string[]) {
   const tmp = join(repo, '.tmp')
   mkdirSync(tmp, { recursive: true })
   const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'revert-check', '--base', base, '--head', head, ...flags], {
-    cwd: repo, encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(tmp, 'state.db') },
+    cwd: join(repo, from), encoding: 'utf8', env: { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(tmp, 'state.db') },
   })
   expect(r.status, r.stderr + r.stdout).toBe(0)
   return { stdout: r.stdout, json: JSON.parse(readFileSync(join(repo, '.review', `local-${head.slice(0, 10)}`, 'revert-check.json'), 'utf8')) }
@@ -90,6 +90,17 @@ describe('revert-check, end to end', () => {
     const md = readFileSync(join(r.repo, '.review', `local-${r.head.slice(0, 10)}`, 'revert-check.md'), 'utf8')
     expect(md).toContain('- `test/price.test.mjs`: node:test, because it imports node:test')
     expect(md).toContain('## Not revert-checked: no adapter runs them\n- `tests/test_price.py`: not JS/TS: no adapter runs it')
+  }, 120_000)
+
+  it('finds the changed cases from a subdirectory of the repository too', () => {
+    const imports = "import { describe, it } from 'node:test'\nimport assert from 'node:assert/strict'"
+    const eq = (a: string, b: string) => `assert.equal(${a}, ${b})`
+    const pkg = JSON.stringify({ name: 'nt', private: true, type: 'module', scripts: { test: 'node --test' } })
+    const r = repoWith(
+      { 'package.json': pkg, 'src/price.mjs': SOURCE_BASE, 'test/price.test.mjs': suite(imports, eq, false) },
+      { 'src/price.mjs': SOURCE_HEAD, 'test/price.test.mjs': suite(imports, eq, true) },
+    )
+    expect(verdicts(revertCheck({ ...r, from: 'src' }).json)).toEqual(EXPECTED)
   }, 120_000)
 
   it('finds a surviving boundary mutant using only revert-detecting changed tests and source lines', () => {
