@@ -23,6 +23,7 @@ import { activeRuns, getRun, leaseExpired, reportDoneAt, reviewRecordOf, runDeta
 import { finishedRuns } from '../review/history'
 import { isTargetKey } from '../review/target'
 import { inputOf } from '../review/logs'
+import { timingsOf } from '../review/timings'
 import type { UsageSummary } from '../review/attribution'
 import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
 import { runGroup, withoutSession } from '../review/process-group'
@@ -235,6 +236,16 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
   const going = details.state === 'active' || details.state === 'preparing'
   const satisfied = (stage: Stage) => ['done', 'skipped'].includes(stages.find((s) => s.stage === stage)?.state ?? (stage === 'second-explain' || stage === 'lenses' ? 'skipped' : 'pending'))
   const profile = profileOf(run)
+  // Where the time went (timings.ts, #152): each stage's attempts and script work, setup's and the scripts' time.
+  const timings = timingsOf(db, run.key)
+  const attemptsOf = (stage: string) => {
+    const attempts = timings?.attempts.filter((a) => a.stage === stage) ?? []
+    return attempts.length > 1 ? { attempts: { count: attempts.length, ms: msSum(attempts.map((a) => a.elapsedMs)) } } : {}
+  }
+  const scriptOf = (stage: string) => {
+    const ms = msSum(timings?.scripts.filter((s) => s.stage === stage).map((s) => s.elapsedMs) ?? [])
+    return ms === null ? {} : { scriptMs: ms }
+  }
   const views: StageProgress[] = stages.map((row) => ({
     stage: row.stage, state: row.state,
     ...(row.reason ? { reason: row.reason } : {}),
@@ -245,6 +256,8 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
     waitingOn: row.state === 'pending' && going ? PREREQUISITES[row.stage].filter((s) => !satisfied(s)) : [],
     ready: (row.state === 'pending' || row.state === 'failed') && next.ready.includes(row.stage),
     ...(profileNote(profile, row.stage) ? { note: profileNote(profile, row.stage) } : {}),
+    ...attemptsOf(row.stage),
+    ...scriptOf(row.stage),
   }))
   const row = budgetRowOf(db, run.key)
   const tokens = tokensOf(db, run)
@@ -273,7 +286,15 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
       checkpoint: status.decisionRequired, optionalPending: status.optionalPending,
     },
     revert: revertOf(run, stages, settingOn),
+    ...(timings?.setupMs != null ? { setupMs: timings.setupMs } : {}),
+    ...(timings?.scriptMs != null ? { scriptMs: timings.scriptMs } : {}),
   }
+}
+
+/** Known times summed; null when none is known. */
+const msSum = (values: (number | null)[]): number | null => {
+  const known = values.filter((v): v is number => v !== null)
+  return known.length ? known.reduce((a, b) => a + b, 0) : null
 }
 
 /** The structured review a finished run keeps: the database's copy, which survives cleanup, else the workspace's review.json once it passes the review schema. */

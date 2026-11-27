@@ -68,11 +68,14 @@ import { changedLines, ofKind, plainDiffOf, shownDiff, type DiffCapture } from '
 import { coverageAt, findEscalation, UNSTATED_LEVEL, type Depth } from './start-routing'
 import { isAncestor, planReview } from './start-plan'
 import { writeWorkspace, type WorkspaceInput } from './start-workspace'
+import { SpanBuffer } from './timings'
 
 export { HeadChanged, HeadUnreachable, TargetUnresolved, type LocalRequest } from './start-target'
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main(args: Args): void {
+  // Setup's time counts from here, its arguments (#152).
+  const startedAt = Date.now()
   // Before anything, inferring the target included: a testing run is pointless without a way to start the app.
   if (args.values[TESTING_FLAG] === true && !testingCanRun()) return
   const { positionals, values } = inferTarget(args)
@@ -125,7 +128,7 @@ export function main(args: Args): void {
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, ...(testing ? { testing } : {}), ...(post ? { post } : {}) })
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, startedAt, ...(testing ? { testing } : {}), ...(post ? { post } : {}) })
     if (!('active' in result)) return
     const { active } = result
     const label = describeTarget(active.target)
@@ -252,6 +255,8 @@ interface StartOptions {
   testing?: boolean
   /** `--post`: the reviewer asked to post the review, so it waits for closeout once delivered (#153). */
   post?: boolean
+  /** When setup began (`Date.now()`), for its span: run start's argument parsing. Default: now. */
+  startedAt?: number
 }
 
 /**
@@ -271,6 +276,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   if (headless && typeof subject !== 'string') throw new Error('headless reviews are for PRs')
   const testing = options.testing === true
   const purpose: Purpose = testing ? TESTING_PURPOSE : 'review'
+  // Setup's steps, held until the run is activated (timings.ts).
+  const timer = new SpanBuffer(options.startedAt)
 
   // ── plan: target, baseline, diff, routing, estimate ────────────────────────
   // A level change replaces the selected snapshot, even if the developer has
@@ -285,7 +292,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     exclude: options.exclude, pinned, stopWhenUnchanged: true,
     defaultLevel: testing ? purposeDefinition(TESTING_PURPOSE).defaultLevel : undefined,
   }, {
-    root, sh, db: { db, repo }, log, warn: console.warn,
+    root, sh, db: { db, repo }, log, warn: console.warn, step: (name) => timer.step(name),
     onTarget({ key, local, unstated, settings }) {
       if (testing && (headless || unstated)) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`)
       ensureReviewDirExcluded(root)
@@ -336,6 +343,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     'explain.md': readPrevious('explain.md'),
   } : undefined
   const missingBaselineInputs = baseline && (['plan.md', 'explain.md'] as const).filter((file) => baseline[file] === undefined)
+  timer.step('context')
 
   // What Lite showed, so a deeper run that follows can count findings on it (#97).
   const coverage = depth.level === 'lite' ? coverageOf(shownDiff(diff, base, head, capture)) : undefined
@@ -365,6 +373,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const scope = assessScope(changedPaths, expectedPaths)
 
   // ── stages, config and estimate ────────────────────────────────────────────
+  timer.step('estimate')
   const { profile, layout, skip, second, lenses, estimate } = planned.atLevel(depth.level, purpose)
   const explainInline = layout.inline
   const testingPlan = testing ? { overridden: overriddenSettings(profile, effective) } : undefined
@@ -392,6 +401,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   }
 
   // ── workspace ──────────────────────────────────────────────────────────────
+  timer.step('workspace')
   const workspace: WorkspaceInput = {
     root, label, view, local, cfg, testing, level: depth.level, routing, incremental, base, head, body,
     issues, missingIssueContext, reviewComments, capture, excluded, flagExcludes: options.exclude ?? [], units, shared, scope,
@@ -432,7 +442,9 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
           recordArtifactHashes(db, run, hashes)
           saveRunEstimate(db, run.key, estimate)
           recordArtifacts(db, run, ['meta.json'])
+          timer.step()
         },
+        spans: () => timer.close(),
       })
     } catch (error) {
       if (installedDir) discard(installedDir)

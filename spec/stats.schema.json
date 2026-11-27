@@ -266,7 +266,8 @@
         "uniqueAccepted": { "$ref": "#/$defs/count", "description": "Of uniqueFindings, those accepted. Added after version 1 shipped (#149)." },
         "blockers": { "$ref": "#/$defs/count", "description": "Findings in the Blocker category. Added after version 1 shipped (#149)." },
         "shouldFix": { "$ref": "#/$defs/count", "description": "Findings in the Should fix category. Added after version 1 shipped (#149)." },
-        "elapsedMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's wall time summed over the runs that recorded it; in a total, every stage's. Added after version 1 shipped (#149)." },
+        "elapsedMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's wall time summed over the runs that recorded it; in a total, every stage's. On the setup row, run start's time (#152). Added after version 1 shipped (#149)." },
+        "scriptMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "Script work inside the stage (render, checks, usage) summed over the runs that recorded it; in a total, all of it. Added after version 1 shipped (#152)." },
         "skipped": {
           "type": "object",
           "description": "Skips by kind of reason; kinds with none are left out. A stage the level never has is not counted. Added after version 1 shipped (#149).",
@@ -309,8 +310,30 @@
         "model": { "$ref": "#/$defs/nullableString" },
         "startedAt": { "$ref": "#/$defs/nullableString" },
         "endedAt": { "$ref": "#/$defs/nullableString" },
-        "elapsedMs": { "$ref": "#/$defs/ms" }
+        "elapsedMs": { "$ref": "#/$defs/ms" },
+        "attempts": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "The stage's recorded attempts, retries and failures included; null for runs before attempts were recorded. Added after version 1 shipped (#152)." },
+        "attemptsMs": { "$ref": "#/$defs/ms", "description": "Every recorded attempt's time summed. Added after version 1 shipped (#152)." },
+        "scriptMs": { "$ref": "#/$defs/ms", "description": "Script work inside the stage (render, checks); null when none was recorded. Added after version 1 shipped (#152)." }
       }
+    },
+    "timedSpan": {
+      "type": "object",
+      "required": ["name", "stage", "attempt", "startedAt", "endedAt", "elapsedMs", "outcome"],
+      "properties": {
+        "name": { "type": "string" },
+        "stage": { "$ref": "#/$defs/nullableString" },
+        "attempt": { "$ref": "#/$defs/nullableString" },
+        "startedAt": { "type": "string" },
+        "endedAt": { "$ref": "#/$defs/nullableString" },
+        "elapsedMs": { "$ref": "#/$defs/ms" },
+        "outcome": { "$ref": "#/$defs/nullableString" }
+      }
+    },
+    "spanGroup": {
+      "allOf": [
+        { "$ref": "#/$defs/timedSpan" },
+        { "type": "object", "required": ["steps"], "properties": { "steps": { "type": "array", "items": { "$ref": "#/$defs/timedSpan" } } } }
+      ]
     },
     "usageRow": {
       "type": "object",
@@ -435,6 +458,8 @@
             "handoffMs": { "$ref": "#/$defs/ms" },
             "beforeFinishMs": { "$ref": "#/$defs/ms" },
             "finishMs": { "$ref": "#/$defs/ms" },
+            "setupMs": { "$ref": "#/$defs/ms", "description": "run start's time, from its arguments to activation; null when not recorded. Added after version 1 shipped (#152)." },
+            "scriptMs": { "$ref": "#/$defs/ms", "description": "Script work inside stages (render, checks, usage) summed; null when none was recorded. Added after version 1 shipped (#152)." },
             "missing": { "type": "array", "items": { "type": "string" } }
           }
         },
@@ -580,6 +605,35 @@
                 "onCovered": { "$ref": "#/$defs/categoryCounts" },
                 "misses": { "$ref": "#/$defs/count" },
                 "readyMisses": { "$ref": "#/$defs/count" }
+              }
+            },
+            { "type": "null" }
+          ]
+        },
+        "timings": {
+          "description": "Where the run's time went (#152): setup with its steps, each revert check with its passes, mutation, prepare, every stage attempt, script work and headless sessions. Null for runs before it was recorded. Added after version 1 shipped, so older documents may lack it.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["setupMs", "scriptMs", "setup", "revertCheck", "mutation", "prepare", "attempts", "scripts", "sessions"],
+              "properties": {
+                "setupMs": { "$ref": "#/$defs/ms" },
+                "scriptMs": { "$ref": "#/$defs/ms" },
+                "setup": { "oneOf": [{ "$ref": "#/$defs/spanGroup" }, { "type": "null" }] },
+                "revertCheck": { "type": "array", "items": { "$ref": "#/$defs/spanGroup" } },
+                "mutation": { "type": "array", "items": { "$ref": "#/$defs/timedSpan" } },
+                "prepare": { "type": "array", "items": { "$ref": "#/$defs/spanGroup" } },
+                "attempts": { "type": "array", "items": { "$ref": "#/$defs/timedSpan" } },
+                "scripts": { "type": "array", "items": { "$ref": "#/$defs/timedSpan" } },
+                "sessions": {
+                  "type": "array",
+                  "items": {
+                    "allOf": [
+                      { "$ref": "#/$defs/spanGroup" },
+                      { "type": "object", "required": ["firstWorkMs"], "properties": { "firstWorkMs": { "$ref": "#/$defs/ms" } } }
+                    ]
+                  }
+                }
               }
             },
             { "type": "null" }

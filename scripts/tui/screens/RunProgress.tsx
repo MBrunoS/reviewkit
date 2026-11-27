@@ -381,6 +381,9 @@ function stageRows(stage: Progress['stages'][number], now: number, spent: StageU
   ]
   if (stage.startedAt) rows.push(['Started', `${clock(stage.startedAt)}${stage.endedAt ? `  ·  ended ${clock(stage.endedAt)}` : ''}`, undefined])
   if (took) rows.push([stage.state === 'running' ? 'Running' : 'Took', took, undefined])
+  // A retry adds an attempt rather than replacing one (#152): every attempt's time, the failed ones too.
+  if (stage.attempts) rows.push(['Attempts', `${stage.attempts.count}${stage.attempts.ms === null ? '' : ` · ${duration(stage.attempts.ms)} in all`}`, undefined])
+  if (stage.scriptMs !== undefined) rows.push(['Scripts', `${duration(stage.scriptMs)} of it rendering, checking or reading usage`, MUTED])
   if (spent) rows.push(['Tokens', `~${formatTokens(spent.tokens)} input · ${spent.calls} call${spent.calls === 1 ? '' : 's'}`, undefined])
   else if (stage.state !== 'pending' && stage.state !== 'skipped') rows.push(['Tokens', measured ? 'none attributed to this stage in the host logs' : 'measuring…', MUTED])
   if (stage.model || spent?.models.length) rows.push(['Model', stage.model ?? spent!.models.join(', '), undefined])

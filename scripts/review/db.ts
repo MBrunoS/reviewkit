@@ -126,7 +126,8 @@ const TARGETS_SCHEMA_VERSION = 21
 const DISMISSAL_KINDS_SCHEMA_VERSION = 22
 const WAITING_REASON_SCHEMA_VERSION = 23
 const STAGE_OUTPUTS_SCHEMA_VERSION = 24
-export const SCHEMA_VERSION = STAGE_OUTPUTS_SCHEMA_VERSION
+const RUN_TIMINGS_SCHEMA_VERSION = 25
+export const SCHEMA_VERSION = RUN_TIMINGS_SCHEMA_VERSION
 
 function reviewRecords(db: Db): void {
   db.exec(`
@@ -298,6 +299,21 @@ export function openDb(path: string): Db {
             recorded_at TEXT NOT NULL,
             PRIMARY KEY (run, stage)
           );
+        `)
+        // Where a run's wall time goes: setup, each stage attempt, script work, the checks and headless sessions (timings.ts, #152).
+        // Runs from before keep none, and read as unmeasured.
+        if (version < RUN_TIMINGS_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE IF NOT EXISTS run_timings (
+            id INTEGER PRIMARY KEY,
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            stage TEXT,
+            attempt TEXT,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            outcome TEXT
+          );
+          CREATE INDEX IF NOT EXISTS run_timings_run ON run_timings (run, name);
         `)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })

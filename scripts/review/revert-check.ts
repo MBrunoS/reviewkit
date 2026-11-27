@@ -69,6 +69,7 @@ import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMuta
 import { projectConfigOf } from './run-records'
 import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
+import { recordSpans, SpanLog } from './timings'
 import {
   detectRunner, E2E, groupKey, invocation, isRunnableTest, JS_FILE, parseReport, RUNNER_LABEL, withBunFailures,
   type Assignment, type CaseStatus, type FileResult, type Group,
@@ -129,10 +130,12 @@ export function main({ positionals, values }: Args): void {
     console.error('reviewkit revert-check: --rerun is for a run: reviewkit revert-check <run> --rerun')
     process.exit(2)
   }
+  let runKey: number | undefined
   if (id) {
     if (mutation) throw new Error('--mutation is only for standalone checks; Ultra uses stages.mutation')
     const { db, run } = openRun(id)
     db.close()
+    runKey = run.key
     cfg = projectConfigOf(run)
     mutation = mutationStage(run).run
     if (profileOf(run).alwaysConfirms && run.waitingFor === 'confirmation') throw new Error(`run ${id} is awaiting Ultra confirmation`)
@@ -176,6 +179,21 @@ export function main({ positionals, values }: Args): void {
       printSaved(outDir)
       return
     }
+  }
+  // A run's check records its time, and its passes', when it exits, however it exits (timings.ts, #152).
+  const timing = new SpanLog()
+  let outcome: string | null = 'failed'
+  if (id && runKey !== undefined) {
+    const key = runKey
+    const began = new Date().toISOString()
+    process.once('exit', () => {
+      try {
+        const { db } = openRun(id)
+        try {
+          recordSpans(db, key, [{ name: 'revert-check', startedAt: began, endedAt: new Date().toISOString(), outcome }, ...timing.spans])
+        } finally { db.close() }
+      } catch { /* the check's result stands; its time stays unknown */ }
+    })
   }
   if (mutation) {
     for (const name of ['mutation-check.json', 'mutation-check.md']) rmSync(join(outDir, name), { force: true })
@@ -277,6 +295,7 @@ export function main({ positionals, values }: Args): void {
     writeFileSync(join(outDir, 'revert-check.md'), `# Revert check\n\nNot applicable: ${why}.\n` + notRunSection())
     if (mutation) noMutation(why)
     console.log(`revert check not applicable: ${why}`)
+    outcome = 'not applicable'
     process.exit(0)
   }
 
@@ -328,6 +347,7 @@ export function main({ positionals, values }: Args): void {
     if (!gitOk(['worktree', 'remove', '--force', wt], { cwd: root })) rmSync(wt, { recursive: true, force: true })
   }
   const interrupt = () => {
+    outcome = 'interrupted'
     if (!keep) removeWorktree()
     process.exit(130)
   }
@@ -584,14 +604,14 @@ export function main({ positionals, values }: Args): void {
     git(['worktree', 'add', '--detach', wt, head], root)
     if (existsAt(head, 'package.json')) {
       const [installCmd, installArgs] = installCommand()
-      step(`${installCmd} install`, installCmd, installArgs)
+      timing.time('revert-check/install', () => step(`${installCmd} install`, installCmd, installArgs))
     }
     else console.log('→ no package.json at the root: nothing to install')
     // Each pass's inputs are captured before it runs: the source is switched
     // between passes, and the worktree is removed afterwards.
     const headInputs = captureInputs(passInputs)
     const headAt = new Date().toISOString()
-    headRun = runTests('head')
+    headRun = timing.time('revert-check/head', () => runTests('head'))
     captured.push({ pass: 'head', ranAt: headAt, inputs: headInputs, exitCode: passExit })
 
     for (const p of sourcePaths) {
@@ -600,7 +620,7 @@ export function main({ positionals, values }: Args): void {
     }
     const revertedInputs = captureInputs(passInputs)
     const revertedAt = new Date().toISOString()
-    revertedRun = runTests('reverted')
+    revertedRun = timing.time('revert-check/reverted', () => runTests('reverted'))
     captured.push({ pass: 'reverted', ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit })
     for (const result of headRun) {
       if (result.loadError) {
@@ -615,7 +635,7 @@ export function main({ positionals, values }: Args): void {
     }
     if (mutation) {
       try {
-        runMutation()
+        timing.time('mutation', runMutation)
       } catch (error) {
         console.warn(`reviewkit mutation check: ${(error as Error).message}`)
         noMutation('the mutation probe could not finish', true)
@@ -701,4 +721,5 @@ export function main({ positionals, values }: Args): void {
   )
 
   console.log(`\n${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join('  ')}\n→ ${join(outDir, 'revert-check.md')}`)
+  outcome = null
 }

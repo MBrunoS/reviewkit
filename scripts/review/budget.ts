@@ -29,6 +29,7 @@ import { inputOf } from './logs'
 import { formatTokens } from './usage-format'
 import { BUDGET_FINISHED, BUDGET_SPENT } from './skip-reasons'
 import { collectUsage } from './usage'
+import { timed } from './timings'
 import type { UserSettings } from './settings'
 
 /** Optional investigation that a spent budget stops. */
@@ -101,7 +102,8 @@ export const tokensOf = (db: Db, run: Run): number | null => {
 export type Measure = (db: Db, run: Run) => { used: number | null; gaps: string[] }
 
 export const measureFromLogs: Measure = (db, run) => {
-  const collection = collectUsage(db, run)
+  // A full read of the host logs (#151): script time, recorded as such (#152).
+  const collection = timed(db, run.key, 'script/usage', () => collectUsage(db, run))
   return { used: collection.summary ? inputOf(collection.summary.total.tokens) : null, gaps: collection.gaps }
 }
 

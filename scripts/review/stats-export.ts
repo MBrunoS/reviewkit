@@ -28,6 +28,7 @@ import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type Rout
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
 import { stageOutputsOf, type StageOutputs } from './stage-outputs'
+import { runTimings, spansOf, type RunTimings } from './timings'
 import type { Db } from './db'
 import { getRun, publicRunConfig, reviewRecordOf, stagesOf, type Run, type RunConfig } from './run-records'
 import { finishedRunsWhere, runEstimateOf, usageCollectionOf, type RunFilter } from './history'
@@ -57,6 +58,15 @@ export interface StatsStage {
   startedAt: string | null
   endedAt: string | null
   elapsedMs: number | null
+  /**
+   * The stage's recorded attempts (timings.ts, #152), retries and failures
+   * included, and their time summed; null for runs before attempts were
+   * recorded. Added after version 1 shipped, so older documents may lack them.
+   */
+  attempts?: number | null
+  attemptsMs?: number | null
+  /** Script work inside the stage (render, checks); null when none was recorded. Added after version 1 shipped (#152). */
+  scriptMs?: number | null
 }
 
 export interface StatsFinding {
@@ -187,6 +197,13 @@ export interface StatsRun {
    * Added after version 1 shipped, so older documents may lack it.
    */
   stageOutputs?: StageOutputs
+  /**
+   * Where the run's time went (timings.ts, #152): setup with its steps, the
+   * revert check with its passes, mutation, prepare, every stage attempt,
+   * script work and headless sessions. Null for runs before it was recorded.
+   * Added after version 1 shipped, so older documents may lack it.
+   */
+  timings?: RunTimings | null
 }
 
 export interface StatsEscalation {
@@ -292,7 +309,9 @@ export const allTokens = (t: Tokens) => inputOf(t) + t.output
 
 function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): StatsRun {
   const stages = stagesOf(db, run.key)
-  const { stages: spans, ...timing } = reviewTiming(stages)
+  const recorded = spansOf(db, run.key)
+  const timings = runTimings(recorded)
+  const { stages: spans, ...timing } = reviewTiming(stages, recorded)
   const elapsed = new Map(spans.map(({ stage, elapsedMs }) => [stage, elapsedMs]))
   const collection = usageCollectionOf(db, run.key)
   const gaps = collection
@@ -341,9 +360,15 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     settings: publicRunConfig(run.config),
     startedAt: run.createdAt, finishedAt: run.finishedAt,
     timing,
-    stages: stages.map(({ stage, state, reason, model, startedAt, endedAt }) => ({
-      stage, state, reason: reason ?? null, model, startedAt, endedAt, elapsedMs: elapsed.get(stage) ?? null,
-    })),
+    stages: stages.map(({ stage, state, reason, model, startedAt, endedAt }) => {
+      const attempts = timings?.attempts.filter((a) => a.stage === stage)
+      const scripts = timings?.scripts.filter((s) => s.stage === stage) ?? []
+      return {
+        stage, state, reason: reason ?? null, model, startedAt, endedAt, elapsedMs: elapsed.get(stage) ?? null,
+        attempts: attempts?.length || null, attemptsMs: attempts?.length ? sumMs(attempts.map((a) => a.elapsedMs)) : null,
+        scriptMs: sumMs(scripts.map((s) => s.elapsedMs)),
+      }
+    }),
     usage: summary && collection
       ? {
           collectedAt: collection.collectedAt, phase: collection.phase ?? null, sessions: summary.sessions,
@@ -369,7 +394,14 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     fastApproval,
     escalates,
     stageOutputs: stageOutputsOf(db, run.key),
+    timings,
   }
+}
+
+/** Known times summed; null when none is known. */
+const sumMs = (values: (number | null)[]): number | null => {
+  const known = values.filter((v): v is number => v !== null)
+  return known.length ? known.reduce((a, b) => a + b, 0) : null
 }
 
 /**
@@ -426,10 +458,12 @@ export const CSV_COLUMNS = {
     'new', 'still_there', 'resolved', 'filed', 'dismissed',
     'estimate_basis', 'estimated_input_tokens',
     'routing', 'automatic_level', 'lite_suggested', 'escalates', 'lite_misses', 'fast_approval', 'fast_approval_ready_misses',
+    'setup_ms', 'script_ms',
   ],
   stages: [
     'repository', 'run', 'pr', 'level', 'incremental', 'stage', 'state', 'reason', 'model',
     'started_at', 'ended_at', 'elapsed_ms', ...TOKEN_COLUMNS, 'usage_models',
+    'attempts', 'attempts_ms', 'script_ms',
   ],
   findings: [
     'repository', 'run', 'pr', 'head', 'level', 'incremental', 'finding_id', 'category', 'risk', 'rule',
@@ -468,6 +502,7 @@ function runCells(run: StatsRun): Cell[] {
     run.estimate?.basis, run.estimate?.inputTokens,
     run.routing?.source, run.routing?.automatic, levelTraits(run.level).recordsCoverage && run.routing ? run.liteSuggestion !== null : null,
     run.escalates?.run, run.escalates?.misses, run.fastApproval, run.escalates?.readyMisses,
+    timing.setupMs, timing.scriptMs,
   ]
 }
 
@@ -488,9 +523,12 @@ function stageCells(run: StatsRun): Cell[][] {
   const usage = usageByStage(run)
   const stage = (name: string, recorded?: StatsStage): Cell[] => {
     const used = usage.get(name)
+    // Setup's usage row carries run start's time, when it was recorded (#152).
+    const elapsed = recorded ? recorded.elapsedMs : name === 'setup' ? run.timing.setupMs ?? null : null
     return [
       run.repository, run.id, run.pr, run.level, run.incremental, name, recorded?.state, recorded?.reason, recorded?.model,
-      recorded?.startedAt, recorded?.endedAt, recorded?.elapsedMs, ...tokenCells(used ?? null), join(used ? [...used.models].sort() : []),
+      recorded?.startedAt, recorded?.endedAt, elapsed, ...tokenCells(used ?? null), join(used ? [...used.models].sort() : []),
+      recorded?.attempts, recorded?.attemptsMs, recorded?.scriptMs,
     ]
   }
   const known = new Set(run.stages.map(({ stage: name }) => name))

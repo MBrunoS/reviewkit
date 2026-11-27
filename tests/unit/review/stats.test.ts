@@ -310,6 +310,8 @@ describe('stats export', () => {
       // Noise (explain) and the lead (nearby) had one stage each; neither was accepted. Every finding but the gap is Should fix.
       uniqueFindings: 2, uniqueAccepted: 0, blockers: 0, shouldFix: 3,
       elapsedMs: expect.any(Number),
+      // Stages stepped directly do no script work.
+      scriptMs: null,
       // Execute and hand-off were skipped with a reason no kind names. Standard never has nearby: its skip isn't counted.
       skipped: { other: 2 },
     })
