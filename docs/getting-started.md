@@ -44,7 +44,7 @@ Both plugins wrap the bundled ReviewKit CLI. SessionStart checks for Node 22.13+
 
 In Claude Code, SessionStart adds `reviewkit` to the session's Bash PATH. In Codex and in sessions that skipped the hook, the skill puts its bundled CLI on PATH for each command. Each plugin uses the CLI version it ships. For a `reviewkit` command in your regular terminal, use [Manual installation](#manual-installation) and add the chosen bin directory to PATH. Plugin setup uses plain Node and Bash.
 
-Both plugins and Manual installation share `~/.config/reviewkit/settings.json`. Set `REVIEWKIT_CONFIG_DIR` to choose a different directory, or `XDG_CONFIG_HOME` to use its `reviewkit/` subdirectory. Use `review settings` to customize models and optional stages. Use `review init` separately to set up a repository.
+Both plugins and Manual installation share `~/.config/reviewkit/settings.json`. Set `REVIEWKIT_CONFIG_DIR` to choose a different directory, or `XDG_CONFIG_HOME` to use its `reviewkit/` subdirectory. Use `review settings` to customize models and optional stages. Use `reviewkit init` in a repository to set it up ([Fit it to a repository](#fit-it-to-a-repository-optional)).
 
 ## Manual installation
 
@@ -220,11 +220,12 @@ With no setup, any GitHub repository gets the full analysis. A repository can te
 - `project.md` holds the project's conventions, test levels, and [review rules](configuration.md#review-rules-and-organization-history), including checks that apply only to certain changes. Adding app setup instructions turns on execute and the hand-off.
 - `config.json` classifies test and generated files, defines diff signals, and sets test-runner overrides.
 
-Run **`/reviewkit:review init`** (Claude plugin) or **`$review init`** (Codex) to draft these files, or **`reviewkit init`** in a terminal, which offers to start that session for you or copies the command:
+Run **`reviewkit init`** in a terminal, in the repository, to draft these files. It's the one way to set a repository up. It starts Claude Code or Codex for the setup, or copies the prompt for you to paste into an agent session. `reviewkit` is in your terminal with [Manual installation](#manual-installation). Then:
 1. The agent reads the repo and drafts both files.
 2. It validates the config with `reviewkit check config`.
 3. If the repository has no PR template, it drafts one from [ReviewKit's template](pr-template.md).
 4. It shows you the drafts, and writes them only after you say yes.
+5. When the session ends, `reviewkit init` points you to `reviewkit`, the terminal UI, to start a review.
 
 You can edit the files directly and commit them so the whole team uses the same rules. On each review, the CLI matches the configured paths and diff signals. The agent reads the applicable rules and checks whether the change follows them. See [Configuration](configuration.md).
 

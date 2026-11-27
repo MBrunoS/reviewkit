@@ -23,7 +23,7 @@ The agent can start this command in the background during analysis after you sel
 
 ## The project's notes
 
-Add this section to `.reviewkit/project.md`. `review init` drafts it when the repository shows every step, and lists what's missing under Open questions otherwise.
+Add this section to `.reviewkit/project.md`. `reviewkit init` drafts it when the repository shows every step, and lists what's missing under Open questions otherwise.
 
 ```markdown
 ## Running the app (for execute and the hand-off)

@@ -42971,83 +42971,45 @@ var init_clipboard = __esm({
 // scripts/review/init.ts
 var init_exports = {};
 __export(init_exports, {
-  findAgents: () => findAgents,
+  NEXT: () => NEXT,
   initChoices: () => initChoices,
   initLaunch: () => initLaunch,
-  main: () => main22,
-  sessionCommand: () => sessionCommand
+  initPrompt: () => initPrompt,
+  main: () => main22
 });
 import { spawnSync as spawnSync6 } from "node:child_process";
-import { existsSync as existsSync29, readdirSync as readdirSync7, readFileSync as readFileSync32 } from "node:fs";
-import { homedir as homedir4 } from "node:os";
 import { join as join41 } from "node:path";
-function hasReviewkitFolder(dir, depth, list) {
-  if (depth < 0) return false;
-  return list(dir).some((name) => name.toLowerCase() === "reviewkit" || hasReviewkitFolder(join41(dir, name), depth - 1, list));
-}
-function findAgents(deps = realDeps2()) {
-  const home = deps.env.HOME || homedir4();
-  const claudeDir = deps.env.CLAUDE_CONFIG_DIR || join41(home, ".claude");
-  const codexDir = deps.env.CODEX_HOME || join41(home, ".codex");
-  const agentsSkills = deps.env.REVIEWKIT_AGENTS_SKILLS_DIR || join41(home, ".agents", "skills");
-  const claudePlugins = deps.read(join41(claudeDir, "plugins", "installed_plugins.json")) ?? "";
-  const claude = deps.exists(join41(claudeDir, "skills", "review", "SKILL.md")) ? "manual" : /"reviewkit@/.test(claudePlugins) ? "plugin" : void 0;
-  const codex = deps.exists(join41(agentsSkills, "review", "SKILL.md")) ? "manual" : hasReviewkitFolder(join41(codexDir, "plugins"), 3, deps.list) ? "plugin" : void 0;
-  return [
-    { host: "claude", install: claude, runnable: deps.onPath("claude") },
-    { host: "codex", install: codex, runnable: deps.onPath("codex") }
-  ];
-}
-function sessionCommand(agent, update = false) {
-  const entry = agent.host === "codex" ? "$review" : agent.install === "plugin" ? "/reviewkit:review" : "/review";
-  return `${entry} init${update ? " --update" : ""}`;
-}
-function initLaunch({ agent, update, repo, root = toolRoot() }) {
-  return { cmd: agent.host, args: [agent.install ? sessionCommand(agent, update) : skillPrompt(agent, update, repo, root)], cwd: repo };
-}
-function skillPrompt(agent, update, repo, root) {
+function initPrompt({ update, repo, root = toolRoot() }) {
   const skill = join41(root, "skills", "review-init", "SKILL.md");
   const cli = join41(root, "bin", "reviewkit");
-  const entry = sessionCommand(agent).replace(/ init$/, "");
   return [
     `Set up ReviewKit for the repository at ${JSON.stringify(repo)}: read and follow the review-init skill at ${JSON.stringify(skill)}${update ? " with --update" : ""}.`,
-    `Use ${JSON.stringify(cli)} as <cli> and ${JSON.stringify(root)} as <root>; <entry> is ${entry}.`
+    `Use ${JSON.stringify(cli)} as <cli> and ${JSON.stringify(root)} as <root>.`
   ].join("\n");
 }
-function initChoices(agents, { update, repo, root }) {
-  const ordered = [...agents].sort((a2, b3) => Number(Boolean(b3.install)) - Number(Boolean(a2.install)));
-  const installed2 = ordered.filter((agent) => agent.install);
-  const start = ordered.filter((agent) => agent.runnable).map((agent) => ({
-    kind: "start",
-    agent,
-    label: `Start ${AGENT_NAME[agent.host]} here`,
-    hint: agent.install ? `opens with ${sessionCommand(agent, update)}` : "ReviewKit's skills aren't installed for it; it's pointed at the skill's file"
-  }));
-  const copy = installed2.length ? installed2.map((agent) => {
-    const text4 = sessionCommand(agent, update);
-    return { kind: "copy", agent, text: text4, label: `I'll run it myself: copy ${text4}`, hint: `in ${AGENT_NAME[agent.host]}, in this repository` };
-  }) : ordered.slice(0, 1).map((agent) => ({
-    kind: "copy",
-    agent,
-    text: skillPrompt(agent, update, repo, root ?? toolRoot()),
-    label: "I'll run it myself: copy the prompt",
-    hint: "paste it into an agent session in this repository"
-  }));
-  return [...start, ...copy, { kind: "cancel", label: "Cancel" }];
+function initLaunch({ host, update, repo, root }) {
+  return { cmd: host, args: [initPrompt({ update, repo, root })], cwd: repo };
 }
-function launch(agent, update, repo) {
-  const { cmd, args, cwd } = initLaunch({ agent, update, repo });
+function initChoices(runnable) {
+  return [
+    ...HOSTS.filter((host) => runnable.includes(host)).map((host) => ({ kind: "start", host, label: `Start ${AGENT_NAME[host]} here` })),
+    { kind: "copy", label: "I'll run it myself: copy the prompt", hint: "paste it into an agent session in this repository" },
+    { kind: "cancel", label: "Cancel" }
+  ];
+}
+function launch(host, update, repo) {
+  const { cmd, args, cwd } = initLaunch({ host, update, repo });
   const result = spawnSync6(cmd, args, { cwd, stdio: "inherit" });
   if (result.error) throw new Error(`reviewkit init: could not start ${cmd}: ${result.error.message}`);
   process.exitCode = result.status ?? 1;
+  if (result.status === 0) console.log(`
+${NEXT}`);
 }
 async function main22({ positionals, values: values2 }) {
   if (positionals.length) usageError("usage: reviewkit init [--update] [--host claude|codex]");
   const update = values2.update === true;
-  const agents = findAgents();
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    const commands = agents.filter((agent) => agent.install).map((agent) => `${sessionCommand(agent, update)} (${AGENT_NAME[agent.host]})`);
-    console.error(`reviewkit init needs an interactive terminal. In an agent session, run ${commands.length ? commands.join(" or ") : "/review init (Claude Code) or $review init (Codex)"} instead.`);
+    console.error("reviewkit init needs an interactive terminal: it asks how to run the setup, then starts an agent for it. Run it in a terminal, in the repository to set up.");
     process.exit(2);
   }
   const repo = tryRepoRoot();
@@ -43058,20 +43020,20 @@ async function main22({ positionals, values: values2 }) {
   if (setupSettings() === "created") console.log(`Created your settings at ${settingsPath()}.`);
   if (values2.host !== void 0) {
     if (values2.host !== "claude" && values2.host !== "codex") usageError("--host must be claude or codex");
-    const agent = agents.find((each) => each.host === values2.host);
-    if (!agent.runnable) throw new Error(`reviewkit init: could not find ${values2.host} on PATH; install it, or run reviewkit init without --host`);
+    const host = values2.host;
+    if (!onPath(host)) throw new Error(`reviewkit init: could not find ${host} on PATH; install it, or run reviewkit init without --host`);
     console.log(`${WHY}
 
-Starting ${AGENT_NAME[agent.host]} in ${repo}.`);
-    return launch(agent, update, repo);
+Starting ${AGENT_NAME[host]} in ${repo}.`);
+    return launch(host, update, repo);
   }
   const p3 = await Promise.resolve().then(() => (init_dist4(), dist_exports));
-  const choices = initChoices(agents, { update, repo });
+  const choices = initChoices(HOSTS.filter((host) => onPath(host)));
   p3.intro("Set up ReviewKit for this repository");
   p3.note(WHY, "Why an agent");
   const picked = await p3.select({
     message: "How do you want to run it?",
-    options: choices.map((choice2, i2) => ({ value: i2, label: choice2.label, ...choice2.kind !== "cancel" && choice2.hint ? { hint: choice2.hint } : {} }))
+    options: choices.map((choice2, i2) => ({ value: i2, label: choice2.label, ...choice2.kind === "copy" ? { hint: choice2.hint } : {} }))
   });
   const choice = p3.isCancel(picked) ? void 0 : choices[picked];
   if (!choice || choice.kind === "cancel") {
@@ -43079,18 +43041,21 @@ Starting ${AGENT_NAME[agent.host]} in ${repo}.`);
     return;
   }
   if (choice.kind === "copy") {
+    const text4 = initPrompt({ update, repo });
     const { copyText: copyText2 } = await Promise.resolve().then(() => (init_clipboard(), clipboard_exports));
-    const copied = copyText2(choice.text, "reviewkit-init.txt");
+    const copied = copyText2(text4, "reviewkit-init.txt");
     const where = copied.program ? "Copied to your clipboard" : `Copied via your terminal, and saved to ${copied.file}`;
-    p3.outro(`${where}. Run it in ${AGENT_NAME[choice.agent.host]}, in ${repo}:
+    p3.outro(`${where}. Paste it into an agent session in ${repo}:
 
-  ${choice.text.split("\n").join("\n  ")}`);
+  ${text4.split("\n").join("\n  ")}
+
+When it's done, ${NEXT.replace(/^Next: r/, "r")}`);
     return;
   }
-  p3.outro(`Starting ${AGENT_NAME[choice.agent.host]} in ${repo}.`);
-  launch(choice.agent, update, repo);
+  p3.outro(`Starting ${AGENT_NAME[choice.host]} in ${repo}.`);
+  launch(choice.host, update, repo);
 }
-var AGENT_NAME, realDeps2, WHY;
+var AGENT_NAME, HOSTS, WHY, NEXT;
 var init_init = __esm({
   "scripts/review/init.ts"() {
     "use strict";
@@ -43100,30 +43065,13 @@ var init_init = __esm({
     init_settings();
     init_tool_root();
     AGENT_NAME = { claude: "Claude Code", codex: "Codex" };
-    realDeps2 = () => ({
-      env: process.env,
-      onPath: (program) => onPath(program),
-      exists: existsSync29,
-      read: (path2) => {
-        try {
-          return readFileSync32(path2, "utf8");
-        } catch {
-          return void 0;
-        }
-      },
-      list: (dir) => {
-        try {
-          return readdirSync7(dir);
-        } catch {
-          return [];
-        }
-      }
-    });
+    HOSTS = ["claude", "codex"];
     WHY = [
       "Setting up a repository needs an agent: it reads the code and drafts",
       ".reviewkit/project.md and config.json (and a PR template if you have none),",
       "then writes them only after you approve. Nothing is committed."
     ].join("\n");
+    NEXT = "Next: run reviewkit in this repository to start a review.";
   }
 });
 
@@ -43136,7 +43084,7 @@ __export(doctor_exports, {
   systemProbe: () => systemProbe
 });
 import { execFileSync } from "node:child_process";
-import { existsSync as existsSync30, readFileSync as readFileSync33 } from "node:fs";
+import { existsSync as existsSync29, readFileSync as readFileSync32 } from "node:fs";
 import { join as join42 } from "node:path";
 function diagnose(p3) {
   const checks2 = [];
@@ -43181,7 +43129,7 @@ function repoChecks(p3, root, add) {
     }
     add(errors.length ? { name: "project", status: "fail", detail: `${CONFIG_PATH}: ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}`, fix: "run `reviewkit check config` for every problem" } : { name: "project", status: "ok", detail: `${CONFIG_PATH}${hasNotes ? ` and ${PROJECT_NOTES_PATH}` : ""}` });
   } else {
-    add(hasNotes ? { name: "project", status: "ok", detail: PROJECT_NOTES_PATH } : { name: "project", status: "note", detail: "no .reviewkit/ files; reviews use the defaults", fix: "optional: `/review init` drafts notes and config so reviews know this project" });
+    add(hasNotes ? { name: "project", status: "ok", detail: PROJECT_NOTES_PATH } : { name: "project", status: "note", detail: "no .reviewkit/ files; reviews use the defaults", fix: "optional: `reviewkit init` drafts notes and config so reviews know this project" });
   }
   const pkgFile = join42(root, "package.json");
   if (!p3.exists(pkgFile)) {
@@ -43233,10 +43181,10 @@ function systemProbe(env = process.env) {
         return { ok: false, out: "" };
       }
     },
-    exists: existsSync30,
-    read: (path2) => readFileSync33(path2, "utf8"),
+    exists: existsSync29,
+    read: (path2) => readFileSync32(path2, "utf8"),
     unsettled(root) {
-      if (!existsSync30(dbPath(env))) return [];
+      if (!existsSync29(dbPath(env))) return [];
       const { db, repo } = openRepoDb(root);
       try {
         let days;
@@ -43251,7 +43199,7 @@ function systemProbe(env = process.env) {
     },
     settings() {
       const path2 = settingsPath(env);
-      if (!existsSync30(path2)) return { path: path2, exists: false };
+      if (!existsSync29(path2)) return { path: path2, exists: false };
       try {
         loadSettings(env);
         return { path: path2, exists: true };
@@ -43293,7 +43241,7 @@ __export(prepare_exports, {
   takeLock: () => takeLock
 });
 import { spawnSync as spawnSync7 } from "node:child_process";
-import { closeSync as closeSync2, existsSync as existsSync31, mkdirSync as mkdirSync10, openSync as openSync2, readFileSync as readFileSync34, rmSync as rmSync11, writeFileSync as writeFileSync15 } from "node:fs";
+import { closeSync as closeSync2, existsSync as existsSync30, mkdirSync as mkdirSync10, openSync as openSync2, readFileSync as readFileSync33, rmSync as rmSync11, writeFileSync as writeFileSync15 } from "node:fs";
 import { tmpdir as tmpdir6 } from "node:os";
 import { join as join43 } from "node:path";
 function installerCodeSettings(manager, config) {
@@ -43333,7 +43281,7 @@ function takeLock(lock) {
       return;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
-      const pid = Number((existsSync31(join43(lock, "pid")) ? readFileSync34(join43(lock, "pid"), "utf8") : "").trim());
+      const pid = Number((existsSync30(join43(lock, "pid")) ? readFileSync33(join43(lock, "pid"), "utf8") : "").trim());
       if (!Number.isInteger(pid) || pid <= 0 || alive(pid)) break;
       rmSync11(lock, { recursive: true, force: true });
     }
@@ -43362,8 +43310,8 @@ function main24({ positionals, values: values2 }) {
       const path2 = join43(tmpdir6(), `${APP_WORKTREE_PREFIX}${run3.id}`);
       const marker = join43(ws, "app-preparation.json");
       const git3 = (args, cwd = run3.root) => git(args, { cwd, stderr: "pipe" });
-      const prior = existsSync31(marker) ? JSON.parse(readFileSync34(marker, "utf8")) : void 0;
-      const reused = existsSync31(path2);
+      const prior = existsSync30(marker) ? JSON.parse(readFileSync33(marker, "utf8")) : void 0;
+      const reused = existsSync30(path2);
       if (reused) {
         const common = git3(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
         if (worktreeOwner(path2) !== common || git3(["rev-parse", "HEAD"], path2) !== run3.head || prior?.run !== run3.id || prior.head !== run3.head || prior.path !== path2) {
@@ -43381,12 +43329,12 @@ function main24({ positionals, values: values2 }) {
       };
       writeFileSync15(marker, JSON.stringify(result, null, 2) + "\n");
       const manifestPath = join43(path2, "package.json");
-      if (!existsSync31(manifestPath)) result.limitations.push("No root package.json; dependency installation and startup need project instructions.");
+      if (!existsSync30(manifestPath)) result.limitations.push("No root package.json; dependency installation and startup need project instructions.");
       else {
-        const readConfig = (file) => existsSync31(join43(path2, file)) ? readFileSync34(join43(path2, file), "utf8") : void 0;
+        const readConfig = (file) => existsSync30(join43(path2, file)) ? readFileSync33(join43(path2, file), "utf8") : void 0;
         result.plan = preparationPlan(
-          JSON.parse(readFileSync34(manifestPath, "utf8")),
-          Object.values(LOCKFILES).flat().filter((file) => existsSync31(join43(path2, file))),
+          JSON.parse(readFileSync33(manifestPath, "utf8")),
+          Object.values(LOCKFILES).flat().filter((file) => existsSync30(join43(path2, file))),
           { yarnrcYml: readConfig(".yarnrc.yml"), yarnrc: readConfig(".yarnrc") }
         );
         if (values2.install && !result.installed && result.plan.blocked) {
@@ -43431,7 +43379,7 @@ __export(bash_guard_exports, {
   main: () => main25,
   parsePipeline: () => parsePipeline
 });
-import { readFileSync as readFileSync35 } from "node:fs";
+import { readFileSync as readFileSync34 } from "node:fs";
 import { join as join44 } from "node:path";
 function wordAt(line, at2) {
   let text4 = "";
@@ -43604,7 +43552,7 @@ function bashRefusal(line, cli = join44(toolRoot(), "bin", "reviewkit")) {
 function main25() {
   let refusal2;
   try {
-    const event = JSON.parse(readFileSync35(0, "utf8"));
+    const event = JSON.parse(readFileSync34(0, "utf8"));
     if (event.tool_name !== "Bash") return;
     const command = event.tool_input?.command;
     refusal2 = typeof command === "string" ? bashRefusal(command) : "the call has no command";
