@@ -250,13 +250,12 @@ async function main() {
     return
   }
   const entry = [choices.claude && '/review', choices.codex && '$review'].filter(Boolean) as string[]
-  const pad = (command: string) => command.padEnd(Math.max(...entry.map((e) => e.length)) + 10)
+  const pad = (command: string) => command.padEnd(Math.max('reviewkit init'.length, ...entry.map((e) => `${e} <N>`.length)) + 4)
   p.note([
     ...(ghReady ? [] : ['gh auth login', '']),
-    'In a JavaScript or TypeScript repository on GitHub, in your agent:',
-    `  ${pad(`${entry[0]} init`)}tailor ReviewKit to the repository (optional, once)`,
-    `  ${pad('')}or in a terminal there: reviewkit init (starts your agent, or copies the command)`,
-    `  ${pad(`${entry[0]} <N>`)}review pull request N`,
+    'In a JavaScript or TypeScript repository on GitHub:',
+    `  ${pad('reviewkit init')}set ReviewKit up for the repository (optional, once)`,
+    `  ${pad(`${entry[0]} <N>`)}review pull request N, in your agent`,
     ...(entry.length > 1 ? [`  (in Codex, ${entry[1]} in place of ${entry[0]})`] : []),
     '',
     `Also: ${entry[0]} settings | cost <N> | clean, and reviewkit help in a terminal.`,
