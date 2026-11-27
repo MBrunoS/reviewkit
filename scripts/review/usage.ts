@@ -40,18 +40,20 @@ export interface UsageCollection {
   gaps: string[]
   /**
    * Lines of host logs no accessor recognised (logs.ts): in the review's own
-   * logs, or, when no review was found in them, in every log read.
+   * logs (with any of its conversations' logs that gave nothing), plus those in
+   * logs that gave nothing and can't be tied to any conversation; or, when no
+   * review was found, in every log read.
    */
   unrecognisedLines?: number
 }
 
 export const UNRECOGNISED_IN_REVIEW = "Some lines of this review's host logs are in a shape ReviewKit doesn't recognise, so some usage may be missing."
-export const UNRECOGNISED_IN_LOGS = "Some lines of this repository's recent host logs are in a shape ReviewKit doesn't recognise; if they hold this review, its usage is missing."
+export const UNRECOGNISED_IN_LOGS = "Some of this repository's recent host logs are in a shape ReviewKit doesn't recognise; if they hold this review, its usage is missing."
 
 
 export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): UsageCollection {
   let summary: UsageSummary | null
-  let unrecognised: { review: number; all: number }
+  let unrecognised: { review: number; unlinked: number; all: number }
   const collectedAt = new Date().toISOString()
   const finish = stages.find(({ stage }) => stage === 'finish')
   const phase = run.state === 'finished' || finish?.startedAt ? 'closeout' : 'draft'
@@ -79,8 +81,11 @@ export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): 
   // A host that changed its log format shows here, not as silent zeros (logs.ts):
   // counted in the review's own logs, or in all of them when none held it.
   const found = !!summary?.rows.length
-  const lines = found ? unrecognised.review : unrecognised.all
-  if (lines) gaps.push(found ? UNRECOGNISED_IN_REVIEW : UNRECOGNISED_IN_LOGS)
+  // A log that gave nothing and can't be tied to the review may be the review's
+  // in a format we don't read: better a gap too many than a silent zero.
+  if (found && unrecognised.review) gaps.push(UNRECOGNISED_IN_REVIEW)
+  if (found ? unrecognised.unlinked : unrecognised.all) gaps.push(UNRECOGNISED_IN_LOGS)
+  const lines = found ? unrecognised.review + unrecognised.unlinked : unrecognised.all
   return { schema: 1, collectedAt, phase, summary: found ? summary : null, gaps, ...(lines ? { unrecognisedLines: lines } : {}) }
 }
 
@@ -132,10 +137,11 @@ export function preferStored(stored: UsageCollection | undefined, live: UsageCol
   })
 }
 
-function readUsage(root: string, pr: Stem, run?: Run): { summary: UsageSummary | null; unrecognised: { review: number; all: number } } {
+function readUsage(root: string, pr: Stem, run?: Run): { summary: UsageSummary | null; unrecognised: { review: number; unlinked: number; all: number } } {
   const logs = readLogs(root, run)
   const found = attribute(logs.streams, pr, run?.createdAt, run)
-  return { summary: found?.summary ?? null, unrecognised: { review: found ? logs.unrecognisedIn(found.streams) : 0, all: logs.unrecognised } }
+  const { linked, unlinked } = found ? logs.unrecognisedFor(found.streams) : { linked: 0, unlinked: 0 }
+  return { summary: found?.summary ?? null, unrecognised: { review: linked, unlinked, all: logs.unrecognised } }
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */

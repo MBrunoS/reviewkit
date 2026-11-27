@@ -278,8 +278,13 @@ export class ClaudeLog implements LineParser {
   }
 
   /** The file's streams. Subagent entries carry their parent's sessionId; without one, a subagent file (`<session>/subagents/agent-x.jsonl`) belongs to `<session>.jsonl`. */
+  /** The conversation the file belongs to: its first sessionId, else, for a subagent's file, its session's file. */
+  session(): string {
+    return this.sessionId ?? this.id.replace(/\/subagents\/[^/]*$/, '.jsonl')
+  }
+
   output(): LogStream[] {
-    const session = this.sessionId ?? this.id.replace(/\/subagents\/[^/]*$/, '.jsonl')
+    const session = this.session()
     return [...this.streams.values()].filter((s) => s.events.length)
       .map(({ id, subagent, events }) => ({ id, tool: 'claude' as const, session, ...(subagent ? { subagent } : {}), events }))
   }
@@ -783,9 +788,26 @@ export interface LogRead {
   streams: LogStream[]
   /** Lines of the logs read that no accessor recognised: a host log format ReviewKit doesn't know. */
   unrecognised: number
-  /** The same, in only the files these streams came from. */
-  unrecognisedIn(streams: Iterable<LogStream>): number
+  /**
+   * Unrecognised lines that bear on these streams (a review's): in the files
+   * they came from, and in files that gave no events but belong to one of
+   * their conversations (a subagent's file whose lines all broke). `unlinked`:
+   * those in files that gave no events and can't be tied to any.
+   */
+  unrecognisedFor(streams: Iterable<LogStream>): { linked: number; unlinked: number }
 }
+
+/** What a log file gave: its streams, its unrecognised lines, and the conversation it belongs to. */
+interface LogFile {
+  path: string
+  streams: LogStream[]
+  unrecognised: number
+  /** Claude: its session (sessionId, or the session file its path names). Codex: its session and thread. */
+  sessions: string[]
+}
+
+/** A Claude log's session file: `<session>.jsonl` for itself and for `<session>/subagents/*`. */
+const sessionFile = (path: string) => path.replace(/\/subagents\/[^/]*$/, '.jsonl')
 
 /** What a log cache file must have been written by: this code, and the reply lines it keeps. */
 export const logCache = (env: NodeJS.ProcessEnv = process.env): LogCache | null => {
@@ -802,22 +824,40 @@ export function readLogs(root: string, run?: Pick<Run, 'createdAt'>, env: NodeJS
   const day = 24 * 60 * 60 * 1000
   const logs = findLogs(root, run ? Date.parse(run.createdAt) - day : Date.now() - 30 * day, env)
   const cache = logCache(env)
-  const fileOf = new Map<LogStream, string>()
-  const bad = new Map<string, number>()
-  const read = <P extends LineParser & { unrecognised: number }>(path: string, format: LogFormat<P>) => {
-    const log = readLog(path, format, cache)
-    bad.set(path, log.unrecognised)
-    return log
-  }
-  const streams = [
-    ...logs.claude.flatMap((p) => read(p, CLAUDE).output().map((s) => (fileOf.set(s, p), s))),
-    ...logs.codex.map((p) => read(p, CODEX).output()).map((s, i) => (fileOf.set(s, logs.codex[i]), s)),
+  const files: LogFile[] = [
+    ...logs.claude.map((path) => {
+      const log = readLog(path, CLAUDE, cache)
+      return { path, streams: log.output(), unrecognised: log.unrecognised, sessions: [log.session(), sessionFile(path)] }
+    }),
+    ...logs.codex.map((path) => {
+      const log = readLog(path, CODEX, cache)
+      const stream = log.output()
+      return { path, streams: [stream], unrecognised: log.unrecognised, sessions: [stream.session, ...(stream.thread ? [stream.thread] : [])] }
+    }),
   ]
-  if (cache && (logs.claude.length || logs.codex.length)) pruneLogCache(cache.dir)
-  const sum = (files: Iterable<string>) => [...new Set(files)].reduce((n, f) => n + (bad.get(f) ?? 0), 0)
+  if (cache && files.length) pruneLogCache(cache.dir)
+  const fileOf = new Map<LogStream, LogFile>()
+  for (const file of files) for (const s of file.streams) fileOf.set(s, file)
   return {
-    streams, unrecognised: sum(bad.keys()),
-    unrecognisedIn: (some) => sum([...some].flatMap((s) => fileOf.get(s) ?? [])),
+    streams: files.flatMap((file) => file.streams),
+    unrecognised: files.reduce((n, file) => n + file.unrecognised, 0),
+    unrecognisedFor: (some) => {
+      const used = new Set([...some].flatMap((s) => fileOf.get(s) ?? []))
+      // The conversations, and Claude session files, the streams belong to.
+      const ties = new Set([...used].flatMap((file) => [...file.sessions, ...file.streams.map((s) => s.session), ...(file.path.endsWith('.jsonl') ? [sessionFile(file.path)] : [])]))
+      let linked = 0
+      let unlinked = 0
+      for (const file of files) {
+        if (!file.unrecognised) continue
+        if (used.has(file)) linked += file.unrecognised
+        else if (file.streams.every((s) => !s.events.length)) {
+          // Nothing parsed from it: perhaps the review's, in a format we don't read.
+          if (file.sessions.some((id) => ties.has(id))) linked += file.unrecognised
+          else unlinked += file.unrecognised
+        }
+      }
+      return { linked, unlinked }
+    },
   }
 }
 
