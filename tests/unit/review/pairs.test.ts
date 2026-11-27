@@ -112,7 +112,7 @@ describe('runPairs', () => {
     })
     const stage = (name: string) => levels.stages.find((s) => s.stage === name)!
     expect(stage('nearby')).toMatchObject({
-      a: { state: 'skipped: other', inputTokens: 0, findings: 0, onlyHere: 0, elapsedMs: null },
+      a: { state: 'skipped: other', inputTokens: 0, findings: 0, onlyHere: 0, elapsedMs: 0 },
       b: { state: 'done', inputTokens: 600, findings: 1, onlyHere: 1, onlyHereAccepted: 1 },
     })
     expect(stage('audit')).toMatchObject({ a: { inputTokens: 900, findings: 1, onlyHere: 0 }, b: { inputTokens: 1000, findings: 1, onlyHere: 0 } })
@@ -128,8 +128,33 @@ describe('runPairs', () => {
     expect(text).toContain('2 pairs over 4 measured runs of heads reviewed more than once; 1 head left out for missing usage or statuses.')
     expect(text).toContain('level standard→deep: 1 pair')
     expect(text).toContain('only A 0 (0) · only B 1 (1)')
-    expect(text).toContain('  nearby\t0\t600\tn/a\t0m\t0\t1\t0 (0)\t1 (1)\t1\t0')
+    expect(text).toContain('  nearby\t0\t600\t0m\t0m\t0\t1\t0 (0)\t1 (1)\t1\t0')
     expect(text).toContain(`  ${standard.run.id} vs ${deep.run.id} (PR #42 at h1)`)
+  })
+
+  it('counts a finding accepted when a later head filed it, as stage yield does, and a setting one run lacks as off', () => {
+    const lead = input({ rule: 'lead', path: 'src/caller.ts', quote: 'retry()' })
+    const standard = review({ level: 'standard' }, [], [['audit', 900]])
+    const deep = review({ level: 'deep' }, [[lead, ['nearby']]], [['audit', 1000], ['nearby', 600]])
+    // The next push carries the lead forward, and it is filed there, not at h1.
+    const next = review({ head: 'h2', base: 'h1', level: 'deep', incremental: true, previous: deep.run.id }, [[lead, ['nearby']]], [['audit', 100]])
+    recordDecision(db, next.run, [next.ids[0]], 'filed')
+    // A head reviewed by a version without the dataLens setting, then by one that has it off: a repeat.
+    const old = config()
+    delete (old.stages as Record<string, unknown>).dataLens
+    review({ pr: 43, head: 'h5', level: 'deep', config: old }, [], [['audit', 1]])
+    review({ pr: 43, head: 'h5', level: 'deep', config: config({ dataLens: false }) }, [], [['audit', 1]])
+    const result = runPairs(statsExport(db, { repo }).runs)
+    const levels = result.pairs.find((p) => p.a.run === standard.run.id)!
+    expect(levels).toMatchObject({ varies: 'level standard→deep', onlyB: { findings: 1, accepted: 1 }, b: { accepted: 1 } })
+    expect(result.pairs.find((p) => p.target === 'pr-43')!.varies).toBe('repeat')
+  })
+
+  it('pairs every two runs of a head reviewed three times', () => {
+    for (const level of ['standard', 'deep', 'ultra']) review({ level }, [], [['audit', 10]])
+    const result = runPairs(statsExport(db, { repo }).runs)
+    expect(result.paired).toBe(3)
+    expect(result.pairs.map((p) => p.varies)).toEqual(['level deep→ultra', 'level standard→deep', 'level standard→ultra'])
   })
 
   it('says how to get pairs when there are none', () => {

@@ -415,11 +415,15 @@ describe('stats export', () => {
     ])
     const [{ stages }] = doc.stageYield!.levels
     expect(stages.find((r) => r.stage === 'plan')!.outputs).toEqual({ runs: 1, casesPlanned: 6, highRiskCases: 2 })
-    expect(stages.find((r) => r.stage === 'audit')!.outputs).toEqual({ runs: 2, casesMapped: 4, casesAssessed: 6, untestedHighRisk: 1, revertTests: { 'detects-change': 3, crashed: 1 } })
+    expect(stages.find((r) => r.stage === 'audit')!.outputs).toEqual({
+      runs: 2, casesMapped: 4, casesAssessed: 6, untestedHighRisk: 1, revertTests: { 'detects-change': 3, crashed: 1 },
+      // Only the first run recorded these: the sums say so.
+      known: { casesMapped: 1, casesAssessed: 1, revertTests: 1 },
+    })
     expect(stages.find((r) => r.stage === 'report')!.outputs).toBeUndefined()
     const summary = statsSummary(doc).join('\n')
     expect(summary).toContain('plan produced, over 1 run: 6 cases planned (H: 2)')
-    expect(summary).toContain('audit produced, over 2 runs: 4 of 6 cases mapped to a test; 1 untested high-risk; revert check tests: detects-change 3, crashed 1')
+    expect(summary).toContain('audit produced, over 2 runs: 4 of 6 cases mapped to a test in 1 run; 1 untested high-risk; revert check tests in 1 run: detects-change 3, crashed 1')
   })
 
   it('counts a finding dismissed and then removed from the final review, as the lifecycle records it', () => {

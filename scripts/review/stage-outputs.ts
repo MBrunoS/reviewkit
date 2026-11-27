@@ -56,48 +56,77 @@ const cells = (line: string): string[] | null => {
   return trimmed.replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim().replace(/\*\*|`/g, '').trim())
 }
 
-/** plan.md's case table: rows whose first cell is a case ID, and the Risk column if the header names one. */
+/**
+ * plan.md's case table: the rows of its first table that start with a case ID
+ * (P1, or a variant's P3a), and the Risk column if its header names one. A
+ * later table (variants, a recap) is not counted again.
+ */
 export function planOutputs(text: string | null): PlanOutputs {
   if (text === null) return { casesPlanned: null, highRiskCases: null }
   let risk = -1
   let planned = 0
   let high = 0
+  let inTable = false
   for (const line of text.split(/\r?\n/)) {
     const row = cells(line)
-    if (!row) continue
+    if (!row) {
+      // The case table ended.
+      if (inTable && planned) break
+      inTable = false
+      continue
+    }
     if (/^ID$/i.test(row[0] ?? '')) {
+      if (planned) break
+      inTable = true
       risk = row.findIndex((cell) => /^risk$/i.test(cell))
       continue
     }
-    if (!/^P\d+$/i.test(row[0] ?? '')) continue
+    if (!/^P\d+[a-z]?$/i.test(row[0] ?? '')) continue
+    inTable = true
     planned++
     if (risk >= 0 && /^H(?:igh)?\b/i.test(row[risk] ?? '')) high++
   }
   return planned ? { casesPlanned: planned, highRiskCases: risk >= 0 ? high : null } : { casesPlanned: null, highRiskCases: null }
 }
 
-const label = (line: string) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, '').replace(/\*\*/g, '').trim()
+/** A line without its heading or list marker, emphasis or code marks, as the execute gate reads it (stage-spec.ts). */
+const label = (line: string) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, '').replace(/\*\*|`/g, '').replace(/^_([^_]+)_$/, '$1').trim()
+/** `none`, alone or opening a sentence ("None: every H case has a test."). */
+const saysNone = (text: string) => /^none\b/i.test(text)
 
-/** The list items under a heading: 0 for an explicit `none`, null when the heading is missing, repeated or has nothing under it. */
+/**
+ * The list items under a heading: 0 for an explicit `none` (under it, or on
+ * the heading line: `## Untested high-risk cases: none`), null when the
+ * heading is missing, repeated or has nothing under it, or when what is under
+ * it is prose rather than a list. Only top-level items count: sub-bullets
+ * belong to the item above them.
+ */
 export function listCount(text: string, heading: string): number | null {
   const lines = text.split(/\r?\n/)
-  const at = lines.flatMap((line, index) => /^#{1,6}\s/.test(line.trim()) && label(line) === heading ? [index] : [])
+  const at = lines.flatMap((line, index) => {
+    if (!/^#{1,6}\s/.test(line.trim())) return []
+    const value = label(line)
+    return value === heading || value.startsWith(heading + ':') ? [index] : []
+  })
   if (at.length !== 1) return null
+  const inline = label(lines[at[0]]).slice(heading.length).replace(/^:\s*/, '')
+  if (inline) return saysNone(inline) ? 0 : null
   const body: string[] = []
   for (const line of lines.slice(at[0] + 1)) {
     if (/^#{1,6}\s/.test(line.trim())) break
-    if (line.trim()) body.push(line.trim())
+    if (line.trim()) body.push(line)
   }
   if (!body.length) return null
-  if (body.every((line) => /^(?:[-*]\s*)?_?none\.?_?$/i.test(line))) return 0
-  const items = body.filter((line) => /^(?:[-*]|\d+[.)])\s+/.test(line)).length
-  // Prose with no list: one case per line.
-  return items || body.length
+  if (body.length === 1 && saysNone(label(body[0]))) return 0
+  const items = body.filter((line) => /^(?:[-*]|\d+[.)])\s+/.test(line))
+  if (items.length === 1 && saysNone(label(items[0]))) return 0
+  return items.length ? items.length : null
 }
 
 /** audit.md's mapping line, its untested high-risk cases, and the revert check's verdicts at this head. */
 export function auditOutputs(text: string | null, revert: string | null, head: string): AuditOutputs {
-  const mapped = text === null ? null : /^\s*(?:[-*]\s*)?(?:\*\*)?Mapped:?(?:\*\*)?:?\s*(\d+)\s+of\s+(\d+)\b/im.exec(text)
+  // The skill's line, exactly: `Mapped: <n> of <m> plan cases have a test`, optionally as a list item or in bold.
+  const mapped = text === null ? null : /^\s*(?:[-*]\s+)?(?:\*\*)?Mapped:(?:\*\*)?\s*(\d+) of (\d+) plan cases\b/m.exec(text)
   let revertTests: Record<string, number> | null = null
   if (revert !== null) {
     try {

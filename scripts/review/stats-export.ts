@@ -639,12 +639,14 @@ export function statsSummary(doc: StatsExport): string[] {
       }
       for (const { stage, outputs } of stages) {
         if (!outputs) continue
+        // A count some runs didn't record says how many it covers.
+        const over = (field: keyof NonNullable<typeof outputs.known>) => outputs.known?.[field] === undefined ? '' : ` in ${plural(outputs.known[field]!, 'run')}`
         const known = (n: number | undefined, words: string) => n === undefined ? [] : [`${n} ${words}`]
         const parts = [
-          ...known(outputs.casesPlanned, `cases planned${outputs.highRiskCases === undefined ? '' : ` (H: ${outputs.highRiskCases})`}`),
-          ...(outputs.casesMapped === undefined ? [] : [`${outputs.casesMapped} of ${outputs.casesAssessed} cases mapped to a test`]),
-          ...known(outputs.untestedHighRisk, 'untested high-risk'),
-          ...(outputs.revertTests ? [`revert check tests: ${Object.entries(outputs.revertTests).map(([verdict, n]) => `${verdict} ${n}`).join(', ')}`] : []),
+          ...known(outputs.casesPlanned, `cases planned${over('casesPlanned')}${outputs.highRiskCases === undefined ? '' : ` (H: ${outputs.highRiskCases}${over('highRiskCases')})`}`),
+          ...(outputs.casesMapped === undefined ? [] : [`${outputs.casesMapped} of ${outputs.casesAssessed} cases mapped to a test${over('casesMapped')}`]),
+          ...known(outputs.untestedHighRisk, `untested high-risk${over('untestedHighRisk')}`),
+          ...(outputs.revertTests ? [`revert check tests${over('revertTests')}: ${Object.entries(outputs.revertTests).map(([verdict, n]) => `${verdict} ${n}`).join(', ')}`] : []),
         ]
         if (parts.length) lines.push(`${stage} produced, over ${plural(outputs.runs, 'run')}: ${parts.join('; ')}`)
       }

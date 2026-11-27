@@ -36,7 +36,32 @@ describe('planOutputs', () => {
   })
 })
 
+describe('planOutputs, with more than the case table', () => {
+  it('counts the first case table once, variants included, and not a later table', () => {
+    const plan = PLAN.replace('| P4 | L | new | Given … | e2e | AC3 |', '| P4 | L | new | Given … | e2e | AC3 |\n| P3a | H | variant | Given … | unit | AC2 |') +
+      '\n## Recap\n\n| ID | Risk |\n|---|---|\n| P1 | H |\n| P2 | H |\n'
+    expect(planOutputs(plan)).toEqual({ casesPlanned: 5, highRiskCases: 3 })
+  })
+})
+
+describe('listCount, as the execute gate reads none', () => {
+  const count = (body: string) => listCount(`## Untested high-risk cases\n${body}\n## Findings\n- x\n`, 'Untested high-risk cases')
+  it.each(['**None.**', '- **none**', '`none`', '_none_', 'None: every H case has a test.'])('reads %s as none', (body) => {
+    expect(count(body)).toBe(0)
+  })
+  it('reads none on the heading line, counts only top-level items, and leaves prose unknown', () => {
+    expect(listCount('## Untested high-risk cases: none\n', 'Untested high-risk cases')).toBe(0)
+    expect(count('- P1 retry\n  - also when offline\n- P2 removed guard')).toBe(2)
+    expect(count('All high-risk cases are covered.')).toBeNull()
+  })
+})
+
 describe('auditOutputs', () => {
+  it('reads only the skill\'s mapping line', () => {
+    expect(auditOutputs('- Mapped 0 of 0 cases\nMapped: 3 of 4 plan cases have a test\n', null, 'h1')).toMatchObject({ casesMapped: 3, casesAssessed: 4 })
+    expect(auditOutputs('mapped: 3 of 4 plan cases\n', null, 'h1')).toMatchObject({ casesMapped: null })
+  })
+
   const revert = (over: object = {}) => JSON.stringify({ head: 'h1', applicable: true, summary: { 'detects-change': 3, crashed: 1, 'not-run': 0 }, ...over })
 
   it('reads the mapping line, the untested high-risk cases, and the revert check at this head', () => {

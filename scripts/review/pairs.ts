@@ -16,7 +16,7 @@ import { inputOf } from './logs'
 import { countsAsReview, inLevelOrder } from './profiles'
 import { skipKind } from './skip-reasons'
 import type { StatsFinding, StatsRun } from './stats-export'
-import { byStage } from './stage-yield'
+import { byStage, trackOutcomes } from './stage-yield'
 
 export interface PairSide {
   run: string
@@ -87,27 +87,26 @@ function variation(x: StatsRun, y: StatsRun): { varies: string; a: StatsRun; b: 
     const [a, b] = inLevelOrder([x, y])
     return { varies: `level ${a.level}→${b.level}`, a, b }
   }
-  const stages = (run: StatsRun) => (run.settings?.stages ?? {}) as Record<string, unknown>
-  const keys = [...new Set([...Object.keys(stages(x)), ...Object.keys(stages(y))])].sort()
-  const toggled = keys.filter((key) => stages(x)[key] !== stages(y)[key])
+  // A setting is on only when it says true: one a run's version didn't have yet reads as off, not as a change.
+  const on = (run: StatsRun, key: string) => (run.settings?.stages as Record<string, unknown> | undefined)?.[key] === true
+  const keys = [...new Set([...Object.keys(x.settings?.stages ?? {}), ...Object.keys(y.settings?.stages ?? {})])].sort()
+  const toggled = keys.filter((key) => on(x, key) !== on(y, key))
   if (toggled.length) {
     // The run with the first differing setting off comes first.
-    const [a, b] = stages(x)[toggled[0]] === true ? [y, x] : [x, y]
-    return { varies: toggled.map((key) => `${key} ${stages(a)[key] === true ? 'on' : 'off'}→${stages(b)[key] === true ? 'on' : 'off'}`).join(', '), a, b }
+    const [a, b] = on(x, toggled[0]) ? [y, x] : [x, y]
+    return { varies: toggled.map((key) => `${key} ${on(a, key) ? 'on' : 'off'}→${on(b, key) ? 'on' : 'off'}`).join(', '), a, b }
   }
   const [a, b] = x.startedAt <= y.startedAt ? [x, y] : [y, x]
-  const { stages: _x, ...restX } = x.settings ?? {}
-  const { stages: _y, ...restY } = y.settings ?? {}
-  return { varies: JSON.stringify(restX) === JSON.stringify(restY) ? 'repeat' : 'other settings', a, b }
+  const rest = (run: StatsRun) => {
+    const { stages: _stages, ...others } = run.settings ?? {}
+    return stable(others)
+  }
+  return { varies: rest(x) === rest(y) ? 'repeat' : 'other settings', a, b }
 }
 
-/** Accepted: filed, or resolved by a later head, and not dismissed (as stage yield counts it). */
-function acceptance(runs: StatsRun[]): (run: StatsRun, finding: StatsFinding) => boolean {
-  const resolved = new Set<string>()
-  const key = (run: StatsRun, track: string) => JSON.stringify([run.repository, targetOf(run), track])
-  for (const run of runs) for (const { track } of run.resolvedFindings ?? []) resolved.add(key(run, track))
-  return (run, finding) => finding.decision !== 'dismissed' && (finding.decision === 'filed' || (finding.track ? resolved.has(key(run, finding.track)) : false))
-}
+/** JSON with object keys sorted, so key order never reads as a difference. */
+const stable = (value: unknown): string => JSON.stringify(value, (_key, v: unknown) =>
+  v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([p], [q]) => p.localeCompare(q))) : v)
 
 const matchable = (finding: StatsFinding) => ({
   ...finding, path: finding.path ?? undefined, quote: finding.quote ?? undefined,
@@ -116,7 +115,8 @@ const matchable = (finding: StatsFinding) => ({
 
 export function runPairs(all: StatsRun[]): Pairs {
   const runs = all.filter((run) => countsAsReview({ config: run.settings }))
-  const accepted = acceptance(runs)
+  // Accepted as stage yield counts it: each track's latest decision and resolution across every run in view.
+  const { accepted } = trackOutcomes(runs)
   const groups = new Map<string, StatsRun[]>()
   for (const run of runs) {
     // Same head, base, kind and scope: only then does a difference come from the level or settings.
@@ -171,7 +171,8 @@ function pairOf(x: StatsRun, y: StatsRun, accepted: (run: StatsRun, finding: Sta
     return {
       state: !row ? 'absent' : row.state === 'skipped' ? `skipped: ${skipKind(row.reason)}` : row.state,
       inputTokens: run.usage!.rows.filter((r) => r.stage === stage).reduce((sum, r) => sum + inputOf(r.tokens), 0),
-      elapsedMs: row?.state === 'skipped' ? null : row?.elapsedMs ?? null,
+      // A stage that didn't run took no time; one that ran without recorded times is unknown.
+      elapsedMs: !row || row.state === 'skipped' ? 0 : row.elapsedMs ?? null,
       findings: raised.length,
       onlyHere: alone.length,
       onlyHereAccepted: alone.filter((f) => accepted(run, f)).length,
@@ -196,11 +197,13 @@ function totals(pairs: RunPair[]): PairTotals[] {
     }
     byVariation.set(pair.varies, entry)
     entry.pairs++
+    // Time is summed only over pairs where both runs have it, so A and B cover the same pairs.
+    const timed = pair.a.automatedMs !== null && pair.b.automatedMs !== null
     for (const side of ['a', 'b'] as const) {
       const sum = entry[side]
       const from = pair[side]
       sum.inputTokens += from.inputTokens
-      sum.automatedMs = addMs(sum.automatedMs, from.automatedMs)
+      if (timed) sum.automatedMs = addMs(sum.automatedMs, from.automatedMs)
       sum.findings += from.findings
       sum.accepted += from.accepted
     }
@@ -211,9 +214,10 @@ function totals(pairs: RunPair[]): PairTotals[] {
     for (const { stage, a, b } of pair.stages) {
       let row = entry.stages.find((s) => s.stage === stage)
       if (!row) entry.stages.push(row = { stage, a: stageZero(), b: stageZero() })
+      const stageTimed = a.elapsedMs !== null && b.elapsedMs !== null
       for (const [sum, from] of [[row.a, a], [row.b, b]] as const) {
         sum.inputTokens += from.inputTokens
-        sum.elapsedMs = addMs(sum.elapsedMs, from.elapsedMs)
+        if (stageTimed) sum.elapsedMs = addMs(sum.elapsedMs, from.elapsedMs)
         sum.findings += from.findings
         sum.onlyHere += from.onlyHere
         sum.onlyHereAccepted += from.onlyHereAccepted

@@ -10442,14 +10442,22 @@ function planOutputs(text4) {
   let risk = -1;
   let planned = 0;
   let high = 0;
+  let inTable = false;
   for (const line of text4.split(/\r?\n/)) {
     const row = cells(line);
-    if (!row) continue;
+    if (!row) {
+      if (inTable && planned) break;
+      inTable = false;
+      continue;
+    }
     if (/^ID$/i.test(row[0] ?? "")) {
+      if (planned) break;
+      inTable = true;
       risk = row.findIndex((cell) => /^risk$/i.test(cell));
       continue;
     }
-    if (!/^P\d+$/i.test(row[0] ?? "")) continue;
+    if (!/^P\d+[a-z]?$/i.test(row[0] ?? "")) continue;
+    inTable = true;
     planned++;
     if (risk >= 0 && /^H(?:igh)?\b/i.test(row[risk] ?? "")) high++;
   }
@@ -10457,20 +10465,27 @@ function planOutputs(text4) {
 }
 function listCount(text4, heading) {
   const lines = text4.split(/\r?\n/);
-  const at2 = lines.flatMap((line, index) => /^#{1,6}\s/.test(line.trim()) && label(line) === heading ? [index] : []);
+  const at2 = lines.flatMap((line, index) => {
+    if (!/^#{1,6}\s/.test(line.trim())) return [];
+    const value2 = label(line);
+    return value2 === heading || value2.startsWith(heading + ":") ? [index] : [];
+  });
   if (at2.length !== 1) return null;
+  const inline = label(lines[at2[0]]).slice(heading.length).replace(/^:\s*/, "");
+  if (inline) return saysNone(inline) ? 0 : null;
   const body = [];
   for (const line of lines.slice(at2[0] + 1)) {
     if (/^#{1,6}\s/.test(line.trim())) break;
-    if (line.trim()) body.push(line.trim());
+    if (line.trim()) body.push(line);
   }
   if (!body.length) return null;
-  if (body.every((line) => /^(?:[-*]\s*)?_?none\.?_?$/i.test(line))) return 0;
-  const items = body.filter((line) => /^(?:[-*]|\d+[.)])\s+/.test(line)).length;
-  return items || body.length;
+  if (body.length === 1 && saysNone(label(body[0]))) return 0;
+  const items = body.filter((line) => /^(?:[-*]|\d+[.)])\s+/.test(line));
+  if (items.length === 1 && saysNone(label(items[0]))) return 0;
+  return items.length ? items.length : null;
 }
 function auditOutputs(text4, revert, head) {
-  const mapped = text4 === null ? null : /^\s*(?:[-*]\s*)?(?:\*\*)?Mapped:?(?:\*\*)?:?\s*(\d+)\s+of\s+(\d+)\b/im.exec(text4);
+  const mapped = text4 === null ? null : /^\s*(?:[-*]\s+)?(?:\*\*)?Mapped:(?:\*\*)?\s*(\d+) of (\d+) plan cases\b/m.exec(text4);
   let revertTests = null;
   if (revert !== null) {
     try {
@@ -10517,7 +10532,7 @@ function stageOutputsOf(db, key) {
   }
   return outputs;
 }
-var read, cells, label;
+var read, cells, label, saysNone;
 var init_stage_outputs = __esm({
   "scripts/review/stage-outputs.ts"() {
     "use strict";
@@ -10533,7 +10548,8 @@ var init_stage_outputs = __esm({
       if (!trimmed.startsWith("|")) return null;
       return trimmed.replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim().replace(/\*\*|`/g, "").trim());
     };
-    label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*/g, "").trim();
+    label = (line) => line.trim().replace(/^(?:#{1,6}\s+|[-*]\s+)/, "").replace(/\*\*|`/g, "").replace(/^_([^_]+)_$/, "$1").trim();
+    saysNone = (text4) => /^none\b/i.test(text4);
   }
 });
 
@@ -17792,13 +17808,20 @@ function addOutputs(totals2, outputs) {
   for (const [key, value2] of Object.entries(outputs)) {
     if (key === "revertTests") {
       if (!value2) continue;
+      next2.known = { ...next2.known, revertTests: (next2.known?.revertTests ?? 0) + 1 };
       next2.revertTests ??= {};
       for (const [verdict, n3] of Object.entries(value2)) next2.revertTests[verdict] = (next2.revertTests[verdict] ?? 0) + n3;
-    } else if (typeof value2 === "number" && key !== "runs") {
+    } else if (typeof value2 === "number" && key !== "runs" && key !== "known") {
       next2[key] = (next2[key] ?? 0) + value2;
+      next2.known = { ...next2.known, [key]: (next2.known?.[key] ?? 0) + 1 };
     }
   }
   return next2;
+}
+function finishOutputs(totals2) {
+  const partial = Object.entries(totals2.known ?? {}).filter(([, n3]) => n3 !== totals2.runs);
+  const { known: _known, ...rest } = totals2;
+  return partial.length ? { ...rest, known: Object.fromEntries(partial) } : rest;
 }
 function byStage2(a2, b3) {
   const order = (stage) => {
@@ -17807,8 +17830,7 @@ function byStage2(a2, b3) {
   };
   return order(a2) - order(b3) || a2.localeCompare(b3);
 }
-function stageYield(all) {
-  const runs = all.filter((run3) => countsAsReview({ config: run3.settings }));
+function trackOutcomes(runs) {
   const tracks = /* @__PURE__ */ new Map();
   const key = (run3, track) => JSON.stringify([run3.repository, run3.target ?? run3.pr, track]);
   for (const run3 of runs) {
@@ -17825,6 +17847,16 @@ function stageYield(all) {
       tracks.set(key(run3, track), entry);
     }
   }
+  const trackOf = (run3, track) => tracks.get(key(run3, track));
+  const accepted = (run3, item) => {
+    const track = item.track ? trackOf(run3, item.track) : void 0;
+    return !!track && track.decision !== "dismissed" && (track.decision === "filed" || track.resolved);
+  };
+  return { trackOf, accepted };
+}
+function stageYield(all) {
+  const runs = all.filter((run3) => countsAsReview({ config: run3.settings }));
+  const { trackOf } = trackOutcomes(runs);
   const measured = runs.filter((run3) => run3.usage && run3.outcomes);
   const levels = [...new Set(measured.map(({ level }) => level))].sort();
   return {
@@ -17866,7 +17898,7 @@ function stageYield(all) {
         }
         for (const item of raisedBy(run3)) {
           if (item.status !== "new" || !item.track) continue;
-          const track = tracks.get(key(run3, item.track));
+          const track = trackOf(run3, item.track);
           const accepted = track.decision !== "dismissed" && (track.decision === "filed" || track.resolved);
           const unique = item.stages?.length === 1;
           const add = (counts2) => {
@@ -17905,7 +17937,7 @@ function stageYield(all) {
           acceptedPer1kInputTokens: rate(rest.accepted, tokens2),
           elapsedMs: ms2,
           skipped: skips,
-          ...outputs ? { outputs } : {}
+          ...outputs ? { outputs: finishOutputs(outputs) } : {}
         }))
       };
     })
@@ -17948,27 +17980,23 @@ function variation(x2, y2) {
     const [a3, b4] = inLevelOrder([x2, y2]);
     return { varies: `level ${a3.level}\u2192${b4.level}`, a: a3, b: b4 };
   }
-  const stages = (run3) => run3.settings?.stages ?? {};
-  const keys = [.../* @__PURE__ */ new Set([...Object.keys(stages(x2)), ...Object.keys(stages(y2))])].sort();
-  const toggled = keys.filter((key) => stages(x2)[key] !== stages(y2)[key]);
+  const on = (run3, key) => run3.settings?.stages?.[key] === true;
+  const keys = [.../* @__PURE__ */ new Set([...Object.keys(x2.settings?.stages ?? {}), ...Object.keys(y2.settings?.stages ?? {})])].sort();
+  const toggled = keys.filter((key) => on(x2, key) !== on(y2, key));
   if (toggled.length) {
-    const [a3, b4] = stages(x2)[toggled[0]] === true ? [y2, x2] : [x2, y2];
-    return { varies: toggled.map((key) => `${key} ${stages(a3)[key] === true ? "on" : "off"}\u2192${stages(b4)[key] === true ? "on" : "off"}`).join(", "), a: a3, b: b4 };
+    const [a3, b4] = on(x2, toggled[0]) ? [y2, x2] : [x2, y2];
+    return { varies: toggled.map((key) => `${key} ${on(a3, key) ? "on" : "off"}\u2192${on(b4, key) ? "on" : "off"}`).join(", "), a: a3, b: b4 };
   }
   const [a2, b3] = x2.startedAt <= y2.startedAt ? [x2, y2] : [y2, x2];
-  const { stages: _x, ...restX } = x2.settings ?? {};
-  const { stages: _y, ...restY } = y2.settings ?? {};
-  return { varies: JSON.stringify(restX) === JSON.stringify(restY) ? "repeat" : "other settings", a: a2, b: b3 };
-}
-function acceptance(runs) {
-  const resolved = /* @__PURE__ */ new Set();
-  const key = (run3, track) => JSON.stringify([run3.repository, targetOf(run3), track]);
-  for (const run3 of runs) for (const { track } of run3.resolvedFindings ?? []) resolved.add(key(run3, track));
-  return (run3, finding) => finding.decision !== "dismissed" && (finding.decision === "filed" || (finding.track ? resolved.has(key(run3, finding.track)) : false));
+  const rest = (run3) => {
+    const { stages: _stages, ...others } = run3.settings ?? {};
+    return stable(others);
+  };
+  return { varies: rest(x2) === rest(y2) ? "repeat" : "other settings", a: a2, b: b3 };
 }
 function runPairs(all) {
   const runs = all.filter((run3) => countsAsReview({ config: run3.settings }));
-  const accepted = acceptance(runs);
+  const { accepted } = trackOutcomes(runs);
   const groups = /* @__PURE__ */ new Map();
   for (const run3 of runs) {
     const key = JSON.stringify([run3.repository, targetOf(run3), run3.head, run3.base, run3.incremental, run3.scope?.expectedPaths ?? null]);
@@ -18022,7 +18050,8 @@ function pairOf(x2, y2, accepted) {
     return {
       state: !row ? "absent" : row.state === "skipped" ? `skipped: ${skipKind(row.reason)}` : row.state,
       inputTokens: run3.usage.rows.filter((r2) => r2.stage === stage).reduce((sum2, r2) => sum2 + inputOf(r2.tokens), 0),
-      elapsedMs: row?.state === "skipped" ? null : row?.elapsedMs ?? null,
+      // A stage that didn't run took no time; one that ran without recorded times is unknown.
+      elapsedMs: !row || row.state === "skipped" ? 0 : row.elapsedMs ?? null,
       findings: raised.length,
       onlyHere: alone.length,
       onlyHereAccepted: alone.filter((f2) => accepted(run3, f2)).length
@@ -18056,11 +18085,12 @@ function totals(pairs) {
     };
     byVariation.set(pair.varies, entry);
     entry.pairs++;
+    const timed = pair.a.automatedMs !== null && pair.b.automatedMs !== null;
     for (const side of ["a", "b"]) {
       const sum2 = entry[side];
       const from = pair[side];
       sum2.inputTokens += from.inputTokens;
-      sum2.automatedMs = addMs(sum2.automatedMs, from.automatedMs);
+      if (timed) sum2.automatedMs = addMs(sum2.automatedMs, from.automatedMs);
       sum2.findings += from.findings;
       sum2.accepted += from.accepted;
     }
@@ -18071,9 +18101,10 @@ function totals(pairs) {
     for (const { stage, a: a2, b: b3 } of pair.stages) {
       let row = entry.stages.find((s) => s.stage === stage);
       if (!row) entry.stages.push(row = { stage, a: stageZero(), b: stageZero() });
+      const stageTimed = a2.elapsedMs !== null && b3.elapsedMs !== null;
       for (const [sum2, from] of [[row.a, a2], [row.b, b3]]) {
         sum2.inputTokens += from.inputTokens;
-        sum2.elapsedMs = addMs(sum2.elapsedMs, from.elapsedMs);
+        if (stageTimed) sum2.elapsedMs = addMs(sum2.elapsedMs, from.elapsedMs);
         sum2.findings += from.findings;
         sum2.onlyHere += from.onlyHere;
         sum2.onlyHereAccepted += from.onlyHereAccepted;
@@ -18121,7 +18152,7 @@ function pairsText(result, tokens2) {
   }
   return lines;
 }
-var targetOf, matchable, addMs;
+var targetOf, stable, matchable, addMs;
 var init_pairs = __esm({
   "scripts/review/pairs.ts"() {
     "use strict";
@@ -18132,6 +18163,7 @@ var init_pairs = __esm({
     init_skip_reasons();
     init_stage_yield();
     targetOf = (run3) => run3.target ?? (run3.pr === null ? "" : prKey(run3.pr));
+    stable = (value2) => JSON.stringify(value2, (_key, v) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([p3], [q]) => p3.localeCompare(q))) : v);
     matchable = (finding) => ({
       ...finding,
       path: finding.path ?? void 0,
@@ -18744,12 +18776,13 @@ function statsSummary(doc) {
       }
       for (const { stage, outputs } of stages) {
         if (!outputs) continue;
+        const over = (field) => outputs.known?.[field] === void 0 ? "" : ` in ${plural3(outputs.known[field], "run")}`;
         const known = (n3, words) => n3 === void 0 ? [] : [`${n3} ${words}`];
         const parts = [
-          ...known(outputs.casesPlanned, `cases planned${outputs.highRiskCases === void 0 ? "" : ` (H: ${outputs.highRiskCases})`}`),
-          ...outputs.casesMapped === void 0 ? [] : [`${outputs.casesMapped} of ${outputs.casesAssessed} cases mapped to a test`],
-          ...known(outputs.untestedHighRisk, "untested high-risk"),
-          ...outputs.revertTests ? [`revert check tests: ${Object.entries(outputs.revertTests).map(([verdict, n3]) => `${verdict} ${n3}`).join(", ")}`] : []
+          ...known(outputs.casesPlanned, `cases planned${over("casesPlanned")}${outputs.highRiskCases === void 0 ? "" : ` (H: ${outputs.highRiskCases}${over("highRiskCases")})`}`),
+          ...outputs.casesMapped === void 0 ? [] : [`${outputs.casesMapped} of ${outputs.casesAssessed} cases mapped to a test${over("casesMapped")}`],
+          ...known(outputs.untestedHighRisk, `untested high-risk${over("untestedHighRisk")}`),
+          ...outputs.revertTests ? [`revert check tests${over("revertTests")}: ${Object.entries(outputs.revertTests).map(([verdict, n3]) => `${verdict} ${n3}`).join(", ")}`] : []
         ];
         if (parts.length) lines.push(`${stage} produced, over ${plural3(outputs.runs, "run")}: ${parts.join("; ")}`);
       }

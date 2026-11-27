@@ -79,6 +79,8 @@ export interface YieldRow extends YieldCounts {
 
 export interface OutputTotals {
   runs: number
+  /** How many of those runs each count is summed over, where fewer than `runs` knew it. */
+  known?: Partial<Record<'casesPlanned' | 'highRiskCases' | 'casesMapped' | 'casesAssessed' | 'untestedHighRisk' | 'revertTests', number>>
   casesPlanned?: number
   highRiskCases?: number
   casesMapped?: number
@@ -95,13 +97,22 @@ function addOutputs(totals: OutputTotals | undefined, outputs: PlanOutputs | Aud
   for (const [key, value] of Object.entries(outputs) as [keyof OutputTotals, unknown][]) {
     if (key === 'revertTests') {
       if (!value) continue
+      next.known = { ...next.known, revertTests: (next.known?.revertTests ?? 0) + 1 }
       next.revertTests ??= {}
       for (const [verdict, n] of Object.entries(value as Record<string, number>)) next.revertTests[verdict] = (next.revertTests[verdict] ?? 0) + n
-    } else if (typeof value === 'number' && key !== 'runs') {
+    } else if (typeof value === 'number' && key !== 'runs' && key !== 'known') {
       next[key] = (next[key] ?? 0) + value
+      next.known = { ...next.known, [key]: (next.known?.[key] ?? 0) + 1 }
     }
   }
   return next
+}
+
+/** The totals as stats exports them: `known` only lists counts some recorded runs lacked. */
+function finishOutputs(totals: OutputTotals): OutputTotals {
+  const partial = Object.entries(totals.known ?? {}).filter(([, n]) => n !== totals.runs)
+  const { known: _known, ...rest } = totals
+  return partial.length ? { ...rest, known: Object.fromEntries(partial) } : rest
 }
 
 export interface StageYield {
@@ -141,9 +152,12 @@ interface Track { decision: 'filed' | 'dismissed' | null; resolved: boolean }
 /** The final review's findings, then those the reviewer decided on and removed from it, which the lifecycle still counts as raised. */
 const raisedBy = (run: StatsRun) => [...run.findings?.items ?? [], ...run.withdrawnFindings ?? []]
 
-export function stageYield(all: StatsRun[]): StageYield {
-  const runs = all.filter((run) => countsAsReview({ config: run.settings }))
-  // Each track's latest decision and resolution, over every run in view, oldest first.
+/**
+ * Each finding track's latest decision and resolution over `runs` (oldest
+ * first), and whether a finding a run raised counts as accepted: filed, or
+ * resolved by a later head, and not dismissed. `compare --pairs` counts with it too.
+ */
+export function trackOutcomes(runs: StatsRun[]): { trackOf: (run: StatsRun, track: string) => Track | undefined; accepted: (run: StatsRun, item: { track?: string | null }) => boolean } {
   const tracks = new Map<string, Track>()
   const key = (run: StatsRun, track: string) => JSON.stringify([run.repository, run.target ?? run.pr, track])
   for (const run of runs) {
@@ -160,6 +174,18 @@ export function stageYield(all: StatsRun[]): StageYield {
       tracks.set(key(run, track), entry)
     }
   }
+  const trackOf = (run: StatsRun, track: string) => tracks.get(key(run, track))
+  const accepted = (run: StatsRun, item: { track?: string | null }) => {
+    const track = item.track ? trackOf(run, item.track) : undefined
+    return !!track && track.decision !== 'dismissed' && (track.decision === 'filed' || track.resolved)
+  }
+  return { trackOf, accepted }
+}
+
+export function stageYield(all: StatsRun[]): StageYield {
+  const runs = all.filter((run) => countsAsReview({ config: run.settings }))
+  // Each track's latest decision and resolution, over every run in view, oldest first.
+  const { trackOf } = trackOutcomes(runs)
 
   const measured = runs.filter((run) => run.usage && run.outcomes)
   const levels = [...new Set(measured.map(({ level }) => level))].sort()
@@ -202,7 +228,7 @@ export function stageYield(all: StatsRun[]): StageYield {
         }
         for (const item of raisedBy(run)) {
           if (item.status !== 'new' || !item.track) continue
-          const track = tracks.get(key(run, item.track))!
+          const track = trackOf(run, item.track)!
           const accepted = track.decision !== 'dismissed' && (track.decision === 'filed' || track.resolved)
           const unique = item.stages?.length === 1
           const add = (counts: YieldCounts) => {
@@ -235,7 +261,7 @@ export function stageYield(all: StatsRun[]): StageYield {
         total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed, skipped },
         stages: [...rows].sort(([a], [b]) => byStage(a, b)).map(([stage, { runs: seen, input: tokens, elapsed: ms, skipped: skips, outputs, ...rest }]) => ({
           stage, runs: seen.size, ...rest, inputTokens: tokens, acceptedPer1kInputTokens: rate(rest.accepted, tokens), elapsedMs: ms, skipped: skips,
-          ...(outputs ? { outputs } : {}),
+          ...(outputs ? { outputs: finishOutputs(outputs) } : {}),
         })),
       }
     }),

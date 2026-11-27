@@ -288,6 +288,7 @@
           "additionalProperties": false,
           "properties": {
             "runs": { "$ref": "#/$defs/count" },
+            "known": { "type": "object", "description": "How many runs each count is summed over, for counts some recorded runs lacked.", "additionalProperties": { "$ref": "#/$defs/count" } },
             "casesPlanned": { "$ref": "#/$defs/count" },
             "highRiskCases": { "$ref": "#/$defs/count" },
             "casesMapped": { "$ref": "#/$defs/count" },
