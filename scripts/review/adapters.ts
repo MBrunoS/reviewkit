@@ -1,8 +1,8 @@
 /** Advisory adapters over the same validated review. Exporting is pure; publishing is explicit. */
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { usageError, type Args } from './args'
+import { gh, git } from './proc'
 import type { Review } from './check-review'
 import { readReview, verdictLine } from './delivery'
 import { guideLocation, guideMarkdown } from './reading-guide'
@@ -100,13 +100,11 @@ export function main({ positionals, values }: Args): void {
   }
   if (review.presentation?.localHead || review.subject.kind === 'uncommitted') throw new Error('cannot publish an unpublished review head')
   const host = new URL(review.subject.origin ?? 'https://github.com').host
-  const remote = execFileSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  const remote = git(['remote', 'get-url', 'origin'], { stderr: 'pipe' })
   if (normaliseRemote(remote).toLowerCase() !== `${host}/${review.subject.repository}`.toLowerCase()) {
     throw new Error('publishing requires the current checkout’s origin to match the review repository and host')
   }
-  const api = (args: string[], input?: string) => execFileSync('gh', ['api', '--hostname', host, ...args], {
-    encoding: 'utf8', input, maxBuffer: 256 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], timeout: 60_000,
-  })
+  const api = (args: string[], input?: string) => gh(['api', '--hostname', host, ...args], { trim: false, input, stderr: 'pipe', timeout: 60_000 })
   const repo = `repos/${review.subject.repository}`
   const endpoint = format === 'github-check' ? `${repo}/check-runs` : `${repo}/pulls/${review.subject.pullRequest}/reviews`
   if (format === 'inline-review') {

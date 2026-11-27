@@ -33,7 +33,6 @@
  *   start-plan.ts       the four above in order, up to the estimate: what the TUI's preview shows too
  *   start-workspace.ts  the files the run's stages read
  */
-import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -41,6 +40,7 @@ import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
 import { ensureReviewDirExcluded, projectRunsApp } from './config'
 import { excludeProblem, type PathKind } from './paths'
+import { runner } from './proc'
 import { housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs, settleRuns } from './cleanup'
 import { markWorkspaceOwner, workspaceOwner } from './repo'
 import { describeTarget, short } from './target'
@@ -59,7 +59,6 @@ import { targetNumber, openRepoDb, type Db } from './db'
 import { getRun, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, stagesOf, type Run } from './run-records'
 import { cancelRun, reviewOfHead, resumeRun, startRun, waitForReviewer, type StartResult, type StartRun } from './run-lifecycle'
 import { saveRunEstimate } from './history'
-import { noInput } from './spawn'
 import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from './testing'
 import {
   authorsWords, fetchPr, fetchPrContext, HeadChanged, HeadUnreachable, inferTarget, TargetUnresolved, viewPr,
@@ -268,10 +267,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   // From the top of the repository: git reads pathspecs, and `git grep` its
   // search, relative to the current directory, so a start from a subdirectory
   // would capture only that part of the change.
-  const sh: Sh = (cmd, args, trim = true) => {
-    const output = execFileSync(cmd, args, { cwd: root, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
-    return trim ? output.trim() : output
-  }
+  const sh: Sh = runner(root, env)
   if (headless && typeof subject !== 'string') throw new Error('headless reviews are for PRs')
   const testing = options.testing === true
   const purpose: Purpose = testing ? TESTING_PURPOSE : 'review'

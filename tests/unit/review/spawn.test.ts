@@ -28,7 +28,9 @@ function spawnCalls(file: string): { at: string; call: string }[] {
 
 it('gives every synchronous child either its input or an ignored stdin, so Codex\'s sandbox lets it start (#91)', () => {
   const calls = readdirSync(SRC).filter((f) => f.endsWith('.ts')).flatMap(spawnCalls)
-  expect(calls.length).toBeGreaterThan(20)
+  // git and gh go through proc.ts (#148); the rest are test runners, installers and openers.
+  expect(calls.length).toBeGreaterThan(5)
+  expect(calls.filter(({ at }) => at.startsWith('proc.ts:')).length).toBeGreaterThanOrEqual(3)
   // Node's default stdin pipe is a socketpair it shuts down when there is no input, and
   // Codex's network-off sandbox refuses that shutdown with EPERM.
   const open = calls.filter(({ call }) => !/\bstdio\s*:|\binput\b/.test(call))

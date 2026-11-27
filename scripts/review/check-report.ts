@@ -12,10 +12,10 @@
  * The report is in the run's own folder, so it belongs to the run's head by
  * construction: no check of which head it was drafted for is needed.
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
+import { git } from './proc'
 import { openRun } from './run-context'
 import { kindOf, NON_PR_KEY } from './target'
 import { sectionBody } from './markdown'
@@ -353,9 +353,7 @@ export function markdownProblems(ws: string, report: string, opts: { final?: boo
  */
 export function isPublished(root: string, commit: string): boolean {
   try {
-    return execFileSync('git', ['for-each-ref', '--count=1', '--contains', commit, '--format=%(refname)', 'refs/remotes/', 'refs/review/pr-*'], {
-      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim() !== ''
+    return git(['for-each-ref', '--count=1', '--contains', commit, '--format=%(refname)', 'refs/remotes/', 'refs/review/pr-*'], { cwd: root, stderr: 'pipe' }) !== ''
   } catch {
     return false
   }

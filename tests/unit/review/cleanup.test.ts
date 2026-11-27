@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { gh, git, gitOk, ProcError } from '../../../scripts/review/proc'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOUSEKEEPING_INTERVAL_MS, housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopPids, trimRun, unfiledDrafts } from '../../../scripts/review/cleanup'
 import { markWorkspaceOwner, workspaceOwner, WORKSPACE_OWNER_FILE } from '../../../scripts/review/repo'
@@ -9,20 +9,22 @@ import { openRepoDb } from '../../../scripts/review/db'
 import { runsOf } from '../../../scripts/review/run-records'
 import { startRun } from '../../../scripts/review/run-lifecycle'
 
-vi.mock('node:child_process', () => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }))
+// Every git and gh call goes through proc.ts (#148): the cleanup's, and repo.ts's when the database opens.
+vi.mock('../../../scripts/review/proc', async (actual) => ({ ...(await actual<typeof import('../../../scripts/review/proc')>()), git: vi.fn(), gitOk: vi.fn(), gh: vi.fn() }))
 
 let stateDir: string
 beforeEach(() => {
   // Never the real .git: every test gets its own state database.
   stateDir = mkdtempSync(join(tmpdir(), 'review-state-'))
   process.env.REVIEWKIT_STATE_DB = join(stateDir, 'state.db')
-  vi.mocked(execFileSync).mockReset().mockReturnValue('')
-  vi.mocked(spawnSync).mockReset().mockReturnValue({ status: 0, stdout: '', stderr: '' } as ReturnType<typeof spawnSync>)
+  vi.mocked(git).mockReset().mockReturnValue('')
+  vi.mocked(gitOk).mockReset().mockReturnValue(true)
+  vi.mocked(gh).mockReset().mockReturnValue('')
 })
 
 /** Git calls other than the read-only ones that identify the repo when the database opens. */
-const gitWrites = () => vi.mocked(execFileSync).mock.calls
-  .map(([, args]) => args ?? [])
+const gitWrites = () => vi.mocked(git).mock.calls
+  .map(([args]) => [...args])
   .filter((args) => !['remote', 'rev-list', 'rev-parse'].includes(String(args[0])))
 
 afterEach(() => {
@@ -135,7 +137,7 @@ describe('trimRun', () => {
   it('preserves inputs and reports a ref-deletion failure instead of claiming success', () => {
     const { root, ws, run } = setup(['report.md', 'plan.md'])
     try {
-      vi.mocked(execFileSync).mockImplementation((_, args) => {
+      vi.mocked(git).mockImplementation((args) => {
         if (args?.[0] === 'for-each-ref') return 'refs/review/pr-999999\n'
         throw new Error('git ref is read-only')
       })
@@ -152,9 +154,9 @@ describe('trimRun', () => {
     const { root, run, db, repo } = setup(['report.md'])
     try {
       startRun(db, { repo, pr: 999999, root, base: 'base', mergeBase: 'base', head: 'newer', level: 'standard', incremental: false, previous: null, skip: {} })
-      vi.mocked(execFileSync).mockImplementation((_, args) => (args?.[0] === 'for-each-ref' ? 'refs/review/pr-999999\n' : ''))
+      vi.mocked(git).mockImplementation((args) => (args?.[0] === 'for-each-ref' ? 'refs/review/pr-999999\n' : ''))
       trimRun(root, run.id, () => {})
-      expect(vi.mocked(execFileSync).mock.calls.some(([, args]) => args?.[0] === 'update-ref')).toBe(false)
+      expect(vi.mocked(git).mock.calls.some(([args]) => args?.[0] === 'update-ref')).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -166,7 +168,8 @@ describe('trimRun', () => {
       trimRun(root, run.id, () => {}, { dryRun: true })
       expect(readdirSync(ws).sort()).toEqual(['plan.md', 'report.md'])
       expect(gitWrites()).toEqual([])
-      expect(spawnSync).not.toHaveBeenCalled()
+      expect(gitOk).not.toHaveBeenCalled()
+      expect(gh).not.toHaveBeenCalled()
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -218,12 +221,10 @@ describe('removeClosedPrs', () => {
       const ws = join(root, '.review', 'pr-999999')
       mkdirSync(ws, { recursive: true })
       writeFileSync(join(ws, 'report.md'), 'x')
-      vi.mocked(execFileSync).mockImplementation((_, args) => args?.[0] === 'for-each-ref' ? 'refs/review/pr-999997\n' : '')
-      vi.mocked(spawnSync).mockImplementation((command) => ({
-        status: command === 'gh' ? 1 : 0,
-        stdout: '',
-        stderr: command === 'gh' ? 'error connecting to api.github.com' : '',
-      } as ReturnType<typeof spawnSync>))
+      vi.mocked(git).mockImplementation((args) => args?.[0] === 'for-each-ref' ? 'refs/review/pr-999997\n' : '')
+      vi.mocked(gh).mockImplementation(() => {
+        throw new ProcError('gh pr list', 'error connecting to api.github.com', 1, '', 'error connecting to api.github.com\n')
+      })
       const log = vi.fn()
 
       removeClosedPrs(root, undefined, log)
@@ -231,7 +232,7 @@ describe('removeClosedPrs', () => {
       expect(readdirSync(ws)).toEqual(['report.md'])
       expect(log).toHaveBeenCalledWith(expect.stringContaining('cleanup skipped'))
       expect(log).toHaveBeenCalledWith(expect.stringContaining('error connecting to api.github.com'))
-      expect(vi.mocked(execFileSync).mock.calls.some(([, args]) => args?.[0] === 'update-ref')).toBe(false)
+      expect(vi.mocked(git).mock.calls.some(([args]) => args?.[0] === 'update-ref')).toBe(false)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -241,19 +242,15 @@ describe('removeClosedPrs', () => {
     const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
     try {
       for (const n of [999997, 999998, 999999]) mkdirSync(join(root, '.review', `pr-${n}`), { recursive: true })
-      vi.mocked(execFileSync).mockImplementation((_, args) => args?.[0] === 'for-each-ref' ? 'refs/review/pr-999997\n' : '')
-      vi.mocked(spawnSync).mockImplementation((command) => ({
-        status: 0,
-        stdout: command === 'gh' ? '999998\n' : 'refs/review/pr-999997\n',
-        stderr: '',
-      } as ReturnType<typeof spawnSync>))
+      vi.mocked(git).mockImplementation((args) => args?.[0] === 'for-each-ref' ? 'refs/review/pr-999997\n' : '')
+      vi.mocked(gh).mockReturnValue('999998')
 
       removeClosedPrs(root, 999999, () => {})
 
       expect(readdirSync(join(root, '.review')).sort()).toEqual(['pr-999998', 'pr-999999'])
-      expect(execFileSync).toHaveBeenCalledWith('git', ['update-ref', '-d', 'refs/review/pr-999997'], expect.objectContaining({ cwd: root }))
-      expect(vi.mocked(execFileSync).mock.calls.every(([, , opts]) => opts?.cwd === root)).toBe(true)
-      expect(vi.mocked(spawnSync).mock.calls.every(([, , opts]) => opts?.cwd === root)).toBe(true)
+      expect(git).toHaveBeenCalledWith(['update-ref', '-d', 'refs/review/pr-999997'], expect.objectContaining({ cwd: root }))
+      expect(vi.mocked(git).mock.calls.every(([, opts]) => opts?.cwd === root)).toBe(true)
+      expect([...vi.mocked(gh).mock.calls, ...vi.mocked(gitOk).mock.calls].every(([, opts]) => opts?.cwd === root)).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
@@ -276,15 +273,13 @@ describe('settling runs at start (#153)', () => {
       const before = new Date(Date.now() - 2 * 60 * 60_000).toISOString()
       db.prepare('UPDATE runs SET created_at = ?, waiting_since = ?').run(before, before)
       db.close()
-      vi.mocked(spawnSync).mockImplementation((command) => ({
-        status: 0, stdout: command === 'gh' ? `999998 ${'a'.repeat(40)}\n` : '', stderr: '',
-      } as ReturnType<typeof spawnSync>))
+      vi.mocked(gh).mockReturnValue(`999998 ${'a'.repeat(40)}`)
       const log: string[] = []
 
       expect(removeClosedPrs(root, undefined, (m) => log.push(m))).toBe(true)
 
-      const gh = vi.mocked(spawnSync).mock.calls.find(([command]) => command === 'gh')!
-      expect(gh[1]).toEqual(expect.arrayContaining(['--json', 'number,headRefOid']))
+      const [args] = vi.mocked(gh).mock.calls[0]
+      expect(args).toEqual(expect.arrayContaining(['--json', 'number,headRefOid']))
       expect(log).toContain(`run ${closed.id}: abandoned as stale: PR #999997 is closed`)
       const after = openRepoDb(root)
       try {
@@ -300,7 +295,7 @@ describe('settling runs at start (#153)', () => {
     const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
     try {
       mkdirSync(join(root, '.review', 'pr-999997'), { recursive: true })
-      vi.mocked(spawnSync).mockImplementation((command) => ({ status: 0, stdout: command === 'gh' ? '999998 not-a-sha\n' : '', stderr: '' } as ReturnType<typeof spawnSync>))
+      vi.mocked(gh).mockReturnValue('999998 not-a-sha')
       const log: string[] = []
       expect(removeClosedPrs(root, undefined, (m) => log.push(m))).toBe(false)
       expect(log).toContain('cleanup skipped: could not get a complete list of open PRs')
@@ -313,8 +308,8 @@ describe('settling runs at start (#153)', () => {
 
 describe('workspaces another state database owns', () => {
   const closedEverywhere = () => {
-    vi.mocked(execFileSync).mockImplementation((_, args) => args?.[0] === 'for-each-ref' ? 'refs/review/pr-999997\nrefs/review/pr-999998\n' : '')
-    vi.mocked(spawnSync).mockReturnValue({ status: 0, stdout: '', stderr: '' } as ReturnType<typeof spawnSync>)
+    vi.mocked(git).mockImplementation((args) => args?.[0] === 'for-each-ref' ? 'refs/review/pr-999997\nrefs/review/pr-999998\n' : '')
+    vi.mocked(gh).mockReturnValue('')
   }
 
   it("keeps another database's workspace and ref at run start, and removes this one's", () => {
@@ -374,7 +369,7 @@ describe('removePr', () => {
     const { db } = openRepoDb(root)
     try {
       db.exec('PRAGMA busy_timeout = 0')
-      vi.mocked(execFileSync).mockImplementation((_, args) => {
+      vi.mocked(git).mockImplementation((args) => {
         if (args?.[0] === 'for-each-ref') return 'refs/review/pr-999999\n'
         if (args?.[0] === 'update-ref') db.exec('BEGIN IMMEDIATE; COMMIT;')
         return ''
@@ -415,7 +410,7 @@ describe('removePr', () => {
       const ws = join(root, '.review', 'pr-999999')
       mkdirSync(ws, { recursive: true })
       writeFileSync(join(ws, 'report.md'), 'x')
-      vi.mocked(execFileSync).mockImplementation((_, args) => {
+      vi.mocked(git).mockImplementation((args) => {
         if (args?.[0] === 'for-each-ref') return 'refs/review/pr-999999\n'
         throw new Error('git ref is read-only')
       })
@@ -437,10 +432,10 @@ describe('pruneRevertWorktrees', () => {
         writeFileSync(join(folder, '.git'), `gitdir: ${join(common, 'worktrees', 'test')}\n`)
         utimesSync(folder, new Date(0), new Date(0))
       }
-      vi.mocked(execFileSync).mockImplementation((_, args) => args?.[0] === 'rev-parse' ? common : '')
+      vi.mocked(git).mockImplementation((args) => args?.[0] === 'rev-parse' ? common : '')
       pruneRevertWorktrees(() => {})
       expect(worktrees.some(existsSync)).toBe(false)
-      expect(vi.mocked(execFileSync).mock.calls.filter(([, args]) => args?.[0] === 'rev-parse')).toHaveLength(1)
+      expect(vi.mocked(git).mock.calls.filter(([args]) => args?.[0] === 'rev-parse')).toHaveLength(1)
     } finally {
       for (const folder of [...worktrees, common]) rmSync(folder, { recursive: true, force: true })
     }
@@ -448,7 +443,7 @@ describe('pruneRevertWorktrees', () => {
 
   it('reports git prune errors instead of claiming cleanup succeeded', () => {
     const log = vi.fn()
-    vi.mocked(execFileSync).mockImplementation((_, args) => {
+    vi.mocked(git).mockImplementation((args) => {
       if (args?.[1] === 'prune') throw new Error('worktree metadata is read-only')
       return ''
     })
@@ -470,17 +465,17 @@ describe('pruneRevertWorktrees', () => {
     writeFileSync(join(intact, '.git'), 'gitdir: /repo/.git/worktrees/reviewkit-revert-def\n')
     const old = new Date(Date.now() - 2 * 60 * 60 * 1000)
     for (const p of [broken, intact]) utimesSync(p, old, old)
-    vi.mocked(execFileSync).mockImplementation((_, args) =>
+    vi.mocked(git).mockImplementation((args) =>
       args?.[1] === 'list' ? `worktree /repo\n\nworktree ${broken}\n\nworktree ${intact}\n` : '',
     )
     const log = vi.fn()
 
     try {
       expect(pruneRevertWorktrees(log)).toBe(2)
-      const removes = vi.mocked(execFileSync).mock.calls.filter(([, a]) => a?.[1] === 'remove').map(([, a]) => a?.at(-1))
+      const removes = vi.mocked(git).mock.calls.filter(([a]) => a?.[1] === 'remove').map(([a]) => a.at(-1))
       expect(removes).toEqual([intact])
       expect(existsSync(broken)).toBe(false)
-      expect(vi.mocked(execFileSync).mock.calls.some(([, a]) => a?.[1] === 'prune')).toBe(true)
+      expect(vi.mocked(git).mock.calls.some(([a]) => a?.[1] === 'prune')).toBe(true)
     } finally {
       rmSync(parent, { recursive: true, force: true })
     }

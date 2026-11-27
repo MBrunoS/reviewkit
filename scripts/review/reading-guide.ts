@@ -1,6 +1,6 @@
 /** Deterministic reviewer attention. Test success never proves a whole file safe. */
-import { execFileSync } from 'node:child_process'
 import { riskPath, riskPatterns } from './depth'
+import { git as runGit } from './proc'
 import { type ReviewConfig } from './config'
 import { classifyPath, type PathKind } from './paths'
 import { filesOf, type Hunk } from './lite-misses'
@@ -54,8 +54,8 @@ export function removesLines(hunk: Pick<Hunk, 'removed' | 'added'>): boolean {
 
 /** Capture at run start, before config or the working checkout can change. */
 export function readingFiles(root: string, base: string, head: string, config: ReviewConfig, notes: string, excluded: string[] = []): ReadingFile[] {
-  const git = (args: string[]) => execFileSync('git', ['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative', '--no-renames', ...args, base, head], {
-    cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+  const git = (args: string[]) => runGit(['--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative', '--no-renames', ...args, base, head], {
+    cwd: root, trim: false, maxBuffer: 256 * 1024 * 1024, stderr: 'pipe',
   })
   const changes = filesOf(git(['--unified=0']))
   return git(['--numstat', '-z']).split('\0').filter(Boolean).map((stat) => {

@@ -12,18 +12,19 @@
  * The planner writes nothing itself. What differs between its callers is
  * injected (PlanSides):
  *
- *   sh           the git and gh runner, from the top of the repository: run
- *                start's carries the headless environment, the preview's runs
- *                in a child process whose git objects go to a private directory
- *   snapshot     how uncommitted work becomes a commit: in the repository (run
- *                start) or from a private copy of the index (the preview)
+ *   sh           the git and gh runner, from the top of the repository: both
+ *                are proc.ts's runner; run start's carries the headless
+ *                environment, the preview's runs in a child process whose git
+ *                objects go to a private directory
+ *   snapshot     how uncommitted work becomes a commit (start-target.ts's
+ *                snapshotCommit): in the repository (run start) or from a
+ *                private copy of the index (the preview)
  *   pullRequest  a PR's head and base: fetched (run start) or as this clone
  *                has them (the preview); or an end to the plan
  *   onTarget     run start's checks and housekeeping, once the target is known
  *   db           the state database: run start's, or the preview's read-only one
  *   log, warn    where the planner's messages go
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
@@ -33,6 +34,7 @@ import { estimateReview, type ReviewEstimate } from './estimate'
 import type { RouteRecord } from './lite-misses'
 import { mechanicalChanges, type MechanicalChanges } from './mechanical'
 import { excludePatterns, excludeProblem } from './paths'
+import { gitOk } from './proc'
 import { DEFAULT_PURPOSE, resolveProfile, type Layout, type Purpose, type RunProfile } from './profiles'
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
@@ -51,7 +53,7 @@ import { enabledLenses } from './ultra-lenses'
 
 /** Whether `ancestor` is in `head`'s history, asked from the top of the repository. */
 export const isAncestor = (root: string) => (ancestor: string, head: string) =>
-  spawnSync('git', ['merge-base', '--is-ancestor', ancestor, head], { cwd: root, stdio: 'ignore' }).status === 0
+  gitOk(['merge-base', '--is-ancestor', ancestor, head], { cwd: root })
 
 /** What the plan is for, as run start's flags say it. */
 export interface PlanRequest {

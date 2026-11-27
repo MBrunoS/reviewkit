@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { gh, git, gitOk, ProcError, runner } from '../../../scripts/review/proc'
+import { gh, git, gitOk, ProcError, runAsync, runner } from '../../../scripts/review/proc'
 import { repoRoot, tryRepoRoot } from '../../../scripts/review/run-context'
 
 let dir: string
@@ -46,6 +46,30 @@ describe('git', () => {
     expect(git(['rev-parse', '--show-prefix'], { cwd: join(dir, 'sub') })).toBe('sub/')
   })
 
+  it('finds that top once per directory, so a call without cwd costs one git, not two', () => {
+    // A git on PATH that logs each call, then runs the real one.
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    const bin = join(dir, 'logged-bin')
+    const log = join(dir, 'git-calls.log')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${log}'\nexec '${real}' "$@"\n`)
+    chmodSync(join(bin, 'git'), 0o755)
+    const path = process.env.PATH
+    mkdirSync(join(dir, 'memo'))
+    process.chdir(join(dir, 'memo'))
+    process.env.PATH = `${bin}:${path}`
+    try {
+      expect(git(['rev-parse', '--show-prefix'])).toBe('')
+      expect(git(['rev-parse', '--show-prefix'])).toBe('')
+      expect(gitOk(['cat-file', '-e', 'HEAD:a.txt'])).toBe(true)
+    } finally {
+      process.env.PATH = path
+    }
+    expect(readFileSync(log, 'utf8').trim().split('\n')).toEqual([
+      'rev-parse --show-toplevel', 'rev-parse --show-prefix', 'rev-parse --show-prefix', 'cat-file -e HEAD:a.txt',
+    ])
+  })
+
   it('fails with one shape: the command and the first line git printed on stderr', () => {
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     let error: unknown
@@ -84,6 +108,14 @@ describe('gitOk', () => {
     expect(gitOk(['cat-file', '-e', 'HEAD:b.txt'], { cwd: dir })).toBe(false)
     expect(gitOk(['status'], { cwd: dir, env: { ...process.env, PATH: join(dir, 'nothing') } })).toBe(false)
   })
+
+  it('reads nothing back, so a command that prints a lot is still a true', () => {
+    // Over spawnSync's default 1 MiB buffer, which a piped stdout would overflow (ENOBUFS).
+    writeFileSync(join(dir, 'big.txt'), 'x'.repeat(3 * 1024 * 1024))
+    execFileSync('git', ['-C', dir, 'add', 'big.txt'])
+    execFileSync('git', ['-C', dir, 'commit', '--quiet', '-m', 'big'])
+    expect(gitOk(['show', 'HEAD:big.txt'], { cwd: dir })).toBe(true)
+  })
 })
 
 describe('gh', () => {
@@ -95,7 +127,7 @@ describe('gh', () => {
   it('stops a gh that takes too long', () => {
     const env = fakeGh('sleep 5')
     const started = Date.now()
-    expect(() => gh(['api', 'user'], { cwd: dir, env, timeout: 200 })).toThrow('gh api user failed: timed out after 0 s')
+    expect(() => gh(['api', 'user'], { cwd: dir, env, timeout: 200 })).toThrow('gh api user failed: timed out after 200 ms')
     expect(Date.now() - started).toBeLessThan(4000)
   })
 
@@ -119,6 +151,16 @@ describe('runner', () => {
     expect(sh('gh', ['x'])).toBe(dir)
     expect(sh('git', ['show', 'HEAD:a.txt'], false)).toBe('one\n')
     expect(() => sh('rm', ['-rf', dir])).toThrow(/runs git and gh, not rm/)
+  })
+})
+
+describe('runAsync', () => {
+  it('runs git and gh off the caller, with gh never prompting, and fails with the same shape', async () => {
+    expect(await runAsync('git', ['show', 'HEAD:a.txt'], { cwd: dir })).toBe('one\n')
+    const env = fakeGh('echo "prompt=$GH_PROMPT_DISABLED"')
+    expect(await runAsync('gh', ['pr', 'list'], { cwd: dir, env })).toBe('prompt=1\n')
+    await expect(runAsync('git', ['rev-parse', '--verify', 'no-such-ref'], { cwd: dir })).rejects.toThrow('git rev-parse --verify no-such-ref failed: fatal: Needed a single revision')
+    await expect(runAsync('gh', ['x'], { cwd: dir, env: { ...process.env, PATH: join(dir, 'nothing') } })).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 

@@ -1,12 +1,12 @@
 /** Optional, reviewer-selected worktree preparation. Never starts an app. */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { usageError, type Args } from './args'
+import { git as runGit } from './proc'
 import { openRun } from './run-context'
 import { APP_WORKTREE_PREFIX, worktreeOwner } from './cleanup'
-import { noInput } from './spawn'
 
 export interface PreparationPlan {
   manager: string
@@ -102,7 +102,7 @@ export function main({ positionals, values }: Args): void {
     try {
       const path = join(tmpdir(), `${APP_WORKTREE_PREFIX}${run.id}`)
       const marker = join(ws, 'app-preparation.json')
-      const git = (args: string[], cwd = run.root) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: noInput('pipe') }).trim()
+      const git = (args: string[], cwd = run.root) => runGit(args, { cwd, stderr: 'pipe' })
       const prior: Preparation | undefined = existsSync(marker) ? JSON.parse(readFileSync(marker, 'utf8')) : undefined
       const reused = existsSync(path)
       if (reused) {

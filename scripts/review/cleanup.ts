@@ -31,12 +31,12 @@
  * (db.ts `targetNumber`). Those never close, so only `--all`, retention or
  * naming their key removes them.
  */
-import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { usageError, type Args } from './args'
+import { gh, gitOk, git as runGit, ProcError } from './proc'
 import { workspaceOwner } from './repo'
 import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
@@ -47,7 +47,6 @@ import { getRun, runsOf } from './run-records'
 import { claimPrCleanup, releasePrCleanup } from './run-lifecycle'
 import { deleteFinishedRun, deletePrs, recordedPrs, retentionCandidates } from './history'
 import { isTargetKey, prKey, prOf } from './target'
-import { noInput } from './spawn'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the head out to run it: `<tmp>/<prefix><N>`, N the PR number or target key. */
@@ -73,7 +72,7 @@ export function selectPrs(
   return local.filter((n) => n > 0 && !opts.open!.has(n) && n !== opts.except)
 }
 
-const git = (args: string[], root?: string) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: noInput() }).trim()
+const git = (args: string[], root?: string) => runGit(args, { cwd: root })
 
 /** Whether `p` was last modified over `ms` ago; true if it can't be read (already gone). */
 export function olderThan(p: string, ms: number): boolean {
@@ -222,7 +221,7 @@ export function stopApp(root: string, name: string, log = console.log, activeRun
       // The record must name the run whose folder holds it: a copied or forged record never reaches another run's worktree.
       if (typeof prepared.run !== 'string' || String(parseRunId(prepared.run)?.seq) !== basename(folder) || prepared.path !== expected ||
           worktreeOwner(expected) !== git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root)) continue
-      spawnSync('git', ['worktree', 'remove', '--force', expected], { cwd: root, stdio: 'ignore' })
+      gitOk(['worktree', 'remove', '--force', expected], { cwd: root })
       // Keep an unregistered directory if git refused: it may contain work we don't own.
     } catch { /* A malformed preparation record never authorizes deleting a directory. */ }
   }
@@ -230,7 +229,7 @@ export function stopApp(root: string, name: string, log = console.log, activeRun
   if (activeRuns.length || !existsSync(wt)) return
   const owner = worktreeOwner(wt)
   if (owner !== undefined && owner !== git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root)) return
-  spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
+  gitOk(['worktree', 'remove', '--force', wt], { cwd: root })
   rmSync(wt, { recursive: true, force: true })
 }
 
@@ -322,20 +321,18 @@ export function trimRun(
 
 /** The open PRs and their heads ('' where gh gave none), or null when they couldn't be listed. */
 function openPrs(root: string, log: (message: string) => void, env = process.env): Map<number, string> | null {
-  const r = spawnSync('gh', ['pr', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,headRefOid', '--jq', '.[] | "\\(.number) \\(.headRefOid)"'], {
-    cwd: root,
-    stdio: noInput('pipe'),
-    encoding: 'utf8',
-    timeout: 30000,
-    env,
-  })
-  if (r.status !== 0) {
-    const reason = r.error?.message || r.stderr.trim() || `gh exited with status ${r.status}`
+  let listed: string
+  try {
+    listed = gh(['pr', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,headRefOid', '--jq', '.[] | "\\(.number) \\(.headRefOid)"'], {
+      cwd: root, stderr: 'pipe', timeout: 30000, env,
+    })
+  } catch (error) {
+    const reason = error instanceof ProcError ? error.reason : String(error)
     log(`cleanup skipped: could not list open PRs; no reviews were removed. ${reason}`)
     return null
   }
   // A PR gh gives no head for prints "null": its head is unknown, the list still whole.
-  const rows = r.stdout.trim().split('\n').map((line) => line.trim().split(/\s+/)).filter((row) => row[0])
+  const rows = listed.split('\n').map((line) => line.trim().split(/\s+/)).filter((row) => row[0])
     .map(([n, head, ...rest]): [string, string | undefined, string[]] => [n, head === 'null' ? undefined : head, rest])
   if (rows.length >= 1000 || rows.some(([n, head, rest]) => !/^[1-9]\d*$/.test(n) || rest.length || (head !== undefined && !/^[0-9a-f]{40,64}$/.test(head)))) {
     log('cleanup skipped: could not get a complete list of open PRs')

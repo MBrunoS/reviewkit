@@ -1,8 +1,7 @@
-import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
+import { git } from './proc'
 import { matchesPath } from './scope'
-import { noInput } from './spawn'
 
 export interface WorkspaceUnit {
   root: string
@@ -25,16 +24,12 @@ const PNPM_WORKSPACE = 'pnpm-workspace.yaml'
 
 export function workspaceFiles(root: string, revision?: string): string[] {
   const args = revision ? ['ls-tree', '-r', '-z', '--name-only', revision, '--'] : ['ls-files', '-z']
-  return execFileSync('git', args, {
-    cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput(),
-  }).split('\0').filter(Boolean)
+  return git(args, { cwd: root, trim: false, maxBuffer: 256 * 1024 * 1024 }).split('\0').filter(Boolean)
 }
 
 function readManifest(root: string, file: string, revision?: string): string | undefined {
   try {
-    if (revision) return execFileSync('git', ['show', `${revision}:${file}`], {
-      cwd: root, encoding: 'utf8', maxBuffer: 1024 * 1024, stdio: noInput(),
-    })
+    if (revision) return git(['show', `${revision}:${file}`], { cwd: root, trim: false, maxBuffer: 1024 * 1024 })
     const path = join(root, file)
     if (lstatSync(path).isFile()) return readFileSync(path, 'utf8')
   } catch {

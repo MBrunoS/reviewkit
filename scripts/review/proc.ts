@@ -7,6 +7,7 @@
  *   gh       gh's output, with GH_PROMPT_DISABLED=1 and a timeout always set
  *   runner   git and gh as one `Sh`, bound to a root and an environment: run
  *            start's and the start preview's planner runner (start-plan.ts)
+ *   runAsync git or gh without blocking, abortable: the TUI's target lists
  *
  * Each reads no input (spawn.ts's noInput, #91) unless `input` is given, and
  * runs from the top of the repository the process is in unless `cwd` says
@@ -24,7 +25,7 @@
  * asks whether each is installed at all, and a missing program is an answer
  * there, not a failure (tests/unit/review/proc.test.ts lists it).
  */
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { execFile, spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { noInput } from './spawn'
 
 /** Runs `git` or `gh` and returns its output, trimmed unless `trim` is false. */
@@ -41,7 +42,7 @@ export interface ProcOptions {
   maxBuffer?: number
   env?: NodeJS.ProcessEnv
   /** Written to the command's stdin. Without it, stdin is /dev/null. */
-  input?: string
+  input?: string | Buffer
   /** Milliseconds before the command is killed. gh always has one (GH_TIMEOUT_MS by default). */
   timeout?: number
 }
@@ -51,10 +52,10 @@ export const GH_TIMEOUT_MS = 60_000
 /** Large enough for a whole-repository diff or file. */
 const MAX_BUFFER = 256 * 1024 * 1024
 
-/** A git or gh call that failed: why in the message, and what it printed. */
+/** A git or gh call that failed: the command and why in the message, why alone in `reason`, and what it printed. */
 export class ProcError extends Error {
-  constructor(message: string, readonly status: number | null, readonly stdout: string, readonly stderr: string, readonly code?: string) {
-    super(message)
+  constructor(command: string, readonly reason: string, readonly status: number | null, readonly stdout: string, readonly stderr: string, readonly code?: string) {
+    super(`${command} failed: ${reason}`)
     this.name = 'ProcError'
   }
 }
@@ -68,10 +69,25 @@ function described(cmd: string, args: readonly string[]): string {
 /** The first stderr line that says something. */
 const firstLine = (text: string) => text.split('\n').map((line) => line.trim()).find(Boolean)
 
-/** The top of the repository `dir` is in, else `dir` itself. */
+/** "200 ms", "60 s": how long a command was given. */
+const duration = (ms: number) => ms < 1000 ? `${ms} ms` : `${Math.round(ms / 1000)} s`
+
+/** Each directory's repository top, as found once: a call without `cwd` costs no extra `git rev-parse` after the first. */
+const tops = new Map<string, string>()
+
+/**
+ * The top of the repository `dir` is in, else `dir` itself. Only a top is
+ * remembered: a directory outside a repository is asked again, since it may
+ * become one (`git init`).
+ */
 function topOf(dir: string): string {
+  const known = tops.get(dir)
+  if (known !== undefined) return known
   const result = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8', stdio: noInput('ignore') })
-  return result.status === 0 && result.stdout.trim() ? result.stdout.trim() : dir
+  const top = result.status === 0 ? result.stdout.trim() : ''
+  if (!top) return dir
+  tops.set(dir, top)
+  return top
 }
 
 /** Run `cmd args` once, with stderr captured; throws ProcError unless it exits 0. */
@@ -85,9 +101,9 @@ function run(cmd: string, args: readonly string[], { cwd, trim = true, stderr = 
   if (stderr === 'inherit' && err) process.stderr.write(err)
   if (result.error || result.status !== 0) {
     const code = (result.error as NodeJS.ErrnoException | undefined)?.code
-    const why = code === 'ETIMEDOUT' ? `timed out after ${Math.round((timeout ?? 0) / 1000)} s`
+    const why = code === 'ETIMEDOUT' ? `timed out after ${duration(timeout ?? 0)}`
       : firstLine(err) ?? result.error?.message ?? (result.signal ? `killed by ${result.signal}` : `exit code ${result.status}`)
-    throw new ProcError(`${described(cmd, args)} failed: ${why}`, result.status, out, err, code)
+    throw new ProcError(described(cmd, args), why, result.status, out, err, code)
   }
   return trim ? out.trim() : out
 }
@@ -101,7 +117,8 @@ export function git(args: readonly string[], options: ProcOptions = {}): string 
 export function gitOk(args: readonly string[], { cwd, env, input, timeout }: Pick<ProcOptions, 'cwd' | 'env' | 'input' | 'timeout'> = {}): boolean {
   const result = spawnSync('git', args, {
     cwd: cwd ?? topOf(process.cwd()), env, timeout,
-    ...(input === undefined ? { stdio: noInput('ignore') } : { input, stdio: ['pipe', 'ignore', 'ignore'] }),
+    // Nothing read back, so a command that prints a lot can't fill a buffer (ENOBUFS) and read as a false.
+    ...(input === undefined ? { stdio: ['ignore', 'ignore', 'ignore'] } : { input, stdio: ['pipe', 'ignore', 'ignore'] }),
   })
   return !result.error && result.status === 0
 }
@@ -121,4 +138,22 @@ export function runner(root: string, env?: NodeJS.ProcessEnv): Sh {
     if (cmd === 'gh') return gh(args, { cwd: root, env, trim })
     throw new Error(`the runner runs git and gh, not ${cmd}`)
   }
+}
+
+/**
+ * git or gh without blocking the caller, for the TUI (targets.ts): the same
+ * environment as gh() for gh, and a timeout for both. Rejects with a
+ * ProcError whose `code` is the spawn error's (ENOENT: not installed).
+ */
+export function runAsync(cmd: 'git' | 'gh', args: readonly string[], { cwd, env = process.env, signal, timeout = GH_TIMEOUT_MS, maxBuffer = MAX_BUFFER }: Pick<ProcOptions, 'cwd' | 'env' | 'timeout' | 'maxBuffer'> & { signal?: AbortSignal } = {}): Promise<string> {
+  const childEnv = cmd === 'gh' ? { ...env, GH_PROMPT_DISABLED: '1' } : env
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { cwd: cwd ?? topOf(process.cwd()), encoding: 'utf8', timeout, maxBuffer, signal, env: childEnv }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout)
+      const code = typeof (error as NodeJS.ErrnoException).code === 'string' ? (error as NodeJS.ErrnoException).code : undefined
+      const status = typeof (error as { code?: unknown }).code === 'number' ? (error as unknown as { code: number }).code : null
+      const why = (error as { killed?: boolean }).killed && !signal?.aborted ? `timed out after ${duration(timeout)}` : firstLine(stderr) ?? error.message
+      reject(new ProcError(described(cmd, args), why, status, stdout, stderr, code))
+    })
+  })
 }

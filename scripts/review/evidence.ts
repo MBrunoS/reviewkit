@@ -30,12 +30,12 @@
  * explain run before anyone reads the PR's tests, so they never receive test
  * files or execution results, and may not record them either.
  */
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
+import { git as runGit } from './proc'
 import { copiedTextProblem } from './check-report'
 import { parseBatch } from './json'
 import { classifyPath } from './paths'
@@ -191,7 +191,7 @@ export interface Git {
 }
 
 export function repoGit(root: string): Git {
-  const git = (args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 })
+  const git = (args: string[]) => runGit(args, { cwd: root, trim: false, stderr: 'ignore', maxBuffer: 64 * 1024 * 1024 })
   return {
     blob(rev, path) {
       try {

@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
+import { git } from './proc'
 import { copiedTextProblem, gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, citationsOf, subjectFromIntent, titleOf } from './check-report'
 import { codeReviewProblems, completeSpec, hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
 import { codeReportProblems } from './check-report'
@@ -222,7 +222,7 @@ export function checkCitations(root: string, head: string, findings: Finding[]):
     const location = `${path}:${startLine}-${endLine}`
     if (!files.has(path)) {
       try {
-        const blob = execFileSync('git', ['cat-file', 'blob', `${head}:${path}`], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] })
+        const blob = git(['cat-file', 'blob', `${head}:${path}`], { cwd: root, trim: false, maxBuffer: 16 * 1024 * 1024, stderr: 'pipe' })
         files.set(path, blob.replace(/\n$/, '').split('\n'))
       } catch {
         throw new Error(`${location}: cannot read the file at ${head}`)
