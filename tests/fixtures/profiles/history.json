@@ -6184,8 +6184,14 @@
        "open": 0,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 1,
+       "shouldFix": 1,
        "inputTokens": 3001120,
-       "acceptedPer1kInputTokens": 0.0007
+       "acceptedPer1kInputTokens": 0.0007,
+       "elapsedMs": 960000,
+       "skipped": {}
       },
       "stages": [
        {
@@ -6199,8 +6205,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600220,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -6213,8 +6225,34 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600222,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
+       },
+       {
+        "stage": "nearby",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -6227,8 +6265,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600224,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -6241,8 +6285,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600226,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "report",
@@ -6255,8 +6305,54 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600228,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
+       },
+       {
+        "stage": "handoff",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 120000,
+        "skipped": {}
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -6269,8 +6365,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 1,
+        "shouldFix": 1,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      },
@@ -6286,8 +6388,14 @@
        "open": 1,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 0,
+       "shouldFix": 0,
        "inputTokens": 40560,
-       "acceptedPer1kInputTokens": 0
+       "acceptedPer1kInputTokens": 0,
+       "elapsedMs": 120000,
+       "skipped": {}
       },
       "stages": [
        {
@@ -6301,8 +6409,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8110,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -6315,8 +6429,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8111,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -6329,8 +6449,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8112,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -6343,8 +6469,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8113,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "report",
@@ -6357,8 +6489,34 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8114,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -6371,8 +6529,14 @@
         "open": 1,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      },
@@ -6388,8 +6552,14 @@
        "open": 0,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 0,
+       "shouldFix": 1,
        "inputTokens": 150560,
-       "acceptedPer1kInputTokens": 0.0066
+       "acceptedPer1kInputTokens": 0.0066,
+       "elapsedMs": 360000,
+       "skipped": {}
       },
       "stages": [
        {
@@ -6403,8 +6573,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30110,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -6417,8 +6593,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30111,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -6431,8 +6613,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30112,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -6445,8 +6633,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30113,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "report",
@@ -6459,8 +6653,54 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30114,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "handoff",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -6473,8 +6713,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 1,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      },
@@ -6490,8 +6736,16 @@
        "open": 2,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 2,
+       "shouldFix": 1,
        "inputTokens": 1101120,
-       "acceptedPer1kInputTokens": 0.0009
+       "acceptedPer1kInputTokens": 0.0009,
+       "elapsedMs": 720000,
+       "skipped": {
+        "headless": 2
+       }
       },
       "stages": [
        {
@@ -6505,8 +6759,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220220,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -6519,8 +6779,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220222,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -6533,8 +6799,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220224,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -6547,8 +6819,16 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220226,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {
+         "headless": 1
+        }
        },
        {
         "stage": "report",
@@ -6561,8 +6841,56 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220228,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
+       },
+       {
+        "stage": "handoff",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {
+         "headless": 1
+        }
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -6575,8 +6903,14 @@
         "open": 2,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 2,
+        "shouldFix": 1,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      },
@@ -6592,8 +6926,14 @@
        "open": 1,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 0,
+       "shouldFix": 1,
        "inputTokens": 2000560,
-       "acceptedPer1kInputTokens": 0
+       "acceptedPer1kInputTokens": 0,
+       "elapsedMs": 600000,
+       "skipped": {}
       },
       "stages": [
        {
@@ -6607,8 +6947,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400110,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -6621,8 +6967,54 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400111,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "second-explain",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "nearby",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -6635,8 +7027,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400112,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -6649,8 +7047,34 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400113,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "lenses",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "report",
@@ -6663,8 +7087,54 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400114,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "handoff",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -6677,8 +7147,14 @@
         "open": 1,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 1,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      }
@@ -6783,50 +7259,63 @@
    "",
    "Accepted findings per 1k input tokens, over 7 runs with usage and statuses (left out: 1 without usage). Accepted is filed or resolved, and not dismissed.",
    "",
-   "LEVEL deep\tINPUT\tFINDINGS\tACCEPTED\tDISMISSED\tOPEN\tPER 1K",
-   "plan\t600.2k\t0\t0\t0\t0\t0.000",
-   "explain\t600.2k\t0\t0\t0\t0\t0.000",
-   "audit\t600.2k\t0\t0\t0\t0\t0.000",
-   "execute\t600.2k\t0\t0\t0\t0\t0.000",
-   "report\t600.2k\t0\t0\t0\t0\t0.000",
-   "unattributed\tn/a\t3\t2\t1\t0\tn/a",
-   "all stages\t3.0M\t3\t2\t1\t0\t0.001",
+   "LEVEL deep\tINPUT\tFINDINGS\tUNIQUE\tBLOCKER\tACCEPTED\tUNIQUE ACC\tDISMISSED\tOPEN\tPER 1K\tTIME\tSKIPPED",
+   "plan\t600.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
+   "explain\t600.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
+   "nearby\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t2m\t-",
+   "audit\t600.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
+   "execute\t600.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
+   "report\t600.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
+   "handoff\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t2m\t-",
+   "finish\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t2m\t-",
+   "unattributed\tn/a\t3\t0\t1\t2\t0\t1\t0\tn/a\tn/a\t-",
+   "all stages\t3.0M\t3\t0\t1\t2\t0\t1\t0\t0.001\t16m\t-",
    "",
-   "LEVEL lite\tINPUT\tFINDINGS\tACCEPTED\tDISMISSED\tOPEN\tPER 1K",
-   "plan\t8.1k\t0\t0\t0\t0\t0.000",
-   "explain\t8.1k\t0\t0\t0\t0\t0.000",
-   "audit\t8.1k\t0\t0\t0\t0\t0.000",
-   "execute\t8.1k\t0\t0\t0\t0\t0.000",
-   "report\t8.1k\t0\t0\t0\t0\t0.000",
-   "unattributed\tn/a\t1\t0\t0\t1\tn/a",
-   "all stages\t40.6k\t1\t0\t0\t1\t0.000",
+   "LEVEL lite\tINPUT\tFINDINGS\tUNIQUE\tBLOCKER\tACCEPTED\tUNIQUE ACC\tDISMISSED\tOPEN\tPER 1K\tTIME\tSKIPPED",
+   "plan\t8.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\tn/a\t-",
+   "explain\t8.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\tn/a\t-",
+   "audit\t8.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\tn/a\t-",
+   "execute\t8.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\tn/a\t-",
+   "report\t8.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "finish\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
+   "unattributed\tn/a\t1\t0\t0\t0\t0\t0\t1\tn/a\tn/a\t-",
+   "all stages\t40.6k\t1\t0\t0\t0\t0\t0\t1\t0.000\t2m\t-",
    "",
-   "LEVEL quick\tINPUT\tFINDINGS\tACCEPTED\tDISMISSED\tOPEN\tPER 1K",
-   "plan\t30.1k\t0\t0\t0\t0\t0.000",
-   "explain\t30.1k\t0\t0\t0\t0\t0.000",
-   "audit\t30.1k\t0\t0\t0\t0\t0.000",
-   "execute\t30.1k\t0\t0\t0\t0\t0.000",
-   "report\t30.1k\t0\t0\t0\t0\t0.000",
-   "unattributed\tn/a\t1\t1\t0\t0\tn/a",
-   "all stages\t150.6k\t1\t1\t0\t0\t0.007",
+   "LEVEL quick\tINPUT\tFINDINGS\tUNIQUE\tBLOCKER\tACCEPTED\tUNIQUE ACC\tDISMISSED\tOPEN\tPER 1K\tTIME\tSKIPPED",
+   "plan\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "explain\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "audit\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "execute\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\tn/a\t-",
+   "report\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "handoff\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
+   "finish\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
+   "unattributed\tn/a\t1\t0\t0\t1\t0\t0\t0\tn/a\tn/a\t-",
+   "all stages\t150.6k\t1\t0\t0\t1\t0\t0\t0\t0.007\t6m\t-",
    "",
-   "LEVEL standard\tINPUT\tFINDINGS\tACCEPTED\tDISMISSED\tOPEN\tPER 1K",
-   "plan\t220.2k\t0\t0\t0\t0\t0.000",
-   "explain\t220.2k\t0\t0\t0\t0\t0.000",
-   "audit\t220.2k\t0\t0\t0\t0\t0.000",
-   "execute\t220.2k\t0\t0\t0\t0\t0.000",
-   "report\t220.2k\t0\t0\t0\t0\t0.000",
-   "unattributed\tn/a\t3\t1\t0\t2\tn/a",
-   "all stages\t1.1M\t3\t1\t0\t2\t0.001",
+   "LEVEL standard\tINPUT\tFINDINGS\tUNIQUE\tBLOCKER\tACCEPTED\tUNIQUE ACC\tDISMISSED\tOPEN\tPER 1K\tTIME\tSKIPPED",
+   "plan\t220.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
+   "explain\t220.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
+   "audit\t220.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
+   "execute\t220.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\theadless 1",
+   "report\t220.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
+   "handoff\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\theadless 1",
+   "finish\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t2m\t-",
+   "unattributed\tn/a\t3\t0\t2\t1\t0\t0\t2\tn/a\tn/a\t-",
+   "all stages\t1.1M\t3\t0\t2\t1\t0\t0\t2\t0.001\t12m\theadless 2",
    "",
-   "LEVEL ultra\tINPUT\tFINDINGS\tACCEPTED\tDISMISSED\tOPEN\tPER 1K",
-   "plan\t400.1k\t0\t0\t0\t0\t0.000",
-   "explain\t400.1k\t0\t0\t0\t0\t0.000",
-   "audit\t400.1k\t0\t0\t0\t0\t0.000",
-   "execute\t400.1k\t0\t0\t0\t0\t0.000",
-   "report\t400.1k\t0\t0\t0\t0\t0.000",
-   "unattributed\tn/a\t1\t0\t0\t1\tn/a",
-   "all stages\t2.0M\t1\t0\t0\t1\t0.000"
+   "LEVEL ultra\tINPUT\tFINDINGS\tUNIQUE\tBLOCKER\tACCEPTED\tUNIQUE ACC\tDISMISSED\tOPEN\tPER 1K\tTIME\tSKIPPED",
+   "plan\t400.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "explain\t400.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "second-explain\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
+   "nearby\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
+   "audit\t400.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "execute\t400.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "lenses\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
+   "report\t400.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "handoff\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
+   "finish\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
+   "unattributed\tn/a\t1\t0\t0\t0\t0\t0\t1\tn/a\tn/a\t-",
+   "all stages\t2.0M\t1\t0\t0\t0\t0\t0\t1\t0.000\t10m\t-"
   ],
   "statsCsv": {
    "runs": "repository,run,pr,base,merge_base,head,level,mode,incremental,previous,version,host,subagents,diff_bytes,budget_tokens,expected_paths,outside_paths,started_at,finished_at,automated_ms,concurrent_ms,handoff_ms,before_finish_ms,finish_ms,usage_collected_at,calls,input_tokens,cache_write_tokens,cache_read_tokens,output_tokens,total_tokens,usage_gaps,findings,blocker,should_fix,test_improvement,follow_up,new,still_there,resolved,filed,dismissed,estimate_basis,estimated_input_tokens,routing,automatic_level,lite_suggested,escalates,lite_misses,fast_approval,fast_approval_ready_misses\nexample.com/o/a,1-1,1,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,1111111111111111111111111111111111111111,lite,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T12:01:00.000Z,2026-05-02T12:05:00.000Z,60000,0,,60000,60000,2026-05-02T12:05:00.000Z,5,40000,50,500,250,40800,,0,0,0,0,0,1,0,0,0,0,,,automatic,lite,true,,,closer-look,\nexample.com/o/a,1-2,1,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,1111111111111111111111111111111111111111,standard,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T12:06:00.000Z,2026-05-02T12:20:00.000Z,300000,0,60000,60000,60000,2026-05-02T12:20:00.000Z,5,600000,50,500,250,600800,,2,1,1,0,0,2,0,0,1,0,total,100000,override,lite,,1-1,1,,\nexample.com/o/a,1-3,1,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,1111111111111111111111111111111111111111,standard,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T12:21:00.000Z,2026-05-02T12:31:00.000Z,180000,0,60000,60000,60000,2026-05-02T12:31:00.000Z,5,9,50,500,250,809,,0,0,0,0,0,,,,,,,,,,,,,,\nexample.com/o/a,2-1,2,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,3333333333333333333333333333333333333333,deep,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T12:33:00.000Z,2026-05-02T12:49:00.000Z,360000,0,60000,60000,60000,2026-05-02T12:49:00.000Z,5,1400000,50,500,250,1400800,,3,1,1,1,0,3,0,0,1,1,total,100000,,,,,,,\nexample.com/o/a,2-2,2,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,4444444444444444444444444444444444444444,deep,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T12:50:00.000Z,2026-05-02T13:00:00.000Z,180000,0,60000,60000,60000,2026-05-02T13:00:00.000Z,5,7,50,500,250,807,,0,0,0,0,0,,,,,,,,,,,,,,\nexample.com/o/a,2-3,2,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,5555555555555555555555555555555555555555,ultra,interactive,true,2-1,0.2.0,claude,true,4000,,,,2026-05-02T13:01:00.000Z,2026-05-02T13:21:00.000Z,480000,0,60000,60000,60000,2026-05-02T13:21:00.000Z,5,2000000,50,500,250,2000800,,2,0,2,0,0,1,1,1,0,0,,,,,,,,,\nexample.com/o/a,3-1,3,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,6666666666666666666666666666666666666666,standard,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T13:22:00.000Z,2026-05-02T13:32:00.000Z,180000,0,60000,60000,60000,,,,,,,,No usage was recorded for this run.,0,0,0,0,0,,,,,,,,,,,,,,\nexample.com/o/a,3-2,3,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,7777777777777777777777777777777777777777,deep,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T13:33:00.000Z,2026-05-02T13:43:00.000Z,180000,0,60000,60000,60000,2026-05-02T13:43:00.000Z,5,5,50,500,250,805,,0,0,0,0,0,,,,,,,,,,,,,,\nexample.com/o/a,4-1,4,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,quick,interactive,false,,,,,,,,,2026-05-02T13:56:00.000Z,2026-05-02T14:08:00.000Z,240000,0,60000,60000,60000,2026-05-02T14:08:00.000Z,5,150000,50,500,250,150800,,1,0,1,0,0,1,0,0,0,0,,,,,,,,,\nexample.com/o/a,4-2,4,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,cccccccccccccccccccccccccccccccccccccccc,deep,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T14:09:00.000Z,2026-05-02T14:25:00.000Z,360000,0,60000,60000,60000,2026-05-02T14:25:00.000Z,5,1600000,50,500,250,1600800,,0,0,0,0,0,0,0,1,0,0,,,,,,,,,\nexample.com/o/a,local-cccccccccc-1,,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,cccccccccccccccccccccccccccccccccccccccc,lite,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T14:26:00.000Z,2026-05-02T14:30:00.000Z,60000,0,,60000,60000,,,,,,,,No usage was recorded for this run.,0,0,0,0,0,0,0,0,0,0,,,,,,,,,\nexample.com/o/a,local-cccccccccc-2,,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,cccccccccccccccccccccccccccccccccccccccc,standard,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T14:31:00.000Z,2026-05-02T14:41:00.000Z,180000,0,60000,60000,60000,,,,,,,,No usage was recorded for this run.,0,0,0,0,0,,,,,,,,,,,,,,\nexample.com/o/b,7-1,7,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,dddddddddddddddddddddddddddddddddddddddd,standard,headless,false,,0.2.0,claude,true,4000,,,,2026-05-02T14:42:00.000Z,2026-05-02T14:52:00.000Z,240000,0,,60000,60000,2026-05-02T14:52:00.000Z,5,500000,50,500,250,500800,,1,1,0,0,0,1,0,0,0,0,,,,,,,,,\nexample.com/o/b,7-2,7,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee,standard,interactive,false,,0.2.0,claude,true,4000,,,,2026-05-02T14:53:00.000Z,2026-05-02T15:03:00.000Z,180000,0,60000,60000,60000,2026-05-02T15:03:00.000Z,5,3,50,500,250,803,,0,0,0,0,0,,,,,,,,,,,,,,\n",
@@ -7909,8 +8398,14 @@
        "open": 0,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 1,
+       "shouldFix": 1,
        "inputTokens": 3001120,
-       "acceptedPer1kInputTokens": 0.0007
+       "acceptedPer1kInputTokens": 0.0007,
+       "elapsedMs": 960000,
+       "skipped": {}
       },
       "stages": [
        {
@@ -7924,8 +8419,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600220,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -7938,8 +8439,34 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600222,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
+       },
+       {
+        "stage": "nearby",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -7952,8 +8479,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600224,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -7966,8 +8499,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600226,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "report",
@@ -7980,8 +8519,54 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 600228,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
+       },
+       {
+        "stage": "handoff",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 120000,
+        "skipped": {}
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -7994,8 +8579,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 1,
+        "shouldFix": 1,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      },
@@ -8011,8 +8602,14 @@
        "open": 1,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 0,
+       "shouldFix": 0,
        "inputTokens": 40560,
-       "acceptedPer1kInputTokens": 0
+       "acceptedPer1kInputTokens": 0,
+       "elapsedMs": 120000,
+       "skipped": {}
       },
       "stages": [
        {
@@ -8026,8 +8623,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8110,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -8040,8 +8643,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8111,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -8054,8 +8663,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8112,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -8068,8 +8683,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8113,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "report",
@@ -8082,8 +8703,34 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 8114,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -8096,8 +8743,14 @@
         "open": 1,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      },
@@ -8113,8 +8766,14 @@
        "open": 0,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 0,
+       "shouldFix": 1,
        "inputTokens": 150560,
-       "acceptedPer1kInputTokens": 0.0066
+       "acceptedPer1kInputTokens": 0.0066,
+       "elapsedMs": 360000,
+       "skipped": {}
       },
       "stages": [
        {
@@ -8128,8 +8787,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30110,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -8142,8 +8807,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30111,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -8156,8 +8827,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30112,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -8170,8 +8847,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30113,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": null,
+        "skipped": {}
        },
        {
         "stage": "report",
@@ -8184,8 +8867,54 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 30114,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "handoff",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -8198,8 +8927,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 1,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      },
@@ -8215,8 +8950,16 @@
        "open": 2,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 2,
+       "shouldFix": 1,
        "inputTokens": 1101120,
-       "acceptedPer1kInputTokens": 0.0009
+       "acceptedPer1kInputTokens": 0.0009,
+       "elapsedMs": 720000,
+       "skipped": {
+        "headless": 2
+       }
       },
       "stages": [
        {
@@ -8230,8 +8973,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220220,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -8244,8 +8993,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220222,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -8258,8 +9013,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220224,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -8272,8 +9033,16 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220226,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {
+         "headless": 1
+        }
        },
        {
         "stage": "report",
@@ -8286,8 +9055,56 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 220228,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
+       },
+       {
+        "stage": "handoff",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {
+         "headless": 1
+        }
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -8300,8 +9117,14 @@
         "open": 2,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 2,
+        "shouldFix": 1,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      },
@@ -8317,8 +9140,14 @@
        "open": 1,
        "confirmed": 0,
        "disputed": 0,
+       "uniqueFindings": 0,
+       "uniqueAccepted": 0,
+       "blockers": 0,
+       "shouldFix": 1,
        "inputTokens": 2000560,
-       "acceptedPer1kInputTokens": 0
+       "acceptedPer1kInputTokens": 0,
+       "elapsedMs": 600000,
+       "skipped": {}
       },
       "stages": [
        {
@@ -8332,8 +9161,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400110,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "explain",
@@ -8346,8 +9181,54 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400111,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "second-explain",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "nearby",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "audit",
@@ -8360,8 +9241,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400112,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "execute",
@@ -8374,8 +9261,34 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400113,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "lenses",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "report",
@@ -8388,8 +9301,54 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 400114,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "handoff",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
+       },
+       {
+        "stage": "finish",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": 60000,
+        "skipped": {}
        },
        {
         "stage": "unattributed",
@@ -8402,8 +9361,14 @@
         "open": 1,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 1,
         "inputTokens": null,
-        "acceptedPer1kInputTokens": null
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "skipped": {}
        }
       ]
      }
@@ -11391,8 +12356,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 1,
+        "shouldFix": 1,
         "inputTokens": 3001120,
-        "acceptedPer1kInputTokens": 0.0007
+        "acceptedPer1kInputTokens": 0.0007,
+        "elapsedMs": 960000,
+        "skipped": {}
        },
        "stages": [
         {
@@ -11406,8 +12377,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 600220,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 120000,
+         "skipped": {}
         },
         {
          "stage": "explain",
@@ -11420,8 +12397,34 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 600222,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 120000,
+         "skipped": {}
+        },
+        {
+         "stage": "nearby",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 120000,
+         "skipped": {}
         },
         {
          "stage": "audit",
@@ -11434,8 +12437,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 600224,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 120000,
+         "skipped": {}
         },
         {
          "stage": "execute",
@@ -11448,8 +12457,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 600226,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 120000,
+         "skipped": {}
         },
         {
          "stage": "report",
@@ -11462,8 +12477,54 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 600228,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 120000,
+         "skipped": {}
+        },
+        {
+         "stage": "handoff",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 120000,
+         "skipped": {}
+        },
+        {
+         "stage": "finish",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 120000,
+         "skipped": {}
         },
         {
          "stage": "unattributed",
@@ -11476,8 +12537,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 1,
+         "shouldFix": 1,
          "inputTokens": null,
-         "acceptedPer1kInputTokens": null
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": null,
+         "skipped": {}
         }
        ]
       },
@@ -11493,8 +12560,14 @@
         "open": 1,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
         "inputTokens": 40560,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 120000,
+        "skipped": {}
        },
        "stages": [
         {
@@ -11508,8 +12581,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 8110,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": null,
+         "skipped": {}
         },
         {
          "stage": "explain",
@@ -11522,8 +12601,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 8111,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": null,
+         "skipped": {}
         },
         {
          "stage": "audit",
@@ -11536,8 +12621,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 8112,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": null,
+         "skipped": {}
         },
         {
          "stage": "execute",
@@ -11550,8 +12641,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 8113,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": null,
+         "skipped": {}
         },
         {
          "stage": "report",
@@ -11564,8 +12661,34 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 8114,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "finish",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "unattributed",
@@ -11578,8 +12701,14 @@
          "open": 1,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": null,
-         "acceptedPer1kInputTokens": null
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": null,
+         "skipped": {}
         }
        ]
       },
@@ -11595,8 +12724,14 @@
         "open": 0,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 1,
         "inputTokens": 150560,
-        "acceptedPer1kInputTokens": 0.0066
+        "acceptedPer1kInputTokens": 0.0066,
+        "elapsedMs": 360000,
+        "skipped": {}
        },
        "stages": [
         {
@@ -11610,8 +12745,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 30110,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "explain",
@@ -11624,8 +12765,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 30111,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "audit",
@@ -11638,8 +12785,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 30112,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "execute",
@@ -11652,8 +12805,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 30113,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": null,
+         "skipped": {}
         },
         {
          "stage": "report",
@@ -11666,8 +12825,54 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 30114,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "handoff",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "finish",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "unattributed",
@@ -11680,8 +12885,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 1,
          "inputTokens": null,
-         "acceptedPer1kInputTokens": null
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": null,
+         "skipped": {}
         }
        ]
       },
@@ -11697,8 +12908,14 @@
         "open": 1,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 1,
+        "shouldFix": 1,
         "inputTokens": 600560,
-        "acceptedPer1kInputTokens": 0.0017
+        "acceptedPer1kInputTokens": 0.0017,
+        "elapsedMs": 420000,
+        "skipped": {}
        },
        "stages": [
         {
@@ -11712,8 +12929,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 120110,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "explain",
@@ -11726,8 +12949,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 120111,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "audit",
@@ -11740,8 +12969,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 120112,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "execute",
@@ -11754,8 +12989,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 120113,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "report",
@@ -11768,8 +13009,54 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 120114,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "handoff",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "finish",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "unattributed",
@@ -11782,8 +13069,14 @@
          "open": 1,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 1,
+         "shouldFix": 1,
          "inputTokens": null,
-         "acceptedPer1kInputTokens": null
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": null,
+         "skipped": {}
         }
        ]
       },
@@ -11799,8 +13092,14 @@
         "open": 1,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 1,
         "inputTokens": 2000560,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 600000,
+        "skipped": {}
        },
        "stages": [
         {
@@ -11814,8 +13113,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 400110,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "explain",
@@ -11828,8 +13133,54 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 400111,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "second-explain",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "nearby",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "audit",
@@ -11842,8 +13193,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 400112,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "execute",
@@ -11856,8 +13213,34 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 400113,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "lenses",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "report",
@@ -11870,8 +13253,54 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 400114,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "handoff",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "finish",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "unattributed",
@@ -11884,8 +13313,14 @@
          "open": 1,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 1,
          "inputTokens": null,
-         "acceptedPer1kInputTokens": null
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": null,
+         "skipped": {}
         }
        ]
       }
@@ -12504,8 +13939,16 @@
         "open": 1,
         "confirmed": 0,
         "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 1,
+        "shouldFix": 0,
         "inputTokens": 500560,
-        "acceptedPer1kInputTokens": 0
+        "acceptedPer1kInputTokens": 0,
+        "elapsedMs": 300000,
+        "skipped": {
+         "headless": 2
+        }
        },
        "stages": [
         {
@@ -12519,8 +13962,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 100110,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "explain",
@@ -12533,8 +13982,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 100111,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "audit",
@@ -12547,8 +14002,14 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 100112,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "execute",
@@ -12561,8 +14022,16 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 100113,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": null,
+         "skipped": {
+          "headless": 1
+         }
         },
         {
          "stage": "report",
@@ -12575,8 +14044,56 @@
          "open": 0,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
          "inputTokens": 100114,
-         "acceptedPer1kInputTokens": 0
+         "acceptedPer1kInputTokens": 0,
+         "elapsedMs": 60000,
+         "skipped": {}
+        },
+        {
+         "stage": "handoff",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": null,
+         "skipped": {
+          "headless": 1
+         }
+        },
+        {
+         "stage": "finish",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": 60000,
+         "skipped": {}
         },
         {
          "stage": "unattributed",
@@ -12589,8 +14106,14 @@
          "open": 1,
          "confirmed": 0,
          "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 1,
+         "shouldFix": 0,
          "inputTokens": null,
-         "acceptedPer1kInputTokens": null
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": null,
+         "skipped": {}
         }
        ]
       }

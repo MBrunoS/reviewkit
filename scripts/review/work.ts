@@ -46,7 +46,7 @@ import { openRun } from './run-context'
 import { kindOf, prOf } from './target'
 import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow } from './runs'
 import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
-import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, runsInSubagent, secondExplainBlocker, specContext, type SpecContext } from './stage-spec'
+import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, nearbyNotNeeded, runsInSubagent, secondExplainBlocker, specContext, type SpecContext } from './stage-spec'
 import { transaction, type Db } from './db'
 import { getRun, stagesOf, type Run } from './run-records'
 import { adoptStage, assertCoordinator, coordinatorWait, checkAdopt, checkStep, Refused, stageStep } from './run-lifecycle'
@@ -281,7 +281,7 @@ interface Selection {
 
 /**
  * The stage a claim takes next, or the reply when it takes none. Applies
- * Standard's on-demand skip of execute on the way, as a plain claim does.
+ * the on-demand skips on the way (Standard's execute, nearby with no leads), as a plain claim does.
  * Throws `Refused` when a stage asked for by name isn't ready.
  */
 function selectStage(db: Db, repo: number, id: string, { host, session, wanted, taken = new Set(), unavailable = [], skip = (_s, error) => { throw error } }: Selection):
@@ -319,8 +319,9 @@ function selectStage(db: Db, repo: number, id: string, { host, session, wanted, 
     if (!ordered.length) continue
     const { stage } = ordered[0]
     // Standard's execute runs on demand: skipped, with its reason, when the audit left nothing for it.
+    // Nearby is skipped the same way when the CLI found no lead for it, rather than spending an agent turn on one line.
     const notNeeded = wanted === undefined
-      ? stage === 'second-explain' ? secondExplainBlocker(run, host, ctx.stages) : executeOnDemand(run, stage)
+      ? stage === 'second-explain' ? secondExplainBlocker(run, host, ctx.stages) : executeOnDemand(run, stage) ?? nearbyNotNeeded(run, stage, ctx.stages)
       : null
     if (notNeeded) {
       try { stageStep(db, run.key, 'skip', stage, notNeeded, { session }) } catch (error) { skip(stage, error) }
@@ -332,7 +333,7 @@ function selectStage(db: Db, repo: number, id: string, { host, session, wanted, 
 
 /**
  * The stage a plain `work` would claim next, without beginning it, or the
- * reply when there is none. Standard's on-demand skips are applied, so the
+ * reply when there is none. The on-demand skips are applied, so the
  * stage returned is one that will run. The headless launcher names each
  * session's stage with it, in the same order `claim` uses.
  */
