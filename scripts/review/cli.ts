@@ -110,10 +110,10 @@ export const RUN_COMMANDS: Record<string, Command> = {
     load: () => import('./run-finish'),
   },
   wait: {
-    usage: 'run wait <run> [--session <uuid>] --reason confirmation|reviewer',
-    summary: 'record a wait for confirmation or reviewer input',
+    usage: 'run wait <run> [--session <uuid>] --reason confirmation|reviewer [--why <what for>]',
+    summary: 'record a wait for confirmation or reviewer input, and what it waits for',
     audience: 'agent',
-    options: { session: value, reason: value },
+    options: { session: value, reason: value, why: value },
     load: async () => ({ main: (await import('./run-start')).wait }),
   },
   resume: {

@@ -127,7 +127,8 @@ export function staleReason(db: Db, run: Run, { open, days = DEFAULT_UNFINISHED_
   if (run.pr > 0 && open && idle >= graceOf(run) && !stagesOf(db, run.key).some(({ state }) => state === 'running')) {
     if (!open.has(run.pr)) return `PR #${run.pr} is closed`
     const head = open.get(run.pr)
-    if (head && head !== run.head) return `PR #${run.pr} moved on to ${short(head)}`
+    // A run waiting for the reviewer's results or answer keeps them coming: only the day cutoff settles it.
+    if (head && head !== run.head && run.waitingFor !== 'reviewer') return `PR #${run.pr} moved on to ${short(head)}`
   }
   if (!(idle >= days * DAY_MS)) return undefined
   const span = `${Math.floor(idle / DAY_MS)} day${Math.floor(idle / DAY_MS) === 1 ? '' : 's'}`

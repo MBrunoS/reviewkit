@@ -35741,7 +35741,7 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
   const verdict = latest?.review && verdictOf2(latest.review);
   const entries = [
     { kind: "start", label: "Start a new review", detail: "a PR, commits or uncommitted work", ...canStart ? {} : { off: "no review can start here" } },
-    going && waiting ? { kind: "follow", label: delivered ? "Finish the review waiting for you" : "Answer the review waiting for you", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
+    going && waiting ? { kind: "follow", label: delivered && !going.waitingReason ? "Finish the review waiting for you" : "Answer the review waiting for you", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
       going.subject,
       " \xB7 ",
       waiting,

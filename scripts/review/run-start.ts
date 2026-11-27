@@ -210,10 +210,12 @@ export function cancel({ positionals }: Args): void {
 export function wait({ positionals, values }: Args): void {
   const { reason } = values
   if (reason !== 'confirmation' && reason !== 'reviewer') usageError('--reason must be confirmation or reviewer')
+  const why = values.why === undefined ? undefined : typeof values.why === 'string' ? values.why.replace(/\s+/g, ' ').trim() : ''
+  if (why !== undefined && (!why || why.length > 80)) usageError('--why takes a few words saying what the run waits for, such as "choose the hand-off preparation"')
   const session = requireSession(values.session)
   manageRun(positionals, 'wait', (db, run) => {
-    waitForReviewer(db, run.key, session, reason)
-    return `waiting for ${reason}`
+    waitForReviewer(db, run.key, session, reason, why)
+    return `waiting for ${reason}${why ? ` (${why})` : ''}`
   })
 }
 

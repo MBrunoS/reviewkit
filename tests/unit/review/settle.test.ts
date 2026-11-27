@@ -300,6 +300,20 @@ describe('the sweep, around a session still at work', () => {
     expect(now(broken).state).toBe('active')
   })
 
+  it('lets a run waiting for the reviewer’s answer keep it coming when its PR moves, till the day cutoff', () => {
+    const run = delivered({ drafts: 1 })
+    settleDelivery(db, repo, run.id, { usage: null })
+    const moved = new Map([[run.pr, 'f'.repeat(40)]])
+    expect(sweep({ open: moved, now: idle() })).toEqual([])
+    expect(sweep({ open: moved, now: later(DEFAULT_UNFINISHED_DAYS) })).toMatchObject([{ outcome: 'finished' }])
+  })
+
+  it('records what a reviewer wait is for, as run wait --why gives it', () => {
+    const run = delivered({ report: false, coordinatorSession: SESSION })
+    expect(waitForReviewer(db, run.key, SESSION, 'reviewer', 'choose the hand-off preparation')).toMatchObject({ waitingFor: 'reviewer', waitingReason: 'choose the hand-off preparation' })
+    expect(waitForReviewer(db, run.key, SESSION, 'reviewer')).toMatchObject({ waitingReason: 'choose the hand-off preparation' })
+  })
+
   it('says a stale run asked to post was finished without the post', () => {
     const run = delivered({ post: true })
     settleDelivery(db, repo, run.id, { usage: null })

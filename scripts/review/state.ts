@@ -1012,7 +1012,7 @@ function hasRunningStage(db: Db, key: number): boolean {
   return db.prepare("SELECT 1 FROM stages WHERE run = ? AND state = 'running' LIMIT 1").get(key) !== undefined
 }
 
-export function waitForReviewer(db: Db, key: number, session: string, waitingFor: WaitingFor): Run {
+export function waitForReviewer(db: Db, key: number, session: string, waitingFor: WaitingFor, why?: string): Run {
   return transaction(db, () => {
     const run = runByKey(db, key)
     if (run?.state !== 'active' || run.headlessLeaseUntil !== undefined ||
@@ -1025,7 +1025,7 @@ export function waitForReviewer(db: Db, key: number, session: string, waitingFor
     // Marked again for the same thing, the wait keeps its reason and start.
     const again = run.waitingFor === waitingFor
     db.prepare('UPDATE runs SET waiting_for = ?, waiting_reason = ?, waiting_since = ?, coordinator_session = ? WHERE key = ?')
-      .run(waitingFor, again ? run.waitingReason ?? null : WAIT_REASONS[waitingFor] ?? null, again ? run.waitingSince ?? now() : now(), session, key)
+      .run(waitingFor, why ?? (again ? run.waitingReason ?? null : WAIT_REASONS[waitingFor] ?? null), again ? run.waitingSince ?? now() : now(), session, key)
     return runByKey(db, key)!
   })
 }

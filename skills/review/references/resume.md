@@ -22,3 +22,7 @@ A review that needed nothing more from the reviewer finishes when its report is 
 3. For a code review, record the findings the comment shows as filed: `reviewkit finding file R ID… --reason "PR comment"` (`reviewkit finding status R` lists their IDs). Filing works on a finished run.
 
 Unfiled issue drafts of a finished run are offered the same way as in closeout: one at a time, with `gh issue create` only after a yes, then `reviewkit finding file R ID --reason <url>`.
+
+## Results for a run that already finished
+
+A delivered run left waiting a week (`retention.unfinishedDays`), or whose PR closed, is finished with what it left undone: `reviewkit status N` shows its finish reason ("finished as stale (…); left undone: hand-off pending"). A finished run can't take results any more. When the reviewer brings checks or answers for one, say so in one line with that reason, then offer what still helps: a review of the new commits (`run start N`), which rechecks the run's open findings, or posting their results with the report ("Post a finished review" above, the results added under the report only after they approve the exact text).

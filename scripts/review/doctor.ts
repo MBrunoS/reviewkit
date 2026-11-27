@@ -191,7 +191,7 @@ export function systemProbe(env: NodeJS.ProcessEnv = process.env): Probe {
     exists: existsSync,
     read: (path) => readFileSync(path, 'utf8'),
     unsettled(root) {
-      // Doctor creates nothing: without a state database there is no run to settle.
+      // Doctor creates no state database: without one there is no run to settle.
       if (!existsSync(dbPath(env))) return []
       const { db, repo } = openRepoDb(root)
       try {

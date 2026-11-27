@@ -18201,7 +18201,7 @@ function cancelRun(db, key) {
 function hasRunningStage(db, key) {
   return db.prepare("SELECT 1 FROM stages WHERE run = ? AND state = 'running' LIMIT 1").get(key) !== void 0;
 }
-function waitForReviewer(db, key, session, waitingFor) {
+function waitForReviewer(db, key, session, waitingFor, why) {
   return transaction(db, () => {
     const run2 = runByKey(db, key);
     if (run2?.state !== "active" || run2.headlessLeaseUntil !== void 0 || run2.coordinatorSession !== void 0 && run2.coordinatorSession !== session) {
@@ -18211,7 +18211,7 @@ function waitForReviewer(db, key, session, waitingFor) {
       throw new Refused(`run ${run2.id} has running work; after confirming the workers stopped, use run resume ${run2.id} --recover unowned`);
     }
     const again = run2.waitingFor === waitingFor;
-    db.prepare("UPDATE runs SET waiting_for = ?, waiting_reason = ?, waiting_since = ?, coordinator_session = ? WHERE key = ?").run(waitingFor, again ? run2.waitingReason ?? null : WAIT_REASONS[waitingFor] ?? null, again ? run2.waitingSince ?? now() : now(), session, key);
+    db.prepare("UPDATE runs SET waiting_for = ?, waiting_reason = ?, waiting_since = ?, coordinator_session = ? WHERE key = ?").run(waitingFor, why ?? (again ? run2.waitingReason ?? null : WAIT_REASONS[waitingFor] ?? null), again ? run2.waitingSince ?? now() : now(), session, key);
     return runByKey(db, key);
   });
 }
@@ -19672,7 +19672,7 @@ function staleReason(db, run2, { open, days = DEFAULT_UNFINISHED_DAYS, now: now2
   if (run2.pr > 0 && open && idle >= graceOf(run2) && !stagesOf(db, run2.key).some(({ state }) => state === "running")) {
     if (!open.has(run2.pr)) return `PR #${run2.pr} is closed`;
     const head = open.get(run2.pr);
-    if (head && head !== run2.head) return `PR #${run2.pr} moved on to ${short(head)}`;
+    if (head && head !== run2.head && run2.waitingFor !== "reviewer") return `PR #${run2.pr} moved on to ${short(head)}`;
   }
   if (!(idle >= days * DAY_MS)) return void 0;
   const span = `${Math.floor(idle / DAY_MS)} day${Math.floor(idle / DAY_MS) === 1 ? "" : "s"}`;
@@ -21964,10 +21964,12 @@ function cancel({ positionals }) {
 function wait({ positionals, values: values2 }) {
   const { reason } = values2;
   if (reason !== "confirmation" && reason !== "reviewer") usageError("--reason must be confirmation or reviewer");
+  const why = values2.why === void 0 ? void 0 : typeof values2.why === "string" ? values2.why.replace(/\s+/g, " ").trim() : "";
+  if (why !== void 0 && (!why || why.length > 80)) usageError('--why takes a few words saying what the run waits for, such as "choose the hand-off preparation"');
   const session = requireSession(values2.session);
   manageRun(positionals, "wait", (db, run2) => {
-    waitForReviewer(db, run2.key, session, reason);
-    return `waiting for ${reason}`;
+    waitForReviewer(db, run2.key, session, reason, why);
+    return `waiting for ${reason}${why ? ` (${why})` : ""}`;
   });
 }
 function resume({ positionals, values: values2 }) {
@@ -40416,10 +40418,10 @@ var init_cli = __esm({
         load: () => Promise.resolve().then(() => (init_run_finish(), run_finish_exports))
       },
       wait: {
-        usage: "run wait <run> [--session <uuid>] --reason confirmation|reviewer",
-        summary: "record a wait for confirmation or reviewer input",
+        usage: "run wait <run> [--session <uuid>] --reason confirmation|reviewer [--why <what for>]",
+        summary: "record a wait for confirmation or reviewer input, and what it waits for",
         audience: "agent",
-        options: { session: value, reason: value },
+        options: { session: value, reason: value, why: value },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_run_start(), run_start_exports))).wait })
       },
       resume: {

@@ -93,7 +93,7 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
   const entries: Entry[] = [
     { kind: 'start', label: 'Start a new review', detail: 'a PR, commits or uncommitted work', ...(canStart ? {} : { off: 'no review can start here' }) },
     going && waiting
-      ? { kind: 'follow', label: delivered ? 'Finish the review waiting for you' : 'Answer the review waiting for you', detail: <Text>{going.subject} · {waiting} <Text color={TONE.warn}>!</Text></Text> }
+      ? { kind: 'follow', label: delivered && !going.waitingReason ? 'Finish the review waiting for you' : 'Answer the review waiting for you', detail: <Text>{going.subject} · {waiting} <Text color={TONE.warn}>!</Text></Text> }
       : going
         ? { kind: 'follow', label: 'Follow the running review', detail: <Text>{going.subject} · {runLevelText(going)} · since {when(going.createdAt).slice(11)} <Text color={C.info}>●</Text></Text> }
         : { kind: 'follow', label: 'Follow the running review', detail: '', off: 'nothing running' },
