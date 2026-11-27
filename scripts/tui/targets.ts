@@ -87,8 +87,8 @@ export function parseStatus(out: string): { uncommitted: number; staged: number 
   return { uncommitted: lines.length, staged: lines.filter((line) => line[0] !== ' ' && line[0] !== '?').length }
 }
 
-export async function readTargets(root: string, signal?: AbortSignal, exec: Run = run): Promise<Targets> {
-  const git = (...args: string[]) => exec('git', ['-C', root, ...args], signal)
+export async function readTargets(root: string, signal?: AbortSignal, sh: Run = run): Promise<Targets> {
+  const git = (...args: string[]) => sh('git', ['-C', root, ...args], signal)
   const branch = (await git('rev-parse', '--abbrev-ref', 'HEAD').catch(() => 'HEAD')).trim()
   const base = (await git('rev-parse', '--abbrev-ref', 'origin/HEAD').catch(() => '')).trim()
     || ((await git('rev-parse', '--verify', '--quiet', 'origin/main').then(() => 'origin/main', () => '')) || 'main')
@@ -97,7 +97,7 @@ export async function readTargets(root: string, signal?: AbortSignal, exec: Run 
     git('log', format, '-n', '50', `${base}..HEAD`, '--').catch(() => ''),
     git('log', format, '-n', '8', base, '--').catch(() => ''),
     git('status', '--porcelain', '--untracked-files=all').catch(() => ''),
-    exec('gh', ['pr', 'list', '--state', 'open', '--limit', '30', '--json', 'number,title,author,updatedAt,additions,deletions,isDraft,headRefName'], signal)
+    sh('gh', ['pr', 'list', '--state', 'open', '--limit', '30', '--json', 'number,title,author,updatedAt,additions,deletions,isDraft,headRefName'], signal)
       .then((out): { list: PullRequestSummary[]; problem?: string } => ({ list: parsePrs(out, branch) }), (error: Error & { code?: string }) => ({ list: [] as PullRequestSummary[], problem: error.code === 'ENOENT' ? 'gh is not installed: name a PR by its number' : 'gh could not list the PRs here: name one by its number' })),
   ])
   const aheadCommits = parseLog(ahead, true)
