@@ -280,7 +280,7 @@ Target folders and the variables that redirect them (used by the tests, and for 
 
 ## Cleanup
 
-- Interactive and headless starts, and a plain `reviewkit cleanup`, first settle runs left unfinished ([Delivered runs](#delivered-runs-finish-wait-or-expire)), so a delivered review of a closed PR is kept as history before its folder goes.
+- Interactive and headless starts, and a plain `reviewkit cleanup`, first settle runs left unfinished ([Delivered runs](#delivered-runs-finish-wait-or-expire)), so a delivered review of a closed PR is kept as history before its folder goes. A closed PR whose run is still active (in the sweep's grace period) keeps its folder: a later cleanup settles the run first.
 - Interactive and headless starts remove closed PRs' folders, refs, local apps and unfinished runs in the current checkout. Listing the open PRs costs a GitHub call, so a start does this at most every six hours per checkout (`.review/.housekeeping` records the last listing that worked); `reviewkit cleanup` does it any time. Every start prunes revert-check worktrees over an hour old.
 - `reviewkit cleanup <N>` does the same workspace cleanup for a specific PR. Add `--history` to delete its finished runs recorded in this checkout.
 - Finished reviews stay in the per-user database by default. Set `retention.perPr` or `retention.days` to prune them on review start, with the same six-hour spacing. Run `reviewkit cleanup --retention --dry-run` to preview the same policy, or omit `--dry-run` to apply it immediately. Automatic cleanup and retention require a complete list of open PRs from GitHub. Automatic workspace cleanup skips closed PRs with active runs.

@@ -409,6 +409,14 @@ export function removeClosedPrs(root: string, except?: number, log = console.log
   return true
 }
 
+/** Whether PR or target `n` has an active run in this repository. */
+function hasActiveRun(root: string, n: number): boolean {
+  const { db, repo } = openRepoDb(root)
+  try {
+    return db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active' LIMIT 1").get(repo, n) !== undefined
+  } finally { db.close() }
+}
+
 /** Whether this repository has an active run, in any checkout, or with `prs` an active run of a PR: what settling looks at. */
 function hasActiveRuns(root: string, prs = false): boolean {
   const { db, repo } = openRepoDb(root)
@@ -502,7 +510,12 @@ export async function main({ positionals, values }: Args): Promise<void> {
     const name = nameOf(root, n)
     const kept = !explicit.includes(n) && workspaceOwner(join(root, '.review', name)).owner === 'foreign'
     if (dryRun) console.log(!local.includes(n) ? `${name}: nothing to remove` : kept ? `would keep ${name}: its runs are recorded in another state database` : `would remove ${name}${history ? ' including finished reviews' : ''}${snapshots.includes(n) ? ' unless a run of it is active' : ''}`)
-    else removePr(root, n, console.log, { history, foreign: explicit.includes(n), protectActive: snapshots.includes(n) })
+    else {
+      // A closed PR's run the sweep left in its grace period may still be in use: keep it, and a later cleanup settles it.
+      const closedPr = plain && n > 0
+      if (closedPr && hasActiveRun(root, n)) console.log(`${name}: kept, a run of it is still active (it is settled once nothing has happened to it for an hour)`)
+      else removePr(root, n, console.log, { history, foreign: explicit.includes(n), protectActive: snapshots.includes(n) || closedPr })
+    }
   }
   if (!targets.length) console.log(local.length ? 'nothing to remove: every reviewed PR is still open' : 'nothing to remove')
 }

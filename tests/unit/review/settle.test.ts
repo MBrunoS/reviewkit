@@ -3,13 +3,13 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FINISH_USAGE } from '../../../scripts/review/run-finish'
+import { FINISH_USAGE, finishRefusal } from '../../../scripts/review/run-finish'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { renderReport } from '../../../scripts/review/report'
 import { AUTO_FINISH_REASON, closeoutLeft, describeSettled, IDLE_GRACE_MS, OWNED_GRACE_MS, POST_WAIT, settleDelivery, staleReason, sweepRuns } from '../../../scripts/review/settle'
 import { DEFAULT_UNFINISHED_DAYS, mergeSettings, unfinishedDays } from '../../../scripts/review/settings'
 import {
-  ensureRepo, getRun, lastFinished, openDb, publishHeadlessReview, runDetails, stagesOf, stageStep, startRun, waitForReviewer,
+  ensureRepo, getRun, lastFinished, openDb, publishHeadlessReview, resumeRun, runDetails, stagesOf, stageStep, startRun, waitForReviewer,
   type Db, type Run, type RunConfig, type StartRun,
 } from '../../../scripts/review/state'
 
@@ -312,6 +312,20 @@ describe('the sweep, around a session still at work', () => {
     const run = delivered({ report: false, coordinatorSession: SESSION })
     expect(waitForReviewer(db, run.key, SESSION, 'reviewer', 'choose the hand-off preparation')).toMatchObject({ waitingFor: 'reviewer', waitingReason: 'choose the hand-off preparation' })
     expect(waitForReviewer(db, run.key, SESSION, 'reviewer')).toMatchObject({ waitingReason: 'choose the hand-off preparation' })
+  })
+
+  it('counts a resume as activity, so a session that took its run back keeps it', () => {
+    const run = delivered({ coordinatorSession: SESSION, drafts: 1 })
+    settleDelivery(db, repo, run.id, { usage: null })
+    db.prepare("UPDATE runs SET waiting_since = ?").run(new Date(Date.now() - 2 * DAY).toISOString())
+    resumeRun(db, run.key, SESSION)
+    expect(sweep({ now: Date.now() + 60_000 })).toEqual([])
+    expect(now(run)).toMatchObject({ state: 'active', waitingFor: undefined })
+  })
+
+  it('has run finish refuse a run started with --post, which still waits for the post', () => {
+    const run = delivered({ post: true })
+    expect(finishRefusal(db, run)).toMatch(/--post/)
   })
 
   it('says a stale run asked to post was finished without the post', () => {

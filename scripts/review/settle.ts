@@ -21,7 +21,7 @@
  *
  * Nothing here posts, files issues or trims a workspace.
  */
-import { closeoutLeft, finishBlocker } from './finish-refusal'
+import { closeoutLeft, finishBlocker, POST_WAIT } from './finish-refusal'
 import { finishRun, type FinishOptions } from './run-finish'
 import { DEFAULT_UNFINISHED_DAYS } from './settings'
 import { short } from './target'
@@ -31,8 +31,7 @@ import {
 
 /** The reason the finish stage records when the run finished as soon as it was delivered. */
 export const AUTO_FINISH_REASON = 'finished on delivery: nothing needed the reviewer'
-/** What a run started with `--post` waits for once delivered: closeout shows the comment and asks before posting. */
-export const POST_WAIT = 'post requested'
+export { POST_WAIT }
 /** What a delivered run waits for when its finish was refused: the agent's closeout. */
 const CLOSEOUT_IN_AGENT = 'closeout in your agent'
 
@@ -115,7 +114,8 @@ function idleFor(db: Db, run: Run, now: number): number {
 }
 
 /** How long `run` must sit idle before a sweep settles it short of the day cutoff. */
-const graceOf = (run: Run) => run.coordinatorSession && !run.waitingFor ? OWNED_GRACE_MS : IDLE_GRACE_MS
+const graceOf = (run: Run) => run.mode === 'headless' ? 0 // A published draft: its launcher is done, and no session works on it.
+  : run.coordinatorSession && !run.waitingFor ? OWNED_GRACE_MS : IDLE_GRACE_MS
 
 /**
  * Why `run` has gone stale, or undefined while it hasn't: its PR closed or

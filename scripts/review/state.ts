@@ -687,12 +687,13 @@ export function reportDoneAt(db: Db, key: number): string | undefined {
   return (db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) as { ended_at: string | null } | undefined)?.ended_at ?? undefined
 }
 
-/** The newest moment anything happened to a run: its start, or a stage beginning or ending (#153). */
+/** The newest moment anything happened to a run: its start, a wait or a resume, or a stage beginning or ending (#153). */
 export function lastActivityAt(db: Db, key: number): string {
   return (db.prepare(`SELECT MAX(t) AS at FROM (
       SELECT created_at AS t FROM runs WHERE key = ?
+      UNION ALL SELECT waiting_since FROM runs WHERE key = ?
       UNION ALL SELECT started_at FROM stages WHERE run = ?
-      UNION ALL SELECT ended_at FROM stages WHERE run = ?)`).get(key, key, key) as { at: string }).at
+      UNION ALL SELECT ended_at FROM stages WHERE run = ?)`).get(key, key, key, key) as { at: string }).at
 }
 
 export interface StartRun {
@@ -1071,8 +1072,9 @@ export function resumeRun(db: Db, key: number, session: string, recover?: string
       throw new Refused(`run ${run.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`)
     }
     if (takingOver && recover !== undefined) interruptStages(db, key, 'Coordinator ownership interrupted', now())
-    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL,
-      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, key)
+    // waiting_since keeps when it was resumed: the sweep reads it as activity, so it leaves the session its run (#153).
+    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL, waiting_reason = NULL, waiting_since = ?,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, now(), key)
     return runByKey(db, key)!
   })
 }

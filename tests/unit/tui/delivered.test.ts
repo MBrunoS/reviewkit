@@ -47,6 +47,12 @@ describe('a delivered run in the TUI', () => {
     expect(runLine(finished, Date.now())).toEqual({ text: 'Finished in 22m 00s', tone: 'good' })
   })
 
+  it('counts closeout begun after a wait from the delivery, not from the days between', () => {
+    const began = 60 * 24 * 3
+    const closing = progress({ run: { ...progress().run, deliveredAt: undefined }, stages: [stage('report', 'done', 10, 20), stage('handoff', 'skipped'), stage('finish', 'running', began)] })
+    expect(runElapsed(closing, Date.parse(T(began + 2)))).toBe('22m 00s')
+  })
+
   it('says it waits for you, and for what, never that it runs', () => {
     const waiting = progress({ activity: 'waiting', waitingFor: 'reviewer', waitingReason: '2 issue drafts' })
     expect(runLine(waiting, Date.now())).toEqual({ text: 'Delivered in 20m 00s · waiting for you: 2 issue drafts', tone: 'warn' })

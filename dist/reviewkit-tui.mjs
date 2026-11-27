@@ -24223,7 +24223,10 @@ function finishBlocker(db, run2) {
   } catch (error) {
     return { message: error.message, waiting: "your results on the headless draft" };
   }
-  return personNeeded(db, run2);
+  const person = personNeeded(db, run2);
+  if (person) return person;
+  if (run2.config?.post) return { message: `run ${run2.id} was started with --post: closeout shows the comment and asks before posting, so finish it in your agent`, waiting: POST_WAIT };
+  return void 0;
 }
 function deliveryBlocker(db, run2) {
   if (run2.state === "finished") return { message: `run ${run2.id} is already finished` };
@@ -24272,7 +24275,7 @@ function personNeeded(db, run2) {
   }
   return void 0;
 }
-var plural2;
+var POST_WAIT, plural2;
 var init_finish_refusal = __esm({
   "scripts/review/finish-refusal.ts"() {
     "use strict";
@@ -24281,6 +24284,7 @@ var init_finish_refusal = __esm({
     init_manual_checklist();
     init_report();
     init_state();
+    POST_WAIT = "post requested";
     plural2 = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
   }
 });
@@ -37284,7 +37288,7 @@ ${selected.runs.map(runLine).join("\n")}
   }
   if (!rows.length) rows.push({ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: targets.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? "n starts one here, or " : "Start one with "}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.` }) });
   const summary = "last active first";
-  const timeline = selected ? selected.runs.map((run2) => ({ key: run2.id, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: GOING.includes(run2.state) ? C.info : void 0, children: truncate(runLine(run2), inner) }) })) : [];
+  const timeline = selected ? selected.runs.map((run2) => ({ key: run2.id, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: waitsForYou(run2) ? TONE.warn : GOING.includes(run2.state) ? C.info : void 0, children: truncate(runLine(run2), inner) }) })) : [];
   return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
     Shell,
     {
@@ -37381,6 +37385,11 @@ function runElapsed(progress, now2) {
   const start = at(progress.createdAt);
   if (start === void 0) return "-";
   const going = progress.state === "active" || progress.state === "preparing";
+  const finish = progress.stages.find((s) => s.stage === "finish");
+  const delivered = deliveredAt(progress);
+  if (going && finish?.state === "running" && delivered !== void 0 && at(finish.startedAt) !== void 0) {
+    return duration(delivered - start + Math.max(0, now2 - at(finish.startedAt)));
+  }
   const end = progress.state === "finished" ? deliveredAt(progress) ?? at(progress.finishedAt) ?? now2 : going ? progress.run.deliveredAt ? deliveredAt(progress) ?? now2 : now2 : at(progress.finishedAt) ?? at(progress.dispositionAt) ?? now2;
   return duration(end - start);
 }

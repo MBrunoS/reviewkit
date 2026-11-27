@@ -163,7 +163,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
 
   // The sections count the reviews; the title row says the order.
   const summary = 'last active first'
-  const timeline: Row[] = selected ? selected.runs.map((run) => ({ key: run.id, node: <Text color={GOING.includes(run.state) ? C.info : undefined}>{truncate(runLine(run), inner)}</Text> })) : []
+  const timeline: Row[] = selected ? selected.runs.map((run) => ({ key: run.id, node: <Text color={waitsForYou(run) ? TONE.warn : GOING.includes(run.state) ? C.info : undefined}>{truncate(runLine(run), inner)}</Text> })) : []
 
   return (
     <Shell

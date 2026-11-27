@@ -61,7 +61,10 @@ export function finishBlocker(db: Db, run: Run): FinishBlocker | undefined {
   const finish = stages.find(({ stage }) => stage === 'finish')
   if (finish && finish.state !== 'pending') return { message: `run ${run.id}'s finish stage is ${finish.state}; finish it in your agent`, waiting: `closeout ${finish.state}` }
   try { guardFinish(run, 'begin') } catch (error) { return { message: (error as Error).message, waiting: 'your results on the headless draft' } }
-  return personNeeded(db, run)
+  const person = personNeeded(db, run)
+  if (person) return person
+  if (run.config?.post) return { message: `run ${run.id} was started with --post: closeout shows the comment and asks before posting, so finish it in your agent`, waiting: POST_WAIT }
+  return undefined
 }
 
 /**
@@ -80,6 +83,9 @@ export function deliveryBlocker(db: Db, run: Run): FinishBlocker | undefined {
   if (running.length) return { message: `${running.join(', ')} ${running.length === 1 ? 'is' : 'are'} still running in run ${run.id}; let the session finish it, or cancel the run` }
   return undefined
 }
+
+/** What a run started with `--post` waits for once delivered: closeout shows the comment and asks before posting (#153). */
+export const POST_WAIT = 'post requested'
 
 /**
  * Whether closeout is all that's left of `run` (#153): an active interactive

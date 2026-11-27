@@ -130,6 +130,12 @@ export function runElapsed(progress: RunProgress, now: number): string {
   const start = at(progress.createdAt)
   if (start === undefined) return '-'
   const going = progress.state === 'active' || progress.state === 'preparing'
+  // Closeout begun after a wait: the review's time, then closeout's so far, not the days between.
+  const finish = progress.stages.find((s) => s.stage === 'finish')
+  const delivered = deliveredAt(progress)
+  if (going && finish?.state === 'running' && delivered !== undefined && at(finish.startedAt) !== undefined) {
+    return duration(delivered - start + Math.max(0, now - at(finish.startedAt)!))
+  }
   const end = progress.state === 'finished' ? deliveredAt(progress) ?? at(progress.finishedAt) ?? now
     : going ? (progress.run.deliveredAt ? deliveredAt(progress) ?? now : now)
     : at(progress.finishedAt) ?? at(progress.dispositionAt) ?? now

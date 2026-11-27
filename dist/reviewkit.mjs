@@ -17947,8 +17947,9 @@ function reportDone(db, key) {
 function lastActivityAt(db, key) {
   return db.prepare(`SELECT MAX(t) AS at FROM (
       SELECT created_at AS t FROM runs WHERE key = ?
+      UNION ALL SELECT waiting_since FROM runs WHERE key = ?
       UNION ALL SELECT started_at FROM stages WHERE run = ?
-      UNION ALL SELECT ended_at FROM stages WHERE run = ?)`).get(key, key, key).at;
+      UNION ALL SELECT ended_at FROM stages WHERE run = ?)`).get(key, key, key, key).at;
 }
 function reviewOfHead(db, repo, pr, head) {
   const row = db.prepare(
@@ -18240,8 +18241,8 @@ function resumeRun(db, key, session, recover) {
       throw new Refused(`run ${run2.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`);
     }
     if (takingOver && recover !== void 0) interruptStages(db, key, "Coordinator ownership interrupted", now());
-    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL,
-      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, key);
+    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL, waiting_reason = NULL, waiting_since = ?,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, now(), key);
     return runByKey(db, key);
   });
 }
@@ -18745,7 +18746,10 @@ function finishBlocker(db, run2) {
   } catch (error) {
     return { message: error.message, waiting: "your results on the headless draft" };
   }
-  return personNeeded(db, run2);
+  const person = personNeeded(db, run2);
+  if (person) return person;
+  if (run2.config?.post) return { message: `run ${run2.id} was started with --post: closeout shows the comment and asks before posting, so finish it in your agent`, waiting: POST_WAIT };
+  return void 0;
 }
 function deliveryBlocker(db, run2) {
   if (run2.state === "finished") return { message: `run ${run2.id} is already finished` };
@@ -18794,7 +18798,7 @@ function personNeeded(db, run2) {
   }
   return void 0;
 }
-var plural3;
+var POST_WAIT, plural3;
 var init_finish_refusal = __esm({
   "scripts/review/finish-refusal.ts"() {
     "use strict";
@@ -18803,6 +18807,7 @@ var init_finish_refusal = __esm({
     init_manual_checklist();
     init_report();
     init_state();
+    POST_WAIT = "post requested";
     plural3 = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
   }
 });
@@ -19735,7 +19740,7 @@ function describeSettled({ run: run2, outcome, reason }, dryRun = false) {
   const verb = outcome === "finished" ? dryRun ? "would finish" : "finished" : outcome === "waiting" ? dryRun ? "would wait for you" : "waiting for you" : dryRun ? "would abandon as stale" : "abandoned as stale";
   return `run ${run2.id}: ${verb}: ${reason}`;
 }
-var AUTO_FINISH_REASON, POST_WAIT, CLOSEOUT_IN_AGENT, DAY_MS, IDLE_GRACE_MS, OWNED_GRACE_MS, graceOf;
+var AUTO_FINISH_REASON, CLOSEOUT_IN_AGENT, DAY_MS, IDLE_GRACE_MS, OWNED_GRACE_MS, graceOf;
 var init_settle = __esm({
   "scripts/review/settle.ts"() {
     "use strict";
@@ -19745,12 +19750,11 @@ var init_settle = __esm({
     init_target();
     init_state();
     AUTO_FINISH_REASON = "finished on delivery: nothing needed the reviewer";
-    POST_WAIT = "post requested";
     CLOSEOUT_IN_AGENT = "closeout in your agent";
     DAY_MS = 864e5;
     IDLE_GRACE_MS = 60 * 6e4;
     OWNED_GRACE_MS = 12 * 60 * 6e4;
-    graceOf = (run2) => run2.coordinatorSession && !run2.waitingFor ? OWNED_GRACE_MS : IDLE_GRACE_MS;
+    graceOf = (run2) => run2.mode === "headless" ? 0 : run2.coordinatorSession && !run2.waitingFor ? OWNED_GRACE_MS : IDLE_GRACE_MS;
   }
 });
 
@@ -20143,6 +20147,14 @@ function removeClosedPrs(root, except, log = console.log, policy = {}, env = pro
   if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : void 0);
   return true;
 }
+function hasActiveRun(root, n) {
+  const { db, repo } = openRepoDb(root);
+  try {
+    return db.prepare("SELECT 1 FROM runs WHERE repo = ? AND pr = ? AND state = 'active' LIMIT 1").get(repo, n) !== void 0;
+  } finally {
+    db.close();
+  }
+}
 function hasActiveRuns(root, prs = false) {
   const { db, repo } = openRepoDb(root);
   try {
@@ -20220,7 +20232,11 @@ async function main15({ positionals, values: values2 }) {
     const name = nameOf(root, n);
     const kept = !explicit.includes(n) && workspaceOwner(join23(root, ".review", name)).owner === "foreign";
     if (dryRun) console.log(!local.includes(n) ? `${name}: nothing to remove` : kept ? `would keep ${name}: its runs are recorded in another state database` : `would remove ${name}${history ? " including finished reviews" : ""}${snapshots.includes(n) ? " unless a run of it is active" : ""}`);
-    else removePr(root, n, console.log, { history, foreign: explicit.includes(n), protectActive: snapshots.includes(n) });
+    else {
+      const closedPr = plain6 && n > 0;
+      if (closedPr && hasActiveRun(root, n)) console.log(`${name}: kept, a run of it is still active (it is settled once nothing has happened to it for an hour)`);
+      else removePr(root, n, console.log, { history, foreign: explicit.includes(n), protectActive: snapshots.includes(n) || closedPr });
+    }
   }
   if (!targets.length) console.log(local.length ? "nothing to remove: every reviewed PR is still open" : "nothing to remove");
 }
