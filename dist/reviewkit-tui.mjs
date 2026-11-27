@@ -19466,6 +19466,173 @@ var init_paths = __esm({
   }
 });
 
+// scripts/review/run-records.ts
+import { createHash as createHash3 } from "node:crypto";
+import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
+import { join as join3 } from "node:path";
+function projectConfigOf(run2) {
+  return run2.config?.project ? mergeConfig(run2.config.project) : loadConfig(run2.root);
+}
+function reviewRecordOf(db, key) {
+  const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
+  return row && JSON.parse(row.record);
+}
+function saveReviewRecord(db, key, record3) {
+  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
+}
+function getRun(db, repo, id) {
+  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
+  return row && toRun(row);
+}
+function runsOf(db, repo, pr) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC"), repo, pr).map(toRun);
+}
+function stagesOf(db, run2) {
+  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run2);
+  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
+    const r = rows.find((row) => row.stage === stage);
+    return {
+      stage,
+      state: r?.state ?? "pending",
+      reason: r?.reason ?? null,
+      startedAt: r?.started_at ?? null,
+      endedAt: r?.ended_at ?? null,
+      model: r?.model ?? null,
+      attempt: r?.attempt ?? null,
+      claimedBy: r?.claimed_by ?? null,
+      attemptBound: r?.attempt_bound === 1,
+      inlineReason: r?.inline_reason ?? null
+    };
+  });
+}
+function reportDone(db, key) {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
+}
+function reportDoneAt(db, key) {
+  return db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key)?.ended_at ?? void 0;
+}
+function recordArtifacts(db, run2, files) {
+  recordArtifactHashes(db, run2, hashArtifacts(join3(run2.root, run2.workspace), files));
+}
+function hashArtifacts(directory, files) {
+  return files.flatMap((path) => {
+    const file = join3(directory, path);
+    return existsSync2(file) ? [{ path, sha256: sha256(file) }] : [];
+  });
+}
+function recordArtifactHashes(db, run2, artifacts) {
+  const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
+  for (const artifact of artifacts) save2.run(run2.key, artifact.path, artifact.sha256);
+}
+function artifactsOf(db, run2) {
+  return allRows(db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path"), run2);
+}
+function runOutcome(run2) {
+  const expired = run2.state === "active" && leaseExpired(run2);
+  const state = expired ? "interrupted" : run2.state;
+  const stopped = state === "abandoned" || state === "interrupted";
+  return { state, expired, disposition: expired ? "interrupted" : stopped ? run2.disposition : void 0 };
+}
+function runDetails(db, run2, stages) {
+  const { state, expired, disposition } = runOutcome(run2);
+  const draft = run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && !run2.coordinatorSession && reportDone(db, run2.key);
+  const stopped = state === "abandoned" || state === "interrupted";
+  const activity = state !== "active" ? void 0 : draft ? "draft" : run2.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
+  return {
+    state,
+    activity,
+    coordinatorSession: run2.coordinatorSession,
+    waitingFor: state === "active" ? run2.waitingFor : void 0,
+    ...state === "active" && run2.waitingFor && run2.waitingReason ? { waitingReason: run2.waitingReason } : {},
+    ...state === "active" && run2.waitingFor && run2.waitingSince ? { waitingSince: run2.waitingSince } : {},
+    disposition,
+    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run2.dispositionDetail : void 0,
+    dispositionAt: expired ? new Date(run2.headlessLeaseUntil).toISOString() : stopped ? run2.dispositionAt : void 0,
+    replacedBy: run2.replacedBy,
+    finishedAt: run2.finishedAt
+  };
+}
+function activeRuns(db, repo) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun);
+}
+var toRun, leaseExpired, sha256;
+var init_run_records = __esm({
+  "scripts/review/run-records.ts"() {
+    "use strict";
+    init_config();
+    init_target();
+    init_runs();
+    init_db();
+    toRun = (r) => ({
+      key: r.key,
+      repo: r.repo,
+      id: r.id,
+      pr: r.pr,
+      target: r.target ?? prKey(r.pr),
+      seq: r.seq,
+      root: r.root,
+      base: r.base,
+      mergeBase: r.merge_base,
+      head: r.head,
+      level: r.level,
+      incremental: r.incremental === 1,
+      mode: r.mode,
+      ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
+      coordinatorSession: r.coordinator_session ?? void 0,
+      waitingFor: r.waiting_for ?? void 0,
+      ...r.waiting_for && r.waiting_reason ? { waitingReason: r.waiting_reason } : {},
+      ...r.waiting_for && r.waiting_since ? { waitingSince: r.waiting_since } : {},
+      disposition: r.disposition ?? void 0,
+      dispositionAt: r.disposition_at ?? void 0,
+      dispositionDetail: r.disposition_detail ?? void 0,
+      replacedBy: r.replaced_by ?? void 0,
+      previous: r.previous,
+      ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
+      ...r.config_json ? { config: JSON.parse(r.config_json) } : {},
+      state: r.state,
+      createdAt: r.created_at,
+      finishedAt: r.finished_at,
+      workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
+    });
+    leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
+    sha256 = (path) => createHash3("sha256").update(readFileSync3(path)).digest("hex");
+  }
+});
+
+// scripts/review/ultra-lenses.ts
+function enabledLenses(run2) {
+  const settings = run2.config?.stages;
+  return profileOf(run2).additions ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
+}
+var ULTRA_LENSES;
+var init_ultra_lenses = __esm({
+  "scripts/review/ultra-lenses.ts"() {
+    "use strict";
+    init_profiles();
+    ULTRA_LENSES = [
+      { key: "securityLens", name: "Security" },
+      { key: "dataLens", name: "Data" },
+      { key: "migrationsLens", name: "Migrations" }
+    ];
+  }
+});
+
+// scripts/review/run-lifecycle.ts
+var Refused;
+var init_run_lifecycle = __esm({
+  "scripts/review/run-lifecycle.ts"() {
+    "use strict";
+    init_profiles();
+    init_ultra_lenses();
+    init_target();
+    init_runs();
+    init_db();
+    init_run_records();
+    Refused = class extends Error {
+    };
+  }
+});
+
 // scripts/review/evidence.ts
 function evidenceOf(db, run2) {
   const rows = allRows(db.prepare(
@@ -19486,7 +19653,9 @@ var init_evidence = __esm({
     init_paths();
     init_run_context();
     init_runs();
-    init_state();
+    init_db();
+    init_run_records();
+    init_run_lifecycle();
   }
 });
 
@@ -19847,7 +20016,7 @@ var init_delivery = __esm({
     init_report();
     init_run_context();
     init_runs();
-    init_state();
+    init_run_records();
     singleLine = (text2) => text2.replace(/[\r\n\t]+/g, " ").trim();
   }
 });
@@ -19971,13 +20140,13 @@ var init_review_content = __esm({
 // scripts/review/repo.ts
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { homedir } from "node:os";
-import { join as join3, resolve } from "node:path";
+import { join as join4, resolve } from "node:path";
 function dataDir(env3 = process.env) {
   if (env3.REVIEWKIT_DATA_DIR) return env3.REVIEWKIT_DATA_DIR;
-  return join3(env3.XDG_DATA_HOME || join3(env3.HOME || homedir(), ".local", "share"), "reviewkit");
+  return join4(env3.XDG_DATA_HOME || join4(env3.HOME || homedir(), ".local", "share"), "reviewkit");
 }
 function dbPath(env3 = process.env) {
-  return env3.REVIEWKIT_STATE_DB || join3(dataDir(env3), "state.db");
+  return env3.REVIEWKIT_STATE_DB || join4(dataDir(env3), "state.db");
 }
 function normaliseRemote(url) {
   let rest = url.trim();
@@ -20052,9 +20221,9 @@ var init_adapters = __esm({
 });
 
 // scripts/review/verification.ts
-import { createHash as createHash3 } from "node:crypto";
-import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
-import { join as join4 } from "node:path";
+import { createHash as createHash4 } from "node:crypto";
+import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
+import { join as join5 } from "node:path";
 function modelName(model) {
   const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
   const family = /(?:^|[^a-z0-9])(haiku|sonnet|opus)(?=[^a-z]|$)/.exec(name)?.[1];
@@ -20067,7 +20236,7 @@ function verificationCandidate(run2, finding, details, allFindings = false) {
   const { sourceModels, what, evidenceKind } = details ?? {};
   if (!allFindings && finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
   const kind = evidenceKind ?? (finding.category === "Blocker" ? "proof" : "claim");
-  const fingerprint2 = createHash3("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
+  const fingerprint2 = createHash4("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
   return { ...finding, what, sourceModels, fingerprint: fingerprint2, ...allFindings ? { evidenceKind: kind } : {} };
 }
 function independent(model, candidate) {
@@ -20091,13 +20260,13 @@ function verificationExclusions(claims, candidates, model) {
   };
 }
 function readVerification(ws, candidates, expectedModels) {
-  const file = join4(ws, "verification.json");
+  const file = join5(ws, "verification.json");
   const decisions = /* @__PURE__ */ new Map();
   let stale = 0;
-  if (!existsSync2(file)) return { model: void 0, decisions, stale };
+  if (!existsSync3(file)) return { model: void 0, decisions, stale };
   let input;
   try {
-    input = JSON.parse(readFileSync3(file, "utf8"));
+    input = JSON.parse(readFileSync4(file, "utf8"));
   } catch (error) {
     throw new Error(`verification.json: ${error.message}`);
   }
@@ -20142,9 +20311,9 @@ var init_verification = __esm({
 });
 
 // scripts/review/settings.ts
-import { chmodSync, existsSync as existsSync3, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync4, realpathSync, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync5, realpathSync, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { dirname, isAbsolute as isAbsolute2, join as join5 } from "node:path";
+import { dirname, isAbsolute as isAbsolute2, join as join6 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 function verificationModels(settings, host) {
   const { verify, nearby, explain, explainDeep } = settings.models[host];
@@ -20162,7 +20331,7 @@ function verifySetting(on, subagents) {
 }
 function configDir(env3 = process.env) {
   if (env3.REVIEWKIT_CONFIG_DIR) return env3.REVIEWKIT_CONFIG_DIR;
-  return join5(env3.XDG_CONFIG_HOME || join5(env3.HOME || homedir2(), ".config"), "reviewkit");
+  return join6(env3.XDG_CONFIG_HOME || join6(env3.HOME || homedir2(), ".config"), "reviewkit");
 }
 function mergeSettings(partial, strict = true) {
   if (!isObject(partial)) throw new Error("settings must be an object");
@@ -20261,8 +20430,8 @@ function mergeBudget(budget, partial, strict) {
 }
 function loadSettings(env3 = process.env) {
   const file = settingsPath(env3);
-  if (!existsSync3(file)) return DEFAULT_SETTINGS;
-  const contents = readFileSync4(file, "utf8");
+  if (!existsSync4(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync5(file, "utf8");
   let parsed;
   try {
     parsed = JSON.parse(contents);
@@ -20276,8 +20445,8 @@ function saveSettings(file, settings, replace) {
   const target = replace ? realpathSync(file) : file;
   const mode = replace ? statSync(target).mode & 511 : 384;
   mkdirSync2(dirname(target), { recursive: true });
-  const temp = mkdtempSync2(join5(dirname(target), ".settings-"));
-  const draft = join5(temp, "settings.json");
+  const temp = mkdtempSync2(join6(dirname(target), ".settings-"));
+  const draft = join6(temp, "settings.json");
   try {
     writeFileSync2(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
     chmodSync(draft, mode);
@@ -20285,7 +20454,7 @@ function saveSettings(file, settings, replace) {
     else linkSync(draft, target);
     return true;
   } catch (error) {
-    if (!replace && error.code === "EEXIST" && existsSync3(file)) return false;
+    if (!replace && error.code === "EEXIST" && existsSync4(file)) return false;
     throw error;
   } finally {
     rmSync(temp, { recursive: true, force: true });
@@ -20293,7 +20462,7 @@ function saveSettings(file, settings, replace) {
 }
 function setupSettings(env3 = process.env, { settings, dryRun = false } = {}) {
   const file = settingsPath(env3);
-  if (!existsSync3(file)) {
+  if (!existsSync4(file)) {
     if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
   }
   const current = loadSettings(env3);
@@ -20432,7 +20601,7 @@ var init_settings = __esm({
       },
       stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true }
     };
-    settingsPath = (env3 = process.env) => join5(configDir(env3), "settings.json");
+    settingsPath = (env3 = process.env) => join6(configDir(env3), "settings.json");
     isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
     positive = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
     isLevel = (key) => LEVELS.includes(key);
@@ -20441,10 +20610,32 @@ var init_settings = __esm({
   }
 });
 
+// scripts/review/logs.ts
+var noTokens, addTokens, inputOf, RUN_STEM, RUN_ID, STAGE_NAMES, REPLY_LINE;
+var init_logs = __esm({
+  "scripts/review/logs.ts"() {
+    "use strict";
+    init_target();
+    init_runs();
+    noTokens = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+    addTokens = (a, b) => {
+      a.input += b.input;
+      a.cacheWrite += b.cacheWrite;
+      a.cacheRead += b.cacheRead;
+      a.output += b.output;
+    };
+    inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
+    RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
+    RUN_ID = String.raw`${RUN_STEM}-\d+`;
+    STAGE_NAMES = STAGES.join("|");
+    REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
+  }
+});
+
 // scripts/review/rates.ts
-import { readFileSync as readFileSync5 } from "node:fs";
+import { readFileSync as readFileSync6 } from "node:fs";
 function ratesFrom(path) {
-  const data = JSON.parse(readFileSync5(path, "utf8"));
+  const data = JSON.parse(readFileSync6(path, "utf8"));
   const date = data?.asOf && Date.parse(data.asOf);
   if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
     throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
@@ -20474,13 +20665,118 @@ var init_rates = __esm({
   }
 });
 
-// scripts/review/usage.ts
+// scripts/review/attribution.ts
+var STAGES2, RANK, CLI, SKILL_MARKER, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
+var init_attribution = __esm({
+  "scripts/review/attribution.ts"() {
+    "use strict";
+    init_runs();
+    init_logs();
+    STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
+    RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
+    CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
+    SKILL_MARKER = new RegExp(String.raw`skills\/review-(${STAGES.filter((s) => s !== "report" && s !== "finish").join("|")})\/SKILL\.md`);
+    LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
+    otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
+    ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`);
+    GUARDIAN_GRACE_MS = 2 * 60 * 1e3;
+  }
+});
+
+// scripts/review/usage-format.ts
 function formatTokens(n) {
   if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)}M`;
   if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
   return String(n);
 }
-var STAGES2, noTokens, addTokens, inputOf, RANK, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, SKILL_MARKER, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
+var init_usage_format = __esm({
+  "scripts/review/usage-format.ts"() {
+    "use strict";
+    init_target();
+    init_depth();
+    init_rates();
+    init_logs();
+    init_attribution();
+  }
+});
+
+// scripts/review/history.ts
+function lastFinished(db, repo, pr) {
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
+  return row && toRun(row);
+}
+function usageHistory(db, repo, except) {
+  const rows = allRows(db.prepare(
+    `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
+     WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
+       AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${reviewHistorySql("r2")})`
+  ), repo, except ?? null);
+  return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }));
+}
+function stageHistory(db, repo) {
+  const rows = allRows(db.prepare(
+    `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
+     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL AND ${reviewHistorySql("r")} ORDER BY r.pr, r.seq DESC`
+  ), repo);
+  const seen = /* @__PURE__ */ new Set();
+  const samples = [];
+  const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'");
+  for (const row of rows) {
+    const record3 = JSON.parse(row.record);
+    const config = JSON.parse(row.config_json);
+    const kind = `${row.pr}:${row.incremental}`;
+    if (seen.has(kind) || record3.schema !== 1 || !record3.summary?.rows.length || record3.phase === "draft" || !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue;
+    seen.add(kind);
+    const level = row.level;
+    samples.push({
+      pr: row.pr,
+      level,
+      incremental: row.incremental === 1,
+      diffBytes: config.diffBytes,
+      explainInline: config.explainInline ?? (!config.subagents || levelTraits(level).inlineExplainBefore86(config.diffBytes)),
+      done: allRows(done, row.key).map(({ stage }) => stage),
+      rows: record3.summary.rows
+    });
+  }
+  return samples;
+}
+function finishedRuns(db, repo) {
+  const rows = allRows(db.prepare(`
+    SELECT r.*, COALESCE(
+      json_array_length(rr.record, '$.review.findings'),
+      (SELECT COUNT(*) FROM findings f WHERE f.run = r.key)
+    ) AS finding_count
+    FROM runs r LEFT JOIN review_records rr ON rr.run = r.key
+    WHERE r.repo = ? AND r.state = 'finished'
+    ORDER BY r.finished_at DESC, r.seq DESC, r.key DESC
+  `), repo);
+  return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }));
+}
+function runFilterSql({ repo, pr, since }, alias = "r") {
+  const clauses = [`${alias}.state = 'finished'`];
+  const params = [];
+  for (const [column, value] of [["repo", repo], ["pr", pr]]) {
+    if (value === void 0) continue;
+    clauses.push(`${alias}.${column} = ?`);
+    params.push(value);
+  }
+  if (since !== void 0) {
+    clauses.push(`${alias}.finished_at >= ?`);
+    params.push(since);
+  }
+  return { where: clauses.join(" AND "), params };
+}
+var init_history = __esm({
+  "scripts/review/history.ts"() {
+    "use strict";
+    init_profiles();
+    init_depth();
+    init_db();
+    init_run_records();
+  }
+});
+
+// scripts/review/usage.ts
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -20489,30 +20785,14 @@ var init_usage = __esm({
     init_args();
     init_run_context();
     init_runs();
-    init_state();
+    init_db();
+    init_run_records();
+    init_history();
     init_depth();
-    init_rates();
     init_verification();
-    STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
-    noTokens = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
-    addTokens = (a, b) => {
-      a.input += b.input;
-      a.cacheWrite += b.cacheWrite;
-      a.cacheRead += b.cacheRead;
-      a.output += b.output;
-    };
-    inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
-    RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
-    RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
-    RUN_ID = String.raw`${RUN_STEM}-\d+`;
-    CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
-    STAGE_NAMES = STAGES.join("|");
-    REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
-    SKILL_MARKER = new RegExp(String.raw`skills\/review-(${STAGES.filter((s) => s !== "report" && s !== "finish").join("|")})\/SKILL\.md`);
-    LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
-    otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
-    ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`);
-    GUARDIAN_GRACE_MS = 2 * 60 * 1e3;
+    init_logs();
+    init_attribution();
+    init_usage_format();
   }
 });
 
@@ -20555,7 +20835,11 @@ var init_budget = __esm({
     init_args();
     init_run_context();
     init_evidence();
-    init_state();
+    init_db();
+    init_run_records();
+    init_run_lifecycle();
+    init_logs();
+    init_usage_format();
     init_usage();
     OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
     ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
@@ -20563,24 +20847,6 @@ var init_budget = __esm({
       const row = budgetRowOf(db, run2.key);
       return row ? row.tokens : run2.config?.budget?.tokens ?? null;
     };
-  }
-});
-
-// scripts/review/ultra-lenses.ts
-function enabledLenses(run2) {
-  const settings = run2.config?.stages;
-  return profileOf(run2).additions ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
-}
-var ULTRA_LENSES;
-var init_ultra_lenses = __esm({
-  "scripts/review/ultra-lenses.ts"() {
-    "use strict";
-    init_profiles();
-    ULTRA_LENSES = [
-      { key: "securityLens", name: "Security" },
-      { key: "dataLens", name: "Data" },
-      { key: "migrationsLens", name: "Migrations" }
-    ];
   }
 });
 
@@ -20704,8 +20970,8 @@ __export(settled_exports, {
   renderComments: () => renderComments,
   settledProblems: () => settledProblems
 });
-import { existsSync as existsSync4, readFileSync as readFileSync6 } from "node:fs";
-import { join as join6 } from "node:path";
+import { existsSync as existsSync5, readFileSync as readFileSync7 } from "node:fs";
+import { join as join7 } from "node:path";
 function nonFindingEntries(text2) {
   const lines = text2.split(/\r?\n/);
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2);
@@ -20722,8 +20988,8 @@ function nonFindingEntries(text2) {
   return { entries, errors };
 }
 function nonFindingHeadings(root) {
-  const file = join6(root, ORG_NON_FINDINGS_PATH);
-  return existsSync4(file) ? nonFindingEntries(readFileSync6(file, "utf8")).entries.map(({ heading: heading2 }) => heading2) : [];
+  const file = join7(root, ORG_NON_FINDINGS_PATH);
+  return existsSync5(file) ? nonFindingEntries(readFileSync7(file, "utf8")).entries.map(({ heading: heading2 }) => heading2) : [];
 }
 function commentsQueryArgs(prUrl) {
   const url = new URL(prUrl);
@@ -20895,8 +21161,8 @@ var init_settled = __esm({
 // scripts/review/report.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync as existsSync5, readFileSync as readFileSync7, renameSync as renameSync2, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { join as join7 } from "node:path";
+import { existsSync as existsSync6, readFileSync as readFileSync8, renameSync as renameSync2, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join8 } from "node:path";
 function focusReasonsFor(value, guide) {
   const fix = "focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)";
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(fix);
@@ -20936,7 +21202,7 @@ function mutationNote(run2, ws, profile) {
   const stage = mutationStage(run2);
   if (!stage.run) return `Mutation check: skipped (${stage.reason ?? "disabled"})`;
   try {
-    const result = JSON.parse(readFileSync7(join7(ws, "mutation-check.json"), "utf8"));
+    const result = JSON.parse(readFileSync8(join8(ws, "mutation-check.json"), "utf8"));
     if (result.base === run2.base && result.head === run2.head && !result.failed) {
       if (result.applicable === false) return "Mutation check: no eligible test or mutation ran";
       const { ran, skippedByCap, skippedByTime, verdicts } = result;
@@ -20951,7 +21217,7 @@ function mutationNote(run2, ws, profile) {
   return "Mutation check: results unavailable";
 }
 function readProse(ws) {
-  const prose = JSON.parse(readFileSync7(join7(ws, "report-prose.json"), "utf8"));
+  const prose = JSON.parse(readFileSync8(join8(ws, "report-prose.json"), "utf8"));
   if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("report-prose.json must be an object");
   for (const field of ["summary", "header", "notes", "usage", "trivial"]) {
     const text2 = prose[field];
@@ -21032,8 +21298,8 @@ function validateRenderInputs({ review, prose }) {
 function settledSources(ws, target, subject) {
   return {
     ...isPrTarget(target) && subject.number !== void 0 ? { prUrl: `${subject.origin}/${subject.repository}/pull/${subject.number}` } : {},
-    ...readIfThere(join7(ws, COMMENTS_FILE)) !== void 0 ? { comments: readIfThere(join7(ws, COMMENTS_FILE)) } : {},
-    ...readIfThere(join7(ws, NON_FINDINGS_FILE)) !== void 0 ? { nonFindings: readIfThere(join7(ws, NON_FINDINGS_FILE)) } : {}
+    ...readIfThere(join8(ws, COMMENTS_FILE)) !== void 0 ? { comments: readIfThere(join8(ws, COMMENTS_FILE)) } : {},
+    ...readIfThere(join8(ws, NON_FINDINGS_FILE)) !== void 0 ? { nonFindings: readIfThere(join8(ws, NON_FINDINGS_FILE)) } : {}
   };
 }
 function exclusionNote(exclude) {
@@ -21132,7 +21398,7 @@ ${lines.join("\n")}`;
 }
 function readMeta(ws) {
   try {
-    return JSON.parse(readFileSync7(join7(ws, "meta.json"), "utf8"));
+    return JSON.parse(readFileSync8(join8(ws, "meta.json"), "utf8"));
   } catch {
     return void 0;
   }
@@ -21181,10 +21447,10 @@ function publish(ws, report, review, checklist) {
   const files = [...checklist === void 0 ? [] : [["checklist.md", checklist]], ["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
   const suffix = `.${randomUUID()}.tmp`;
   try {
-    for (const [file, contents] of files) writeFileSync3(join7(ws, file + suffix), contents, { flag: "wx" });
-    for (const [file] of files) renameSync2(join7(ws, file + suffix), join7(ws, file));
+    for (const [file, contents] of files) writeFileSync3(join8(ws, file + suffix), contents, { flag: "wx" });
+    for (const [file] of files) renameSync2(join8(ws, file + suffix), join8(ws, file));
   } finally {
-    for (const [file] of files) rmSync2(join7(ws, file + suffix), { force: true });
+    for (const [file] of files) rmSync2(join8(ws, file + suffix), { force: true });
   }
 }
 function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, final, verificationInput: host }) {
@@ -21192,8 +21458,8 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
   const profile = runReportProfile(run2);
   const { origin, repository } = subject;
   const findings = findingsOf(db, run2.key);
-  const explainFile = join7(ws, "explain.md");
-  const explain = existsSync5(explainFile) ? readFileSync7(explainFile, "utf8") : void 0;
+  const explainFile = join8(ws, "explain.md");
+  const explain = existsSync6(explainFile) ? readFileSync8(explainFile, "utf8") : void 0;
   const removals = removedBehaviourVerdicts(explain ?? "");
   const gaps = removals.filter((r) => isGap(r.verdict));
   for (const finding of findings) {
@@ -21229,7 +21495,7 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
     if (!verifyStage?.run || allFindings && selectedHost !== host) return JSON.stringify({ model: null, candidates: [] });
     const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run2, host), candidates);
     const citations2 = checkCitations(run2.root, run2.head, batch.candidates);
-    const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join7(ws, file)).filter((file) => existsSync5(file));
+    const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join8(ws, file)).filter((file) => existsSync6(file));
     return JSON.stringify({
       model: batch.model,
       ...allFindings ? { scope: "all" } : {},
@@ -21328,9 +21594,9 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
     profile.leftOut ? profile.leftOut : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain3(s.reason ?? "")})`).join(", ")}` : "",
     profile.scopeNote && !prose.trivial ? profile.scopeNote : "",
     profile.suggestsDeep && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
-      plan: readIfThere(join7(ws, "plan.md")),
+      plan: readIfThere(join8(ws, "plan.md")),
       explain,
-      audit: readIfThere(join7(ws, "audit.md"))
+      audit: readIfThere(join8(ws, "audit.md"))
     })) ?? "" : "",
     inlineNote(stages),
     budgetNote(db, run2),
@@ -21347,7 +21613,7 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
   const mechanical = mechanicalSection(meta?.mechanical);
   const files = meta?.readingFiles ?? (saved && "prose" in saved && !meta ? saved.readingGuide : void 0) ?? (() => {
     try {
-      return readingFiles(run2.root, run2.base, run2.head, projectConfigOf(run2), readIfThere(join7(ws, "project.md")) ?? "", run2.config?.exclude?.files);
+      return readingFiles(run2.root, run2.base, run2.head, projectConfigOf(run2), readIfThere(join8(ws, "project.md")) ?? "", run2.config?.exclude?.files);
     } catch {
       return void 0;
     }
@@ -21358,7 +21624,7 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
     concerns: [
       ...(run2.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
       ...guideConcerns(explain ?? "", ["Not explained by the intent", "Open questions", "Needs Deep"]),
-      ...guideConcerns(readIfThere(join7(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
+      ...guideConcerns(readIfThere(join8(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
     ],
     unchecked: unchecked.map((item) => item.what),
     removedBehaviour: removals
@@ -21394,7 +21660,7 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
   return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
 }
 function checklistFor(ws, prose, saved, label) {
-  const previousChecklist = readIfThere(join7(ws, "checklist.md"));
+  const previousChecklist = readIfThere(join8(ws, "checklist.md"));
   if (previousChecklist !== void 0 && prose.manualChecks?.length) prose.manualChecks = checklistResults(prose.manualChecks, previousChecklist);
   const checks2 = prose.manualChecks ?? [];
   if (checks2.length && previousChecklist !== void 0 && saved && "prose" in saved && JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks2)) {
@@ -21435,10 +21701,11 @@ var init_report = __esm({
     init_depth();
     init_markdown();
     init_fast_approval();
-    init_state();
+    init_db();
+    init_run_records();
     init_settled();
     init_verification();
-    readIfThere = (path) => existsSync5(path) ? readFileSync7(path, "utf8") : void 0;
+    readIfThere = (path) => existsSync6(path) ? readFileSync8(path, "utf8") : void 0;
     NEEDS_DEEP_BY = [
       { stage: "plan", who: "the planner" },
       { stage: "explain", who: "the explainer" },
@@ -21470,8 +21737,8 @@ var init_report = __esm({
 
 // scripts/review/check-report.ts
 import { execFileSync as execFileSync5 } from "node:child_process";
-import { existsSync as existsSync6, readFileSync as readFileSync8 } from "node:fs";
-import { join as join8 } from "node:path";
+import { existsSync as existsSync7, readFileSync as readFileSync9 } from "node:fs";
+import { join as join9 } from "node:path";
 function copiedTextProblem(text2) {
   const id = PLAN_ID.exec(text2.replace(/`[^`]*`/g, ""));
   if (id) return `names plan case ID "${id[0]}", which means nothing in the report once plan.md is gone: describe the case instead`;
@@ -21638,10 +21905,10 @@ function gapLinks(findings) {
   return links;
 }
 function recordedLinks(ws) {
-  const file = join8(ws, "review.json");
-  if (!existsSync6(file)) return void 0;
+  const file = join9(ws, "review.json");
+  if (!existsSync7(file)) return void 0;
   try {
-    const { findings } = JSON.parse(readFileSync8(file, "utf8"));
+    const { findings } = JSON.parse(readFileSync9(file, "utf8"));
     return gapLinks(Array.isArray(findings) ? findings : []);
   } catch {
     return { covered: [], disputed: [] };
@@ -21649,12 +21916,12 @@ function recordedLinks(ws) {
 }
 function markdownProblems(ws, report, opts) {
   if (opts.final && isTrivialReport(report)) return fastApprovalMarkdownProblems(report, opts.fastApproval);
-  const explainFile = join8(ws, "explain.md");
-  return reportProblems(report, (name) => existsSync6(join8(ws, "issues", name)), {
+  const explainFile = join9(ws, "explain.md");
+  return reportProblems(report, (name) => existsSync7(join9(ws, "issues", name)), {
     ...opts,
     gapLinks: opts.gapLinks ?? recordedLinks(ws),
     // explain.md may be deleted by the trim, after the check has already run.
-    explain: existsSync6(explainFile) ? readFileSync8(explainFile, "utf8") : void 0
+    explain: existsSync7(explainFile) ? readFileSync9(explainFile, "utf8") : void 0
   });
 }
 function isPublished(root, commit) {
@@ -21686,7 +21953,7 @@ var init_check_report = __esm({
     init_markdown();
     init_evidence();
     init_findings();
-    init_state();
+    init_run_records();
     init_reading_guide();
     init_manual_checklist();
     init_profiles();
@@ -21706,8 +21973,8 @@ var init_check_report = __esm({
 });
 
 // scripts/review/check-review.ts
-import { existsSync as existsSync7, lstatSync, readFileSync as readFileSync9 } from "node:fs";
-import { join as join9 } from "node:path";
+import { existsSync as existsSync8, lstatSync, readFileSync as readFileSync10 } from "node:fs";
+import { join as join10 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function subjectLabel({ kind, pullRequest, base, head }) {
   switch (kind ?? "pullRequest") {
@@ -21850,8 +22117,8 @@ function codeReviewProblems(input) {
   return problems;
 }
 function hasStructuredReview(db, run2) {
-  const ws = join9(run2.root, run2.workspace);
-  return ["report-prose.json", "review.json"].some((file) => existsSync7(join9(ws, file))) || artifactsOf(db, run2.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
+  const ws = join10(run2.root, run2.workspace);
+  return ["report-prose.json", "review.json"].some((file) => existsSync8(join10(ws, file))) || artifactsOf(db, run2.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
 }
 var import_ajv, SUBJECT_KINDS, currentSpec, completeSpec, validate2;
 var init_check_review = __esm({
@@ -21866,7 +22133,7 @@ var init_check_review = __esm({
     init_run_context();
     init_check_report();
     init_scope();
-    init_state();
+    init_run_records();
     init_evidence();
     init_fast_approval();
     init_verification();
@@ -21879,20 +22146,9 @@ var init_check_review = __esm({
   }
 });
 
-// scripts/review/state.ts
-import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync8, mkdirSync as mkdirSync3, readFileSync as readFileSync10, readlinkSync } from "node:fs";
-import { dirname as dirname2, join as join10 } from "node:path";
-function projectConfigOf(run2) {
-  return run2.config?.project ? mergeConfig(run2.config.project) : loadConfig(run2.root);
-}
-function reviewRecordOf(db, key) {
-  const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
-  return row && JSON.parse(row.record);
-}
-function saveReviewRecord(db, key, record3) {
-  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
-}
+// scripts/review/db.ts
+import { mkdirSync as mkdirSync3, readFileSync as readFileSync11 } from "node:fs";
+import { dirname as dirname2, join as join11 } from "node:path";
 function reviewRecords(db) {
   db.exec(`
     CREATE TABLE review_records (
@@ -21908,11 +22164,11 @@ function reviewRecords(db) {
   }
 }
 function readLegacyReview(run2) {
-  const ws = join10(run2.root, run2.workspace);
+  const ws = join11(run2.root, run2.workspace);
   let review;
   let markdown;
   try {
-    const parsed = JSON.parse(readFileSync10(join10(ws, "review.json"), "utf8"));
+    const parsed = JSON.parse(readFileSync11(join11(ws, "review.json"), "utf8"));
     if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run2.pr && parsed.subject.head === run2.head && parsed.subject.base === run2.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
@@ -21920,7 +22176,7 @@ function readLegacyReview(run2) {
     }
   }
   try {
-    markdown = readFileSync10(join10(ws, "report.md"), "utf8");
+    markdown = readFileSync11(join11(ws, "report.md"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") {
       console.warn(`reviewkit: could not import report.md for run ${run2.id}: ${error.message}`);
@@ -22107,158 +22363,15 @@ function transaction(db, fn) {
     openTransactions.delete(db);
   }
 }
-function getRun(db, repo, id) {
-  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
-  return row && toRun(row);
-}
-function runsOf(db, repo, pr) {
-  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC"), repo, pr).map(toRun);
-}
-function stagesOf(db, run2) {
-  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run2);
-  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
-    const r = rows.find((row) => row.stage === stage);
-    return {
-      stage,
-      state: r?.state ?? "pending",
-      reason: r?.reason ?? null,
-      startedAt: r?.started_at ?? null,
-      endedAt: r?.ended_at ?? null,
-      model: r?.model ?? null,
-      attempt: r?.attempt ?? null,
-      claimedBy: r?.claimed_by ?? null,
-      attemptBound: r?.attempt_bound === 1,
-      inlineReason: r?.inline_reason ?? null
-    };
-  });
-}
-function reportDone(db, key) {
-  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
-}
-function reportDoneAt(db, key) {
-  return db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key)?.ended_at ?? void 0;
-}
-function recordArtifacts(db, run2, files) {
-  recordArtifactHashes(db, run2, hashArtifacts(join10(run2.root, run2.workspace), files));
-}
-function hashArtifacts(directory, files) {
-  return files.flatMap((path) => {
-    const file = join10(directory, path);
-    return existsSync8(file) ? [{ path, sha256: sha256(file) }] : [];
-  });
-}
-function recordArtifactHashes(db, run2, artifacts) {
-  const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
-  for (const artifact of artifacts) save2.run(run2.key, artifact.path, artifact.sha256);
-}
-function artifactsOf(db, run2) {
-  return allRows(db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path"), run2);
-}
-function lastFinished(db, repo, pr) {
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
-  return row && toRun(row);
-}
-function usageHistory(db, repo, except) {
-  const rows = allRows(db.prepare(
-    `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
-     WHERE r.repo = ? AND r.state = 'finished' AND r.pr IS NOT ? AND u.input_tokens > 0 AND u.diff_bytes >= 0
-       AND r.seq = (SELECT MAX(r2.seq) FROM runs r2 JOIN usage u2 ON u2.run = r2.key WHERE r2.repo = r.repo AND r2.pr = r.pr AND r2.state = 'finished' AND ${reviewHistorySql("r2")})`
-  ), repo, except ?? null);
-  return rows.map((r) => ({ level: r.level, diffBytes: r.diff_bytes, inputTokens: r.input_tokens }));
-}
-function stageHistory(db, repo) {
-  const rows = allRows(db.prepare(
-    `SELECT r.key, r.pr, r.level, r.incremental, r.config_json, c.record FROM runs r JOIN usage_collections c ON c.run = r.key
-     WHERE r.repo = ? AND r.state = 'finished' AND r.config_json IS NOT NULL AND ${reviewHistorySql("r")} ORDER BY r.pr, r.seq DESC`
-  ), repo);
-  const seen = /* @__PURE__ */ new Set();
-  const samples = [];
-  const done = db.prepare("SELECT stage FROM stages WHERE run = ? AND state = 'done'");
-  for (const row of rows) {
-    const record3 = JSON.parse(row.record);
-    const config = JSON.parse(row.config_json);
-    const kind = `${row.pr}:${row.incremental}`;
-    if (seen.has(kind) || record3.schema !== 1 || !record3.summary?.rows.length || record3.phase === "draft" || !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue;
-    seen.add(kind);
-    const level = row.level;
-    samples.push({
-      pr: row.pr,
-      level,
-      incremental: row.incremental === 1,
-      diffBytes: config.diffBytes,
-      explainInline: config.explainInline ?? (!config.subagents || levelTraits(level).inlineExplainBefore86(config.diffBytes)),
-      done: allRows(done, row.key).map(({ stage }) => stage),
-      rows: record3.summary.rows
-    });
-  }
-  return samples;
-}
-function finishedRuns(db, repo) {
-  const rows = allRows(db.prepare(`
-    SELECT r.*, COALESCE(
-      json_array_length(rr.record, '$.review.findings'),
-      (SELECT COUNT(*) FROM findings f WHERE f.run = r.key)
-    ) AS finding_count
-    FROM runs r LEFT JOIN review_records rr ON rr.run = r.key
-    WHERE r.repo = ? AND r.state = 'finished'
-    ORDER BY r.finished_at DESC, r.seq DESC, r.key DESC
-  `), repo);
-  return rows.map((row) => ({ ...toRun(row), findingCount: row.finding_count }));
-}
-function runOutcome(run2) {
-  const expired = run2.state === "active" && leaseExpired(run2);
-  const state = expired ? "interrupted" : run2.state;
-  const stopped = state === "abandoned" || state === "interrupted";
-  return { state, expired, disposition: expired ? "interrupted" : stopped ? run2.disposition : void 0 };
-}
-function runDetails(db, run2, stages) {
-  const { state, expired, disposition } = runOutcome(run2);
-  const draft = run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && !run2.coordinatorSession && reportDone(db, run2.key);
-  const stopped = state === "abandoned" || state === "interrupted";
-  const activity = state !== "active" ? void 0 : draft ? "draft" : run2.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
-  return {
-    state,
-    activity,
-    coordinatorSession: run2.coordinatorSession,
-    waitingFor: state === "active" ? run2.waitingFor : void 0,
-    ...state === "active" && run2.waitingFor && run2.waitingReason ? { waitingReason: run2.waitingReason } : {},
-    ...state === "active" && run2.waitingFor && run2.waitingSince ? { waitingSince: run2.waitingSince } : {},
-    disposition,
-    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run2.dispositionDetail : void 0,
-    dispositionAt: expired ? new Date(run2.headlessLeaseUntil).toISOString() : stopped ? run2.dispositionAt : void 0,
-    replacedBy: run2.replacedBy,
-    finishedAt: run2.finishedAt
-  };
-}
-function activeRuns(db, repo) {
-  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun);
-}
-function runFilterSql({ repo, pr, since }, alias = "r") {
-  const clauses = [`${alias}.state = 'finished'`];
-  const params = [];
-  for (const [column, value] of [["repo", repo], ["pr", pr]]) {
-    if (value === void 0) continue;
-    clauses.push(`${alias}.${column} = ?`);
-    params.push(value);
-  }
-  if (since !== void 0) {
-    clauses.push(`${alias}.finished_at >= ?`);
-    params.push(since);
-  }
-  return { where: clauses.join(" AND "), params };
-}
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now, toRun, Refused, leaseExpired, sha256;
-var init_state = __esm({
-  "scripts/review/state.ts"() {
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
+var init_db = __esm({
+  "scripts/review/db.ts"() {
     "use strict";
-    init_profiles();
     init_check_review();
-    init_config();
-    init_depth();
     init_repo();
-    init_ultra_lenses();
     init_target();
-    init_runs();
+    init_run_records();
+    init_run_lifecycle();
     SCHEMA = `
 CREATE TABLE repos (
   id INTEGER PRIMARY KEY,
@@ -22357,41 +22470,6 @@ CREATE TABLE run_sequences (
     allRows = (statement, ...params) => statement.all(...params);
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
-    toRun = (r) => ({
-      key: r.key,
-      repo: r.repo,
-      id: r.id,
-      pr: r.pr,
-      target: r.target ?? prKey(r.pr),
-      seq: r.seq,
-      root: r.root,
-      base: r.base,
-      mergeBase: r.merge_base,
-      head: r.head,
-      level: r.level,
-      incremental: r.incremental === 1,
-      mode: r.mode,
-      ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
-      coordinatorSession: r.coordinator_session ?? void 0,
-      waitingFor: r.waiting_for ?? void 0,
-      ...r.waiting_for && r.waiting_reason ? { waitingReason: r.waiting_reason } : {},
-      ...r.waiting_for && r.waiting_since ? { waitingSince: r.waiting_since } : {},
-      disposition: r.disposition ?? void 0,
-      dispositionAt: r.disposition_at ?? void 0,
-      dispositionDetail: r.disposition_detail ?? void 0,
-      replacedBy: r.replaced_by ?? void 0,
-      previous: r.previous,
-      ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
-      ...r.config_json ? { config: JSON.parse(r.config_json) } : {},
-      state: r.state,
-      createdAt: r.created_at,
-      finishedAt: r.finished_at,
-      workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
-    });
-    Refused = class extends Error {
-    };
-    leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
-    sha256 = (path) => createHash4("sha256").update(readFileSync10(path)).digest("hex");
   }
 });
 
@@ -22409,7 +22487,8 @@ var init_run_context = __esm({
     "use strict";
     init_args();
     init_runs();
-    init_state();
+    init_db();
+    init_run_records();
     init_spawn();
   }
 });
@@ -22905,7 +22984,10 @@ var init_lifecycle = __esm({
     init_scope();
     init_profiles();
     init_markdown();
-    init_state();
+    init_db();
+    init_run_records();
+    init_run_lifecycle();
+    init_history();
     LIFECYCLE = ["new", "still there", "resolved"];
     DECISIONS = ["filed", "dismissed"];
     DISMISSAL_KINDS = ["contradicted", "decided", "not-worth-it"];
@@ -22969,7 +23051,9 @@ var init_findings = __esm({
     init_run_context();
     init_runs();
     init_scope();
-    init_state();
+    init_db();
+    init_run_records();
+    init_run_lifecycle();
     init_target();
     init_json();
     CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
@@ -23526,7 +23610,7 @@ var init_testing_report = __esm({
     init_markdown();
     init_manual_checklist();
     init_report();
-    init_state();
+    init_run_records();
     init_target();
     init_testing();
     OUTCOME_WORDS = { failed: "Failed", worked: "Worked", unclear: "Couldn't tell", person: "Left for a person", untested: "Not tested" };
@@ -23861,14 +23945,15 @@ var init_stage_yield = __esm({
   "scripts/review/stage-yield.ts"() {
     "use strict";
     init_profiles();
-    init_usage();
+    init_logs();
+    init_attribution();
     UNATTRIBUTED = "unattributed";
   }
 });
 
 // scripts/review/revert-job.ts
-import { existsSync as existsSync9, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync11, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join11 } from "node:path";
+import { existsSync as existsSync9, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync12, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { join as join12 } from "node:path";
 function revertOff(run2, settingOn) {
   const off = profileOf(run2).noRevertCheck;
   if (off) return off;
@@ -23885,7 +23970,7 @@ function pidAlive(pid) {
     return error.code === "EPERM";
   }
   try {
-    const stat = readFileSync11(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync12(`/proc/${pid}/stat`, "utf8");
     return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
   } catch {
     return true;
@@ -23902,13 +23987,13 @@ function newestOwner(dir) {
   if (generation === 0) return void 0;
   let pid = 0;
   try {
-    pid = JSON.parse(readFileSync11(join11(dir, String(generation)), "utf8")).pid;
+    pid = JSON.parse(readFileSync12(join12(dir, String(generation)), "utf8")).pid;
   } catch {
   }
   return { generation, pid, released: names.includes(`${generation}.released`) };
 }
 function liveJob(ws) {
-  const owner = newestOwner(join11(ws, REVERT_LOCK));
+  const owner = newestOwner(join12(ws, REVERT_LOCK));
   return owner && live(owner) ? { pid: owner.pid } : void 0;
 }
 var REVERT_LOCK, live;
@@ -23923,6 +24008,15 @@ var init_revert_job = __esm({
   }
 });
 
+// scripts/review/page.ts
+var init_page = __esm({
+  "scripts/review/page.ts"() {
+    "use strict";
+    init_args();
+    init_repo();
+  }
+});
+
 // scripts/review/compare.ts
 var init_compare = __esm({
   "scripts/review/compare.ts"() {
@@ -23934,7 +24028,10 @@ var init_compare = __esm({
     init_rates();
     init_run_context();
     init_runs();
-    init_state();
+    init_db();
+    init_run_records();
+    init_history();
+    init_usage_format();
     init_usage();
   }
 });
@@ -23954,8 +24051,9 @@ var init_stats_export = __esm({
     init_lite_misses();
     init_scope();
     init_stage_yield();
-    init_state();
-    init_usage();
+    init_run_records();
+    init_history();
+    init_logs();
     TOKEN_COLUMNS = ["calls", "input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens", "total_tokens"];
     CSV_COLUMNS = {
       runs: [
@@ -24058,7 +24156,8 @@ var init_analytics = __esm({
     init_args();
     init_repo();
     init_run_context();
-    init_state();
+    init_page();
+    init_db();
     init_stats();
     init_stats_export();
   }
@@ -24073,7 +24172,7 @@ var init_stats = __esm({
     init_repo();
     init_run_context();
     init_settled();
-    init_state();
+    init_db();
     init_analytics();
     init_stats_export();
     STATS_USAGE = `usage: reviewkit status [--verbose | --json | --csv ${CSV_KINDS.join("|")} | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]`;
@@ -24102,7 +24201,8 @@ var init_stage_spec = __esm({
     init_settings();
     init_lifecycle();
     init_paths();
-    init_state();
+    init_run_records();
+    init_run_lifecycle();
     init_settled();
     init_fast_approval();
     init_verification();
@@ -24132,7 +24232,10 @@ var init_stage = __esm({
     init_finish_refusal();
     init_check_report();
     init_runs();
-    init_state();
+    init_db();
+    init_run_records();
+    init_run_lifecycle();
+    init_history();
     init_verification();
     init_settings();
     init_ultra_lenses();
@@ -24149,7 +24252,9 @@ var init_run_finish = __esm({
     init_run_context();
     init_runs();
     init_stage();
-    init_state();
+    init_db();
+    init_run_records();
+    init_run_lifecycle();
     init_usage();
   }
 });
@@ -24163,7 +24268,9 @@ var init_settle = __esm({
     init_run_finish();
     init_settings();
     init_target();
-    init_state();
+    init_db();
+    init_run_records();
+    init_run_lifecycle();
     IDLE_GRACE_MS = 60 * 6e4;
     OWNED_GRACE_MS = 12 * 60 * 6e4;
   }
@@ -24183,7 +24290,10 @@ var init_cleanup = __esm({
     init_runs();
     init_settings();
     init_settle();
-    init_state();
+    init_db();
+    init_run_records();
+    init_run_lifecycle();
+    init_history();
     init_target();
     init_spawn();
     HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
@@ -24191,15 +24301,15 @@ var init_cleanup = __esm({
 });
 
 // scripts/review/finish-refusal.ts
-import { existsSync as existsSync10, readdirSync as readdirSync2, readFileSync as readFileSync12 } from "node:fs";
-import { join as join12 } from "node:path";
+import { existsSync as existsSync10, readdirSync as readdirSync2, readFileSync as readFileSync13 } from "node:fs";
+import { join as join13 } from "node:path";
 function guardFinish(run2, action) {
   if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run2.id) {
     throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
   }
   if (action === "begin" && run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
     try {
-      requireHumanConfirmation(join12(run2.root, run2.workspace));
+      requireHumanConfirmation(join13(run2.root, run2.workspace));
     } catch (error) {
       throw new Refused(error.message);
     }
@@ -24247,11 +24357,11 @@ function closeoutLeft(db, run2) {
   return (handoff2 === void 0 || handoff2 === "done" || handoff2 === "skipped") && state("finish") === "pending";
 }
 function personNeeded(db, run2) {
-  const ws = join12(run2.root, run2.workspace);
+  const ws = join13(run2.root, run2.workspace);
   if (!hasStructuredReview(db, run2)) return { message: `run ${run2.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (an older report)" };
   let prose;
   try {
-    prose = JSON.parse(readFileSync12(join12(ws, "report-prose.json"), "utf8"));
+    prose = JSON.parse(readFileSync13(join13(ws, "report-prose.json"), "utf8"));
     if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("not an object");
   } catch {
     return { message: `run ${run2.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (report-prose.json unreadable)" };
@@ -24259,17 +24369,17 @@ function personNeeded(db, run2) {
   if (typeof prose.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return { message: `run ${run2.id}'s hand-off is pending; give your agent the checklist results`, waiting: "hand-off pending" };
   if (prose.manualChecks !== void 0) {
     if (manualCheckProblems(prose.manualChecks).length) return { message: `run ${run2.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: "closeout in your agent (manual checks unreadable)" };
-    const checklist = join12(ws, "checklist.md");
-    const checks2 = existsSync10(checklist) ? checklistResults(prose.manualChecks, readFileSync12(checklist, "utf8")) : prose.manualChecks;
+    const checklist = join13(ws, "checklist.md");
+    const checks2 = existsSync10(checklist) ? checklistResults(prose.manualChecks, readFileSync13(checklist, "utf8")) : prose.manualChecks;
     const open = checks2.filter((check2) => check2.result?.status !== "pass" && check2.result?.status !== "skip");
     if (open.length) {
       const failed = open.filter((check2) => check2.result?.status === "fail");
       return failed.length ? { message: `manual check${failed.length === 1 ? "" : "s"} ${failed.map((check2) => check2.id).join(", ")} failed; your agent turns a failure into a finding, so finish it there`, waiting: `${plural2(failed.length, "failed manual check")} to record` } : { message: `manual check${open.length === 1 ? "" : "s"} ${open.map((check2) => check2.id).join(", ")} ${open.length === 1 ? "has" : "have"} no result; record pass or skip in checklist.md, or finish it in your agent`, waiting: `${plural2(open.length, "manual check")} without a result` };
     }
   }
-  const issues = join12(ws, "issues");
+  const issues = join13(ws, "issues");
   if (existsSync10(issues)) {
-    const drafts = Object.fromEntries(readdirSync2(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync12(join12(issues, name), "utf8")]));
+    const drafts = Object.fromEntries(readdirSync2(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync13(join13(issues, name), "utf8")]));
     const unfiled = unfiledDrafts(drafts);
     if (unfiled.length) return { message: `run ${run2.id} has ${unfiled.length} unfiled issue draft${unfiled.length === 1 ? "" : "s"} (${unfiled.join(", ")}); your agent offers to file them`, waiting: plural2(unfiled.length, "issue draft") };
   }
@@ -24283,7 +24393,8 @@ var init_finish_refusal = __esm({
     init_cleanup();
     init_manual_checklist();
     init_report();
-    init_state();
+    init_run_records();
+    init_run_lifecycle();
     POST_WAIT = "post requested";
     plural2 = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
   }
@@ -34395,16 +34506,17 @@ init_budget();
 init_check_review();
 init_findings();
 init_lifecycle();
-import { existsSync as existsSync11, readFileSync as readFileSync13 } from "node:fs";
-import { dirname as dirname3, join as join13 } from "node:path";
+import { existsSync as existsSync11, readFileSync as readFileSync14 } from "node:fs";
+import { dirname as dirname3, join as join14 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
 // scripts/review/overview.ts
 init_lifecycle();
 init_profiles();
 init_stage_yield();
-init_state();
-init_usage();
+init_db();
+init_run_records();
+init_logs();
 var noRuns = () => ({
   total: 0,
   finished: 0,
@@ -34519,9 +34631,11 @@ init_run_context();
 init_runs();
 init_settings();
 init_finish_refusal();
-init_state();
+init_db();
+init_run_records();
+init_history();
 init_target();
-init_usage();
+init_logs();
 
 // scripts/tui/process-group.ts
 import { spawn } from "node:child_process";
@@ -34680,12 +34794,12 @@ function profileNote(profile, stage) {
 function revertOf(run2, stages, settingOn) {
   const off = revertOff(run2, settingOn);
   if (off) return { state: "off", text: off };
-  const ws = join13(run2.root, run2.workspace);
+  const ws = join14(run2.root, run2.workspace);
   try {
     if (liveJob(ws)) return { state: "running", text: "the PR's tests, with its source reverted" };
-    const file = join13(ws, "revert-check.json");
+    const file = join14(ws, "revert-check.json");
     if (existsSync11(file)) {
-      const saved = JSON.parse(readFileSync13(file, "utf8"));
+      const saved = JSON.parse(readFileSync14(file, "utf8"));
       if (saved.applicable === false) return { state: "done", text: `not applicable: ${saved.reason ?? "no reason given"}` };
       const counts = Object.entries(saved.summary ?? {}).filter(([, n]) => typeof n === "number" && n > 0).map(([verdict, n]) => `${n} ${verdict}`);
       return { state: "done", text: counts.length ? counts.join(" \xB7 ") : "no changed test case ran" };
@@ -34764,11 +34878,11 @@ function progressOf(db, run2, measured, settingOn) {
 function reviewOfRun(db, run2) {
   const stored = reviewRecordOf(db, run2.key)?.review;
   if (stored?.findings) return stored;
-  const file = join13(run2.root, run2.workspace, "review.json");
+  const file = join14(run2.root, run2.workspace, "review.json");
   if (!existsSync11(file)) return void 0;
   let review;
   try {
-    review = JSON.parse(readFileSync13(file, "utf8"));
+    review = JSON.parse(readFileSync14(file, "utf8"));
   } catch (error) {
     throw new Error(`reviewkit ui: run ${run2.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run2.id} --show\` prints its report`);
   }
@@ -34777,7 +34891,7 @@ function reviewOfRun(db, run2) {
   return review;
 }
 function cliBundle(from = dirname3(fileURLToPath2(import.meta.url))) {
-  const file = [join13(from, "reviewkit.mjs"), join13(from, "..", "..", "dist", "reviewkit.mjs")].find((path) => existsSync11(path));
+  const file = [join14(from, "reviewkit.mjs"), join14(from, "..", "..", "dist", "reviewkit.mjs")].find((path) => existsSync11(path));
   if (!file) throw new Error("reviewkit ui: dist/reviewkit.mjs not found, so tokens can't be measured");
   return file;
 }
@@ -35889,7 +36003,7 @@ init_spawn();
 init_target();
 import { copyFileSync, existsSync as existsSync13, mkdtempSync as mkdtempSync3, rmSync as rmSync4, statSync as statSync2, utimesSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { join as join14 } from "node:path";
+import { join as join15 } from "node:path";
 var TargetUnresolved = class extends Error {
 };
 var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
@@ -36018,10 +36132,10 @@ function snapshot2(parent, staged) {
   let tree;
   if (staged) tree = run2(["write-tree"]);
   else {
-    const dir = mkdtempSync3(join14(tmpdir2(), "reviewkit-index-"));
+    const dir = mkdtempSync3(join15(tmpdir2(), "reviewkit-index-"));
     try {
       const index = run2(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-      const copy = join14(dir, "index");
+      const copy = join15(dir, "index");
       if (existsSync13(index)) {
         const stat = statSync2(index);
         copyFileSync(index, copy);
@@ -36067,8 +36181,8 @@ init_path_rules();
 init_scope();
 init_spawn();
 import { execFileSync as execFileSync8 } from "node:child_process";
-import { lstatSync as lstatSync2, readFileSync as readFileSync14 } from "node:fs";
-import { join as join15, posix as posix2 } from "node:path";
+import { lstatSync as lstatSync2, readFileSync as readFileSync15 } from "node:fs";
+import { join as join16, posix as posix2 } from "node:path";
 var ROOT_UNIT = ".";
 var MANIFEST = "package.json";
 var PNPM_WORKSPACE = "pnpm-workspace.yaml";
@@ -36089,8 +36203,8 @@ function readManifest(root, file, revision) {
       maxBuffer: 1024 * 1024,
       stdio: noInput()
     });
-    const path = join15(root, file);
-    if (lstatSync2(path).isFile()) return readFileSync14(path, "utf8");
+    const path = join16(root, file);
+    if (lstatSync2(path).isFile()) return readFileSync15(path, "utf8");
   } catch {
   }
 }
@@ -37359,7 +37473,7 @@ function statusOf(target) {
 var import_react44 = __toESM(require_react(), 1);
 
 // scripts/tui/progress.ts
-init_usage();
+init_usage_format();
 var settled = (progress) => progress.state === "finished" || progress.state === "abandoned";
 function duration(ms) {
   const s = Math.max(0, Math.floor(ms / 1e3));
@@ -37492,7 +37606,7 @@ function checkpointLines(progress) {
 }
 
 // scripts/tui/screens/RunProgress.tsx
-init_usage();
+init_usage_format();
 var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
 var POLL_MS = 1e3;
 var MEASURE_MS = 15e3;
@@ -37837,7 +37951,7 @@ init_repo();
 init_runners();
 init_settings();
 init_settle();
-init_state();
+init_db();
 var GLYPH2 = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
 var COLOUR = { ok: 32, warn: 33, fail: 31, note: 2 };
 function render3(checks2, colour2 = false) {
@@ -39074,7 +39188,7 @@ var QUESTION = {
 // scripts/tui/screens/Usage.tsx
 var import_react47 = __toESM(require_react(), 1);
 init_profiles();
-init_usage();
+init_usage_format();
 var import_jsx_runtime15 = __toESM(require_jsx_runtime(), 1);
 var USAGE_TABS = ["Tokens", "Runs", "Findings"];
 var USAGE_MORE = "More: reviewkit status --verbose \xB7 analytics page: reviewkit status --open";
@@ -39417,7 +39531,7 @@ init_spawn();
 import { execFileSync as execFileSync9 } from "node:child_process";
 import { copyFileSync as copyFileSync2, existsSync as existsSync15, mkdtempSync as mkdtempSync4, rmSync as rmSync5, statSync as statSync3, utimesSync as utimesSync2 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { dirname as dirname4, join as join17 } from "node:path";
+import { dirname as dirname4, join as join18 } from "node:path";
 import { fileURLToPath as fileURLToPath3, pathToFileURL } from "node:url";
 
 // scripts/review/start-diff.ts
@@ -39463,15 +39577,16 @@ init_package();
 init_config();
 init_depth();
 import { spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync14, readFileSync as readFileSync15 } from "node:fs";
-import { join as join16 } from "node:path";
+import { existsSync as existsSync14, readFileSync as readFileSync16 } from "node:fs";
+import { join as join17 } from "node:path";
 
 // scripts/review/estimate.ts
 init_depth();
 init_profiles();
 init_rates();
 init_runs();
-init_usage();
+init_logs();
+init_attribution();
 function scaleFactor(level, sampleInput, sampleDiffBytes, diffBytes) {
   if (sampleInput <= 0) return 1;
   const fixed = Math.min(levelTraits(level).typicalInput, sampleInput);
@@ -39565,7 +39680,8 @@ init_rates();
 init_report();
 init_routing_signals();
 init_settings();
-init_state();
+init_run_records();
+init_history();
 init_target();
 init_ultra_lenses();
 var isAncestor = (root) => (ancestor, head) => spawnSync4("git", ["merge-base", "--is-ancestor", ancestor, head], { cwd: root, stdio: "ignore" }).status === 0;
@@ -39600,12 +39716,12 @@ function planReview(request, sides) {
   }
   const db = sides.db;
   const last = sinceLast && db ? lastFinished(db.db, db.repo, Number(pr)) : void 0;
-  const previousDir = last && join16(last.root, last.workspace);
+  const previousDir = last && join17(last.root, last.workspace);
   const record3 = last && db ? reviewRecordOf(db.db, last.key) : void 0;
   const readPrevious = (file) => {
     if (!previousDir) return void 0;
     try {
-      return readFileSync15(join16(previousDir, file), "utf8");
+      return readFileSync16(join17(previousDir, file), "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -39630,7 +39746,7 @@ function planReview(request, sides) {
   if (found && found.head === head) {
     if (!request.stopWhenUnchanged) unchangedSince = found;
     else {
-      const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join16(found.root, found.workspace, "report.md");
+      const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join17(found.root, found.workspace, "report.md");
       log(`${label} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}` + (headless ? "" : `
   Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`));
       return { unchanged: found };
@@ -39652,8 +39768,8 @@ function planReview(request, sides) {
   const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName);
   const changes = changeSignals(mechanical);
   const localFile = (file) => {
-    const path = join16(root, file);
-    return existsSync14(path) ? readFileSync15(path, "utf8") : "";
+    const path = join17(root, file);
+    return existsSync14(path) ? readFileSync16(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
@@ -39797,11 +39913,11 @@ function readOnlyDb(root) {
 }
 function previewSnapshot(parent, staged) {
   const fixed = "ReviewKit", at2 = "@0 +0000";
-  const dir = mkdtempSync4(join17(tmpdir3(), "reviewkit-preview-index-"));
+  const dir = mkdtempSync4(join18(tmpdir3(), "reviewkit-preview-index-"));
   try {
     const run2 = (args, env4 = process.env) => execFileSync9("git", args, { encoding: "utf8", env: env4, stdio: noInput() }).trim();
     const index = run2(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-    const copy = join17(dir, "index");
+    const copy = join18(dir, "index");
     if (existsSync15(index)) {
       const stat = statSync3(index);
       copyFileSync2(index, copy);
@@ -39949,7 +40065,7 @@ function previewChild(json) {
   }
 }
 function tuiBundle(from = dirname4(fileURLToPath3(import.meta.url))) {
-  const file = [join17(from, "reviewkit-tui.mjs"), join17(from, "..", "..", "dist", "reviewkit-tui.mjs")].find((path) => existsSync15(path));
+  const file = [join18(from, "reviewkit-tui.mjs"), join18(from, "..", "..", "dist", "reviewkit-tui.mjs")].find((path) => existsSync15(path));
   if (!file) throw new Error("reviewkit ui: dist/reviewkit-tui.mjs not found, so the start can't be previewed");
   return file;
 }
@@ -39966,7 +40082,7 @@ function previewInChild(root, input, signal, bundle = tuiBundle(), timeoutMs = P
   let objects;
   let env3;
   try {
-    objects = mkdtempSync4(join17(tmpdir3(), "reviewkit-preview-objects-"));
+    objects = mkdtempSync4(join18(tmpdir3(), "reviewkit-preview-objects-"));
     env3 = previewEnv(root, objects);
   } catch (error) {
     return Promise.reject(error);

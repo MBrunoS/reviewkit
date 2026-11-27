@@ -9,7 +9,9 @@ import { render } from 'ink-testing-library'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { STANDARD_NEARBY } from '../../../scripts/review/profiles'
 import { TESTING_SKIP_REASON } from '../../../scripts/review/testing'
-import { abandonRun, openDb, type Run } from '../../../scripts/review/state'
+import { openDb } from '../../../scripts/review/db'
+import type { Run } from '../../../scripts/review/run-records'
+import { abandonRun } from '../../../scripts/review/run-lifecycle'
 import { App, type Size } from '../../../scripts/tui/app'
 import { duration } from '../../../scripts/tui/progress'
 import { PROGRESS_ACTIONS } from '../../../scripts/tui/screens/RunProgress'
@@ -180,7 +182,8 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     expect(view.frame()).toMatch(/▶ Finish\s+(?:running\s+)?/)
     const db = openDb(dbFile)
     try {
-      const { saveReviewRecord, stageStep } = await import('../../../scripts/review/state')
+      const { saveReviewRecord } = await import('../../../scripts/review/run-records')
+      const { stageStep } = await import('../../../scripts/review/run-lifecycle')
       saveReviewRecord(db, run.key, { review: { ...codeReview(), reviewId: run.id } })
       later(5)
       stageStep(db, run.key, 'done', 'finish')

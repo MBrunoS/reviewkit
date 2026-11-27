@@ -23,7 +23,7 @@ import { projectRunsApp } from './config'
 import { LEVELS, type ReviewLevel } from './depth'
 import { levelTraits, profileOf } from './profiles'
 import { repoRoot } from './run-context'
-import type { Run } from './state'
+import type { Run } from './run-records'
 import { kindOf } from './target'
 import { independent, knownModel } from './verification'
 

@@ -23,7 +23,8 @@
  */
 import type { StatsRun } from './stats-export'
 import { countsAsReview } from './profiles'
-import { STAGES, inputOf } from './usage'
+import { inputOf } from './logs'
+import { STAGES } from './attribution'
 
 export const UNATTRIBUTED = 'unattributed'
 
@@ -41,7 +42,7 @@ export interface YieldCounts {
 }
 
 export interface YieldRow extends YieldCounts {
-  /** A usage stage (usage.ts), or `unattributed`. */
+  /** A usage stage (attribution.ts), or `unattributed`. */
   stage: string
   /** Measured runs at this level where the stage used tokens or produced a finding. */
   runs: number
@@ -67,7 +68,7 @@ export interface StageYield {
   }[]
 }
 
-/** Usage stages (usage.ts) in workflow order, then any other name by name, then `unattributed`: a sort comparator. */
+/** Usage stages (attribution.ts) in workflow order, then any other name by name, then `unattributed`: a sort comparator. */
 export function byStage(a: string, b: string): number {
   const order = (stage: string) => {
     const at = (STAGES as readonly string[]).indexOf(stage)

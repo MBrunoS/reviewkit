@@ -8,7 +8,9 @@ import { guardPinned, status } from '../../../scripts/review/stage'
 import { toolRoot } from '../../../scripts/review/cli'
 import type { Stage } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
-import { ensureRepo, openDb, Refused, stagesOf, stageStep, startRun, type Db, type Run } from '../../../scripts/review/state'
+import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { stagesOf, type Run } from '../../../scripts/review/run-records'
+import { Refused, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 
 let dir: string
 beforeEach(() => {

@@ -14,7 +14,7 @@ import {
   checkpointLines, deliveredLines, duration, REVERT_TONE, runLine, settled, STAGE_TONE, stageDetail, stageElapsed, tokensLine,
   type RunProgress as Progress, type StageUsage, type Usage,
 } from '../progress'
-import { formatTokens } from '../../review/usage'
+import { formatTokens } from '../../review/usage-format'
 import type { ReviewSource } from '../source'
 import { useRunCommands } from '../run-commands'
 import { ACCENT, C, MUTED, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'

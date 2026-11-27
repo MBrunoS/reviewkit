@@ -10,7 +10,7 @@
  *
  * `reviewkit work` and `submit` (work.ts) combine these steps for the coordinator.
  *
- * The rules live in runs.ts, and the records in state.ts. `stage done` needs
+ * The rules live in runs.ts, and the records in run-records.ts and run-lifecycle.ts. `stage done` needs
  * the stage's file (plan.md, audit.md…) in the run's workspace, and records
  * its hash. `reviewkit usage` reads the `stage begin` calls in the agents'
  * session logs to split a review's tokens by stage.
@@ -35,7 +35,10 @@ import { guardFinish } from './finish-refusal'
 export { guardFinish }
 import { copiedTextProblem } from './check-report'
 import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, STAGES, type Stage, type StageAction } from './runs'
-import { checkStep, coordinatorWait, runDetails, finishedRuns, hashArtifacts, recordArtifactHashes, openRepoDb, recordArtifacts, Refused, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, stageStep, targetNumber, workspaceFrom, type Db, type Run } from './state'
+import { openRepoDb, targetNumber, type Db } from './db'
+import { runDetails, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, workspaceFrom, type Run } from './run-records'
+import { checkStep, coordinatorWait, Refused, stageStep } from './run-lifecycle'
+import { finishedRuns } from './history'
 import { independent, knownModel, modelName } from './verification'
 import { mutationStage, secondExplainStage } from './settings'
 import { enabledLenses, lensOutputProblem } from './ultra-lenses'

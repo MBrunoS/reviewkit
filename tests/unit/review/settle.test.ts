@@ -8,10 +8,10 @@ import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { renderReport } from '../../../scripts/review/report'
 import { AUTO_FINISH_REASON, closeoutLeft, describeSettled, IDLE_GRACE_MS, OWNED_GRACE_MS, POST_WAIT, settleDelivery, staleReason, sweepRuns } from '../../../scripts/review/settle'
 import { DEFAULT_UNFINISHED_DAYS, mergeSettings, unfinishedDays } from '../../../scripts/review/settings'
-import {
-  ensureRepo, getRun, lastFinished, openDb, publishHeadlessReview, resumeRun, runDetails, stagesOf, stageStep, startRun, waitForReviewer,
-  type Db, type Run, type RunConfig, type StartRun,
-} from '../../../scripts/review/state'
+import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { getRun, runDetails, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { publishHeadlessReview, resumeRun, stageStep, startRun, waitForReviewer, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { lastFinished } from '../../../scripts/review/history'
 
 const SESSION = '11111111-2222-3333-4444-555555555555'
 const DAY = 86_400_000

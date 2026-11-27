@@ -4,43 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_CONFIG } from '../../../scripts/review/config'
 import { addFinding, findingsOf, type FindingInput } from '../../../scripts/review/findings'
-import {
-  artifactsOf,
-  claimPrCleanup,
-  deletePrs,
-  enqueueReviews,
-  ensureRepo,
-  getRun,
-  lastFinished,
-  openDb,
-  projectConfigOf,
-  publishHeadlessReview,
-  purgeable,
-  purgeRepo,
-  recordUsage,
-  Refused,
-  renewHeadlessLease,
-  releasePrCleanup,
-  releaseHeadlessClaim,
-  resumeHeadlessRun,
-  reviewRecordOf,
-  runEstimateOf,
-  runsOf,
-  saveRunEstimate,
-  saveUsageCollection,
-  stageHistory,
-  stagesOf,
-  stageStep,
-  targetKeyOf,
-  targetNumber,
-  SCHEMA_VERSION,
-  saveReviewRecord,
-  startRun,
-  usageHistory,
-  usageOf,
-  type Db,
-  type StartRun,
-} from '../../../scripts/review/state'
+import { ensureRepo, openDb, targetKeyOf, targetNumber, SCHEMA_VERSION, type Db } from '../../../scripts/review/db'
+import { artifactsOf, getRun, projectConfigOf, reviewRecordOf, runsOf, stagesOf, saveReviewRecord } from '../../../scripts/review/run-records'
+import { claimPrCleanup, enqueueReviews, publishHeadlessReview, Refused, renewHeadlessLease, releasePrCleanup, releaseHeadlessClaim, resumeHeadlessRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { deletePrs, lastFinished, purgeable, purgeRepo, recordUsage, runEstimateOf, saveRunEstimate, saveUsageCollection, stageHistory, usageHistory, usageOf } from '../../../scripts/review/history'
 
 let dir: string
 let path: string
@@ -604,9 +571,10 @@ describe('usage and deletion', () => {
 describe('two processes racing to start a run', () => {
   it('start exactly one run between them', async () => {
     const { spawn } = await import('node:child_process')
-    const state = join(__dirname, '..', '..', '..', 'scripts', 'review', 'state.ts')
+    const review = join(__dirname, '..', '..', '..', 'scripts', 'review')
     const script = `
-      import { openDb, startRun } from ${JSON.stringify(state)}
+      import { openDb } from ${JSON.stringify(join(review, 'db.ts'))}
+      import { startRun } from ${JSON.stringify(join(review, 'run-lifecycle.ts'))}
       const db = openDb(${JSON.stringify(path)})
       const r = startRun(db, { repo: ${repo}, pr: 42, root: '/repo', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
       console.log('started' in r ? 'started ' + r.started.id : 'active ' + r.active.id)`

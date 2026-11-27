@@ -10,7 +10,7 @@
  * makes the estimate unavailable rather than partial.
  */
 import { readFileSync } from 'node:fs'
-import type { Tokens } from './usage'
+import type { Tokens } from './logs'
 import { knownModel } from './verification'
 
 export type Rates = { currency: string; source: string; asOf: string; models: Record<string, Tokens> }

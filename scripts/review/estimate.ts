@@ -1,6 +1,6 @@
 /**
  * What a review will cost, worked out before it starts, from the per-stage
- * usage recorded for past reviews in this repository (usage.ts).
+ * usage recorded for past reviews in this repository (history.ts).
  *
  * Each stage this run will do is estimated from past runs that did it, at the
  * same level and scope (full or incremental), scaled to this diff. Explain and
@@ -16,7 +16,8 @@ import { BIG_DIFF_BYTES, compareToUsual, levelName, sizeNote, type StoredLevel, 
 import { levelTraits } from './profiles'
 import { estimateCost, formatAmount, tokenKinds, type Rates } from './rates'
 import { STAGES as RUN_STAGES } from './runs'
-import { inputOf, STAGES, type Stage, type Tokens, type UsageRow } from './usage'
+import { inputOf, type Tokens } from './logs'
+import { STAGES, type Stage, type UsageRow } from './attribution'
 
 /**
  * How much a past review's input scales to a diff of `diffBytes`: its fixed

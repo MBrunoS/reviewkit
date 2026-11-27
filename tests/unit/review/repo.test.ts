@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { dataDir, dbPath, normaliseRemote, repoKey } from '../../../scripts/review/repo'
-import { openRepoDb } from '../../../scripts/review/state'
+import { openRepoDb } from '../../../scripts/review/db'
 
 describe('dataDir and dbPath', () => {
   it('prefer REVIEWKIT_DATA_DIR, then XDG_DATA_HOME, then ~/.local/share', () => {

@@ -2,7 +2,7 @@ import { verdictOf, type Review } from '../../../scripts/review/check-review'
 import { deepReasons, deepSuggestion, exclusionNote, focusReasonsFor, inlineNote, isNoneNote, localHeadNote, renderRecord } from '../../../scripts/review/report'
 import { reportProblems } from '../../../scripts/review/check-report'
 import { SCOPE_UNKNOWN } from '../../../scripts/review/scope'
-import type { RenderableReview } from '../../../scripts/review/state'
+import type { RenderableReview } from '../../../scripts/review/run-records'
 
 const findings: Review['findings'] = [{
   findingId: '42-1-F1', category: 'Should fix', risk: 'M', rule: 'Retry safety',

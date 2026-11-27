@@ -21,7 +21,7 @@
  *
  * Fetches the PR head into `refs/review/pr-<N>`, or pins a local commit at
  * `refs/review/<target>` (your checkout is never touched), records the run
- * in the state database (state.ts), and writes its inputs into the run's own
+ * in the state database (run-lifecycle.ts), and writes its inputs into the run's own
  * folder, so a rerun for a new head never touches an earlier run's files.
  * meta.json holds the run id and base/head SHAs, consumed by revert-check.ts.
  *
@@ -55,7 +55,10 @@ import { RUN_COMMANDS } from './cli'
 import { assessScope, scopeFromIntent } from './scope'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, limitsFor, mutationStage, unfinishedDays, type Host } from './settings'
-import { targetNumber, cancelRun, getRun, hashArtifacts, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stagesOf, startRun, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
+import { targetNumber, openRepoDb, type Db } from './db'
+import { getRun, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, stagesOf, type Run } from './run-records'
+import { cancelRun, reviewOfHead, resumeRun, startRun, waitForReviewer, type StartResult, type StartRun } from './run-lifecycle'
+import { saveRunEstimate } from './history'
 import { noInput } from './spawn'
 import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from './testing'
 import {

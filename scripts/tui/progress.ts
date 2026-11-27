@@ -6,7 +6,7 @@
  */
 import type { BudgetState, Decision } from '../review/budget'
 import type { RunState, Stage, StageState } from '../review/runs'
-import { formatTokens } from '../review/usage'
+import { formatTokens } from '../review/usage-format'
 import type { Tone } from './model'
 import type { RunSummary } from './source'
 

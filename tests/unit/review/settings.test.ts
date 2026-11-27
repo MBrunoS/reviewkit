@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { configDir, DEFAULT_SETTINGS, effectiveStages, limitsFor, loadSettings, mergeSettings, runVerificationModels, runVerifyStage, setupSettings } from '../../../scripts/review/settings'
-import type { RunConfig } from '../../../scripts/review/state'
+import type { RunConfig } from '../../../scripts/review/run-records'
 
 const dirs: string[] = []
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })))

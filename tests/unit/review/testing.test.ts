@@ -15,10 +15,10 @@ import { countsAsReview, profileOf, resolveProfile, reviewHistorySql, startLevel
 import { mergeSettings } from '../../../scripts/review/settings'
 import { executeOnDemand, EXECUTE_NOT_NEEDED, stageSpec } from '../../../scripts/review/stage-spec'
 import { stageYield } from '../../../scripts/review/stage-yield'
-import {
-  ensureRepo, getRun, lastFinished, openDb, recordUsage, retentionCandidates, reviewOfHead, saveUsageCollection, stageHistory, stageStep, startRun, stagesOf, usageHistory,
-  type Db, type Run, type StartRun,
-} from '../../../scripts/review/state'
+import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { getRun, stagesOf, type Run } from '../../../scripts/review/run-records'
+import { reviewOfHead, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { lastFinished, recordUsage, retentionCandidates, saveUsageCollection, stageHistory, usageHistory } from '../../../scripts/review/history'
 import type { StatsRun } from '../../../scripts/review/stats-export'
 import {
   NEEDS_RUNNING_THE_APP, NOT_A_CODE_REVIEW, TESTING_FLAG, TESTING_NAME, TESTING_SKIP_REASON, testingOptionProblem,

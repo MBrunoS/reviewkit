@@ -8,7 +8,7 @@ import { overriddenSettings, plannedSkips, STAGES } from '../../../scripts/revie
 import { mergeSettings } from '../../../scripts/review/settings'
 import { executeOnDemand, stageSpec } from '../../../scripts/review/stage-spec'
 import { TESTING_REPORT } from '../../../scripts/review/testing-report'
-import type { Run } from '../../../scripts/review/state'
+import type { Run } from '../../../scripts/review/run-records'
 
 const root = resolve(__dirname, '../../..')
 const settings = mergeSettings({})

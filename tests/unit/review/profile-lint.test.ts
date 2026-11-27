@@ -331,7 +331,7 @@ describe('mutations: a branch brought back outside the profiles fails the check'
 
   it.each([
     ['a level compared to a literal', 'scripts/review/stage.ts', "run.level === 'ultra' ? { mutationCheck", 'profileOf(run).additions ? { mutationCheck'],
-    ['a purpose compared to its value', 'scripts/review/state.ts', "run.config?.purpose !== 'testing') completeReview", 'countsAsReview(run)) completeReview'],
+    ['a purpose compared to its value', 'scripts/review/run-lifecycle.ts', "run.config?.purpose !== 'testing') completeReview", 'countsAsReview(run)) completeReview'],
     ['a purpose compared to the constant', 'scripts/review/findings.ts', 'if (run.config?.purpose === TESTING_PURPOSE) throw', 'if (!profile.codeFindings) throw'],
     ['a stored level compared in history', 'scripts/review/lite-misses.ts', "newest.level !== 'lite'", '!levelTraits(newest.level).recordsCoverage'],
     ['a list of levels', 'scripts/review/headless.ts', "['standard', 'lite', 'quick'].includes(run.level)", 'levelTraits(run.level).perStageSessions'],
@@ -355,7 +355,7 @@ describe('mutations: a branch brought back outside the profiles fails the check'
     ['a level\'s length', 'scripts/review/stage.ts', 'export const long = (run: Run) => run.level.length > 4'],
     ['a purpose tested for truth', 'scripts/review/stage.ts', "export const kind = (run: Run) => run.config?.purpose ? 'a' : 'b'"],
     ['a purpose destructured', 'scripts/review/stage.ts', 'export const kind = ({ config }: Run) => { const { purpose } = config!; return purpose }'],
-    ['SQL selecting a level', 'scripts/review/state.ts', "export const deepRuns = (db: Db) => db.prepare(\"SELECT id FROM runs WHERE level = 'deep'\").all()"],
+    ['SQL selecting a level', 'scripts/review/history.ts', "export const deepRuns = (db: Db) => db.prepare(\"SELECT id FROM runs WHERE level = 'deep'\").all()"],
     ['SQL selecting a purpose', 'scripts/review/lifecycle.ts', "export const qa = \"json_extract(config_json, '$.purpose') = 'testing'\""],
     ['a destructured level compared', 'scripts/review/revert-job.ts', 'export const off = (run: Run) => { const { level } = run; return level === LEVELS[3] }'],
     ['a renamed level taken apart', 'scripts/review/revert-job.ts', "export const off = (run: Run) => { const { level: l } = run; return l.startsWith('l') }"],
