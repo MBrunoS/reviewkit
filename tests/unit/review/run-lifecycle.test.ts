@@ -10,8 +10,11 @@ import { describe, expect, it } from 'vitest'
 const root = join(__dirname, '../../..')
 const LIFECYCLE = 'scripts/review/run-lifecycle.ts'
 
-/** SQL that adds or changes a run's or a stage's row: its state, owner, wait, lease or attempt. */
-const WRITES_STATE = /\b(?:INSERT INTO|UPDATE) (?:runs|stages)\b/
+/**
+ * SQL that adds or changes a run's or a stage's row: its state, owner, wait, lease or attempt.
+ * Deleting rows (retention and purge, in history.ts) is out of scope on purpose.
+ */
+const WRITES_STATE = /\b(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE)\s+(?:runs|stages)\b/i
 /** The one other write: marking that a run recorded its findings' status changes nothing the lifecycle reads. */
 const NOT_A_TRANSITION = /^'UPDATE runs SET findings_tracked_at = \? WHERE key = \?'$/
 
