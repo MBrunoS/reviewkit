@@ -1799,34 +1799,34 @@ var require_react_reconciler_production = __commonJS({
         var fiber = workInProgress2.child;
         null !== fiber && (fiber.return = workInProgress2);
         for (; null !== fiber; ) {
-          var list = fiber.dependencies;
-          if (null !== list) {
+          var list2 = fiber.dependencies;
+          if (null !== list2) {
             var nextFiber = fiber.child;
-            list = list.firstContext;
-            a: for (; null !== list; ) {
-              var dependency = list;
-              list = fiber;
+            list2 = list2.firstContext;
+            a: for (; null !== list2; ) {
+              var dependency = list2;
+              list2 = fiber;
               for (var i = 0; i < contexts.length; i++)
                 if (dependency.context === contexts[i]) {
-                  list.lanes |= renderLanes2;
-                  dependency = list.alternate;
+                  list2.lanes |= renderLanes2;
+                  dependency = list2.alternate;
                   null !== dependency && (dependency.lanes |= renderLanes2);
                   scheduleContextWorkOnParentPath(
-                    list.return,
+                    list2.return,
                     renderLanes2,
                     workInProgress2
                   );
                   forcePropagateEntireTree || (nextFiber = null);
                   break a;
                 }
-              list = dependency.next;
+              list2 = dependency.next;
             }
           } else if (18 === fiber.tag) {
             nextFiber = fiber.return;
             if (null === nextFiber) throw Error(formatProdErrorMessage(341));
             nextFiber.lanes |= renderLanes2;
-            list = nextFiber.alternate;
-            null !== list && (list.lanes |= renderLanes2);
+            list2 = nextFiber.alternate;
+            null !== list2 && (list2.lanes |= renderLanes2);
             scheduleContextWorkOnParentPath(nextFiber, renderLanes2, workInProgress2);
             nextFiber = null;
           } else
@@ -10222,8 +10222,8 @@ var require_mimic_fn = __commonJS({
   "node_modules/.pnpm/mimic-fn@2.1.0/node_modules/mimic-fn/index.js"(exports, module) {
     "use strict";
     var mimicFn = (to, from) => {
-      for (const prop of Reflect.ownKeys(from)) {
-        Object.defineProperty(to, prop, Object.getOwnPropertyDescriptor(from, prop));
+      for (const prop2 of Reflect.ownKeys(from)) {
+        Object.defineProperty(to, prop2, Object.getOwnPropertyDescriptor(from, prop2));
       }
       return to;
     };
@@ -10764,10 +10764,10 @@ function trivialLines(lines) {
     if (!trimmed) return true;
     if (DIRECTIVE.test(line)) return false;
     if (inBlock) {
-      const at2 = line.indexOf("*/");
-      if (at2 < 0) return true;
+      const at3 = line.indexOf("*/");
+      if (at3 < 0) return true;
       inBlock = false;
-      return !line.slice(at2 + 2).trim();
+      return !line.slice(at3 + 2).trim();
     }
     if (BLOCK_WHOLE.test(line)) {
       inBlock = !line.includes("*/", line.indexOf("/*") + 2);
@@ -11198,7 +11198,7 @@ var require_code = __commonJS({
     }
     exports._ = _;
     var plus = new _Code("+");
-    function str(strs, ...args) {
+    function str2(strs, ...args) {
       const expr = [safeStringify(strs[0])];
       let i = 0;
       while (i < args.length) {
@@ -11209,7 +11209,7 @@ var require_code = __commonJS({
       optimize(expr);
       return new _Code(expr);
     }
-    exports.str = str;
+    exports.str = str2;
     function addCodeArg(code, arg) {
       if (arg instanceof _Code)
         code.push(...arg._items);
@@ -11252,7 +11252,7 @@ var require_code = __commonJS({
       return;
     }
     function strConcat(c1, c2) {
-      return c2.emptyStr() ? c1 : c1.emptyStr() ? c2 : str`${c1}${c2}`;
+      return c2.emptyStr() ? c1 : c1.emptyStr() ? c2 : str2`${c1}${c2}`;
     }
     exports.strConcat = strConcat;
     function interpolate(x) {
@@ -12214,22 +12214,22 @@ var require_util = __commonJS({
       return (0, codegen_1._)`${topSchemaRef}${schemaPath}${(0, codegen_1.getProperty)(keyword)}`;
     }
     exports.schemaRefOrVal = schemaRefOrVal;
-    function unescapeFragment(str) {
-      return unescapeJsonPointer(decodeURIComponent(str));
+    function unescapeFragment(str2) {
+      return unescapeJsonPointer(decodeURIComponent(str2));
     }
     exports.unescapeFragment = unescapeFragment;
-    function escapeFragment(str) {
-      return encodeURIComponent(escapeJsonPointer(str));
+    function escapeFragment(str2) {
+      return encodeURIComponent(escapeJsonPointer(str2));
     }
     exports.escapeFragment = escapeFragment;
-    function escapeJsonPointer(str) {
-      if (typeof str == "number")
-        return `${str}`;
-      return str.replace(/~/g, "~0").replace(/\//g, "~1");
+    function escapeJsonPointer(str2) {
+      if (typeof str2 == "number")
+        return `${str2}`;
+      return str2.replace(/~/g, "~0").replace(/\//g, "~1");
     }
     exports.escapeJsonPointer = escapeJsonPointer;
-    function unescapeJsonPointer(str) {
-      return str.replace(/~1/g, "/").replace(/~0/g, "~");
+    function unescapeJsonPointer(str2) {
+      return str2.replace(/~1/g, "/").replace(/~0/g, "~");
     }
     exports.unescapeJsonPointer = unescapeJsonPointer;
     function eachItem(xs, f) {
@@ -12785,11 +12785,11 @@ var require_defaults = __commonJS({
       }
     }
     exports.assignDefaults = assignDefaults;
-    function assignDefault(it, prop, defaultValue2) {
+    function assignDefault(it, prop2, defaultValue2) {
       const { gen, compositeRule, data, opts } = it;
       if (defaultValue2 === void 0)
         return;
-      const childData = (0, codegen_1._)`${data}${(0, codegen_1.getProperty)(prop)}`;
+      const childData = (0, codegen_1._)`${data}${(0, codegen_1.getProperty)(prop2)}`;
       if (compositeRule) {
         (0, util_1.checkStrictMode)(it, `default is ignored for: ${childData}`);
         return;
@@ -12813,16 +12813,16 @@ var require_code2 = __commonJS({
     var util_1 = require_util();
     var names_1 = require_names();
     var util_2 = require_util();
-    function checkReportMissingProp(cxt, prop) {
+    function checkReportMissingProp(cxt, prop2) {
       const { gen, data, it } = cxt;
-      gen.if(noPropertyInData(gen, data, prop, it.opts.ownProperties), () => {
-        cxt.setParams({ missingProperty: (0, codegen_1._)`${prop}` }, true);
+      gen.if(noPropertyInData(gen, data, prop2, it.opts.ownProperties), () => {
+        cxt.setParams({ missingProperty: (0, codegen_1._)`${prop2}` }, true);
         cxt.error();
       });
     }
     exports.checkReportMissingProp = checkReportMissingProp;
     function checkMissingProp({ gen, data, it: { opts } }, properties, missing) {
-      return (0, codegen_1.or)(...properties.map((prop) => (0, codegen_1.and)(noPropertyInData(gen, data, prop, opts.ownProperties), (0, codegen_1._)`${missing} = ${prop}`)));
+      return (0, codegen_1.or)(...properties.map((prop2) => (0, codegen_1.and)(noPropertyInData(gen, data, prop2, opts.ownProperties), (0, codegen_1._)`${missing} = ${prop2}`)));
     }
     exports.checkMissingProp = checkMissingProp;
     function reportMissingProp(cxt, missing) {
@@ -13244,8 +13244,8 @@ var require_json_schema_traverse = __commonJS({
             }
           } else if (key in traverse.propsKeywords) {
             if (sch && typeof sch == "object") {
-              for (var prop in sch)
-                _traverse(opts, pre, post, sch[prop], jsonPtr + "/" + key + "/" + escapeJsonPtr(prop), rootSchema, jsonPtr, key, schema, prop);
+              for (var prop2 in sch)
+                _traverse(opts, pre, post, sch[prop2], jsonPtr + "/" + key + "/" + escapeJsonPtr(prop2), rootSchema, jsonPtr, key, schema, prop2);
             }
           } else if (key in traverse.keywords || opts.allKeys && !(key in traverse.skipKeywords)) {
             _traverse(opts, pre, post, sch, jsonPtr + "/" + key, rootSchema, jsonPtr, key, schema);
@@ -13254,8 +13254,8 @@ var require_json_schema_traverse = __commonJS({
         post(schema, jsonPtr, rootSchema, parentJsonPtr, parentKeyword, parentSchema, keyIndex);
       }
     }
-    function escapeJsonPtr(str) {
-      return str.replace(/~/g, "~0").replace(/\//g, "~1");
+    function escapeJsonPtr(str2) {
+      return str2.replace(/~/g, "~0").replace(/\//g, "~1");
     }
   }
 });
@@ -14352,10 +14352,10 @@ var require_utils = __commonJS({
         isIPV6: true
       };
     }
-    function findToken(str, token) {
+    function findToken(str2, token) {
       let ind = 0;
-      for (let i = 0; i < str.length; i++) {
-        if (str[i] === token) ind++;
+      for (let i = 0; i < str2.length; i++) {
+        if (str2[i] === token) ind++;
       }
       return ind;
     }
@@ -15425,7 +15425,7 @@ var require_core = __commonJS({
     var util_1 = require_util();
     var $dataRefSchema = require_data();
     var uri_1 = require_uri();
-    var defaultRegExp = (str, flags) => new RegExp(str, flags);
+    var defaultRegExp = (str2, flags) => new RegExp(str2, flags);
     defaultRegExp.code = "new RegExp";
     var META_IGNORE_OPTIONS = ["removeAdditional", "useDefaults", "coerceTypes"];
     var EXT_SCOPE_NAMES = /* @__PURE__ */ new Set([
@@ -16220,16 +16220,16 @@ var require_ucs2length = __commonJS({
   "node_modules/.pnpm/ajv@8.20.0/node_modules/ajv/dist/runtime/ucs2length.js"(exports) {
     "use strict";
     Object.defineProperty(exports, "__esModule", { value: true });
-    function ucs2length(str) {
-      const len = str.length;
+    function ucs2length(str2) {
+      const len = str2.length;
       let length = 0;
       let pos = 0;
       let value;
       while (pos < len) {
         length++;
-        value = str.charCodeAt(pos++);
+        value = str2.charCodeAt(pos++);
         if (value >= 55296 && value <= 56319 && pos < len) {
-          value = str.charCodeAt(pos);
+          value = str2.charCodeAt(pos);
           if ((value & 64512) === 56320)
             pos++;
         }
@@ -16382,8 +16382,8 @@ var require_required = __commonJS({
           if (useLoop || $data) {
             cxt.block$data(codegen_1.nil, loopAllRequired);
           } else {
-            for (const prop of schema) {
-              (0, code_1.checkReportMissingProp)(cxt, prop);
+            for (const prop2 of schema) {
+              (0, code_1.checkReportMissingProp)(cxt, prop2);
             }
           }
         }
@@ -16400,9 +16400,9 @@ var require_required = __commonJS({
           }
         }
         function loopAllRequired() {
-          gen.forOf("prop", schemaCode, (prop) => {
-            cxt.setParams({ missingProperty: prop });
-            gen.if((0, code_1.noPropertyInData)(gen, data, prop, opts.ownProperties), () => cxt.error());
+          gen.forOf("prop", schemaCode, (prop2) => {
+            cxt.setParams({ missingProperty: prop2 });
+            gen.if((0, code_1.noPropertyInData)(gen, data, prop2, opts.ownProperties), () => cxt.error());
           });
         }
         function loopUntilMissing(missing, valid) {
@@ -16947,13 +16947,13 @@ var require_dependencies = __commonJS({
       if (Object.keys(propertyDeps).length === 0)
         return;
       const missing = gen.let("missing");
-      for (const prop in propertyDeps) {
-        const deps = propertyDeps[prop];
+      for (const prop2 in propertyDeps) {
+        const deps = propertyDeps[prop2];
         if (deps.length === 0)
           continue;
-        const hasProperty = (0, code_1.propertyInData)(gen, data, prop, it.opts.ownProperties);
+        const hasProperty = (0, code_1.propertyInData)(gen, data, prop2, it.opts.ownProperties);
         cxt.setParams({
-          property: prop,
+          property: prop2,
           depsCount: deps.length,
           deps: deps.join(", ")
         });
@@ -16974,13 +16974,13 @@ var require_dependencies = __commonJS({
     function validateSchemaDeps(cxt, schemaDeps = cxt.schema) {
       const { gen, data, keyword, it } = cxt;
       const valid = gen.name("valid");
-      for (const prop in schemaDeps) {
-        if ((0, util_1.alwaysValidSchema)(it, schemaDeps[prop]))
+      for (const prop2 in schemaDeps) {
+        if ((0, util_1.alwaysValidSchema)(it, schemaDeps[prop2]))
           continue;
         gen.if(
-          (0, code_1.propertyInData)(gen, data, prop, it.opts.ownProperties),
+          (0, code_1.propertyInData)(gen, data, prop2, it.opts.ownProperties),
           () => {
-            const schCxt = cxt.subschema({ keyword, schemaProp: prop }, valid);
+            const schCxt = cxt.subschema({ keyword, schemaProp: prop2 }, valid);
             cxt.mergeValidEvaluated(schCxt, valid);
           },
           () => gen.var(valid, true)
@@ -17162,8 +17162,8 @@ var require_properties = __commonJS({
           additionalProperties_1.default.code(new validate_1.KeywordCxt(it, additionalProperties_1.default, "additionalProperties"));
         }
         const allProps = (0, code_1.allSchemaProperties)(schema);
-        for (const prop of allProps) {
-          it.definedProperties.add(prop);
+        for (const prop2 of allProps) {
+          it.definedProperties.add(prop2);
         }
         if (it.opts.unevaluated && allProps.length && it.props !== true) {
           it.props = util_1.mergeEvaluated.props(gen, (0, util_1.toHash)(allProps), it.props);
@@ -17172,27 +17172,27 @@ var require_properties = __commonJS({
         if (properties.length === 0)
           return;
         const valid = gen.name("valid");
-        for (const prop of properties) {
-          if (hasDefault(prop)) {
-            applyPropertySchema(prop);
+        for (const prop2 of properties) {
+          if (hasDefault(prop2)) {
+            applyPropertySchema(prop2);
           } else {
-            gen.if((0, code_1.propertyInData)(gen, data, prop, it.opts.ownProperties));
-            applyPropertySchema(prop);
+            gen.if((0, code_1.propertyInData)(gen, data, prop2, it.opts.ownProperties));
+            applyPropertySchema(prop2);
             if (!it.allErrors)
               gen.else().var(valid, true);
             gen.endIf();
           }
-          cxt.it.definedProperties.add(prop);
+          cxt.it.definedProperties.add(prop2);
           cxt.ok(valid);
         }
-        function hasDefault(prop) {
-          return it.opts.useDefaults && !it.compositeRule && schema[prop].default !== void 0;
+        function hasDefault(prop2) {
+          return it.opts.useDefaults && !it.compositeRule && schema[prop2].default !== void 0;
         }
-        function applyPropertySchema(prop) {
+        function applyPropertySchema(prop2) {
           cxt.subschema({
             keyword: "properties",
-            schemaProp: prop,
-            dataProp: prop
+            schemaProp: prop2,
+            dataProp: prop2
           }, valid);
         }
       }
@@ -17243,9 +17243,9 @@ var require_patternProperties = __commonJS({
           }
         }
         function checkMatchingProperties(pat) {
-          for (const prop in checkProperties) {
-            if (new RegExp(pat).test(prop)) {
-              (0, util_1.checkStrictMode)(it, `property ${prop} matches pattern ${pat} (use allowMatchingProperties)`);
+          for (const prop2 in checkProperties) {
+            if (new RegExp(pat).test(prop2)) {
+              (0, util_1.checkStrictMode)(it, `property ${prop2} matches pattern ${pat} (use allowMatchingProperties)`);
             }
           }
         }
@@ -19808,8 +19808,8 @@ function readingFiles(root, base, head, config, notes, excluded = []) {
   return git2(["--numstat", "-z"]).split("\0").filter(Boolean).map((stat) => {
     const [, added, removed, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(stat);
     const change = changes.find((f) => (f.to ?? f.from) === path);
-    const at2 = change?.to === null ? "base" : "head";
-    const deleted = at2 === "base";
+    const at3 = change?.to === null ? "base" : "head";
+    const deleted = at3 === "base";
     const removals = deleted ? [] : (change?.hunks ?? []).filter(removesLines);
     const first = deleted ? change?.hunks[0] : removals[0] ?? change?.hunks[0];
     return {
@@ -19817,7 +19817,7 @@ function readingFiles(root, base, head, config, notes, excluded = []) {
       kind: classifyPath(path, config),
       changed: (Number(added) || 0) + (Number(removed) || 0),
       line: Math.max(1, first?.[deleted ? "oldStart" : "newStart"] ?? 1),
-      at: at2,
+      at: at3,
       removed: deleted || removals.length > 0,
       ...removals.length ? {
         removedLines: removals.reduce((n, h) => n + substantive(h.removed) - substantive(h.added), 0),
@@ -19863,13 +19863,13 @@ function exactVerdict(row) {
 }
 function removalEvidence(file, rows) {
   const numbered = rows.map((row, i) => ({ ...row, n: i + 1, known: row.known && (!SETTLED_VERDICTS.includes(row.verdict) || exactVerdict(row)) }));
-  const cite = (list) => list.map((row) => `row ${row.n}: ${row.known ? row.verdict : "unknown verdict"}`).join(", ");
+  const cite = (list2) => list2.map((row) => `row ${row.n}: ${row.known ? row.verdict : "unknown verdict"}`).join(", ");
   const open = numbered.filter((row) => (!row.known || !SETTLED_VERDICTS.includes(row.verdict)) && namesLoosely(spelled(row.text), file.path));
   if (open.length) return { reason: `Removed behaviour not fully replaced (explain ${cite(open)})` };
   if (!file.removed) return {};
-  const settling = numbered.filter((row) => row.known && SETTLED_VERDICTS.includes(row.verdict)).map((row) => ({ row, at: pathLocations(spelled(baseCell(row.text)), file.path) })).filter(({ at: at2 }) => at2.length);
+  const settling = numbered.filter((row) => row.known && SETTLED_VERDICTS.includes(row.verdict)).map((row) => ({ row, at: pathLocations(spelled(baseCell(row.text)), file.path) })).filter(({ at: at3 }) => at3.length);
   const ranges = file.at === "base" ? void 0 : file.removedRanges;
-  const covers = (range) => settling.filter(({ at: at2 }) => at2.some((lines) => lines && lines[0] <= range[1] + NEARBY_LINES && lines[1] >= range[0] - NEARBY_LINES));
+  const covers = (range) => settling.filter(({ at: at3 }) => at3.some((lines) => lines && lines[0] <= range[1] + NEARBY_LINES && lines[1] >= range[0] - NEARBY_LINES));
   const uncovered = ranges ? ranges.filter((range) => !covers(range).length) : settling.length ? [] : [void 0];
   if (!uncovered.length) {
     const used = ranges ? settling.filter((s) => ranges.some((range) => covers(range).includes(s))) : settling;
@@ -20730,13 +20730,167 @@ var init_settings = __esm({
   }
 });
 
+// scripts/review/log-cache.ts
+var LOG_CHUNK, DAY;
+var init_log_cache = __esm({
+  "scripts/review/log-cache.ts"() {
+    "use strict";
+    init_repo();
+    LOG_CHUNK = 1 << 20;
+    DAY = 24 * 60 * 60 * 1e3;
+  }
+});
+
 // scripts/review/logs.ts
-var noTokens, addTokens, inputOf, RUN_STEM, RUN_ID, STAGE_NAMES, REPLY_LINE;
+function jsonLine(line, partial, onBad) {
+  if (!line.trim()) return void 0;
+  try {
+    return JSON.parse(line);
+  } catch {
+    if (!partial) onBad();
+    return void 0;
+  }
+}
+function claudeEntry(d) {
+  if (typeof d.type !== "string") return null;
+  const message = isObject2(d.message) ? d.message : void 0;
+  if ((d.type === "user" || d.type === "assistant") && !message) return null;
+  return {
+    type: d.type,
+    ts: str(d.timestamp) ?? "",
+    isMeta: !!d.isMeta,
+    isSidechain: !!d.isSidechain,
+    agentId: d.agentId,
+    ...typeof d.cwd === "string" ? { cwd: d.cwd } : {},
+    ...message ? { message } : {},
+    ...message && idOf(message.id ?? d.requestId ?? d.uuid) !== void 0 ? { key: idOf(message.id ?? d.requestId ?? d.uuid) } : {}
+  };
+}
+function claudePrompt(d) {
+  if (d.type !== "user" || d.isMeta) return null;
+  const c = d.message?.content;
+  if (typeof c === "string") return c.startsWith("<system-reminder>") ? null : c;
+  if (!isArray(c) || c.some((b) => prop(b, "type") === "tool_result")) return null;
+  const texts = c.flatMap((b) => {
+    const text2 = prop(b, "type") === "text" ? str(prop(b, "text")) : void 0;
+    return text2 !== void 0 && !text2.startsWith("<system-reminder>") ? [text2] : [];
+  });
+  return texts.length ? texts.join("\n") : null;
+}
+function claudeTokens(u) {
+  return {
+    input: num(prop(u, "input_tokens")),
+    cacheWrite: num(prop(u, "cache_creation_input_tokens")),
+    cacheRead: num(prop(u, "cache_read_input_tokens")),
+    output: num(prop(u, "output_tokens"))
+  };
+}
+function savedEvents(raw) {
+  if (!isArray(raw)) throw new Error("bad events");
+  for (const e of raw) {
+    const ok = isObject2(e) && typeof e.ts === "string" && (e.kind === "prompt" && typeof e.text === "string" || e.kind === "call" && typeof e.text === "string" && (e.result === void 0 || typeof e.result === "string") || e.kind === "usage" && typeof e.model === "string" && isTokens(e.tokens));
+    if (!ok) throw new Error("bad event");
+  }
+  return raw;
+}
+function codexLine(d) {
+  if (typeof d.type !== "string") return null;
+  const payload = d.payload ?? {};
+  if (CODEX_PAYLOADS.has(d.type) && !isObject2(payload)) return null;
+  const p = isObject2(payload) ? payload : {};
+  if ((d.type === "event_msg" || d.type === "response_item") && typeof p.type !== "string") return null;
+  return { type: d.type, ts: str(d.timestamp) ?? "", p };
+}
+function isGuardian(p) {
+  const sub = at(p, "source", "subagent");
+  return prop(sub, "other") === "guardian" || sub === "guardian" || p.originator === "codex-auto-review" || at(p, "source", "other") === "guardian";
+}
+function parentThread(p, depth = 0) {
+  if (!isObject2(p) || depth > 4) return void 0;
+  for (const [key, value] of Object.entries(p)) {
+    if (/^(parent_thread_id|parent_session_id|parent_conversation_id|parent_id|forked_from_id|forked_from)$/.test(key) && typeof value === "string" && value) return value;
+  }
+  for (const value of Object.values(p)) {
+    const found = parentThread(value, depth + 1);
+    if (found) return found;
+  }
+  return void 0;
+}
+function codexInput(raw) {
+  if (typeof raw !== "string") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+function codexShellResults(raw) {
+  const blocks = isArray(raw) ? raw : [raw];
+  return blocks.flatMap((block) => {
+    let value = typeof block === "string" ? block : prop(block, "text") ?? block;
+    if (typeof value === "string") {
+      const native = /^(?:Chunk ID: .*\n)?Wall time: .*\n(?:Process exited with code (-?\d+)|Process running with session ID (\d+))/.exec(value);
+      if (native) {
+        const body = value.indexOf("\nOutput:\n");
+        return [{ output: body >= 0 ? value.slice(body + 9) : value, ...native[2] ? { sessionId: Number(native[2]) } : {}, finished: native[1] !== void 0 }];
+      }
+      try {
+        value = JSON.parse(value);
+      } catch {
+        return [];
+      }
+    }
+    const output = prop(value, "output");
+    if (typeof output !== "string" || typeof prop(value, "wall_time_seconds") !== "number") return [];
+    const sessionId = prop(value, "session_id");
+    return [{ output, sessionId: typeof sessionId === "number" ? sessionId : void 0, finished: typeof prop(value, "exit_code") === "number" }];
+  });
+}
+function shellOwners(text2, shells, polls) {
+  const called = [...text2.matchAll(/\btools\.(exec_command|write_stdin)\s*\(([^)]*)\)/g)].map(([, tool, args]) => tool === "write_stdin" ? Number(/\bsession_id\\?["']?\s*:\s*(\d+)/.exec(args)?.[1] ?? NaN) : void 0);
+  const inOrder = called.length === shells.length && called.every((id, i) => id === void 0 ? shells[i].sessionId === void 0 || !polls.includes(shells[i].sessionId) : Number.isInteger(id) && (shells[i].sessionId ?? id) === id);
+  if (inOrder) return called;
+  const owners = shells.map(({ sessionId }) => sessionId !== void 0 && polls.includes(sessionId) ? sessionId : void 0);
+  const left = [...new Set(polls)].filter((id) => !owners.includes(id));
+  const unnamed = shells.flatMap(({ sessionId }, i) => sessionId === void 0 ? [i] : []);
+  if (left.length === 1 && unnamed.length === 1) owners[unnamed[0]] = left[0];
+  return owners;
+}
+function resultText(raw) {
+  const text2 = typeof raw === "string" ? raw : isArray(raw) ? raw.map((b) => typeof b === "string" ? b : str(prop(b, "text")) ?? "").join("\n") : JSON.stringify(raw ?? "");
+  return keptOutput(text2);
+}
+function keptOutput(text2) {
+  if (text2.length <= OUTPUT_HEAD) return text2;
+  const kept2 = [];
+  let at3 = 0;
+  for (const line of text2.split("\n")) {
+    if (REPLY_LINE.test(line)) kept2.push(line);
+    else if (at3 < OUTPUT_HEAD) kept2.push(line.slice(0, OUTPUT_HEAD - at3));
+    at3 += line.length + 1;
+  }
+  return kept2.join("\n");
+}
+function codexCallText(raw) {
+  let args = raw;
+  if (typeof raw === "string") {
+    try {
+      args = JSON.parse(raw);
+    } catch {
+      return raw;
+    }
+  }
+  const command = prop(args, "command");
+  if (isArray(command) && command.every((a) => typeof a === "string")) return command.join(" ");
+  return typeof raw === "string" ? raw : JSON.stringify(raw);
+}
+var noTokens, addTokens, inputOf, num, isObject2, prop, at, str, idOf, isArray, list, hasCounts, ClaudeLog, isTokens, CODEX_PAYLOADS, CodexLog, OUTPUT_HEAD, RUN_STEM, RUN_ID, STAGE_NAMES, REPLY_LINE, CLAUDE, CODEX;
 var init_logs = __esm({
   "scripts/review/logs.ts"() {
     "use strict";
     init_target();
     init_runs();
+    init_log_cache();
     noTokens = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
     addTokens = (a, b) => {
       a.input += b.input;
@@ -20745,10 +20899,325 @@ var init_logs = __esm({
       a.output += b.output;
     };
     inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
+    num = (x) => typeof x === "number" && Number.isFinite(x) ? x : 0;
+    isObject2 = (x) => typeof x === "object" && x !== null;
+    prop = (x, key) => isObject2(x) ? x[key] : void 0;
+    at = (x, ...keys) => keys.reduce(prop, x);
+    str = (x) => typeof x === "string" ? x : void 0;
+    idOf = (x) => typeof x === "string" ? x : typeof x === "number" ? String(x) : void 0;
+    isArray = (x) => Array.isArray(x);
+    list = (x) => isArray(x) ? x : [];
+    hasCounts = (x, ...keys) => isObject2(x) && keys.some((key) => typeof x[key] === "number");
+    ClaudeLog = class _ClaudeLog {
+      constructor(id) {
+        this.id = id;
+      }
+      id;
+      streams = /* @__PURE__ */ new Map();
+      usageById = /* @__PURE__ */ new Map();
+      callById = /* @__PURE__ */ new Map();
+      /** The first sessionId logged: every stream of the file is that conversation's. */
+      sessionId;
+      unrecognised = 0;
+      text(line, partial) {
+        const d = jsonLine(line, partial, () => this.unrecognised++);
+        if (d !== void 0) this.entry(d);
+      }
+      entry(raw) {
+        if (!isObject2(raw)) {
+          this.unrecognised++;
+          return;
+        }
+        if (this.sessionId === void 0 && typeof raw.sessionId === "string") this.sessionId = raw.sessionId;
+        const d = claudeEntry(raw);
+        if (!d) {
+          this.unrecognised++;
+          return;
+        }
+        const { ts } = d;
+        if (d.type === "assistant" && d.message?.usage && !hasCounts(d.message.usage, "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")) {
+          this.unrecognised++;
+        }
+        if (d.type === "user") {
+          for (const b of list(d.message?.content)) {
+            const use15 = prop(b, "type") === "tool_result" ? str(prop(b, "tool_use_id")) : void 0;
+            const call = use15 === void 0 ? void 0 : this.callById.get(use15);
+            if (call) call.result = resultText(prop(b, "content"));
+          }
+        }
+        const said = claudePrompt(d);
+        if (said !== null) {
+          this.stream(d).events.push({ kind: "prompt", ts, text: said });
+          return;
+        }
+        if (d.type !== "assistant" || !d.message) return;
+        const m = d.message;
+        const { key } = d;
+        const model = String(m.model ?? "unknown");
+        if (m.usage) {
+          const u = m.usage;
+          const record3 = (id, ev) => {
+            const seen = id ? this.usageById.get(id) : void 0;
+            if (seen) seen.tokens = ev.tokens;
+            else {
+              if (id) this.usageById.set(id, ev);
+              this.stream(d).events.push(ev);
+            }
+          };
+          record3(key, { kind: "usage", ts, model, tokens: claudeTokens(u), ...key !== void 0 ? { msg: key } : {} });
+          list(prop(u, "iterations")).forEach((iteration, i) => {
+            const type = prop(iteration, "type");
+            if (typeof type !== "string" || type === "message") return;
+            record3(key === void 0 ? void 0 : `${key}\0${i}`, {
+              kind: "usage",
+              ts,
+              model: String(prop(iteration, "model") ?? m.model ?? "unknown"),
+              ...key !== void 0 ? { msg: key } : {},
+              role: type.replace(/_message$/, ""),
+              tokens: claudeTokens(iteration)
+            });
+          });
+        }
+        for (const b of list(m.content)) {
+          if (prop(b, "type") !== "tool_use") continue;
+          const input = prop(b, "input");
+          const call = {
+            kind: "call",
+            ts,
+            text: JSON.stringify(input ?? {}),
+            ...key !== void 0 ? { msg: key } : {},
+            name: String(prop(b, "name") ?? ""),
+            ...input !== void 0 ? { input } : {},
+            ...d.cwd !== void 0 ? { cwd: d.cwd } : {}
+          };
+          const use15 = str(prop(b, "id"));
+          if (use15 !== void 0) this.callById.set(use15, call);
+          this.stream(d).events.push(call);
+        }
+      }
+      stream(d) {
+        const inSubagentFile = /\/subagents\//.test(this.id);
+        const key = d.isSidechain && !inSubagentFile ? `${this.id}#${d.agentId ?? "sidechain"}` : this.id;
+        let s = this.streams.get(key);
+        if (!s) this.streams.set(key, s = { id: key, ...key !== this.id || inSubagentFile ? { subagent: true } : {}, events: [] });
+        return s;
+      }
+      /** The file's streams. Subagent entries carry their parent's sessionId; without one, a subagent file (`<session>/subagents/agent-x.jsonl`) belongs to `<session>.jsonl`. */
+      output() {
+        const session = this.sessionId ?? this.id.replace(/\/subagents\/[^/]*$/, ".jsonl");
+        return [...this.streams.values()].filter((s) => s.events.length).map(({ id, subagent, events }) => ({ id, tool: "claude", session, ...subagent ? { subagent } : {}, events }));
+      }
+      save() {
+        const streams = [...this.streams.values()];
+        const places = /* @__PURE__ */ new Map();
+        streams.forEach((s, i) => s.events.forEach((e, j) => places.set(e, [i, j])));
+        const placed = (map) => [...map].map(([id, e]) => [id, ...places.get(e)]);
+        return {
+          streams,
+          usage: placed(this.usageById),
+          calls: placed(this.callById),
+          ...this.sessionId !== void 0 ? { sessionId: this.sessionId } : {},
+          unrecognised: this.unrecognised
+        };
+      }
+      static restore(id, raw) {
+        const log = new _ClaudeLog(id);
+        if (!isObject2(raw) || !isArray(raw.streams) || !Number.isSafeInteger(raw.unrecognised)) throw new Error("not a Claude log state");
+        const streams = raw.streams.map((s) => {
+          if (!isObject2(s) || typeof s.id !== "string" || s.subagent !== void 0 && s.subagent !== true) throw new Error("bad stream");
+          return { id: s.id, ...s.subagent ? { subagent: true } : {}, events: savedEvents(s.events) };
+        });
+        for (const s of streams) log.streams.set(s.id, s);
+        const find = (entry, kind) => {
+          if (!isArray(entry) || entry.length !== 3 || typeof entry[0] !== "string" || typeof entry[1] !== "number" || typeof entry[2] !== "number") {
+            throw new Error("bad place");
+          }
+          const e = streams[entry[1]]?.events[entry[2]];
+          if (!e || e.kind !== kind) throw new Error("bad place");
+          return [entry[0], e];
+        };
+        for (const entry of list(raw.usage)) log.usageById.set(...find(entry, "usage"));
+        for (const entry of list(raw.calls)) log.callById.set(...find(entry, "call"));
+        if (raw.sessionId !== void 0 && typeof raw.sessionId !== "string") throw new Error("bad session");
+        log.sessionId = raw.sessionId;
+        log.unrecognised = raw.unrecognised;
+        return log;
+      }
+    };
+    isTokens = (t) => isObject2(t) && ["input", "cacheWrite", "cacheRead", "output"].every((k) => typeof t[k] === "number");
+    CODEX_PAYLOADS = /* @__PURE__ */ new Set(["session_meta", "turn_context", "event_msg", "response_item"]);
+    CodexLog = class _CodexLog {
+      constructor(id) {
+        this.id = id;
+        this.session = id;
+      }
+      id;
+      events = [];
+      model = "unknown";
+      last = { input: 0, cached: 0, output: 0 };
+      session;
+      subagent = false;
+      thread;
+      cwd;
+      guardian;
+      callById = /* @__PURE__ */ new Map();
+      shellSessions = /* @__PURE__ */ new Map();
+      shellPolls = /* @__PURE__ */ new Map();
+      unrecognised = 0;
+      text(line, partial) {
+        const d = jsonLine(line, partial, () => this.unrecognised++);
+        if (d !== void 0) this.entry(d);
+      }
+      entry(raw) {
+        const d = isObject2(raw) ? codexLine(raw) : null;
+        if (!d) {
+          this.unrecognised++;
+          return;
+        }
+        const { ts, p } = d;
+        const events = this.events;
+        if (d.type === "event_msg" && p.type === "token_count" && isObject2(p.info) && !hasCounts(p.info.total_token_usage, "input_tokens", "output_tokens")) {
+          this.unrecognised++;
+        }
+        const named = at(p, "source", "subagent", "thread_spawn", "parent_thread_id") ?? p.session_id ?? p.id;
+        if (d.type === "session_meta" && isGuardian(p)) {
+          this.thread = str(p.id) ?? this.thread;
+          this.session = this.thread ?? this.session;
+          this.cwd = str(p.cwd) ?? this.cwd;
+          const parent = parentThread(p);
+          this.guardian = parent ? { parent } : {};
+        } else if (d.type === "session_meta" && typeof named === "string") {
+          this.session = named;
+          this.subagent = !!at(p, "source", "subagent");
+          this.thread = str(p.id) ?? this.thread;
+          this.cwd = str(p.cwd) ?? this.cwd;
+        } else if (d.type === "turn_context" && p.model) {
+          this.model = String(p.model);
+          this.cwd ??= str(p.cwd);
+        } else if (d.type === "event_msg" && p.type === "user_message") events.push({ kind: "prompt", ts, text: str(p.message) ?? "" });
+        else if (d.type === "event_msg" && p.type === "item_completed" && at(p, "item", "type") === "UserMessage") {
+          events.push({ kind: "prompt", ts, text: list(at(p, "item", "content")).map((c) => str(prop(c, "text")) ?? "").join("") });
+        } else if (d.type === "event_msg" && p.type === "token_count" && at(p, "info", "total_token_usage")) {
+          const t = at(p, "info", "total_token_usage");
+          const now2 = { input: num(prop(t, "input_tokens")), cached: num(prop(t, "cached_input_tokens")), output: num(prop(t, "output_tokens")) };
+          const last = this.last;
+          const step = {
+            input: Math.max(0, now2.input - last.input),
+            cached: Math.max(0, now2.cached - last.cached),
+            output: Math.max(0, now2.output - last.output)
+          };
+          this.last = now2;
+          if (!step.input && !step.output) return;
+          const cacheRead = Math.min(step.cached, step.input);
+          events.push({ kind: "usage", ts, model: this.model, tokens: { input: step.input - cacheRead, cacheWrite: 0, cacheRead, output: step.output } });
+        } else if (d.type === "response_item" && /^(function_call|custom_tool_call|local_shell_call)$/.test(String(p.type))) {
+          const raw2 = p.arguments ?? p.input ?? p.action ?? {};
+          const input = codexInput(raw2);
+          const call = { kind: "call", ts, text: codexCallText(raw2), name: String(p.name ?? p.type), ...input !== void 0 ? { input } : {} };
+          if (/(?:^|\.)write_stdin$/.test(String(p.name ?? "")) || /\btools\.write_stdin\s*\(/.test(call.text)) {
+            this.shellPolls.set(call, [...call.text.matchAll(/\bsession_id\\?["']?\s*:\s*(\d+)/g)].map((match) => Number(match[1])));
+          }
+          if (typeof p.call_id === "string") this.callById.set(p.call_id, call);
+          events.push(call);
+        } else if (d.type === "response_item" && /_call_output$/.test(String(p.type))) {
+          const call = typeof p.call_id === "string" ? this.callById.get(p.call_id) : void 0;
+          if (call) {
+            const shells = codexShellResults(p.output);
+            call.result = shells.length ? keptOutput(shells.map(({ output }) => output).join("\n")) : resultText(p.output);
+            const polls = this.shellPolls.get(call) ?? [];
+            shellOwners(call.text, shells, polls).forEach((polled, i) => {
+              const shell = shells[i];
+              if (polled === void 0) {
+                if (shell.sessionId !== void 0 && !shell.finished) this.shellSessions.set(shell.sessionId, call);
+                return;
+              }
+              const origin = this.shellSessions.get(polled);
+              if (origin && origin !== call) origin.result = keptOutput((origin.result ?? "") + "\n" + shell.output);
+              if (shell.finished) this.shellSessions.delete(polled);
+            });
+          }
+        }
+      }
+      output() {
+        const { id, session, subagent, thread, cwd: cwd2, guardian, events } = this;
+        return {
+          id,
+          tool: "codex",
+          session,
+          ...subagent ? { subagent } : {},
+          ...thread ? { thread } : {},
+          ...cwd2 ? { cwd: cwd2 } : {},
+          ...guardian ? { guardian } : {},
+          events
+        };
+      }
+      save() {
+        const index = /* @__PURE__ */ new Map();
+        this.events.forEach((e, i) => index.set(e, i));
+        return {
+          events: this.events,
+          model: this.model,
+          last: this.last,
+          session: this.session,
+          subagent: this.subagent,
+          ...this.thread !== void 0 ? { thread: this.thread } : {},
+          ...this.cwd !== void 0 ? { cwd: this.cwd } : {},
+          ...this.guardian ? { guardian: this.guardian } : {},
+          calls: [...this.callById].map(([id, e]) => [id, index.get(e)]),
+          shells: [...this.shellSessions].map(([id, e]) => [id, index.get(e)]),
+          polls: [...this.shellPolls].map(([e, ids]) => [index.get(e), ids]),
+          unrecognised: this.unrecognised
+        };
+      }
+      static restore(id, raw) {
+        const log = new _CodexLog(id);
+        if (!isObject2(raw) || typeof raw.model !== "string" || typeof raw.session !== "string" || typeof raw.subagent !== "boolean" || !Number.isSafeInteger(raw.unrecognised)) throw new Error("not a Codex log state");
+        const last = raw.last;
+        if (!isObject2(last) || typeof last.input !== "number" || typeof last.cached !== "number" || typeof last.output !== "number") throw new Error("bad counts");
+        if (raw.thread !== void 0 && typeof raw.thread !== "string" || raw.cwd !== void 0 && typeof raw.cwd !== "string") throw new Error("bad thread");
+        const guardian = raw.guardian;
+        if (guardian !== void 0 && (!isObject2(guardian) || guardian.parent !== void 0 && typeof guardian.parent !== "string")) throw new Error("bad guardian");
+        const events = savedEvents(raw.events);
+        const call = (i) => {
+          const e = typeof i === "number" ? events[i] : void 0;
+          if (!e || e.kind !== "call") throw new Error("bad place");
+          return e;
+        };
+        const pairs2 = (x) => list(x).map((pair) => {
+          if (!isArray(pair) || pair.length !== 2) throw new Error("bad pair");
+          return pair;
+        });
+        for (const [key, i] of pairs2(raw.calls)) {
+          if (typeof key !== "string") throw new Error("bad call id");
+          log.callById.set(key, call(i));
+        }
+        for (const [key, i] of pairs2(raw.shells)) {
+          if (typeof key !== "number") throw new Error("bad shell id");
+          log.shellSessions.set(key, call(i));
+        }
+        for (const [i, ids] of pairs2(raw.polls)) {
+          if (!isArray(ids) || !ids.every((x) => typeof x === "number")) throw new Error("bad polls");
+          log.shellPolls.set(call(i), ids);
+        }
+        log.events = events;
+        log.model = raw.model;
+        log.last = { input: last.input, cached: last.cached, output: last.output };
+        log.session = raw.session;
+        log.subagent = raw.subagent;
+        log.thread = raw.thread;
+        log.cwd = raw.cwd;
+        log.guardian = guardian && (typeof guardian.parent === "string" ? { parent: guardian.parent } : {});
+        log.unrecognised = raw.unrecognised;
+        return log;
+      }
+    };
+    OUTPUT_HEAD = 2e3;
     RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
     RUN_ID = String.raw`${RUN_STEM}-\d+`;
     STAGE_NAMES = STAGES.join("|");
     REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
+    CLAUDE = { host: "claude", fresh: (path) => new ClaudeLog(path), restore: ClaudeLog.restore };
+    CODEX = { host: "codex", fresh: (path) => new CodexLog(path), restore: CodexLog.restore };
   }
 });
 
@@ -21510,8 +21979,8 @@ function mechanicalSection(summary) {
   if (!summary?.groups.length) return void 0;
   const lines = summary.groups.map((group) => group.boundary ? `- Rename ${renameName(group)} in ${group.hunks} places, reviewed as separate changes because it crosses a boundary: ${codeSpan(group.boundary.name)} ${group.boundary.reason}${group.boundary.at ? ` (${codeSpan(`${group.boundary.at.path}:${group.boundary.at.line}`)})` : ""}.` : `- Rename ${renameName(group)} in ${group.hunks} places across ${group.files.length} ${group.files.length === 1 ? "file" : "files"}.`);
   lines.push(summary.residual.length ? `- Not part of the rename: ${locations(summary.residual)}.` : "- Not part of the rename: nothing.");
-  for (const { name, total, at: at2, failed } of summary.leftovers) {
-    lines.push(failed ? `- Old name ${codeSpan(name)}: the search at the head failed.` : total ? `- Old name ${codeSpan(name)} still at the head ${total} ${total === 1 ? "time" : "times"}: ${locations(at2)}.` : `- Old name ${codeSpan(name)}: none left at the head.`);
+  for (const { name, total, at: at3, failed } of summary.leftovers) {
+    lines.push(failed ? `- Old name ${codeSpan(name)}: the search at the head failed.` : total ? `- Old name ${codeSpan(name)} still at the head ${total} ${total === 1 ? "time" : "times"}: ${locations(at3)}.` : `- Old name ${codeSpan(name)}: none left at the head.`);
   }
   return `## Mechanical changes
 ${lines.join("\n")}`;
@@ -21837,7 +22306,7 @@ var init_report = __esm({
     generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text2) => text2.trim().replace(/\s+/g, " ");
     LOCATIONS_SHOWN = 10;
-    locations = (at2) => at2.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at2.length > LOCATIONS_SHOWN ? ` and ${at2.length - LOCATIONS_SHOWN} more` : "");
+    locations = (at3) => at3.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at3.length > LOCATIONS_SHOWN ? ` and ${at3.length - LOCATIONS_SHOWN} more` : "");
     renameName = ({ substitutions }) => substitutions.slice(0, 3).map(({ from, to, count: count3 }) => `${codeSpan(`${from} \u2192 ${to}`)}${substitutions.length > 1 ? ` (${count3})` : ""}`).join(", ") + (substitutions.length > 3 ? ` and ${substitutions.length - 3} more` : "");
     CODE_REVIEW_REPORT = {
       renderRun: renderCodeReviewRun,
@@ -23332,12 +23801,12 @@ function boundaryOf(name, lines) {
   if (name.length >= 4 && ENV_NAME.test(name)) return { name, reason: "looks like an env var name" };
   for (const { path, line, text: text2 } of lines) {
     if (!hasWord(text2, name)) continue;
-    const at2 = { path, line };
-    if (DATA_FILE.test(path)) return { name, reason: "is in a data or config file", at: at2 };
+    const at3 = { path, line };
+    if (DATA_FILE.test(path)) return { name, reason: "is in a data or config file", at: at3 };
     if (PROSE_FILE.test(path)) continue;
-    if (EXPORT_LINE.test(text2)) return { name, reason: "is on an exported or public line", at: at2 };
-    if (stringContents(text2).some((s) => hasWord(s, name))) return { name, reason: "is in a string or quoted key", at: at2 };
-    if (new RegExp(`\\benv\\.${word(name)}(?![\\w$])`).test(text2)) return { name, reason: "is read from the environment", at: at2 };
+    if (EXPORT_LINE.test(text2)) return { name, reason: "is on an exported or public line", at: at3 };
+    if (stringContents(text2).some((s) => hasWord(s, name))) return { name, reason: "is in a string or quoted key", at: at3 };
+    if (new RegExp(`\\benv\\.${word(name)}(?![\\w$])`).test(text2)) return { name, reason: "is read from the environment", at: at3 };
   }
   return void 0;
 }
@@ -23851,8 +24320,8 @@ function buildReport(purpose, level) {
 }
 function perStage(of) {
   return Object.fromEntries(STAGES.flatMap((stage) => {
-    const list = of(stage);
-    return list.length ? [[stage, list]] : [];
+    const list2 = of(stage);
+    return list2.length ? [[stage, list2]] : [];
   }));
 }
 function build(purpose, level) {
@@ -24068,8 +24537,8 @@ var init_profiles = __esm({
 // scripts/review/stage-yield.ts
 function byStage(a, b) {
   const order = (stage) => {
-    const at2 = STAGES2.indexOf(stage);
-    return stage === UNATTRIBUTED ? STAGES2.length + 1 : at2 < 0 ? STAGES2.length : at2;
+    const at3 = STAGES2.indexOf(stage);
+    return stage === UNATTRIBUTED ? STAGES2.length + 1 : at3 < 0 ? STAGES2.length : at3;
   };
   return order(a) - order(b) || a.localeCompare(b);
 }
@@ -28984,9 +29453,9 @@ function findOSCTerminatorIndex(string, startIndex) {
   }
   return -1;
 }
-function findSGRSequenceEndIndex(str) {
-  for (let index = 2; index < str.length; index++) {
-    const charCode = str.charCodeAt(index);
+function findSGRSequenceEndIndex(str2) {
+  for (let index = 2; index < str2.length; index++) {
+    const charCode = str2.charCodeAt(index);
     if (charCode === CC_M)
       return index;
     if (charCode === CC_SEMI)
@@ -29027,19 +29496,19 @@ function splitCompoundSGRSequences(code) {
   }
   return ret.map((part) => `\x1B[${part}m`);
 }
-function tokenize(str, endChar = Number.POSITIVE_INFINITY) {
+function tokenize(str2, endChar = Number.POSITIVE_INFINITY) {
   const ret = [];
   let visible = 0;
   let codeEndIndex = 0;
-  for (const { segment, index } of segmenter3.segment(str)) {
+  for (const { segment, index } of segmenter3.segment(str2)) {
     if (index < codeEndIndex)
       continue;
     const codePoint = segment.codePointAt(0);
     if (ESCAPES3.has(codePoint)) {
       let code;
-      const nextCodePoint = str.codePointAt(index + 1);
+      const nextCodePoint = str2.codePointAt(index + 1);
       if (nextCodePoint === CC_OSC) {
-        code = parseLinkCode(str, index);
+        code = parseLinkCode(str2, index);
         if (code) {
           ret.push({
             type: "ansi",
@@ -29047,7 +29516,7 @@ function tokenize(str, endChar = Number.POSITIVE_INFINITY) {
             endCode: getEndCode(code)
           });
         } else {
-          code = parseOSCSequence(str, index);
+          code = parseOSCSequence(str2, index);
           if (code) {
             ret.push({
               type: "control",
@@ -29056,7 +29525,7 @@ function tokenize(str, endChar = Number.POSITIVE_INFINITY) {
           }
         }
       } else if (nextCodePoint === CC_CSI) {
-        code = parseSGRSequence(str, index);
+        code = parseSGRSequence(str2, index);
         if (code) {
           const codes = splitCompoundSGRSequences(code);
           for (const individualCode of codes) {
@@ -34493,7 +34962,7 @@ var lineOf = (line) => typeof line === "number" && Number.isInteger(line) && lin
 function locationOf(finding) {
   return "path" in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
 }
-var locationText = (at2) => at2 ? `${at2.path}:${at2.line ?? 1}` : "";
+var locationText = (at3) => at3 ? `${at3.path}:${at3.line ?? 1}` : "";
 var titleOf2 = (finding) => finding.title ?? finding.rule;
 var disputed = (finding) => "verification" in finding && finding.verification?.outcome === "disputed";
 function verdictOf2(review) {
@@ -34578,8 +35047,8 @@ function sanitize(value) {
   return value;
 }
 function findingMarkdown(finding, mark) {
-  const at2 = locationOf(finding);
-  const lines = [`- **${titleOf2(finding)}** (${finding.category}, risk ${finding.risk})${at2 ? ` \`${locationText(at2)}\`` : ""}`];
+  const at3 = locationOf(finding);
+  const lines = [`- **${titleOf2(finding)}** (${finding.category}, risk ${finding.risk})${at3 ? ` \`${locationText(at3)}\`` : ""}`];
   lines.push(`  - Evidence (${finding.evidence.kind}): ${finding.evidence.text}`);
   if (finding.what) lines.push(`  - Check: ${finding.what}`);
   if (finding.reason) lines.push(`  - Why: ${finding.reason}`);
@@ -34811,8 +35280,8 @@ var keptCommands = () => [...new Set(kept.values())];
 function waitingMessage(commands2) {
   const names = commands2.length ? commands2 : ["a command"];
   const several = names.length > 1;
-  const list = several ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-  return `reviewkit ui: ${list} ${several ? "are" : "is"} still running; waiting for ${several ? "them" : "it"} to finish (ctrl-c stops ${several ? "them" : "it"})`;
+  const list2 = several ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return `reviewkit ui: ${list2} ${several ? "are" : "is"} still running; waiting for ${several ? "them" : "it"} to finish (ctrl-c stops ${several ? "them" : "it"})`;
 }
 var SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 var dying;
@@ -35421,9 +35890,9 @@ function Pane({ title: title3, tabs, active = 0, right, width, height, focused, 
 var TAB_GAP = "   ";
 function tabStrip(tabs, active, width) {
   const text2 = (tab) => `${tab.label}${tab.count !== void 0 ? ` ${tab.count}` : ""}`;
-  const at2 = Math.max(0, Math.min(active, tabs.length - 1));
-  let first = at2;
-  let last = at2;
+  const at3 = Math.max(0, Math.min(active, tabs.length - 1));
+  let first = at3;
+  let last = at3;
   const span = (a, b) => tabs.slice(a, b + 1).reduce((n, tab) => n + text2(tab).length, 0) + (b - a) * TAB_GAP.length + (a > 0 ? 2 : 0) + (b < tabs.length - 1 ? 2 : 0);
   for (let grew = true; grew; ) {
     grew = false;
@@ -35446,9 +35915,9 @@ function tabStrip(tabs, active, width) {
   if (first > 0) push("\u2039 ");
   for (let i = first; i <= last; i++) {
     if (i > first) push(TAB_GAP);
-    const label = i === at2 ? truncate(text2(tabs[i]), Math.max(1, width - column - (last < tabs.length - 1 ? 2 : 0))) : text2(tabs[i]);
-    if (i === at2) under = [column, column + label.length];
-    push(label, i === at2);
+    const label = i === at3 ? truncate(text2(tabs[i]), Math.max(1, width - column - (last < tabs.length - 1 ? 2 : 0))) : text2(tabs[i]);
+    if (i === at3) under = [column, column + label.length];
+    push(label, i === at3);
   }
   if (last < tabs.length - 1) push(" \u203A");
   return { parts, under };
@@ -35658,13 +36127,13 @@ function KeyHelp({ screen, width, height, onClose, hide, onLeave }) {
   const rows = helpRows(paneWidth - PANE_X, screen, gone).slice(1);
   const bodyHeight = Math.max(1, body.height - PANE_Y);
   const last = Math.max(0, rows.length - bodyHeight);
-  const at2 = Math.min(top, last);
+  const at3 = Math.min(top, last);
   use_input_default((input, key) => {
     if (key.escape || input === "?" || input === "q" || key.return) return onClose();
-    if (input === "j" || key.downArrow) return setTop(Math.min(at2 + 1, last));
-    if (input === "k" || key.upArrow) return setTop(Math.max(0, at2 - 1));
+    if (input === "j" || key.downArrow) return setTop(Math.min(at3 + 1, last));
+    if (input === "k" || key.upArrow) return setTop(Math.max(0, at3 - 1));
   }, { isActive: active });
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Shell, { width, height, crumb: `${SCREEN_NAMES[screen].toLowerCase()}  \u203A  keys`, mode: "HELP", keys: [...last ? ["\u2191/\u2193 scroll"] : [], "esc close"], onLeave, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Box_default, { width: body.width, height: body.height, justifyContent: "center", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Pane, { title: `Keys: ${SCREEN_NAMES[screen]}`, width: paneWidth, height: body.height, focused: true, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Viewport, { rows, focus: [at2, Math.min(rows.length - 1, at2 + bodyHeight - 1)], height: bodyHeight, width: paneWidth - PANE_X }) }) }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Shell, { width, height, crumb: `${SCREEN_NAMES[screen].toLowerCase()}  \u203A  keys`, mode: "HELP", keys: [...last ? ["\u2191/\u2193 scroll"] : [], "esc close"], onLeave, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Box_default, { width: body.width, height: body.height, justifyContent: "center", children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Pane, { title: `Keys: ${SCREEN_NAMES[screen]}`, width: paneWidth, height: body.height, focused: true, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Viewport, { rows, focus: [at3, Math.min(rows.length - 1, at3 + bodyHeight - 1)], height: bodyHeight, width: paneWidth - PANE_X }) }) }) });
 }
 
 // scripts/tui/components/Palette.tsx
@@ -35688,15 +36157,15 @@ function Palette({ commands: commands2, width, height, onClose }) {
   const [query, setQuery] = (0, import_react38.useState)("");
   const [cursor, setCursor] = (0, import_react38.useState)(0);
   const shown2 = filterCommands(commands2, query);
-  const at2 = Math.min(cursor, Math.max(0, shown2.length - 1));
+  const at3 = Math.min(cursor, Math.max(0, shown2.length - 1));
   const [note, setNote] = (0, import_react38.useState)();
   use_input_default((input, key) => {
     setNote(void 0);
     if (key.escape) return onClose();
-    if (key.downArrow || key.ctrl && input === "n") return setCursor(Math.min(at2 + 1, shown2.length - 1));
-    if (key.upArrow || key.ctrl && input === "p") return setCursor(Math.max(at2 - 1, 0));
+    if (key.downArrow || key.ctrl && input === "n") return setCursor(Math.min(at3 + 1, shown2.length - 1));
+    if (key.upArrow || key.ctrl && input === "p") return setCursor(Math.max(at3 - 1, 0));
     if (key.return) {
-      const command = shown2[at2];
+      const command = shown2[at3];
       if (!command) return;
       if (command.reason || !command.run) return setNote(command.reason ?? "nothing to run");
       onClose();
@@ -35712,7 +36181,7 @@ function Palette({ commands: commands2, width, height, onClose }) {
   const paneHeight = Math.min(height, Math.max(6, Math.min(shown2.length + 4 + PANE_Y, height)));
   const inner = paneWidth - PANE_X;
   const listRoom = Math.max(1, paneHeight - PANE_Y - 2);
-  const top = Math.max(0, Math.min(at2 - listRoom + 1, shown2.length - listRoom));
+  const top = Math.max(0, Math.min(at3 - listRoom + 1, shown2.length - listRoom));
   return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Box_default, { width, height, flexDirection: "column", alignItems: "center", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(Pane, { title: "Commands", width: paneWidth, height: paneHeight, focused: true, boxed: true, children: [
     /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(Text, { wrap: "truncate-end", children: [
       /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { color: C.accent, children: "\u203A " }),
@@ -35722,7 +36191,7 @@ function Palette({ commands: commands2, width, height, onClose }) {
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Text, { color: C.border, children: "\u2500".repeat(inner) }),
     shown2.length ? shown2.slice(top, top + listRoom).map((command, i) => {
-      const selected = top + i === at2;
+      const selected = top + i === at3;
       const right = command.reason ? `(${truncate(command.reason, Math.max(8, Math.floor(inner / 2) - 2))})` : command.key ?? "";
       const label = truncate(command.label, Math.max(4, inner - right.length - 3));
       return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)(Box_default, { width: inner, height: 1, justifyContent: "space-between", backgroundColor: selected ? C.selectedBg : void 0, children: [
@@ -35783,7 +36252,7 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
   const body = shellBody(width, height, hasNav);
   const rows = navRows(shell.nav, sub);
   const [cursor, setCursor] = (0, import_react39.useState)(() => Math.max(0, rows.findIndex((row) => row.kind === "nav" && row.entry.id === shell.current)));
-  const at2 = Math.min(cursor, rows.length - 1);
+  const at3 = Math.min(cursor, rows.length - 1);
   const destinations = shell.nav.filter((entry) => entry.id !== shell.current).map((entry) => ({
     id: `go:${entry.id}`,
     label: `Go to ${entry.label.toLowerCase()}`,
@@ -35808,13 +36277,13 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
     if (input === "u" && !key.ctrl && !key.meta && shell.usage) return usage();
     if (!shell.navFocused) return;
     if (input === "q") return exit();
-    if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, rows.length - 1));
-    if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
+    if (input === "j" || key.downArrow) return setCursor(Math.min(at3 + 1, rows.length - 1));
+    if (input === "k" || key.upArrow) return setCursor(Math.max(at3 - 1, 0));
     if (input === "g" || key.home) return setCursor(0);
     if (input === "G" || key.end) return setCursor(rows.length - 1);
     if (key.escape || input === "l" || key.rightArrow) return shell.setNavFocused(false);
     if (key.return || input === " ") {
-      const row = rows[at2];
+      const row = rows[at3];
       if (!row) return;
       if (row.kind === "nav") {
         if (row.entry.reason) return;
@@ -35901,7 +36370,7 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
       headerRight ?? null
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { height: body.height, width, flexShrink: 0, flexDirection: "row", children: [
-      side ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Sidebar, { rows, width: side, height: body.height, cursor: shell.navFocused ? at2 : -1, current: shell.current, sub, repo: shell.repo }) : null,
+      side ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Sidebar, { rows, width: side, height: body.height, cursor: shell.navFocused ? at3 : -1, current: shell.current, sub, repo: shell.repo }) : null,
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Box_default, { width: body.width, height: body.height, flexDirection: "column", overflow: "hidden", children: shell.paletteOpen ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Palette, { commands: [...commands2, ...newCommand, ...subCommands, ...destinations, ...usageCommand], width: body.width, height: body.height, onClose: () => shell.setPaletteOpen(false) }) : children })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", children: [
@@ -36040,7 +36509,7 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
   ];
   const [cursor, setCursor] = (0, import_react40.useState)(() => defaultEntry(entries));
   const [help, setHelp] = (0, import_react40.useState)(false);
-  const at2 = entries[cursor]?.off ? defaultEntry(entries) : cursor;
+  const at3 = entries[cursor]?.off ? defaultEntry(entries) : cursor;
   const open = (entry) => {
     if (!entry || entry.off) return;
     switch (entry.kind) {
@@ -36057,7 +36526,7 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
     }
   };
   const move = (step) => {
-    for (let i = at2 + step; i >= 0 && i < entries.length; i += step) if (!entries[i].off) return setCursor(i);
+    for (let i = at3 + step; i >= 0 && i < entries.length; i += step) if (!entries[i].off) return setCursor(i);
   };
   use_input_default((input, key) => {
     if (help) return;
@@ -36065,7 +36534,7 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
     if (input === "?") return setHelp(true);
     if (input === "j" || key.downArrow) return move(1);
     if (input === "k" || key.upArrow) return move(-1);
-    if (key.return || input === " ") return open(entries[at2]);
+    if (key.return || input === " ") return open(entries[at3]);
     if (/^[1-5]$/.test(input)) return open(entries[Number(input) - 1]);
     if (input === "r") return onHistory();
     if (input === "n" && !key.ctrl && canStart) return onStart();
@@ -36093,8 +36562,8 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Wordmark, { width: body.width }),
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, marginBottom: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: truncate(question, body.width - 2) }) }),
     entries.flatMap((entry, i) => {
-      const selected = i === at2 && !entry.off;
-      const fill = (j) => j === at2 && !entries[j]?.off && !PLAIN ? C.selectedBg : void 0;
+      const selected = i === at3 && !entry.off;
+      const fill = (j) => j === at3 && !entries[j]?.off && !PLAIN ? C.selectedBg : void 0;
       const row = /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: buttonWidth, height: 1, flexShrink: 0, paddingX: 2, backgroundColor: selected ? C.selectedBg : void 0, children: line(entry, i, selected) }, entry.kind);
       const gap2 = (key, above, below) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: buttonWidth, height: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(HalfRow, { width: buttonWidth, above, below }) }, key);
       if (!spaced) return [row];
@@ -36113,8 +36582,8 @@ var import_react42 = __toESM(require_react(), 1);
 import { spawnSync as spawnSync3 } from "node:child_process";
 import { existsSync as existsSync12, realpathSync as realpathSync2 } from "node:fs";
 import { basename, isAbsolute as isAbsolute3, relative as relative2, resolve as resolve2 } from "node:path";
-function editorCommand(env3, file, at2) {
-  const line = typeof at2 === "number" && Number.isInteger(at2) && at2 > 0 ? at2 : 1;
+function editorCommand(env3, file, at3) {
+  const line = typeof at3 === "number" && Number.isInteger(at3) && at3 > 0 ? at3 : 1;
   const [command, ...own] = (env3.VISUAL || env3.EDITOR || "vi").trim().split(/\s+/);
   const name = basename(command).replace(/\.exe$/i, "");
   if (/^(code|code-insiders|codium|cursor|windsurf)$/.test(name)) return { command, args: [...own, "--goto", `${file}:${line}`] };
@@ -36287,7 +36756,7 @@ function resolveLocal(request, sh, pinned, take = snapshot2) {
   return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {} };
 }
 function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
-  const fixed = "ReviewKit", at2 = "@0 +0000";
+  const fixed = "ReviewKit", at3 = "@0 +0000";
   const run3 = (args, env3) => git(args, { env: env3 });
   let tree;
   if (staged && !privateIndex) tree = run3(["write-tree"]);
@@ -36315,10 +36784,10 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
     ...process.env,
     GIT_AUTHOR_NAME: fixed,
     GIT_AUTHOR_EMAIL: "reviewkit@localhost",
-    GIT_AUTHOR_DATE: at2,
+    GIT_AUTHOR_DATE: at3,
     GIT_COMMITTER_NAME: fixed,
     GIT_COMMITTER_EMAIL: "reviewkit@localhost",
-    GIT_COMMITTER_DATE: at2
+    GIT_COMMITTER_DATE: at3
   });
 }
 var snapshot2 = (parent, staged) => snapshotCommit(parent, staged);
@@ -36663,7 +37132,7 @@ function shellQuote(arg) {
 function commandRows(command, width) {
   const size = Math.max(1, width);
   const rows = [];
-  for (let at2 = 0; at2 < command.length; at2 += size) rows.push(command.slice(at2, at2 + size));
+  for (let at3 = 0; at3 < command.length; at3 += size) rows.push(command.slice(at3, at3 + size));
   return rows.length ? rows : [""];
 }
 var commandLine = (argv) => ["reviewkit", ...argv].map(shellQuote).join(" ");
@@ -36860,11 +37329,11 @@ function layout(sections, { cursor, expanded, width, filter, selectedBg = C.sele
 var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
 var markText = (mark) => !mark ? "" : mark.decision === "filed" ? "filed" : `dismissed${mark.kind ? `: ${mark.kind}` : ""}`;
 function findingDetails(finding, mark) {
-  const at2 = locationOf(finding);
+  const at3 = locationOf(finding);
   const quote = "quote" in finding && finding.quote ? `  "${finding.quote}"` : "";
   const verification = "verification" in finding ? finding.verification : void 0;
   return [
-    ...at2 ? [{ label: "Where", text: `${locationText(at2)}${quote}` }] : [],
+    ...at3 ? [{ label: "Where", text: `${locationText(at3)}${quote}` }] : [],
     { label: "Evidence", text: `(${finding.evidence.kind}) ${finding.evidence.text}` },
     ...finding.what ? [{ label: "Check", text: finding.what }] : [],
     ...finding.reason ? [{ label: "Why", text: finding.reason }] : [],
@@ -36996,15 +37465,15 @@ function mergedSections(findings, width, { sources = true } = {}) {
     const mark = mergedMark(finding);
     const resolved = finding.status === "resolved";
     const detail = finding.detail;
-    const at2 = detail ? locationOf(detail) : finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
+    const at3 = detail ? locationOf(detail) : finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
     const title3 = mergedTitle(finding);
     const label = also && detail ? `${detail.category}: ${title3}` : title3;
     const source = resolved ? resolvedText(finding) : raisedText(finding, true);
     return {
       id: mergedId(finding, index),
       title: title3,
-      location: at2,
-      search: [title3, finding.rule, detail?.category, at2?.path, detail?.evidence.text ?? finding.evidence, detail?.fix, source, finding.status],
+      location: at3,
+      search: [title3, finding.rule, detail?.category, at3?.path, detail?.evidence.text ?? finding.evidence, detail?.fix, source, finding.status],
       head: (selected) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { dimColor: resolved && !selected, children: [
         detail ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Badge, { tone: resolved ? "neutral" : riskTone(detail.risk), children: detail.risk }),
@@ -37029,9 +37498,9 @@ function mergedSections(findings, width, { sources = true } = {}) {
           "  ",
           source
         ] }) : null,
-        wide && at2 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { color: selected ? void 0 : MUTED, children: [
+        wide && at3 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { color: selected ? void 0 : MUTED, children: [
           "  ",
-          locationText(at2)
+          locationText(at3)
         ] }) : null
       ] }),
       details: () => mergedDetails(finding)
@@ -37188,15 +37657,15 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
     }).catch((error) => setMessage({ text: `refused: ${error.message}`, tone: "bad" })).finally(() => setBusy(false));
   };
   const openEditor = async () => {
-    const at2 = selected?.location;
-    if (!at2) return setMessage({ text: "Nothing to open here: this row has no path:line." });
-    const found = checkoutFile(source.root, at2.path);
+    const at3 = selected?.location;
+    if (!at3) return setMessage({ text: "Nothing to open here: this row has no path:line." });
+    const found = checkoutFile(source.root, at3.path);
     if ("problem" in found) return setMessage({ text: found.problem, tone: "warn" });
     let problem;
     await suspendTerminal(() => {
-      problem = openInEditor(found.file, at2.line);
+      problem = openInEditor(found.file, at3.line);
     });
-    setMessage(problem ? { text: problem, tone: "bad" } : { text: `opened ${at2.path}:${at2.line}` });
+    setMessage(problem ? { text: problem, tone: "bad" } : { text: `opened ${at3.path}:${at3.line}` });
   };
   const copied = (what, text2, name) => setMessage({ text: copiedMessage(what, copy(text2, name), " as Markdown"), tone: "good" });
   const base = `reviewkit-${target.target}`;
@@ -37455,8 +37924,8 @@ function RunPicker({ targets, source, current, width, height, onOpen, onBack, on
     return { pr: shown2[index]?.pr, index };
   });
   const found = cursor.pr === void 0 ? -1 : shown2.findIndex((target) => target.pr === cursor.pr);
-  const at2 = found >= 0 ? found : Math.min(cursor.index, Math.max(0, shown2.length - 1));
-  const selected = shown2[at2];
+  const at3 = found >= 0 ? found : Math.min(cursor.index, Math.max(0, shown2.length - 1));
+  const selected = shown2[at3];
   const setCursor = (index) => setCursorAt({ pr: shown2[index]?.pr, index });
   const runCommands = useRunCommands({ source, run: selected && goingRun(selected), setToast, copy, onChanged });
   const copyTarget = () => {
@@ -37496,8 +37965,8 @@ ${selected.runs.map(runLine).join("\n")}
     if (input === "c") return copyTarget();
     if (input === "C") return copyList();
     if (input === "s" && onSettings) return onSettings();
-    if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, shown2.length - 1));
-    if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
+    if (input === "j" || key.downArrow) return setCursor(Math.min(at3 + 1, shown2.length - 1));
+    if (input === "k" || key.upArrow) return setCursor(Math.max(at3 - 1, 0));
     if ((key.return || input === " ") && selected) return onOpen(selected.pr);
   }, { isActive: active });
   const hide = hidden({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings), going: Boolean(selected && goingRun(selected)) });
@@ -37515,19 +37984,19 @@ ${selected.runs.map(runLine).join("\n")}
   const rows = [];
   let focusRow = 0;
   const sections = [["Still going", shown2.filter(going)], ["Finished", shown2.filter((target) => !going(target))]];
-  for (const [heading2, list] of sections) {
-    if (!list.length) continue;
+  for (const [heading2, list2] of sections) {
+    if (!list2.length) continue;
     if (rows.length) rows.push({ key: `gap:${heading2}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " }) });
     rows.push({ key: `h:${heading2}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { bold: true, color: heading2 === "Finished" ? void 0 : C.info, children: [
       GLYPH.finding,
       " ",
       heading2,
       " ",
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: list.length })
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: list2.length })
     ] }) });
-    for (const target of list) {
+    for (const target of list2) {
       const i = shown2.indexOf(target);
-      const here = i === at2;
+      const here = i === at3;
       const filled = here && active;
       if (here) focusRow = rows.length;
       const status = statusOf(target);
@@ -37568,7 +38037,7 @@ ${selected.runs.map(runLine).join("\n")}
         filter,
         /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { inverse: true, children: " " })
       ] }) : void 0),
-      statusRight: shown2.length ? `${at2 + 1}/${shown2.length}` : void 0,
+      statusRight: shown2.length ? `${at3 + 1}/${shown2.length}` : void 0,
       toast,
       commands: [
         { id: "new", label: NEW_REVIEW, key: "n", ...onNew ? {} : { reason: "no review can start here" }, run: () => onNew?.() },
@@ -37633,36 +38102,36 @@ function duration2(ms) {
   if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
 }
-var at = (iso) => {
+var at2 = (iso) => {
   const t = iso ? Date.parse(iso) : NaN;
   return Number.isNaN(t) ? void 0 : t;
 };
 function deliveredAt(progress) {
   const stage = (name) => progress.stages.find((s) => s.stage === name);
-  const done = (name) => stage(name)?.state === "done" ? at(stage(name).endedAt) : void 0;
+  const done = (name) => stage(name)?.state === "done" ? at2(stage(name).endedAt) : void 0;
   if (done("report") === void 0) return void 0;
   const end = done("handoff") ?? done("report");
   const finish = stage("finish");
-  const [began, ended] = [at(finish?.startedAt), at(finish?.endedAt)];
+  const [began, ended] = [at2(finish?.startedAt), at2(finish?.endedAt)];
   return finish?.state === "done" && began !== void 0 && ended !== void 0 ? end + Math.max(0, ended - began) : end;
 }
 function runElapsed(progress, now2) {
-  const start = at(progress.createdAt);
+  const start = at2(progress.createdAt);
   if (start === void 0) return "-";
   const going = progress.state === "active" || progress.state === "preparing";
   const finish = progress.stages.find((s) => s.stage === "finish");
   const delivered = deliveredAt(progress);
-  if (going && finish?.state === "running" && delivered !== void 0 && at(finish.startedAt) !== void 0) {
-    return duration2(delivered - start + Math.max(0, now2 - at(finish.startedAt)));
+  if (going && finish?.state === "running" && delivered !== void 0 && at2(finish.startedAt) !== void 0) {
+    return duration2(delivered - start + Math.max(0, now2 - at2(finish.startedAt)));
   }
-  const end = progress.state === "finished" ? deliveredAt(progress) ?? at(progress.finishedAt) ?? now2 : going ? progress.run.deliveredAt ? deliveredAt(progress) ?? now2 : now2 : at(progress.finishedAt) ?? at(progress.dispositionAt) ?? now2;
+  const end = progress.state === "finished" ? deliveredAt(progress) ?? at2(progress.finishedAt) ?? now2 : going ? progress.run.deliveredAt ? deliveredAt(progress) ?? now2 : now2 : at2(progress.finishedAt) ?? at2(progress.dispositionAt) ?? now2;
   return duration2(end - start);
 }
 function stageElapsed(stage, now2) {
-  const start = at(stage.startedAt);
+  const start = at2(stage.startedAt);
   if (start === void 0) return "";
   if (stage.state === "running") return duration2(now2 - start);
-  const end = at(stage.endedAt);
+  const end = at2(stage.endedAt);
   return end === void 0 ? "" : duration2(end - start);
 }
 var STAGE_TONE = {
@@ -37879,13 +38348,13 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   const stages = progress?.stages ?? [];
   const stageCount = stages.length;
   const linked = stageCount * 2 - 1 <= bodyHeight;
-  const at2 = Math.max(0, stages.findIndex((s) => s.stage === picked));
+  const at3 = Math.max(0, stages.findIndex((s) => s.stage === picked));
   const pick = (i) => {
     const next = stages[Math.max(0, Math.min(i, stageCount - 1))];
     if (next) setPicked(next.stage);
   };
   const copyStage = () => {
-    const stage = stages[at2];
+    const stage = stages[at3];
     if (!progress || !stage) return setToast({ text: "Nothing to copy here: no stage yet." });
     const now_ = Date.now();
     const text2 = `${title2(stage.stage)} \xB7 run ${progress.run.id}
@@ -37930,8 +38399,8 @@ ${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([lab
       if (input === "h" || key.leftArrow || input === "[") return onTab((last - 1 + strip.length) % strip.length);
       if (/^[1-9]$/.test(input) && Number(input) <= strip.length) return onTab(Number(input) - 1);
     }
-    if (input === "j" || key.downArrow) return pick(at2 + 1);
-    if (input === "k" || key.upArrow) return pick(at2 - 1);
+    if (input === "j" || key.downArrow) return pick(at3 + 1);
+    if (input === "k" || key.upArrow) return pick(at3 - 1);
     if (input === "g" || key.home) return pick(0);
     if (input === "G" || key.end) return pick(stageCount - 1);
   }, { isActive: active });
@@ -37956,7 +38425,7 @@ ${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([lab
     const time = stageElapsed(stage, now2);
     const running2 = stage.state === "running";
     const glyph = STAGE_GLYPH[stage.state];
-    const here = i === at2;
+    const here = i === at3;
     const filled = here && active;
     const row = {
       key: stage.stage,
@@ -37981,7 +38450,7 @@ ${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([lab
     const done_ = stage.state === "done";
     return linked && i < progress.stages.length - 1 ? [row, { key: `${stage.stage}:link`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: done_ ? TONE.good : C.border, children: "  \u2502" }) }] : [row];
   });
-  const selected = progress.stages[at2];
+  const selected = progress.stages[at3];
   const about = selected ? stageRows(selected, now2, usage?.stages?.[selected.stage], Boolean(usage)).flatMap(([label, text2, color], i) => wrap(text2, Math.max(10, stagesInner - 10)).map((part, w) => ({
     key: `about:${i}:${w}`,
     node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { children: [
@@ -37989,7 +38458,7 @@ ${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([lab
       /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color, children: part })
     ] })
   }))) : [];
-  const focusRow = linked ? at2 * 2 : at2;
+  const focusRow = linked ? at3 * 2 : at3;
   const doneOf = `${progress.stages.filter((s) => s.state === "done").length}/${progress.stages.length}`;
   const stateWord = runState({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor });
   const headerRight = header?.node ? header.node : width >= 70 ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Badge, { tone: line.tone === "accent" ? "info" : line.tone, children: [
@@ -38191,9 +38660,9 @@ function fields() {
   ];
 }
 function valueAt(settings, path) {
-  let at2 = settings;
-  for (const key of path.split(".")) at2 = at2 && typeof at2 === "object" ? at2[key] : void 0;
-  return at2;
+  let at3 = settings;
+  for (const key of path.split(".")) at3 = at3 && typeof at3 === "object" ? at3[key] : void 0;
+  return at3;
 }
 function shown(field, value) {
   if (field.kind === "bool") return value ? "on" : "off";
@@ -38217,16 +38686,16 @@ function parse(field, text2) {
 function cycle(field, value, step = 1) {
   if (field.kind === "bool") return !value;
   const options = field.options ?? [];
-  const at2 = Math.max(0, options.indexOf(String(value)));
-  return options[(at2 + step + options.length) % options.length];
+  const at3 = Math.max(0, options.indexOf(String(value)));
+  return options[(at3 + step + options.length) % options.length];
 }
 function patchOf(edits) {
   const patch = {};
   for (const [path, value] of edits) {
     const keys = path.split(".");
-    let at2 = patch;
-    for (const key of keys.slice(0, -1)) at2 = at2[key] ??= {};
-    at2[keys[keys.length - 1]] = value;
+    let at3 = patch;
+    for (const key of keys.slice(0, -1)) at3 = at3[key] ??= {};
+    at3[keys[keys.length - 1]] = value;
   }
   return patch;
 }
@@ -38993,8 +39462,8 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     }
     return [];
   })();
-  const at2 = Math.min(cursor, Math.max(0, options.length - 1));
-  const selected = options[at2];
+  const at3 = Math.min(cursor, Math.max(0, options.length - 1));
+  const selected = options[at3];
   const begin = () => {
     if (!argv) return;
     go("starting");
@@ -39130,8 +39599,8 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       const index = STEPS.indexOf(step);
       return index === 0 ? onBack() : go(STEPS[index - 1]);
     }
-    if (input === "j" || key.downArrow) return setCursor(Math.min(at2 + 1, options.length - 1));
-    if (input === "k" || key.upArrow) return setCursor(Math.max(at2 - 1, 0));
+    if (input === "j" || key.downArrow) return setCursor(Math.min(at3 + 1, options.length - 1));
+    if (input === "k" || key.upArrow) return setCursor(Math.max(at3 - 1, 0));
     if (input === "x" && step === "confirm" && selected?.id === "exclude") return setExclude(exclude.slice(0, -1));
     if (key.return || input === " ") return choose();
   }, { isActive: active });
@@ -39206,7 +39675,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     const spaced = step !== "which" && !compact && body.height >= options.length * 2 + 17;
     if (spaced) rows.push({ key: "gap:top", node: null });
     for (const [i, option] of options.entries()) {
-      const isAt = i === at2;
+      const isAt = i === at3;
       const first = rows.length;
       const note = option.disabled ? option.id === "detected" && option.note || "unavailable" : option.note ?? "";
       const room2 = W - 4;
@@ -39510,11 +39979,11 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
   const tabName = USAGE_TABS[tab];
   const view = overview ? VIEWS[tabName](overview) : { notes: [], entries: [] };
   const lines = view.entries.filter((entry) => entry.kind === "row");
-  const at2 = Math.min(cursors[tab] ?? 0, Math.max(0, lines.length - 1));
+  const at3 = Math.min(cursors[tab] ?? 0, Math.max(0, lines.length - 1));
   const move = (to) => setCursors((all) => ({ ...all, [tab]: Math.max(0, Math.min(to, lines.length - 1)) }));
   const switchTo = (to) => setTab((to + USAGE_TABS.length) % USAGE_TABS.length);
   const copyRow = () => {
-    const line = lines[at2];
+    const line = lines[at3];
     if (!overview || !line) return setToast({ text: `Nothing to copy here: ${error ? "usage can\u2019t be read" : "no row selected"}.` });
     setToast({ text: copiedMessage(`${line.label.trim().toLowerCase()} (${tabName.toLowerCase()})`, copy(`${line.copy}
 `, `reviewkit-usage-${tabName.toLowerCase()}-row.txt`)), tone: "good" });
@@ -39536,8 +40005,8 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
     if (input === "l" || key.rightArrow || input === "]") return switchTo(tab + 1);
     if (input === "h" || key.leftArrow || input === "[") return switchTo(tab - 1);
     if (/^[1-3]$/.test(input)) return switchTo(Number(input) - 1);
-    if (input === "j" || key.downArrow) return move(at2 + 1);
-    if (input === "k" || key.upArrow) return move(at2 - 1);
+    if (input === "j" || key.downArrow) return move(at3 + 1);
+    if (input === "k" || key.upArrow) return move(at3 - 1);
     if (input === "g" || key.home) return move(0);
     if (input === "G" || key.end) return move(lines.length - 1);
   }, { isActive: active });
@@ -39569,7 +40038,7 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
       ] }) });
       continue;
     }
-    const here = lines.indexOf(entry) === at2;
+    const here = lines.indexOf(entry) === at3;
     const filled = here && active;
     if (here) focusRow = rows.length;
     const label = `${"  ".repeat(entry.depth)}${entry.label}`;
@@ -39597,10 +40066,10 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
       mode: "BROWSE",
       keys: HELP.usage,
       hide,
-      statusRight: lines.length > 1 ? `${at2 + 1}/${lines.length}` : void 0,
+      statusRight: lines.length > 1 ? `${at3 + 1}/${lines.length}` : void 0,
       toast,
       commands: [
-        { id: "copy-row", label: "Copy this row", key: "c", ...overview && lines[at2] ? {} : { reason: "nothing selected" }, run: copyRow },
+        { id: "copy-row", label: "Copy this row", key: "c", ...overview && lines[at3] ? {} : { reason: "nothing selected" }, run: copyRow },
         { id: "copy-tab", label: `Copy the ${tabName.toLowerCase()} tab`, key: "C", ...overview ? {} : { reason: "usage can\u2019t be read" }, run: copyTab },
         ...USAGE_TABS.map((name, i) => ({ id: `tab:${name}`, label: `usage: ${name}`, key: String(i + 1), run: () => switchTo(i) }))
       ],
@@ -39624,9 +40093,9 @@ var run2 = (command, args, signal) => {
   return runAsync(command, args, { cwd: process.cwd(), signal, timeout: 2e4, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
 };
 function age(when2, now2 = Date.now()) {
-  const at2 = typeof when2 === "number" ? when2 * 1e3 : Date.parse(when2);
-  if (!Number.isFinite(at2)) return "";
-  const s = Math.max(0, Math.round((now2 - at2) / 1e3));
+  const at3 = typeof when2 === "number" ? when2 * 1e3 : Date.parse(when2);
+  if (!Number.isFinite(at3)) return "";
+  const s = Math.max(0, Math.round((now2 - at3) / 1e3));
   if (s < 60) return "now";
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
@@ -39641,8 +40110,8 @@ function parseLog(out, ahead, now2 = Date.now()) {
   });
 }
 function parsePrs(out, branch, now2 = Date.now()) {
-  const list = JSON.parse(out);
-  return list.map((pr) => ({
+  const list2 = JSON.parse(out);
+  return list2.map((pr) => ({
     number: pr.number,
     title: pr.title,
     author: pr.author?.login ?? "",
@@ -40335,7 +40804,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   const [error, setError] = (0, import_react48.useState)();
   const [navFocused, setNavFocused] = (0, import_react48.useState)(false);
   const [paletteOpen, setPaletteOpen] = (0, import_react48.useState)(false);
-  const list = () => {
+  const list2 = () => {
     setRuns([...source.active(), ...source.recent()]);
     setTargets(source.targets());
   };
@@ -40359,13 +40828,13 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   const back = (fallback) => () => {
     if (stack.length > 1) {
       const under = stack[stack.length - 2];
-      if (under.name === "picker" || under.name === "home") list();
+      if (under.name === "picker" || under.name === "home") list2();
       if (under.name === "run" && opened?.pr !== under.pr) load(under.pr);
       setStack((all) => all.slice(0, -1));
     } else fallback();
   };
   const pick = () => {
-    list();
+    list2();
     setError(void 0);
     push({ name: "picker" });
   };
@@ -40378,7 +40847,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     setError(void 0);
     const target = load(pr);
     if (!target) {
-      list();
+      list2();
       return push({ name: "picker" });
     }
     lastReview.current = pr;
@@ -40398,11 +40867,11 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     push({ name: "start" });
   } : void 0;
   const goHome = () => {
-    list();
+    list2();
     setNavFocused(false);
     setStack((all) => {
-      const at2 = all.findIndex((s) => s.name === "home");
-      return at2 >= 0 ? all.slice(0, at2 + 1) : [{ name: "home" }];
+      const at3 = all.findIndex((s) => s.name === "home");
+      return at3 >= 0 ? all.slice(0, at3 + 1) : [{ name: "home" }];
     });
   };
   const going = runs.filter((run3) => run3.state !== "finished");
@@ -40464,20 +40933,20 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     // `u` everywhere but Usage itself, the start wizard and settings, where `u` undoes a change.
     usage: screen.name === "usage" || screen.name === "start" || screen.name === "settings" ? void 0 : usage
   };
-  function reviewScreen(at2) {
-    const target = opened?.pr === at2.pr ? opened : void 0;
+  function reviewScreen(at3) {
+    const target = opened?.pr === at3.pr ? opened : void 0;
     if (!target) return void 0;
-    const memory = memoryOf(at2.pr);
+    const memory = memoryOf(at3.pr);
     const reload = () => {
-      list();
-      load(at2.pr);
+      list2();
+      load(at3.pr);
     };
     const strip = targetTabs(target).map((label) => ({ label, count: countOf(label, target) }));
-    const index = Math.max(0, strip.findIndex((t) => t.label === at2.tab));
-    const setAt = (change) => setStack((all) => all.map((s) => s === at2 ? { ...at2, ...change } : s));
+    const index = Math.max(0, strip.findIndex((t) => t.label === at3.tab));
+    const setAt = (change) => setStack((all) => all.map((s) => s === at3 ? { ...at3, ...change } : s));
     const onTab = (i) => setAt({ tab: strip[i].label });
     const onBack = back(pick);
-    const stagesRun = target.runs.find((run3) => run3.id === at2.run) ?? target.runs.at(-1);
+    const stagesRun = target.runs.find((run3) => run3.id === at3.run) ?? target.runs.at(-1);
     const commandRun = [...target.runs].reverse().find(going_) ?? stagesRun;
     if (strip[index].label !== STAGES3) {
       return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
@@ -40499,7 +40968,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           onStages: (id) => setAt({ run: id, tab: STAGES3 }),
           commandRun
         },
-        `target:${at2.pr}`
+        `target:${at3.pr}`
       );
     }
     return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
@@ -40516,7 +40985,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
         onSettings: settings,
         strip: strip.map((tab) => tab.label === STAGES3 ? { label: STAGES3, ...target.runs.length > 1 ? { count: `run ${stagesRun.id.split("-").pop()}` } : {} } : tab),
         onTab,
-        memory: stagesMemory(at2.pr, stagesRun.id),
+        memory: stagesMemory(at3.pr, stagesRun.id),
         header: target.latest?.review ? verdictBadges(target.latest.review, width) : void 0,
         crumb: targetCrumb(target),
         onFinished: () => {
@@ -40555,11 +41024,11 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           width,
           height,
           onBack: back(() => {
-            list();
+            list2();
             setStack([{ name: "picker" }]);
           }),
           onStarted: (id) => {
-            list();
+            list2();
             let pr;
             try {
               pr = source.progress(id).run.pr;
@@ -40596,7 +41065,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
             width,
             height: error ? height - 1 : height,
             onOpen: (pr) => review(pr),
-            onChanged: list,
+            onChanged: list2,
             onBack: stack.length > 1 && under?.name !== "start" ? back(() => {
             }) : void 0,
             onNew: newReview,

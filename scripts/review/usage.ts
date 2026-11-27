@@ -9,7 +9,9 @@
  *   add --record to save the breakdown and known gaps
  *
  * Collection reads host logs and saves aggregate counts without retaining
- * transcripts: logs.ts finds and parses them, attribution.ts decides which
+ * transcripts in the database (the log cache, log-cache.ts, keeps the parsed
+ * prompts, calls and counts per log, so the next read parses only what was
+ * appended): logs.ts finds and parses them, attribution.ts decides which
  * calls belong to the review and to which stage, and usage-format.ts writes
  * the result.
  */
@@ -25,7 +27,7 @@ import { getRun, runsOf, stagesOf, type Run } from './run-records'
 import { recordUsage, runEstimateOf, saveUsageCollection, usageCollectionOf, usageHistory, usageOf } from './history'
 import { isStoredLevel, type InputEstimate, type StoredLevel } from './depth'
 import { knownModel } from './verification'
-import { addTokens, inputOf, noTokens, readStreams, type Tokens } from './logs'
+import { addTokens, inputOf, noTokens, readLogs, type Tokens } from './logs'
 import { stemOf, summarize, type Stem, type UsageRow, type UsageSummary } from './attribution'
 import { formatLine, formatTable } from './usage-format'
 
@@ -40,11 +42,12 @@ export interface UsageCollection {
 
 export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): UsageCollection {
   let summary: UsageSummary | null
+  let unrecognised: number
   const collectedAt = new Date().toISOString()
   const finish = stages.find(({ stage }) => stage === 'finish')
   const phase = run.state === 'finished' || finish?.startedAt ? 'closeout' : 'draft'
   try {
-    summary = readUsage(run.root, stemOf(run), run)
+    ({ summary, unrecognised } = readUsage(run.root, stemOf(run), run))
   } catch (error) {
     if (!(error as NodeJS.ErrnoException).code) throw error
     return { schema: 1, collectedAt, phase, summary: null, gaps: ['Host logs could not be read.'] }
@@ -64,6 +67,8 @@ export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): 
       gaps.push('Collection may omit calls after the closeout snapshot.')
     }
   }
+  // A host that changed its log format shows here, not as silent zeros (logs.ts).
+  if (unrecognised) gaps.push(`${unrecognised} host log line${unrecognised === 1 ? ' was' : 's were'} in a shape ReviewKit doesn't recognise, so some usage may be missing.`)
   return { schema: 1, collectedAt, phase, summary: summary?.rows.length ? summary : null, gaps }
 }
 
@@ -115,8 +120,9 @@ export function preferStored(stored: UsageCollection | undefined, live: UsageCol
   })
 }
 
-function readUsage(root: string, pr: Stem, run?: Run): UsageSummary | null {
-  return summarize(readStreams(root, run), pr, run?.createdAt, run)
+function readUsage(root: string, pr: Stem, run?: Run): { summary: UsageSummary | null; unrecognised: number } {
+  const { streams, unrecognised } = readLogs(root, run)
+  return { summary: summarize(streams, pr, run?.createdAt, run), unrecognised }
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */
@@ -144,7 +150,7 @@ export function main({ positionals, values }: Args): void {
   const stored = run ? usageCollectionOf(db, run.key) : undefined
   const collection = run && live && values.record ? recordCollection(db, run, live, { diffBytes: workspace?.diffBytes })
     : live && preferStored(stored, live) ? stored : live
-  const summary = run ? collection?.summary : readUsage(root, pr)
+  const summary = run ? collection?.summary : readUsage(root, pr).summary
   const fromRecord = collection !== undefined && collection !== live
   const estimate = run ? runEstimateOf(db, run.key) : undefined
   if (values.json && collection) {
