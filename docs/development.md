@@ -49,6 +49,8 @@ The sample config in `tests/fixtures/review-config.json` exercises every config 
 
 **Scripts that need a repository** (`run start`, `revert-check`, `check config`) are checked by running them on a real repository, and cleaning up afterwards with `reviewkit cleanup <N>`. Use an open PR: in a repository that merges with merge commits, a merged PR's head is already in the base, so its diff is empty.
 
+**A change to reading the host logs is measured.** `pnpm exec tsx scripts/dev/bench-logs.ts --bundle <old dist/reviewkit.mjs> --bundle dist/reviewkit.mjs` writes about 400 MB of synthetic Claude Code and Codex logs in a temp folder (`--mb` to change it), seeds a run with a token budget, and prints a table of the wall time and peak RSS of `next <run> --json`, `status <run> --verbose` and `status <run> --verbose --json` (the TUI's measurement), with no log cache, a warm one, and after `--append-mb` were appended. Extract an older bundle with `git archive <commit> dist | tar -x -C <dir>`. The folder is deleted afterwards unless `--keep`.
+
 **A routing change is replayed before it ships.** `pnpm exec tsx scripts/dev/replay-routing.ts --repo <checkout> --runs <export.json>` routes each run in a `reviewkit status --json --all-repos` export that belongs to that checkout again, and prints a table of its recorded automatic level and reason next to the current router's. `--first-parent <n>` and `--commits <n>` replay a checkout's own history instead, against the router before #120. The commits must be in the checkout: fetch them first.
 
 **Errors** print one line, `reviewkit: <message>`, and exit 1. Set `REVIEWKIT_DEBUG=1` to print the stack trace as well.
