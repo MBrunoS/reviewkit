@@ -31,6 +31,7 @@ import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { needsDeep, renderRecord } from './report'
+import { timingLine, timingsOf } from './timings'
 import { guardFinish } from './finish-refusal'
 export { guardFinish }
 import { copiedTextProblem } from './check-report'
@@ -302,6 +303,8 @@ function runsOfPr({ positionals, values }: Args): void {
         stage, state, ...(reason ? { reason } : {}), ...(model ? { model } : {}), ...(inlineReason ? { inlineReason } : {}),
         ...(state === 'failed' && endedAt ? { endedAt } : {}),
       })),
+      // Where its time went (timings.ts, #152); null for runs before it was recorded.
+      timings: timingsOf(db, run.key),
     }
   })
   if (values.json) {
@@ -319,6 +322,8 @@ function runsOfPr({ positionals, values }: Args): void {
       : r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
     console.log(`run ${r.run}  ${r.state}  ${r.level}${label ? ` ${label}` : ''}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)
+    const time = timingLine(r.timings)
+    if (time) console.log(`  time: ${time}`)
   }
 }
 

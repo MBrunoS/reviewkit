@@ -10553,6 +10553,173 @@ var init_stage_outputs = __esm({
   }
 });
 
+// scripts/review/timings.ts
+function recordSpans(db, key, spans) {
+  try {
+    const insert3 = db.prepare("INSERT INTO run_timings (run, name, stage, attempt, started_at, ended_at, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    for (const span of spans) insert3.run(key, span.name, span.stage ?? null, span.attempt ?? null, span.startedAt, span.endedAt, span.outcome ?? null);
+  } catch {
+  }
+}
+function timed(db, key, name, fn, { stage, attempt } = {}) {
+  const start = Date.now();
+  let outcome = "failed";
+  try {
+    const result = fn();
+    outcome = null;
+    return result;
+  } finally {
+    recordSpans(db, key, [{ name, stage, attempt, startedAt: iso(start), endedAt: iso(Date.now()), outcome }]);
+  }
+}
+function beginAttempt(db, key, stage, attempt, at3) {
+  endAttempts(db, key, stage, at3, "replaced");
+  recordSpans(db, key, [{ name: "stage", stage, attempt, startedAt: at3, endedAt: null }]);
+}
+function endAttempts(db, key, stage, at3, outcome) {
+  try {
+    db.prepare(`UPDATE run_timings SET ended_at = ?, outcome = ? WHERE run = ? AND name = 'stage' AND ended_at IS NULL${stage === void 0 ? "" : " AND stage = ?"}`).run(at3, outcome, key, ...stage === void 0 ? [] : [stage]);
+  } catch {
+  }
+}
+function adoptAttempt(db, key, stage, attempt) {
+  try {
+    db.prepare("UPDATE run_timings SET attempt = ? WHERE run = ? AND name = 'stage' AND stage = ? AND ended_at IS NULL").run(attempt, key, stage);
+  } catch {
+  }
+}
+function spansOf(db, key) {
+  const rows = db.prepare("SELECT name, stage, attempt, started_at, ended_at, outcome FROM run_timings WHERE run = ? ORDER BY started_at, id").all(key);
+  return rows.map((row) => ({ name: row.name, stage: row.stage, attempt: row.attempt, startedAt: row.started_at, endedAt: row.ended_at, outcome: row.outcome }));
+}
+function runTimings(spans) {
+  if (!spans.length) return null;
+  const parents = (name) => spans.filter((s) => s.name === name).map((s) => ({ ...timedSpan(s), steps: [] }));
+  const groups = { setup: parents("setup"), "revert-check": parents("revert-check"), prepare: parents("prepare"), session: parents("session") };
+  for (const span of spans) {
+    const slash = span.name.indexOf("/");
+    const parent = slash < 0 ? void 0 : span.name.slice(0, slash);
+    if (!parent || !(parent in groups)) continue;
+    const start = Date.parse(span.startedAt);
+    const owner = groups[parent].filter((g2) => Date.parse(g2.startedAt) <= start).at(-1);
+    if (!owner) continue;
+    const step = timedSpan(span, span.name.slice(slash + 1));
+    const same = owner.steps.find((s) => s.name === step.name);
+    if (!same) owner.steps.push(step);
+    else Object.assign(same, { endedAt: step.endedAt, elapsedMs: sumKnown([same.elapsedMs, step.elapsedMs]) });
+  }
+  const attempts = spans.filter((s) => s.name === "stage").map((s) => timedSpan(s));
+  const scripts = spans.filter((s) => s.name.startsWith("script/")).map((s) => timedSpan(s, s.name.slice("script/".length)));
+  const sessions = groups.session.map((session) => {
+    const stages = (session.stage ?? "").split(",").filter(Boolean);
+    const first = attempts.find((a2) => a2.stage !== null && (!stages.length || stages.includes(a2.stage)) && Date.parse(a2.startedAt) >= Date.parse(session.startedAt));
+    return { ...session, firstWorkMs: first ? elapsed(session.startedAt, first.startedAt) : null };
+  });
+  const setup2 = groups.setup.at(-1) ?? null;
+  return {
+    setupMs: setup2?.elapsedMs ?? null,
+    scriptMs: sumKnown(scripts.map((s) => s.elapsedMs)),
+    setup: setup2,
+    revertCheck: groups["revert-check"],
+    mutation: spans.filter((s) => s.name === "mutation").map((s) => timedSpan(s)),
+    prepare: groups.prepare,
+    attempts,
+    scripts,
+    sessions
+  };
+}
+function seconds(ms2) {
+  if (ms2 === null) return "?";
+  if (ms2 < 1e3) return `${ms2}ms`;
+  if (ms2 < 59950) return `${(ms2 / 1e3).toFixed(1)}s`;
+  const whole = Math.round(ms2 / 1e3);
+  return `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, "0")}s`;
+}
+function timingLine(timings) {
+  if (!timings) return void 0;
+  const parts = [];
+  const { setup: setup2 } = timings;
+  if (setup2) parts.push(`setup ${seconds(setup2.elapsedMs)}${setup2.steps.length ? ` (${setup2.steps.map((s) => `${s.name} ${seconds(s.elapsedMs)}`).join(", ")})` : ""}`);
+  for (const check of timings.revertCheck) parts.push(`revert check ${seconds(check.elapsedMs)}${check.outcome ? ` ${check.outcome}` : ""}`);
+  for (const mutation of timings.mutation) parts.push(`mutation ${seconds(mutation.elapsedMs)}`);
+  for (const prepare2 of timings.prepare) parts.push(`prepare ${seconds(prepare2.elapsedMs)}`);
+  if (timings.scriptMs !== null) parts.push(`script work ${seconds(timings.scriptMs)}`);
+  const counts = /* @__PURE__ */ new Map();
+  for (const { stage } of timings.attempts) if (stage) counts.set(stage, (counts.get(stage) ?? 0) + 1);
+  const retried = [...counts].filter(([, n3]) => n3 > 1);
+  if (retried.length) parts.push(`attempts: ${retried.map(([stage, n3]) => `${stage} ${n3}`).join(", ")}`);
+  return parts.length ? parts.join(" \xB7 ") : void 0;
+}
+var iso, SpanBuffer, SpanLog, elapsed, timedSpan, sumKnown, timingsOf;
+var init_timings = __esm({
+  "scripts/review/timings.ts"() {
+    "use strict";
+    iso = (ms2) => new Date(ms2).toISOString();
+    SpanBuffer = class {
+      /**
+       * When `setup` began: `run start`'s argument parsing, or the call that
+       * started the review. With `first`, that step runs from then until the next.
+       */
+      constructor(startedAt = Date.now(), first) {
+        this.startedAt = startedAt;
+        if (first !== void 0) this.current = { name: first, start: startedAt };
+      }
+      startedAt;
+      spans = [];
+      current;
+      /**
+       * End the step running, if any, and begin `setup/<name>`: for code that runs
+       * its steps one after another. Without a name, only end it. A step that
+       * throws is never ended: the start fails, and the buffer with it.
+       */
+      step(name) {
+        const at3 = Date.now();
+        if (this.current) this.spans.push({ name: `setup/${this.current.name}`, startedAt: iso(this.current.start), endedAt: iso(at3) });
+        this.current = name === void 0 ? void 0 : { name, start: at3 };
+      }
+      /** Every buffered span, and `setup` itself, ending now. */
+      close(at3 = Date.now()) {
+        this.step();
+        return [{ name: "setup", startedAt: iso(this.startedAt), endedAt: iso(at3) }, ...this.spans];
+      }
+    };
+    SpanLog = class {
+      spans = [];
+      /** Time `fn` as `name`, with outcome `failed` when it throws (and rethrow). */
+      time(name, fn) {
+        const start = Date.now();
+        let outcome = "failed";
+        try {
+          const result = fn();
+          outcome = null;
+          return result;
+        } finally {
+          this.spans.push({ name, startedAt: iso(start), endedAt: iso(Date.now()), outcome });
+        }
+      }
+    };
+    elapsed = (start, end) => {
+      const from = Date.parse(start);
+      const to = end === null ? NaN : Date.parse(end);
+      return Number.isFinite(from) && Number.isFinite(to) && to >= from ? to - from : null;
+    };
+    timedSpan = (span, name = span.name) => ({
+      name,
+      stage: span.stage ?? null,
+      attempt: span.attempt ?? null,
+      startedAt: span.startedAt,
+      endedAt: span.endedAt,
+      elapsedMs: elapsed(span.startedAt, span.endedAt),
+      outcome: span.outcome ?? null
+    });
+    sumKnown = (values2) => {
+      const known = values2.filter((v) => v !== null && v !== void 0);
+      return known.length ? known.reduce((a2, b3) => a2 + b3, 0) : null;
+    };
+    timingsOf = (db, key) => runTimings(spansOf(db, key));
+  }
+});
+
 // scripts/review/run-lifecycle.ts
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -10760,6 +10927,7 @@ function startRun(db, start, opts = {}) {
         db.prepare("UPDATE runs SET replaced_by = ? WHERE key = ?").run(reserved.id, current.key);
       }
       db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, setup_scope = NULL, headless_lease_until = ? WHERE key = ?").run(start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key);
+      if (opts.spans) recordSpans(db, reserved.key, opts.spans());
       return { started: runByKey(db, reserved.key) };
     });
   } catch (error) {
@@ -10781,6 +10949,7 @@ function abandonRun(db, run3, disposition, detail) {
 }
 function interruptStages(db, key, detail, at3 = now()) {
   db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND state = 'running'").run(detail, at3, key);
+  endAttempts(db, key, void 0, at3, "failed");
 }
 function interruptRun(db, key, disposition, detail) {
   const at3 = now();
@@ -10881,6 +11050,7 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
     const state = AFTER[action];
     const at3 = now();
     const begin = action === "begin";
+    const attemptId = begin ? attempt ?? randomUUID() : null;
     db.prepare(
       `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
@@ -10897,7 +11067,7 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
       begin ? at3 : null,
       begin ? null : at3,
       action === "done" ? model ?? null : null,
-      begin ? attempt ?? randomUUID() : null,
+      attemptId,
       begin ? claimedBy ?? null : null,
       begin && bound ? 1 : 0,
       action === "done" ? inlineReason ?? null : null,
@@ -10905,6 +11075,8 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
       begin ? 1 : 0,
       begin ? 1 : 0
     );
+    if (begin) beginAttempt(db, key, stage, attemptId, at3);
+    else endAttempts(db, key, stage, at3, state);
     if (action === "done") recordStageOutputs(db, run3, stage);
     if (action === "done" && stage === "finish") {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?").run(at3, key);
@@ -10924,6 +11096,7 @@ function adoptStage(db, key, stage, session, attempt) {
   return transaction(db, () => {
     const run3 = checkAdopt(db, key, stage, session);
     db.prepare("UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?").run(attempt, key, stage);
+    adoptAttempt(db, key, stage, attempt);
     return run3;
   });
 }
@@ -10961,6 +11134,7 @@ var init_run_lifecycle = __esm({
     init_db();
     init_run_records();
     init_stage_outputs();
+    init_timings();
     HEADLESS_LEASE_MS = 12e4;
     HEADLESS_HEARTBEAT_MS = 2e4;
     SETUP_TIMEOUT_MS = 12e4;
@@ -14562,6 +14736,7 @@ var init_budget = __esm({
     init_usage_format();
     init_skip_reasons();
     init_usage();
+    init_timings();
     OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
     ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
     tokensOf = (db, run3) => {
@@ -14569,7 +14744,7 @@ var init_budget = __esm({
       return row ? row.tokens : run3.config?.budget?.tokens ?? null;
     };
     measureFromLogs = (db, run3) => {
-      const collection = collectUsage(db, run3);
+      const collection = timed(db, run3.key, "script/usage", () => collectUsage(db, run3));
       return { used: collection.summary ? inputOf(collection.summary.total.tokens) : null, gaps: collection.gaps };
     };
     skipReason = (status2, chosen) => `${chosen ? BUDGET_FINISHED : BUDGET_SPENT}${status2.used !== null && status2.tokens !== null ? ` (~${formatTokens(status2.used)} of ${formatTokens(status2.tokens)} input tokens)` : ""}`;
@@ -17938,6 +18113,19 @@ function openDb(path2) {
             PRIMARY KEY (run, stage)
           );
         `);
+        if (version < RUN_TIMINGS_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE IF NOT EXISTS run_timings (
+            id INTEGER PRIMARY KEY,
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            stage TEXT,
+            attempt TEXT,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            outcome TEXT
+          );
+          CREATE INDEX IF NOT EXISTS run_timings_run ON run_timings (run, name);
+        `);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -18026,7 +18214,7 @@ function addAll(db, items, batch, add) {
     }
   }));
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, STAGE_OUTPUTS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, STAGE_OUTPUTS_SCHEMA_VERSION, RUN_TIMINGS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
 var init_db = __esm({
   "scripts/review/db.ts"() {
     "use strict";
@@ -18130,7 +18318,8 @@ CREATE TABLE run_sequences (
     DISMISSAL_KINDS_SCHEMA_VERSION = 22;
     WAITING_REASON_SCHEMA_VERSION = 23;
     STAGE_OUTPUTS_SCHEMA_VERSION = 24;
-    SCHEMA_VERSION = STAGE_OUTPUTS_SCHEMA_VERSION;
+    RUN_TIMINGS_SCHEMA_VERSION = 25;
+    SCHEMA_VERSION = RUN_TIMINGS_SCHEMA_VERSION;
     allRows = (statement, ...params) => statement.all(...params);
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -18343,18 +18532,23 @@ function stageYield(all) {
       const atLevel = measured.filter((run3) => run3.level === level);
       const rows = /* @__PURE__ */ new Map();
       const row = (stage) => {
-        const entry = rows.get(stage) ?? { ...zero2(), runs: /* @__PURE__ */ new Set(), input: null, elapsed: null, skipped: {} };
+        const entry = rows.get(stage) ?? { ...zero2(), runs: /* @__PURE__ */ new Set(), input: null, ...noTime(), skipped: {} };
         rows.set(stage, entry);
         return entry;
       };
-      const total = { ...zero2(), input: 0, elapsed: null, skipped: {} };
+      const total = { ...zero2(), input: 0, ...noTime(), skipped: {} };
       for (const run3 of atLevel) {
         const id = `${run3.repository} ${run3.id}`;
         for (const stage of ["plan", "audit"]) {
           const outputs = run3.stageOutputs?.[stage];
           if (outputs) row(stage).outputs = addOutputs(row(stage).outputs, outputs);
         }
-        for (const { stage, state, reason, elapsedMs } of run3.stages ?? []) {
+        for (const { stage, state, reason, elapsedMs, attemptsMs } of run3.stages ?? []) {
+          const time2 = attemptsMs ?? (state === "skipped" ? null : elapsedMs ?? null);
+          if (time2 !== null) {
+            addTo(row(stage), "time", time2);
+            addTo(total, "time", time2);
+          }
           if (state === "skipped") {
             if (!levelHasStage(run3.level, stage)) continue;
             const kind = skipKind(reason);
@@ -18363,6 +18557,17 @@ function stageYield(all) {
             addElapsed(row(stage), elapsedMs);
             addElapsed(total, elapsedMs);
           }
+        }
+        const setupMs = run3.timing?.setupMs ?? null;
+        if (setupMs !== null) {
+          for (const counts2 of [row("setup"), total]) {
+            addTo(counts2, "setup", setupMs);
+            addTo(counts2, "time", setupMs);
+          }
+        }
+        for (const script2 of run3.timings?.scripts ?? []) {
+          if (script2.stage) addTo(row(script2.stage), "script", script2.elapsedMs);
+          addTo(total, "script", script2.elapsedMs);
         }
         for (const usage of run3.usage.rows) {
           const entry = row(usage.stage);
@@ -18399,17 +18604,20 @@ function stageYield(all) {
           }
         }
       }
-      const { input, elapsed, skipped, ...counts } = total;
+      const { input, elapsed: elapsed2, time, setup: setup2, script, skipped, ...counts } = total;
       return {
         level,
-        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed, skipped },
-        stages: [...rows].sort(([a2], [b3]) => byStage2(a2, b3)).map(([stage, { runs: seen, input: tokens2, elapsed: ms2, skipped: skips, outputs, ...rest }]) => ({
+        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed2, timeMs: time, setupMs: setup2, scriptMs: script, skipped },
+        stages: [...rows].sort(([a2], [b3]) => byStage2(a2, b3)).map(([stage, { runs: seen, input: tokens2, elapsed: ms2, time: timeMs, setup: setupMs, script: scriptMs, skipped: skips, outputs, ...rest }]) => ({
           stage,
           runs: seen.size,
           ...rest,
           inputTokens: tokens2,
           acceptedPer1kInputTokens: rate(rest.accepted, tokens2),
           elapsedMs: ms2,
+          timeMs,
+          setupMs,
+          scriptMs,
           skipped: skips,
           ...outputs ? { outputs: finishOutputs(outputs) } : {}
         }))
@@ -18417,7 +18625,7 @@ function stageYield(all) {
     })
   };
 }
-var UNATTRIBUTED, zero2, addElapsed, rate, raisedBy;
+var UNATTRIBUTED, zero2, addTo, addElapsed, noTime, rate, raisedBy;
 var init_stage_yield = __esm({
   "scripts/review/stage-yield.ts"() {
     "use strict";
@@ -18440,9 +18648,11 @@ var init_stage_yield = __esm({
       blockers: 0,
       shouldFix: 0
     });
-    addElapsed = (extra2, ms2) => {
-      if (ms2 !== null) extra2.elapsed = (extra2.elapsed ?? 0) + ms2;
+    addTo = (extra2, field, ms2) => {
+      if (ms2 !== null && ms2 !== void 0) extra2[field] = (extra2[field] ?? 0) + ms2;
     };
+    addElapsed = (extra2, ms2) => addTo(extra2, "elapsed", ms2);
+    noTime = () => ({ elapsed: null, time: null, setup: null, script: null });
     rate = (accepted, input) => input ? Math.round(accepted / (input / 1e3) * 1e4) / 1e4 : null;
     raisedBy = (run3) => [...run3.findings?.items ?? [], ...run3.withdrawnFindings ?? []];
   }
@@ -18559,12 +18769,12 @@ function totals(pairs) {
     };
     byVariation.set(pair.varies, entry);
     entry.pairs++;
-    const timed = pair.a.automatedMs !== null && pair.b.automatedMs !== null;
+    const timed2 = pair.a.automatedMs !== null && pair.b.automatedMs !== null;
     for (const side of ["a", "b"]) {
       const sum2 = entry[side];
       const from = pair[side];
       sum2.inputTokens += from.inputTokens;
-      if (timed) sum2.automatedMs = addMs(sum2.automatedMs, from.automatedMs);
+      if (timed2) sum2.automatedMs = addMs(sum2.automatedMs, from.automatedMs);
       sum2.findings += from.findings;
       sum2.accepted += from.accepted;
     }
@@ -18658,7 +18868,7 @@ __export(compare_exports, {
   reviewTiming: () => reviewTiming
 });
 import { isDeepStrictEqual as isDeepStrictEqual4, stripVTControlCharacters } from "node:util";
-function reviewTiming(stages) {
+function reviewTiming(stages, recorded = []) {
   const missing = [];
   const spans = /* @__PURE__ */ new Map();
   for (const { stage, state, startedAt, endedAt } of stages) {
@@ -18686,12 +18896,15 @@ function reviewTiming(stages) {
   const handoff = spans.get("handoff");
   const finish = spans.get("finish");
   const ready = handoff ?? spans.get("report");
+  const timings = runTimings(recorded);
   return {
     automatedMs: automated.length ? union : null,
     concurrentMs: automated.length ? concurrent : null,
     handoffMs: handoff ? handoff.end - handoff.start : null,
     beforeFinishMs: ready && finish && finish.start >= ready.end ? finish.start - ready.end : null,
     finishMs: finish ? finish.end - finish.start : null,
+    setupMs: timings?.setupMs ?? null,
+    scriptMs: timings?.scriptMs ?? null,
     missing,
     stages: [...spans].map(([stage, { start, end }]) => ({ stage, elapsedMs: end - start }))
   };
@@ -18714,7 +18927,7 @@ function predatesFinish(run3, usage, stages) {
   const closeout = stages.find(({ stage }) => stage === "finish")?.startedAt ?? run3.finishedAt;
   return closeout !== null && usage.collectedAt < closeout;
 }
-function describeRun({ run: run3, review, stages, usage: stored, estimate }, rates) {
+function describeRun({ run: run3, review, stages, spans, usage: stored, estimate }, rates) {
   const usage = stored && predatesFinish(run3, stored, stages) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before closeout."] } : stored ?? null;
   return {
     id: run3.id,
@@ -18732,7 +18945,8 @@ function describeRun({ run: run3, review, stages, usage: stored, estimate }, rat
     version: run3.config?.version ?? review?.verdict.producedBy.version ?? null,
     config: run3.config ?? null,
     stages: stages.map(({ stage, state, reason, model }) => ({ stage, state, reason, model })),
-    timing: reviewTiming(stages),
+    timing: reviewTiming(stages, spans),
+    timings: runTimings(spans),
     usage,
     estimate: estimate ?? null,
     ...rates && { cost: estimateCost(usage?.summary ?? null, rates) },
@@ -18800,7 +19014,7 @@ function main10({ positionals, values: values2 }) {
       if (run3.state !== "finished" && (run3.state !== "active" || run3.headlessLeaseUntil !== void 0 || !stages.some(({ stage, state }) => stage === "report" && state === "done"))) {
         throw new Error(`run ${id} has no completed review`);
       }
-      return { run: run3, stages, review: reviewRecordOf(db, run3.key)?.review, usage: usageCollectionOf(db, run3.key), estimate: runEstimateOf(db, run3.key) };
+      return { run: run3, stages, spans: spansOf(db, run3.key), review: reviewRecordOf(db, run3.key)?.review, usage: usageCollectionOf(db, run3.key), estimate: runEstimateOf(db, run3.key) };
     };
     db.exec("BEGIN");
     const first = load(left);
@@ -18832,8 +19046,9 @@ function main10({ positionals, values: values2 }) {
       lines.push(`  Run settings: ${run3.config ? JSON.stringify(run3.config) : "unavailable"}`);
       lines.push(`  Expected scope: ${run3.scope ? JSON.stringify(run3.scope.expectedPaths) : "unavailable"}`);
       lines.push(`  Stages: ${run3.stages.map(({ stage, state, model }) => `${stage} ${state}${model ? ` (${model})` : ""}`).join(", ")}`);
-      const { automatedMs, concurrentMs, handoffMs, beforeFinishMs, finishMs, missing } = run3.timing;
+      const { automatedMs, concurrentMs, handoffMs, beforeFinishMs, finishMs, setupMs, scriptMs, missing } = run3.timing;
       lines.push(`  Automated review ${ms(automatedMs)} (concurrent ${ms(concurrentMs)}); handoff stage ${ms(handoffMs)}; gap before finish ${ms(beforeFinishMs)}; finish stage ${ms(finishMs)}`);
+      lines.push(`  Setup ${ms(setupMs)}; script work (render, checks, usage) ${ms(scriptMs)}`);
       if (missing.length) lines.push(`  Timing missing for ${missing.join(", ")}`);
       if (run3.usage?.summary) lines.push(formatTable(run3.usage.summary));
       else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit status ${run3.id} --verbose --record.`);
@@ -18878,6 +19093,7 @@ var init_compare = __esm({
     init_history();
     init_usage_format();
     init_usage();
+    init_timings();
     ms = (value2) => value2 === null ? "unavailable" : `${(value2 / 1e3).toFixed(3)}s`;
     findingLabel = (finding) => {
       const location2 = "path" in finding ? `${finding.path}:${finding.startLine} ${JSON.stringify(finding.quote)}` : "";
@@ -18922,8 +19138,10 @@ function findingItems(db, run3, review, tracks) {
 }
 function describe2(db, run3) {
   const stages = stagesOf(db, run3.key);
-  const { stages: spans, ...timing } = reviewTiming(stages);
-  const elapsed = new Map(spans.map(({ stage, elapsedMs }) => [stage, elapsedMs]));
+  const recorded = spansOf(db, run3.key);
+  const timings = runTimings(recorded);
+  const { stages: spans, ...timing } = reviewTiming(stages, recorded);
+  const elapsed2 = new Map(spans.map(({ stage, elapsedMs }) => [stage, elapsedMs]));
   const collection = usageCollectionOf(db, run3.key);
   const gaps = collection ? [...collection.gaps, ...predatesFinish(run3, collection, stages) ? ["Saved usage was collected before closeout."] : []] : ["No usage was recorded for this run."];
   const summary = collection?.summary;
@@ -18981,15 +19199,22 @@ function describe2(db, run3) {
     startedAt: run3.createdAt,
     finishedAt: run3.finishedAt,
     timing,
-    stages: stages.map(({ stage, state, reason, model, startedAt, endedAt }) => ({
-      stage,
-      state,
-      reason: reason ?? null,
-      model,
-      startedAt,
-      endedAt,
-      elapsedMs: elapsed.get(stage) ?? null
-    })),
+    stages: stages.map(({ stage, state, reason, model, startedAt, endedAt }) => {
+      const attempts = timings?.attempts.filter((a2) => a2.stage === stage);
+      const scripts = timings?.scripts.filter((s) => s.stage === stage) ?? [];
+      return {
+        stage,
+        state,
+        reason: reason ?? null,
+        model,
+        startedAt,
+        endedAt,
+        elapsedMs: elapsed2.get(stage) ?? null,
+        attempts: attempts?.length || null,
+        attemptsMs: attempts?.length ? sumKnown(attempts.map((a2) => a2.elapsedMs)) : null,
+        scriptMs: sumKnown(scripts.map((s) => s.elapsedMs))
+      };
+    }),
     usage: summary && collection ? {
       collectedAt: collection.collectedAt,
       phase: collection.phase ?? null,
@@ -19013,7 +19238,8 @@ function describe2(db, run3) {
     liteSuggestion: levelTraits(run3.level).recordsCoverage ? suggestionOf(run3) : null,
     fastApproval,
     escalates,
-    stageOutputs: stageOutputsOf(db, run3.key)
+    stageOutputs: stageOutputsOf(db, run3.key),
+    timings
   };
 }
 function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2 } = {}) {
@@ -19087,7 +19313,9 @@ function runCells(run3) {
     run3.escalates?.run,
     run3.escalates?.misses,
     run3.fastApproval,
-    run3.escalates?.readyMisses
+    run3.escalates?.readyMisses,
+    timing.setupMs,
+    timing.scriptMs
   ];
 }
 function usageByStage(run3) {
@@ -19119,7 +19347,10 @@ function stageCells(run3) {
       recorded?.endedAt,
       recorded?.elapsedMs,
       ...tokenCells(used ?? null),
-      join22(used ? [...used.models].sort() : [])
+      join22(used ? [...used.models].sort() : []),
+      recorded?.attempts,
+      recorded?.attemptsMs,
+      recorded?.scriptMs
     ];
   };
   const known = new Set(run3.stages.map(({ stage: name }) => name));
@@ -19280,6 +19511,7 @@ var init_stats_export = __esm({
     init_scope();
     init_stage_yield();
     init_stage_outputs();
+    init_timings();
     init_run_records();
     init_history();
     init_logs();
@@ -19334,7 +19566,9 @@ var init_stats_export = __esm({
         "escalates",
         "lite_misses",
         "fast_approval",
-        "fast_approval_ready_misses"
+        "fast_approval_ready_misses",
+        "setup_ms",
+        "script_ms"
       ],
       stages: [
         "repository",
@@ -19350,7 +19584,10 @@ var init_stats_export = __esm({
         "ended_at",
         "elapsed_ms",
         ...TOKEN_COLUMNS,
-        "usage_models"
+        "usage_models",
+        "attempts",
+        "attempts_ms",
+        "script_ms"
       ],
       findings: [
         "repository",
@@ -19781,10 +20018,11 @@ function renderViews(model, reviewPages = {}) {
     ) + details("Table: stage states", table2("Final stage states per stage", ["Stage", ...sv.states], sv.rows.map((row) => [row.stage, ...row.counts]), sv.states.map((_2, i2) => i2 + 1))) + `<h3>Failures</h3>${sv.failures.length ? table2("Stages left failed", ["Review", "Stage", "Reason"], sv.failures.map((f2) => [f2.run, f2.stage, f2.reason ?? "no reason recorded"])) : nothing("No stage was left failed.")}<h3>Skips</h3>${sv.skips.length ? table2("Skipped stages by reason", ["Stage", "Reason", "Reviews", "Which"], sv.skips.map((s) => [s.stage, s.reason ?? "no reason recorded", s.runs.length, s.runs.join(", ")]), [2]) : nothing("No stage was skipped.")}` : nothing(header.runs ? "No stage records in these reviews." : noRuns)
   ));
   const per1k = (r2) => r2 === null ? "no tokens" : r2.toFixed(3);
+  const wall = (ms2) => ms2 === null || ms2 === void 0 ? "not recorded" : ms2 >= 59950 ? `${(ms2 / 6e4).toFixed(1)} min` : `${(ms2 / 1e3).toFixed(1)} s`;
   parts.push(section(
     "yield",
     "Accepted findings per 1k input tokens, by level and stage",
-    `Per review level and stage: input tokens (uncached input, cache writes and cache reads), findings the stage raised for the first time, and what became of them. Accepted is filed or resolved by a later head, and not dismissed. A finding that more than one stage raised counts under each, and once in "all stages". Only reviews with both a usage record and finding statuses count. This is the measurement for deciding what each level keeps, not a quality score.`,
+    `Per review level and stage: input tokens (uncached input, cache writes and cache reads), wall time over every attempt, as the tokens are (the last attempt's for reviews that didn't record attempts; setup's is run start's; stages that ran at the same time both count in "all stages"), the script work recorded under it (rendering and checks, and reading host logs for usage at closeout, under finish; "all stages" adds the budget checkpoint's reads between stages), findings the stage raised for the first time, and what became of them. Accepted is filed or resolved by a later head, and not dismissed. A finding that more than one stage raised counts under each, and once in "all stages". Only reviews with both a usage record and finding statuses count. This is the measurement for deciding what each level keeps, not a quality score.`,
     yv ? [
       ...yv.runs.noUsage ? [`${plural4(yv.runs.noUsage, "review")} without a usage record ${yv.runs.noUsage === 1 ? "is" : "are"} left out.`] : [],
       ...yv.runs.noStatuses ? [`${plural4(yv.runs.noStatuses, "review")} that predate${yv.runs.noStatuses === 1 ? "s" : ""} finding statuses ${yv.runs.noStatuses === 1 ? "is" : "are"} left out.`] : [],
@@ -19792,12 +20030,14 @@ function renderViews(model, reviewPages = {}) {
     ] : ["This document has no stage measurements."],
     !header.runs ? nothing(noRuns) : yv && yv.levels.length ? yv.levels.map(({ level, total, stages }) => `<h3>Level: ${esc(level)}</h3>` + table2(
       `Findings per input token by stage, ${level} reviews (over ${plural4(total.runs, "review")})`,
-      ["Stage", "Reviews", "Input tokens", "Findings", "Accepted", "Filed", "Resolved", "Dismissed", "Open", "Confirmed", "Disputed", "Accepted per 1k input"],
+      ["Stage", "Reviews", "Input tokens", "Time", "Script time", "Findings", "Accepted", "Filed", "Resolved", "Dismissed", "Open", "Confirmed", "Disputed", "Accepted per 1k input"],
       // Rows with only time or skips (stats --json has them) have nothing this table shows.
       [...stages.filter((r2) => r2.inputTokens !== null || r2.findings > 0), { stage: "all stages", ...total }].map((r2) => [
         r2.stage,
         r2.runs,
         r2.inputTokens === null ? "not measured" : tokens2(r2.inputTokens),
+        wall(r2.timeMs),
+        wall(r2.scriptMs),
         r2.findings,
         r2.accepted,
         r2.filed,
@@ -19808,7 +20048,7 @@ function renderViews(model, reviewPages = {}) {
         r2.disputed,
         per1k(r2.acceptedPer1kInputTokens)
       ]),
-      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     )).join("") : nothing("No review in this range has both a usage record and finding statuses.")
   ));
   const levelNames = ["lite", "standard", "deep", "ultra"];
@@ -20655,7 +20895,9 @@ function runsOfPr({ positionals, values: values2 }) {
         ...model ? { model } : {},
         ...inlineReason ? { inlineReason } : {},
         ...state === "failed" && endedAt ? { endedAt } : {}
-      }))
+      })),
+      // Where its time went (timings.ts, #152); null for runs before it was recorded.
+      timings: timingsOf(db, run3.key)
     };
   });
   if (values2.json) {
@@ -20671,6 +20913,8 @@ function runsOfPr({ positionals, values: values2 }) {
     const next2 = r2.activity === "draft" ? " \xB7 headless draft" : r2.waitingFor ? ` \xB7 waiting for ${r2.waitingFor}${r2.waitingReason ? ` (${r2.waitingReason})` : ""}` : r2.state === "active" ? ` \xB7 next: ${r2.next.done ? "done" : r2.next.ready.join(", ") || `wait for ${r2.next.running.join(", ")}`}` : "";
     console.log(`run ${r2.run}  ${r2.state}  ${r2.level}${label2 ? ` ${label2}` : ""}${r2.incremental ? `, since run ${r2.previous}` : ""}  head ${r2.head.slice(0, 12)}  ${r2.workspace}${next2}${dispositionText(r2)}`);
     console.log(`  ${r2.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ""}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ""}${s.endedAt ? ` at ${s.endedAt}` : ""}`).join(" \xB7 ")}`);
+    const time = timingLine(r2.timings);
+    if (time) console.log(`  time: ${time}`);
   }
 }
 function listRuns({ positionals }) {
@@ -20706,6 +20950,7 @@ var init_stage = __esm({
     init_lifecycle();
     init_run_context();
     init_report();
+    init_timings();
     init_finish_refusal();
     init_check_report();
     init_runs();
@@ -20736,7 +20981,7 @@ import { readFileSync as readFileSync24, rmSync as rmSync4, writeFileSync as wri
 import { join as join27 } from "node:path";
 function closeoutUsage(db, run3) {
   try {
-    return { ...collectUsage(db, run3), phase: "closeout" };
+    return { ...timed(db, run3.key, "script/usage", () => collectUsage(db, run3), { stage: "finish" }), phase: "closeout" };
   } catch {
     return void 0;
   }
@@ -20840,6 +21085,7 @@ var init_run_finish = __esm({
     init_run_records();
     init_run_lifecycle();
     init_usage();
+    init_timings();
     FINISH_USAGE = "run finish <run>";
     FINISH_REASON = "finished from the command line: nothing needed the reviewer";
     FINAL_FILES = ["report.md", "review.json", "checklist.md", "report-prose.json"];
@@ -22194,6 +22440,9 @@ import { join as join32 } from "node:path";
 function planReview(request, sides) {
   const { subject, headless } = request;
   const { root, sh, log: log2, warn } = sides;
+  const step = sides.step ?? (() => {
+  });
+  step("target");
   const cfg = loadConfig(root);
   for (const glob of cfg.exclude) {
     const problem = excludeProblem(glob);
@@ -22207,6 +22456,7 @@ function planReview(request, sides) {
   const label2 = describeTarget(key);
   const sinceLast = !local && request.sinceLast === true;
   const unstated = local?.uncommitted !== void 0 && local.uncommitted.intent === void 0;
+  step("housekeeping");
   sides.onTarget?.({ key, label: label2, local, unstated, settings: settings2 });
   let head;
   let mergeBase;
@@ -22216,10 +22466,12 @@ function planReview(request, sides) {
     head = local.head;
     mergeBase = local.base;
   } else {
+    step("fetch");
     const found2 = sides.pullRequest(pr);
     if ("end" in found2) return found2;
     ({ view, head, mergeBase, baseBranch } = found2);
   }
+  step("baseline");
   const db = sides.db;
   const last = sinceLast && db ? lastFinished(db.db, db.repo, Number(pr)) : void 0;
   const previousDir = last && join32(last.root, last.workspace);
@@ -22261,8 +22513,10 @@ function planReview(request, sides) {
   const previous = unchangedSince ? void 0 : found;
   const incremental = previous !== void 0;
   const base = previous ? previous.head : mergeBase;
+  step("diff");
   const diff = gitDiff(sh, headless);
   const capture = captureDiff(diff, base, head, cfg, excluded);
+  step("routing");
   const newName = (name) => {
     try {
       sh("git", ["grep", "-q", "-w", "-F", "-e", name, base, "--"]);
@@ -22297,6 +22551,7 @@ function planReview(request, sides) {
     shared,
     defaultLevel: request.defaultLevel
   });
+  step("estimate");
   const diffBytes = Buffer.byteLength(capture.sourceDiff) + Buffer.byteLength(capture.testsDiff);
   const history = db ? usageHistory(db.db, db.repo) : [];
   const stageSamples = db ? stageHistory(db.db, db.repo) : [];
@@ -23060,6 +23315,7 @@ import { randomUUID as randomUUID7 } from "node:crypto";
 import { mkdirSync as mkdirSync9, mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync8, writeFileSync as writeFileSync12 } from "node:fs";
 import { dirname as dirname10, join as join34 } from "node:path";
 function main16(args) {
+  const startedAt = Date.now();
   if (args.values[TESTING_FLAG] === true && !testingCanRun()) return;
   const { positionals, values: values2 } = inferTarget(args);
   const [pr] = positionals;
@@ -23106,7 +23362,7 @@ function main16(args) {
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   try {
-    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, ...testing ? { testing } : {}, ...post ? { post } : {} });
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, startedAt, ...testing ? { testing } : {}, ...post ? { post } : {} });
     if (!("active" in result)) return;
     const { active: active2 } = result;
     const label2 = describeTarget(active2.target);
@@ -23214,6 +23470,7 @@ function startReview(db, repo, root, subject, options) {
   if (headless && typeof subject !== "string") throw new Error("headless reviews are for PRs");
   const testing = options.testing === true;
   const purpose = testing ? TESTING_PURPOSE : "review";
+  const timer = new SpanBuffer(options.startedAt, options.startedAt === void 0 ? void 0 : "args");
   const selected = options.replaceRun ? getRun(db, repo, options.replaceRun) : void 0;
   const pinned = selected?.target.startsWith("uncommitted-") ? selected : void 0;
   let prDir = "";
@@ -23236,6 +23493,7 @@ function startReview(db, repo, root, subject, options) {
     db: { db, repo },
     log: log2,
     warn: console.warn,
+    step: (name) => timer.step(name),
     onTarget({ key: key2, local: local2, unstated: unstated2, settings: settings3 }) {
       if (testing && (headless || unstated2)) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`);
       ensureReviewDirExcluded(root);
@@ -23307,6 +23565,7 @@ function startReview(db, repo, root, subject, options) {
     "explain.md": readPrevious("explain.md")
   } : void 0;
   const missingBaselineInputs = baseline && ["plan.md", "explain.md"].filter((file) => baseline[file] === void 0);
+  timer.step("context");
   const coverage = depth.level === "lite" ? coverageOf(shownDiff(diff, base, head, capture)) : void 0;
   const escalates = testing ? void 0 : findEscalation({
     finished: runsOf(db, repo, number).filter((r2) => countsAsReview(r2) && r2.state === "finished").map((r2) => ({ id: r2.id, head: r2.head, level: r2.level, finishedAt: r2.finishedAt, coverage: r2.config?.coverage })),
@@ -23326,6 +23585,7 @@ function startReview(db, repo, root, subject, options) {
   const expectedPaths2 = scopeFromIntent(body, linkedBodies);
   const changedPaths = incremental && expectedPaths2.length ? diff(["--no-renames", "--name-only", "-z", mergeBase, head]).split("\0").filter(Boolean) : files.map(({ path: path2 }) => path2);
   const scope = assessScope(changedPaths, expectedPaths2);
+  timer.step("estimate");
   const { profile, layout, skip, second, lenses, estimate } = planned.atLevel(depth.level, purpose);
   const explainInline = layout.inline;
   const testingPlan = testing ? { overridden: overriddenSettings(profile, effective) } : void 0;
@@ -23366,6 +23626,7 @@ function startReview(db, repo, root, subject, options) {
     skip,
     config: runConfig
   };
+  timer.step("workspace");
   const workspace = {
     root,
     label: label2,
@@ -23450,7 +23711,9 @@ function startReview(db, repo, root, subject, options) {
           recordArtifactHashes(db, run4, hashes);
           saveRunEstimate(db, run4.key, estimate);
           recordArtifacts(db, run4, ["meta.json"]);
-        }
+          timer.step();
+        },
+        spans: () => timer.close()
       });
     } catch (error) {
       if (installedDir) discard(installedDir);
@@ -23545,6 +23808,7 @@ var init_run_start = __esm({
     init_start_routing();
     init_start_plan();
     init_start_workspace();
+    init_timings();
     init_start_target();
     isSessionId = (id) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
   }
@@ -24648,11 +24912,12 @@ function submit({ positionals, values: values2 }) {
     }
     if (!repeated) {
       try {
+        const script = { stage, attempt };
         if (stage === "report") {
-          const problem = renderForSubmit(db, repo, run3, host ?? run3.config?.host ?? "claude", session, attempt);
+          const problem = timed(db, run3.key, "script/render", () => renderForSubmit(db, repo, run3, host ?? run3.config?.host ?? "claude", session, attempt), script);
           if (problem) throw new Refused(problem);
         }
-        completeStage(db, run3, root, stage, { model, session, attempt, inlineReason });
+        timed(db, run3.key, "script/checks", () => completeStage(db, run3, root, stage, { model, session, attempt, inlineReason }), script);
       } catch (error) {
         if (!(error instanceof Refused)) throw error;
         if (completedBy(attempt)) repeated = true;
@@ -24730,6 +24995,7 @@ var init_work = __esm({
     init_revert_job();
     init_tool_root();
     init_settle();
+    init_timings();
     quote2 = (path2) => JSON.stringify(path2);
     SUBAGENT_STAGES2 = ["explain", "nearby"];
     LAUNCHING = ["claimed", "available", "running", "held"];
@@ -24892,16 +25158,27 @@ function agentLaunch(run3, host, database, only) {
   if (!stage) delete env.REVIEWKIT_HEADLESS_STAGE;
   return { args, env, cwd: workspace };
 }
-function launchAgent(run3, host, database, signal, stages) {
+function launchAgent(db, run3, host, database, signal, stages) {
+  const began = (/* @__PURE__ */ new Date()).toISOString();
   const { args, env, cwd } = agentLaunch(run3, host, database, stages);
   return new Promise((resolveLaunch) => {
+    let spawned = null;
     const child = spawn(host, args, { cwd, env, signal, stdio: ["ignore", 2, 2] });
     let error;
+    child.once("spawn", () => {
+      spawned = (/* @__PURE__ */ new Date()).toISOString();
+    });
     child.once("error", (cause) => {
       error = cause;
     });
     child.once("close", (code, killedBy) => {
-      resolveLaunch(error?.message ?? (code === 0 ? void 0 : `${host} exited with ${killedBy ?? `status ${code}`}`));
+      const failure = error?.message ?? (code === 0 ? void 0 : `${host} exited with ${killedBy ?? `status ${code}`}`);
+      const stage = stages?.join(",") ?? null;
+      recordSpans(db, run3.key, [
+        { name: "session", stage, startedAt: began, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome: failure ? "failed" : null },
+        { name: "session/launch", stage, startedAt: began, endedAt: spawned, outcome: spawned ? null : "failed" }
+      ]);
+      resolveLaunch(failure);
     });
   });
 }
@@ -25008,7 +25285,7 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
   try {
     if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) throw new Error(`run ${started.id} lost its headless claim`);
     const stop = AbortSignal.any([signal, lostClaim.signal]);
-    const error = reportDone(db, started.key) ? void 0 : await runStages(db, repo, started, options.host, (stages) => launchAgent(started, options.host, database, stop, stages), stop);
+    const error = reportDone(db, started.key) ? void 0 : await runStages(db, repo, started, options.host, (stages) => launchAgent(db, started, options.host, database, stop, stages), stop);
     const artifacts = publishHeadlessReview(db, started.key, (run3) => {
       if (!reportDone(db, run3.key)) {
         throw new Error(`run ${run3.id} ended without completing the report${error ? `: ${error}` : ""}`);
@@ -25122,6 +25399,7 @@ var init_headless = __esm({
     init_run_lifecycle();
     init_work();
     init_budget();
+    init_timings();
     isHead = (head) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head);
     installed = (host) => onPath(host);
     perStageSessions = (run3) => levelTraits(run3.level).perStageSessions;
@@ -40368,6 +40646,7 @@ var init_revert_verdicts = __esm({
 var revert_check_exports = {};
 __export(revert_check_exports, {
   main: () => main21,
+  recordForRun: () => recordForRun,
   revertInstall: () => revertInstall
 });
 import { spawnSync as spawnSync4 } from "node:child_process";
@@ -40387,6 +40666,21 @@ function printSaved(outDir) {
   }
   console.log(`${Object.entries(report.summary ?? {}).map(([k, n3]) => `${k}: ${n3}`).join("  ")}
 \u2192 ${join40(outDir, "revert-check.md")}`);
+}
+function recordForRun(path2, run3, spans) {
+  try {
+    const db = openDb(path2);
+    try {
+      const row = db.prepare("SELECT id, created_at FROM runs WHERE key = ?").get(run3.key);
+      if (row?.id !== run3.id || row.created_at !== run3.createdAt) return false;
+      recordSpans(db, run3.key, spans);
+      return true;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
 }
 function main21({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
@@ -40415,10 +40709,12 @@ function main21({ positionals, values: values2 }) {
     console.error("reviewkit revert-check: --rerun is for a run: reviewkit revert-check <run> --rerun");
     process.exit(2);
   }
+  let runIdentity;
   if (id) {
     if (mutation) throw new Error("--mutation is only for standalone checks; Ultra uses stages.mutation");
     const { db, run: run3 } = openRun(id);
     db.close();
+    runIdentity = { key: run3.key, id: run3.id, createdAt: run3.createdAt };
     cfg = projectConfigOf(run3);
     mutation = mutationStage(run3).run;
     if (profileOf(run3).alwaysConfirms && run3.waitingFor === "confirmation") throw new Error(`run ${id} is awaiting Ultra confirmation`);
@@ -40459,6 +40755,16 @@ function main21({ positionals, values: values2 }) {
       printSaved(outDir);
       return;
     }
+  }
+  const timing = new SpanLog();
+  let outcome = "failed";
+  if (runIdentity) {
+    const identity = runIdentity;
+    const began = (/* @__PURE__ */ new Date()).toISOString();
+    process.once("exit", () => recordForRun(dbPath(), identity, [
+      { name: "revert-check", startedAt: began, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome },
+      ...timing.spans
+    ]));
   }
   if (mutation) {
     for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync10(join40(outDir, name), { force: true });
@@ -40554,6 +40860,7 @@ Not applicable: ${why}.
 ` + notRunSection());
     if (mutation) noMutation(why);
     console.log(`revert check not applicable: ${why}`);
+    outcome = "not applicable";
     process.exit(0);
   }
   function addedLines2(path2, renamedFrom) {
@@ -40604,6 +40911,7 @@ Not applicable: ${why}.
     if (!gitOk(["worktree", "remove", "--force", wt], { cwd: root })) rmSync10(wt, { recursive: true, force: true });
   }
   const interrupt = () => {
+    outcome = "interrupted";
     if (!keep) removeWorktree();
     process.exit(130);
   };
@@ -40801,16 +41109,16 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
           rmSync10(temp, { recursive: true, force: true });
         }
       };
-      let outcome;
+      let outcome2;
       try {
         writeSource(source.slice(0, start) + replacement + source.slice(offsetEnd));
         ran++;
         const pass = mutationPass(selectedGroups, `mutant ${ran}`, Math.min(end, performance.now() + MUTATION_LIMITS.perMutantMs));
-        outcome = mutationVerdict(baseline, pass, isRevertCrash);
+        outcome2 = mutationVerdict(baseline, pass, isRevertCrash);
       } finally {
         writeSource(source);
       }
-      return { ...row, ...outcome };
+      return { ...row, ...outcome2 };
     });
     writeMutationReport(outDir, {
       base,
@@ -40832,11 +41140,11 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     git3(["worktree", "add", "--detach", wt, head], root);
     if (existsAt(head, "package.json")) {
       const [installCmd, installArgs] = installCommand();
-      step(`${installCmd} install`, installCmd, installArgs);
+      timing.time("revert-check/install", () => step(`${installCmd} install`, installCmd, installArgs));
     } else console.log("\u2192 no package.json at the root: nothing to install");
     const headInputs = captureInputs(passInputs);
     const headAt = (/* @__PURE__ */ new Date()).toISOString();
-    headRun = runTests("head");
+    headRun = timing.time("revert-check/head", () => runTests("head"));
     captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: passExit });
     for (const p3 of sourcePaths) {
       if (existsAt(base, p3)) git3(["--literal-pathspecs", "checkout", base, "--", p3], wt);
@@ -40844,7 +41152,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     }
     const revertedInputs = captureInputs(passInputs);
     const revertedAt = (/* @__PURE__ */ new Date()).toISOString();
-    revertedRun = runTests("reverted");
+    revertedRun = timing.time("revert-check/reverted", () => runTests("reverted"));
     captured.push({ pass: "reverted", ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit });
     for (const result of headRun) {
       if (result.loadError) {
@@ -40859,7 +41167,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     }
     if (mutation) {
       try {
-        runMutation();
+        timing.time("mutation", runMutation);
       } catch (error) {
         console.warn(`reviewkit mutation check: ${error.message}`);
         noMutation("the mutation probe could not finish", true);
@@ -40963,6 +41271,7 @@ ${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("
   console.log(`
 ${Object.entries(report.summary).map(([k, n3]) => `${k}: ${n3}`).join("  ")}
 \u2192 ${join40(outDir, "revert-check.md")}`);
+  outcome = null;
 }
 var init_revert_check = __esm({
   "scripts/review/revert-check.ts"() {
@@ -40981,6 +41290,9 @@ var init_revert_check = __esm({
     init_run_records();
     init_revert_verdicts();
     init_revert_job();
+    init_timings();
+    init_db();
+    init_repo();
     init_runners();
   }
 });
@@ -44286,6 +44598,9 @@ function main24({ positionals, values: values2 }) {
     const ws = join45(run3.root, run3.workspace);
     const lock = join45(ws, "prepare.lock");
     takeLock(lock);
+    const timing = new SpanLog();
+    const began = (/* @__PURE__ */ new Date()).toISOString();
+    let outcome = "failed";
     try {
       const path2 = join45(tmpdir6(), `${APP_WORKTREE_PREFIX}${run3.id}`);
       const marker = join45(ws, "app-preparation.json");
@@ -44322,8 +44637,10 @@ function main24({ positionals, values: values2 }) {
         } else if (values2.install && !result.installed) {
           const log2 = openSync3(join45(ws, "prepare-install.log"), "w", 384);
           try {
+            const installStarted = (/* @__PURE__ */ new Date()).toISOString();
             const installed2 = spawnSync7(result.plan.manager, result.plan.install, { cwd: path2, stdio: ["ignore", log2, log2], timeout: 3e5 });
             result.installed = installed2.status === 0;
+            timing.spans.push({ name: "prepare/install", startedAt: installStarted, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome: result.installed ? null : "failed" });
             if (!result.installed) result.limitations.push(`Dependency installation failed (${installed2.error?.message ?? `exit ${installed2.status}`}); see prepare-install.log.`);
           } finally {
             closeSync3(log2);
@@ -44333,8 +44650,10 @@ function main24({ positionals, values: values2 }) {
         result.limitations.push(...result.plan.limitations);
       }
       writeFileSync16(marker, JSON.stringify(result, null, 2) + "\n");
+      outcome = null;
       console.log(JSON.stringify(result));
     } finally {
+      recordSpans(db, run3.key, [{ name: "prepare", startedAt: began, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome }, ...timing.spans]);
       rmSync11(lock, { recursive: true, force: true });
     }
   } finally {
@@ -44349,6 +44668,7 @@ var init_prepare = __esm({
     init_run_context();
     init_cleanup();
     init_package_manager();
+    init_timings();
   }
 });
 

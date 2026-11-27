@@ -29,6 +29,7 @@ import { transaction, type Db } from './db'
 import { getRun, stagesOf, type Run } from './run-records'
 import { interruptStages, releaseForCloseout, Refused, stageStep } from './run-lifecycle'
 import { collectUsage, recordCollection, type UsageCollection } from './usage'
+import { timed } from './timings'
 
 /**
  * The command's usage, as cli.ts's RUN_COMMANDS lists it (a test keeps them
@@ -68,7 +69,8 @@ export { finishRefusal }
 /** The usage the host logs attribute to the run, as closeout records it; undefined when the logs can't be read. */
 export function closeoutUsage(db: Db, run: Run): UsageCollection | undefined {
   try {
-    return { ...collectUsage(db, run), phase: 'closeout' }
+    // A full read of the host logs (#151): script time, recorded as such (#152).
+    return { ...timed(db, run.key, 'script/usage', () => collectUsage(db, run), { stage: 'finish' }), phase: 'closeout' }
   } catch {
     return undefined // Usage is best-effort, as at closeout: it only reads logs.
   }

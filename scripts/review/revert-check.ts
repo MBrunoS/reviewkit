@@ -69,6 +69,9 @@ import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMuta
 import { projectConfigOf } from './run-records'
 import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
+import { recordSpans, SpanLog, type Span } from './timings'
+import { openDb } from './db'
+import { dbPath } from './repo'
 import {
   detectRunner, E2E, groupKey, invocation, isRunnableTest, JS_FILE, parseReport, RUNNER_LABEL, withBunFailures,
   type Assignment, type CaseStatus, type FileResult, type Group,
@@ -96,6 +99,28 @@ function printSaved(outDir: string): void {
     return
   }
   console.log(`${Object.entries(report.summary ?? {}).map(([k, n]) => `${k}: ${n}`).join('  ')}\n→ ${join(outDir, 'revert-check.md')}`)
+}
+
+/** The run a check belongs to, as it was when the check began: its key may be reused after cleanup deletes it. */
+export interface RunIdentity { key: number; id: string; createdAt: string }
+
+/**
+ * Write a check's spans for its run, if the run is still the one the check
+ * began for. Runs from the check's exit listener, so it never exits and never
+ * throws: a run deleted meanwhile, or a key reused by another run, records nothing.
+ */
+export function recordForRun(path: string, run: RunIdentity, spans: Span[]): boolean {
+  try {
+    const db = openDb(path)
+    try {
+      const row = db.prepare('SELECT id, created_at FROM runs WHERE key = ?').get(run.key) as { id: string; created_at: string } | undefined
+      if (row?.id !== run.id || row.created_at !== run.createdAt) return false
+      recordSpans(db, run.key, spans)
+      return true
+    } finally { db.close() }
+  } catch {
+    return false // the check's result stands; its time stays unknown
+  }
 }
 
 export function main({ positionals, values }: Args): void {
@@ -129,10 +154,12 @@ export function main({ positionals, values }: Args): void {
     console.error('reviewkit revert-check: --rerun is for a run: reviewkit revert-check <run> --rerun')
     process.exit(2)
   }
+  let runIdentity: RunIdentity | undefined
   if (id) {
     if (mutation) throw new Error('--mutation is only for standalone checks; Ultra uses stages.mutation')
     const { db, run } = openRun(id)
     db.close()
+    runIdentity = { key: run.key, id: run.id, createdAt: run.createdAt }
     cfg = projectConfigOf(run)
     mutation = mutationStage(run).run
     if (profileOf(run).alwaysConfirms && run.waitingFor === 'confirmation') throw new Error(`run ${id} is awaiting Ultra confirmation`)
@@ -176,6 +203,17 @@ export function main({ positionals, values }: Args): void {
       printSaved(outDir)
       return
     }
+  }
+  // A run's check records its time, and its passes', when it exits, however it exits (timings.ts, #152).
+  const timing = new SpanLog()
+  let outcome: string | null = 'failed'
+  if (runIdentity) {
+    const identity = runIdentity
+    const began = new Date().toISOString()
+    // Nothing in here may exit or throw: it would change the check's exit status and skip later listeners.
+    process.once('exit', () => recordForRun(dbPath(), identity, [
+      { name: 'revert-check', startedAt: began, endedAt: new Date().toISOString(), outcome }, ...timing.spans,
+    ]))
   }
   if (mutation) {
     for (const name of ['mutation-check.json', 'mutation-check.md']) rmSync(join(outDir, name), { force: true })
@@ -277,6 +315,7 @@ export function main({ positionals, values }: Args): void {
     writeFileSync(join(outDir, 'revert-check.md'), `# Revert check\n\nNot applicable: ${why}.\n` + notRunSection())
     if (mutation) noMutation(why)
     console.log(`revert check not applicable: ${why}`)
+    outcome = 'not applicable'
     process.exit(0)
   }
 
@@ -328,6 +367,7 @@ export function main({ positionals, values }: Args): void {
     if (!gitOk(['worktree', 'remove', '--force', wt], { cwd: root })) rmSync(wt, { recursive: true, force: true })
   }
   const interrupt = () => {
+    outcome = 'interrupted'
     if (!keep) removeWorktree()
     process.exit(130)
   }
@@ -584,14 +624,14 @@ export function main({ positionals, values }: Args): void {
     git(['worktree', 'add', '--detach', wt, head], root)
     if (existsAt(head, 'package.json')) {
       const [installCmd, installArgs] = installCommand()
-      step(`${installCmd} install`, installCmd, installArgs)
+      timing.time('revert-check/install', () => step(`${installCmd} install`, installCmd, installArgs))
     }
     else console.log('→ no package.json at the root: nothing to install')
     // Each pass's inputs are captured before it runs: the source is switched
     // between passes, and the worktree is removed afterwards.
     const headInputs = captureInputs(passInputs)
     const headAt = new Date().toISOString()
-    headRun = runTests('head')
+    headRun = timing.time('revert-check/head', () => runTests('head'))
     captured.push({ pass: 'head', ranAt: headAt, inputs: headInputs, exitCode: passExit })
 
     for (const p of sourcePaths) {
@@ -600,7 +640,7 @@ export function main({ positionals, values }: Args): void {
     }
     const revertedInputs = captureInputs(passInputs)
     const revertedAt = new Date().toISOString()
-    revertedRun = runTests('reverted')
+    revertedRun = timing.time('revert-check/reverted', () => runTests('reverted'))
     captured.push({ pass: 'reverted', ranAt: revertedAt, inputs: revertedInputs, exitCode: passExit })
     for (const result of headRun) {
       if (result.loadError) {
@@ -615,7 +655,7 @@ export function main({ positionals, values }: Args): void {
     }
     if (mutation) {
       try {
-        runMutation()
+        timing.time('mutation', runMutation)
       } catch (error) {
         console.warn(`reviewkit mutation check: ${(error as Error).message}`)
         noMutation('the mutation probe could not finish', true)
@@ -701,4 +741,5 @@ export function main({ positionals, values }: Args): void {
   )
 
   console.log(`\n${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join('  ')}\n→ ${join(outDir, 'revert-check.md')}`)
+  outcome = null
 }

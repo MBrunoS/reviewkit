@@ -27,6 +27,13 @@ export interface StageProgress {
   ready: boolean
   /** What the run's profile says about this stage (profiles.ts), e.g. a Lite run's single pass. */
   note?: string
+  /**
+   * Its recorded attempts (timings.ts, #152), when there were more than one:
+   * how many, the ended ones' time summed, and when the one still running began.
+   */
+  attempts?: { count: number; ms: number | null; runningSince?: string }
+  /** Script work inside it (render, checks, usage), when recorded. */
+  scriptMs?: number
 }
 
 export interface BudgetProgress {
@@ -84,6 +91,9 @@ export interface RunProgress {
   stages: StageProgress[]
   budget: BudgetProgress
   revert: RevertProgress
+  /** run start's time and all script work, when the run recorded them (timings.ts, #152). */
+  setupMs?: number
+  scriptMs?: number
 }
 
 /** What measuring the host logs found: `status --verbose`'s input-token total, and why it may be short. */
@@ -149,6 +159,13 @@ export function runElapsed(progress: RunProgress, now: number): string {
   return duration(end - start)
 }
 
+/** Every attempt's time: the ended ones', and the running one's so far. Null when none is known. */
+export function attemptsMs(attempts: NonNullable<StageProgress['attempts']>, now: number): number | null {
+  const since = at(attempts.runningSince)
+  const running = since === undefined ? null : Math.max(0, now - since)
+  return attempts.ms === null && running === null ? null : (attempts.ms ?? 0) + (running ?? 0)
+}
+
 /** A stage's time: running so far, or from begin to end. Blank for a stage that never began. */
 export function stageElapsed(stage: StageProgress, now: number): string {
   const start = at(stage.startedAt)
@@ -184,8 +201,21 @@ export function stageDetail(stage: StageProgress): string {
   return parts.join(' · ')
 }
 
+/** Setup's and script work's time, after the run's own (#152): blank when neither was recorded. */
+export function timingSuffix(progress: Pick<RunProgress, 'setupMs' | 'scriptMs'>): string {
+  return [
+    progress.setupMs === undefined ? '' : `setup ${duration(progress.setupMs)}`,
+    progress.scriptMs === undefined ? '' : `scripts ${duration(progress.scriptMs)}`,
+  ].filter(Boolean).map((part) => ` · ${part}`).join('')
+}
+
 /** The line under the title: where the run is, and how long it has taken. */
 export function runLine(progress: RunProgress, now: number): { text: string; tone: Tone | 'accent' } {
+  const line = stateLine(progress, now)
+  return { ...line, text: line.text + timingSuffix(progress) }
+}
+
+function stateLine(progress: RunProgress, now: number): { text: string; tone: Tone | 'accent' } {
   const elapsed = runElapsed(progress, now)
   const running = progress.stages.filter((s) => s.state === 'running').map((s) => s.stage)
   const ready = progress.stages.filter((s) => s.ready).map((s) => s.stage)

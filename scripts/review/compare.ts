@@ -17,10 +17,17 @@ import { getRun, publicRunConfig, reviewRecordOf, stagesOf, type Run } from './r
 import { runEstimateOf, usageCollectionOf } from './history'
 import { estimateAgainstActual, formatTable } from './usage-format'
 import { collectUsage, recordCollection, type UsageCollection } from './usage'
+import { runTimings, spansOf, type Span } from './timings'
 
 type TimedStage = Pick<StageRow, 'state'> & { stage: string; startedAt: string | null; endedAt: string | null }
 
-export function reviewTiming(stages: TimedStage[]) {
+/**
+ * A run's wall time from its stages (the last attempt's begin and end), and
+ * with its recorded spans (timings.ts, #152), the setup before the first
+ * stage and all the script work it recorded (render, checks, and host-log reads
+ * for usage, between stages or at closeout). Runs without spans have null for both.
+ */
+export function reviewTiming(stages: TimedStage[], recorded: Span[] = []) {
   const missing: string[] = []
   const spans = new Map<string, { start: number; end: number }>()
   for (const { stage, state, startedAt, endedAt } of stages) {
@@ -52,12 +59,15 @@ export function reviewTiming(stages: TimedStage[]) {
   const handoff = spans.get('handoff')
   const finish = spans.get('finish')
   const ready = handoff ?? spans.get('report')
+  const timings = runTimings(recorded)
   return {
     automatedMs: automated.length ? union : null,
     concurrentMs: automated.length ? concurrent : null,
     handoffMs: handoff ? handoff.end - handoff.start : null,
     beforeFinishMs: ready && finish && finish.start >= ready.end ? finish.start - ready.end : null,
     finishMs: finish ? finish.end - finish.start : null,
+    setupMs: timings?.setupMs ?? null,
+    scriptMs: timings?.scriptMs ?? null,
     missing,
     stages: [...spans].map(([stage, { start, end }]) => ({ stage, elapsedMs: end - start })),
   }
@@ -98,11 +108,12 @@ interface RunSnapshot {
   run: Run
   review?: Review
   stages: ReturnType<typeof stagesOf>
+  spans: Span[]
   usage?: UsageCollection
   estimate?: ReviewEstimate
 }
 
-function describeRun({ run, review, stages, usage: stored, estimate }: RunSnapshot, rates?: Rates) {
+function describeRun({ run, review, stages, spans, usage: stored, estimate }: RunSnapshot, rates?: Rates) {
   const usage = stored && predatesFinish(run, stored, stages)
     ? { ...stored, gaps: [...stored.gaps, 'Saved usage was collected before closeout.'] }
     : stored ?? null
@@ -112,7 +123,7 @@ function describeRun({ run, review, stages, usage: stored, estimate }: RunSnapsh
     phase: review?.phase ?? (run.state === 'finished' ? 'final' : 'draft'),
     version: run.config?.version ?? review?.verdict.producedBy.version ?? null, config: run.config ?? null,
     stages: stages.map(({ stage, state, reason, model }) => ({ stage, state, reason, model })),
-    timing: reviewTiming(stages), usage, estimate: estimate ?? null,
+    timing: reviewTiming(stages, spans), timings: runTimings(spans), usage, estimate: estimate ?? null,
     ...(rates && { cost: estimateCost(usage?.summary ?? null, rates) }),
     findings: review?.findings ?? null,
   }
@@ -194,7 +205,7 @@ export function main({ positionals, values }: Args): void {
           !stages.some(({ stage, state }) => stage === 'report' && state === 'done'))) {
         throw new Error(`run ${id} has no completed review`)
       }
-      return { run, stages, review: reviewRecordOf(db, run.key)?.review, usage: usageCollectionOf(db, run.key), estimate: runEstimateOf(db, run.key) }
+      return { run, stages, spans: spansOf(db, run.key), review: reviewRecordOf(db, run.key)?.review, usage: usageCollectionOf(db, run.key), estimate: runEstimateOf(db, run.key) }
     }
     db.exec('BEGIN')
     const first = load(left)
@@ -227,8 +238,9 @@ export function main({ positionals, values }: Args): void {
       lines.push(`  Run settings: ${run.config ? JSON.stringify(run.config) : 'unavailable'}`)
       lines.push(`  Expected scope: ${run.scope ? JSON.stringify(run.scope.expectedPaths) : 'unavailable'}`)
       lines.push(`  Stages: ${run.stages.map(({ stage, state, model }) => `${stage} ${state}${model ? ` (${model})` : ''}`).join(', ')}`)
-      const { automatedMs, concurrentMs, handoffMs, beforeFinishMs, finishMs, missing } = run.timing
+      const { automatedMs, concurrentMs, handoffMs, beforeFinishMs, finishMs, setupMs, scriptMs, missing } = run.timing
       lines.push(`  Automated review ${ms(automatedMs)} (concurrent ${ms(concurrentMs)}); handoff stage ${ms(handoffMs)}; gap before finish ${ms(beforeFinishMs)}; finish stage ${ms(finishMs)}`)
+      lines.push(`  Setup ${ms(setupMs)}; script work (render, checks, usage) ${ms(scriptMs)}`)
       if (missing.length) lines.push(`  Timing missing for ${missing.join(', ')}`)
       if (run.usage?.summary) lines.push(formatTable(run.usage.summary))
       else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit status ${run.id} --verbose --record.`)
