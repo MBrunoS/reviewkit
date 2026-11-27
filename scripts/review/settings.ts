@@ -26,6 +26,7 @@ import { tryRepoRoot } from './run-context'
 import type { Run } from './run-records'
 import { kindOf } from './target'
 import { independent, knownModel } from './verification'
+import { HEADLESS_NO_PR_CODE, NO_RUNNING_THE_APP, SETTINGS_OFF } from './skip-reasons'
 
 export type Host = 'claude' | 'codex'
 export type ModelRole = 'explain' | 'explainDeep' | 'nearby' | 'verify' | 'verifyUltra'
@@ -398,7 +399,6 @@ export interface EffectiveStage {
   reason?: string
 }
 
-const SETTINGS_OFF = 'turned off in your reviewkit settings'
 
 function mutationSetting(stages: { mutation?: boolean; revertCheck?: boolean } | undefined): EffectiveStage {
   if (!stages?.mutation) return { run: false, reason: SETTINGS_OFF }
@@ -409,7 +409,7 @@ function mutationSetting(stages: { mutation?: boolean; revertCheck?: boolean } |
 /** Mutation runs only on an eligible run at a level with Ultra's additions, using the settings saved at its start. */
 export function mutationStage(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>): EffectiveStage {
   if (!profileOf(run).additions) return { run: false, reason: 'only Ultra runs mutation checks' }
-  if (run.mode === 'headless') return { run: false, reason: 'headless review does not run PR code' }
+  if (run.mode === 'headless') return { run: false, reason: HEADLESS_NO_PR_CODE }
   if (kindOf(run.target) === 'uncommitted') return { run: false, reason: 'uncommitted work has no commit of its own to revert' }
   return mutationSetting(run.config?.stages)
 }
@@ -442,7 +442,7 @@ export function ultraVerification(run: Pick<Run, 'level' | 'mode' | 'config'>, h
 export function effectiveStages(settings: UserSettings, projectRunsApp: boolean): Record<keyof UserSettings['stages'], EffectiveStage> & { subagents: boolean } {
   const off = SETTINGS_OFF
   const appOnly = (on: boolean): EffectiveStage =>
-    !projectRunsApp ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off }
+    !projectRunsApp ? { run: false, reason: NO_RUNNING_THE_APP } : on ? { run: true } : { run: false, reason: off }
   return {
     subagents: settings.subagents,
     nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },

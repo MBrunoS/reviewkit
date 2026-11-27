@@ -20410,6 +20410,18 @@ var init_verification = __esm({
   }
 });
 
+// scripts/review/skip-reasons.ts
+var SETTINGS_OFF, NO_RUNNING_THE_APP, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A;
+var init_skip_reasons = __esm({
+  "scripts/review/skip-reasons.ts"() {
+    "use strict";
+    SETTINGS_OFF = "turned off in your reviewkit settings";
+    NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
+    HEADLESS_NO_PR_CODE = "headless review does not run PR code";
+    HEADLESS_PHASE_A = "headless Phase A";
+  }
+});
+
 // scripts/review/settings.ts
 import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync5, realpathSync, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
@@ -20577,7 +20589,7 @@ function mutationSetting(stages) {
 }
 function mutationStage(run3) {
   if (!profileOf(run3).additions) return { run: false, reason: "only Ultra runs mutation checks" };
-  if (run3.mode === "headless") return { run: false, reason: "headless review does not run PR code" };
+  if (run3.mode === "headless") return { run: false, reason: HEADLESS_NO_PR_CODE };
   if (kindOf(run3.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
   return mutationSetting(run3.config?.stages);
 }
@@ -20602,7 +20614,7 @@ function ultraVerification(run3, host) {
 }
 function effectiveStages(settings, projectRunsApp2) {
   const off = SETTINGS_OFF;
-  const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off };
+  const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: NO_RUNNING_THE_APP } : on ? { run: true } : { run: false, reason: off };
   return {
     subagents: settings.subagents,
     nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
@@ -20661,7 +20673,7 @@ function settingsInForce(env3 = process.env, root = currentRoot()) {
 function currentRoot() {
   return tryRepoRoot() ?? null;
 }
-var DEFAULT_UNFINISHED_DAYS, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount, SETTINGS_OFF;
+var DEFAULT_UNFINISHED_DAYS, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
@@ -20672,6 +20684,7 @@ var init_settings = __esm({
     init_run_context();
     init_target();
     init_verification();
+    init_skip_reasons();
     DEFAULT_UNFINISHED_DAYS = 7;
     DEFAULT_CONTEXT_LIMITS = {
       intentChars: 12e3,
@@ -20702,7 +20715,6 @@ var init_settings = __esm({
     positive = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
     isLevel = (key) => LEVELS.includes(key);
     limitCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-    SETTINGS_OFF = "turned off in your reviewkit settings";
   }
 });
 
@@ -20936,6 +20948,7 @@ var init_budget = __esm({
     init_run_lifecycle();
     init_logs();
     init_usage_format();
+    init_skip_reasons();
     init_usage();
     OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
     ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
@@ -24045,6 +24058,8 @@ var init_stage_yield = __esm({
     init_profiles();
     init_logs();
     init_attribution();
+    init_profiles();
+    init_skip_reasons();
     UNATTRIBUTED = "unattributed";
   }
 });
@@ -24055,7 +24070,7 @@ import { join as join12 } from "node:path";
 function revertOff(run3, settingOn) {
   const off = profileOf(run3).noRevertCheck;
   if (off) return off;
-  if (run3.mode === "headless") return "headless review does not run PR code";
+  if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
   if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
   if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
@@ -24101,6 +24116,7 @@ var init_revert_job = __esm({
     init_settings();
     init_target();
     init_profiles();
+    init_skip_reasons();
     REVERT_LOCK = "revert-check.lock";
     live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
   }
@@ -24308,6 +24324,7 @@ var init_stage_spec = __esm({
     init_ultra_lenses();
     init_revert_job();
     init_profiles();
+    init_skip_reasons();
     init_profiles();
   }
 });
@@ -36442,6 +36459,7 @@ function sharedPaths(paths, workspaces, rules) {
 }
 
 // scripts/review/start-routing.ts
+init_skip_reasons();
 function workspacesTouched(root, candidates, units, head, base) {
   const headInventory = candidates.length ? workspaceFiles(root, head) : [];
   const headMap = discoverWorkspaces(root, headInventory, units, head);
@@ -36469,8 +36487,8 @@ function routeRun(input) {
 function startSkips(input) {
   const skip = plannedSkips(input.plan, input.effective);
   if (input.headless) {
-    skip.execute = "headless review does not run PR code";
-    skip.handoff = "headless Phase A";
+    skip.execute = HEADLESS_NO_PR_CODE;
+    skip.handoff = HEADLESS_PHASE_A;
   }
   return skip;
 }

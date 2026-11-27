@@ -7,6 +7,7 @@ import type { FastApproval } from '../../../scripts/review/fast-approval'
 import { addFinding, type Finding, type FindingInput, type FindingStage } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
+import { EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF } from '../../../scripts/review/skip-reasons'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { saveReviewRecord, type Run, type RunConfig } from '../../../scripts/review/run-records'
 import { stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
@@ -306,26 +307,87 @@ describe('stats export', () => {
     expect(total).toEqual({
       runs: 1, findings: 4, filed: 1, resolved: 1, accepted: 2, dismissed: 1, open: 1, confirmed: 1, disputed: 0,
       inputTokens: 19_800, acceptedPer1kInputTokens: 0.101,
+      // Noise (explain) and the lead (nearby) had one stage each; neither was accepted. Every finding but the gap is Should fix.
+      uniqueFindings: 2, uniqueAccepted: 0, blockers: 0, shouldFix: 3,
+      elapsedMs: expect.any(Number),
+      // Execute and hand-off were skipped with a reason no kind names. Standard never has nearby: its skip isn't counted.
+      skipped: { other: 2 },
     })
     const row = (stage: string) => stages.find((r) => r.stage === stage)
-    expect(stages.map(({ stage }) => stage)).toEqual(['plan', 'explain', 'nearby', 'audit', 'report', 'unattributed'])
+    // Execute, hand-off and finish have no tokens or findings, only their skips or their time.
+    expect(stages.map(({ stage }) => stage)).toEqual(['plan', 'explain', 'nearby', 'audit', 'execute', 'report', 'handoff', 'finish', 'unattributed'])
+    expect(row('execute')).toMatchObject({ runs: 0, findings: 0, inputTokens: null, elapsedMs: null, skipped: { other: 1 } })
     // A test gap counts under both the plan and the audit.
-    expect(row('plan')).toMatchObject({ findings: 1, accepted: 1, filed: 1, inputTokens: 1_100, acceptedPer1kInputTokens: 0.9091 })
+    expect(row('plan')).toMatchObject({ findings: 1, accepted: 1, filed: 1, inputTokens: 1_100, acceptedPer1kInputTokens: 0.9091, uniqueFindings: 0, uniqueAccepted: 0, skipped: {} })
+    expect(row('plan')!.elapsedMs).toEqual(expect.any(Number))
     expect(row('audit')).toMatchObject({ findings: 1, accepted: 1, inputTokens: 11_000, acceptedPer1kInputTokens: 0.0909 })
-    expect(row('explain')).toMatchObject({ findings: 1, accepted: 0, dismissed: 1, acceptedPer1kInputTokens: 0 })
+    expect(row('explain')).toMatchObject({ findings: 1, accepted: 0, dismissed: 1, acceptedPer1kInputTokens: 0, uniqueFindings: 1, uniqueAccepted: 0, shouldFix: 1 })
     // No usage was attributed to nearby: its rate is unknown, not infinite.
-    expect(row('nearby')).toMatchObject({ findings: 1, open: 1, confirmed: 1, inputTokens: null, acceptedPer1kInputTokens: null })
+    expect(row('nearby')).toMatchObject({ findings: 1, open: 1, confirmed: 1, inputTokens: null, acceptedPer1kInputTokens: null, uniqueFindings: 1, skipped: {} })
     expect(row('report')).toMatchObject({ runs: 1, findings: 0, inputTokens: 2_200, acceptedPer1kInputTokens: 0 })
     // Never guessed: a finding without recorded stages is unattributed, and has no tokens.
-    expect(row('unattributed')).toMatchObject({ findings: 1, accepted: 1, resolved: 1, inputTokens: null, acceptedPer1kInputTokens: null })
+    expect(row('unattributed')).toMatchObject({ findings: 1, accepted: 1, resolved: 1, inputTokens: null, acceptedPer1kInputTokens: null, uniqueFindings: 0, elapsedMs: null })
 
     const csv = table(statsCsv(doc, 'findings'))
     expect(csv.filter(({ run }) => run === first.id).map(({ stages: s }) => s)).toEqual(['plan;audit', 'explain', 'nearby', ''])
     const summary = statsSummary(doc).join('\n')
     expect(summary).toContain('Accepted findings per 1k input tokens, over 1 run with usage and statuses (left out: 1 without usage, 1 without statuses)')
-    expect(summary).toContain('plan\t1.1k\t1\t1\t0\t0\t0.909')
-    expect(summary).toContain('unattributed\tn/a\t1\t1\t0\t0\tn/a')
-    expect(summary).toContain('all stages\t19.8k\t4\t2\t1\t1\t0.101')
+    expect(summary).toContain('LEVEL standard\tINPUT\tFINDINGS\tUNIQUE\tBLOCKER\tACCEPTED\tUNIQUE ACC\tDISMISSED\tOPEN\tPER 1K\tTIME\tSKIPPED')
+    expect(summary).toContain('plan\t1.1k\t1\t0\t0\t1\t0\t0\t0\t0.909\t0m\t-')
+    expect(summary).toContain('execute\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\tn/a\tother 1')
+    expect(summary).toContain('unattributed\tn/a\t1\t0\t0\t1\t0\t0\t0\tn/a\tn/a\t-')
+    expect(summary).toContain('all stages\t19.8k\t4\t2\t0\t2\t0\t1\t1\t0.101\t0m\tother 2')
+  })
+
+  it('counts skips by kind of reason, leaves out a stage the level never has, and counts what one stage alone raised', () => {
+    const walk = (run: Run, skips: Partial<Record<'execute' | 'nearby' | 'handoff', string>>) => {
+      for (const stage of ['plan', 'explain', 'audit'] as const) {
+        stageStep(db, run.key, 'begin', stage)
+        stageStep(db, run.key, 'done', stage)
+      }
+      for (const stage of ['execute', 'nearby'] as const) {
+        if (skips[stage]) stageStep(db, run.key, 'skip', stage, skips[stage])
+        else { stageStep(db, run.key, 'begin', stage); stageStep(db, run.key, 'done', stage) }
+      }
+      stageStep(db, run.key, 'begin', 'report')
+      stageStep(db, run.key, 'done', 'report')
+      stageStep(db, run.key, 'skip', 'handoff', skips.handoff ?? SETTINGS_OFF)
+      stageStep(db, run.key, 'begin', 'finish')
+      stageStep(db, run.key, 'done', 'finish', undefined, { beforeDone: (current) => recordLifecycle(db, current) })
+    }
+    const measured = (run: Run) => saveUsageCollection(db, run.key, usage([{ stage: 'audit', agent: 'claude', model: 'claude-test', calls: 1, tokens: tokens(1000, 10) }]))
+    const deep = (pr: number, nearby: string) => {
+      const run = start({ pr, level: 'deep', config })
+      const blocker = addFinding(db, repo, run.id, input({ category: 'Blocker', quote: `b${pr}()` }))
+      saveReviewRecord(db, run.key, {
+        review: {
+          verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } },
+          findings: [{ ...blocker, evidence: { kind: 'claim', text: blocker.evidence }, sourceStages: ['execute'] }],
+        } as unknown as Review,
+      })
+      measured(run)
+      walk(run, { nearby })
+      recordDecision(db, run, [blocker.findingId], 'filed')
+    }
+    deep(1, NEARBY_NO_LEADS)
+    deep(2, 'review budget spent (~2k of 1k input tokens)')
+    const standard = start({ pr: 3, level: 'standard', config, skip: { nearby: 'Standard: runs at Deep and Ultra' } })
+    measured(standard)
+    walk(standard, { execute: EXECUTE_NOT_NEEDED, nearby: 'Standard: runs at Deep and Ultra', handoff: 'headless Phase A' })
+
+    const levels = new Map(statsExport(db, { repo }).stageYield!.levels.map(({ level, stages, total }) => [level, { total, row: (s: string) => stages.find((r) => r.stage === s) }]))
+    const atDeep = levels.get('deep')!
+    expect(atDeep.row('nearby')).toMatchObject({ skipped: { 'no-leads': 1, budget: 1 } })
+    expect(atDeep.row('handoff')).toMatchObject({ skipped: { settings: 2 } })
+    expect(atDeep.row('execute')).toMatchObject({ findings: 2, uniqueFindings: 2, uniqueAccepted: 2, blockers: 2, shouldFix: 0, skipped: {} })
+    expect(atDeep.row('execute')!.elapsedMs).toEqual(expect.any(Number))
+    expect(atDeep.total).toMatchObject({ uniqueFindings: 2, uniqueAccepted: 2, blockers: 2, skipped: { 'no-leads': 1, budget: 1, settings: 2 } })
+    const atStandard = levels.get('standard')!
+    expect(atStandard.row('execute')).toMatchObject({ skipped: { 'on-demand': 1 } })
+    expect(atStandard.row('handoff')).toMatchObject({ skipped: { headless: 1 } })
+    // Standard never has nearby: no row, and nothing counted.
+    expect(atStandard.row('nearby')).toBeUndefined()
+    expect(atStandard.total.skipped).toEqual({ 'on-demand': 1, headless: 1 })
   })
 
   it('counts a finding dismissed and then removed from the final review, as the lifecycle records it', () => {

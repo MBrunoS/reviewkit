@@ -20,11 +20,19 @@
  * findings. A finding without recorded stages counts under `unattributed`,
  * never under a guessed stage, and that row has no tokens. Testing runs
  * (testing.ts) look for no findings and are left out.
+ *
+ * To answer whether a stage can be merged or skipped more often (#149), each
+ * row also has what the stage alone raised (`uniqueFindings`, `uniqueAccepted`:
+ * findings whose only recorded stage it is), the Blockers and Should fix it
+ * raised, its summed wall time, and its skips by kind (skip-reasons.ts). A
+ * skip of a stage the level never has (Standard's nearby) is not counted.
  */
 import type { StatsRun } from './stats-export'
 import { countsAsReview } from './profiles'
 import { inputOf } from './logs'
 import { STAGES } from './attribution'
+import { levelHasStage } from './profiles'
+import { skipKind, type SkipKind } from './skip-reasons'
 
 export const UNATTRIBUTED = 'unattributed'
 
@@ -39,6 +47,13 @@ export interface YieldCounts {
   /** The verifier's outcome at the run that produced the finding. */
   confirmed: number
   disputed: number
+  /** Findings whose only recorded stage is this one: what the stage adds that no other raised. Never counted under `unattributed`; in the total, findings with exactly one stage. */
+  uniqueFindings: number
+  /** Of `uniqueFindings`, those accepted. */
+  uniqueAccepted: number
+  /** By category. A finding withdrawn at finish has none and counts in neither. */
+  blockers: number
+  shouldFix: number
 }
 
 export interface YieldRow extends YieldCounts {
@@ -50,6 +65,10 @@ export interface YieldRow extends YieldCounts {
   inputTokens: number | null
   /** accepted / (inputTokens / 1000); null without input tokens. */
   acceptedPer1kInputTokens: number | null
+  /** The stage's wall time summed over the measured runs at this level that recorded it; null when none did. In the total, every stage's, so stages that overlapped count twice. */
+  elapsedMs: number | null
+  /** How often the stage was skipped on those runs, by kind of reason. Kinds with no skip are left out. */
+  skipped: Partial<Record<SkipKind, number>>
 }
 
 export interface StageYield {
@@ -77,7 +96,11 @@ export function byStage(a: string, b: string): number {
   return order(a) - order(b) || a.localeCompare(b)
 }
 
-const zero = (): YieldCounts => ({ findings: 0, filed: 0, resolved: 0, accepted: 0, dismissed: 0, open: 0, confirmed: 0, disputed: 0 })
+const zero = (): YieldCounts => ({
+  findings: 0, filed: 0, resolved: 0, accepted: 0, dismissed: 0, open: 0, confirmed: 0, disputed: 0, uniqueFindings: 0, uniqueAccepted: 0, blockers: 0, shouldFix: 0,
+})
+interface Extra { elapsed: number | null; skipped: Partial<Record<SkipKind, number>> }
+const addElapsed = (extra: Extra, ms: number | null) => { if (ms !== null) extra.elapsed = (extra.elapsed ?? 0) + ms }
 const rate = (accepted: number, input: number | null) => input ? Math.round((accepted / (input / 1000)) * 1e4) / 1e4 : null
 
 interface Track { decision: 'filed' | 'dismissed' | null; resolved: boolean }
@@ -115,15 +138,25 @@ export function stageYield(all: StatsRun[]): StageYield {
     },
     levels: levels.map((level) => {
       const atLevel = measured.filter((run) => run.level === level)
-      const rows = new Map<string, YieldCounts & { runs: Set<string>; input: number | null }>()
+      const rows = new Map<string, YieldCounts & Extra & { runs: Set<string>; input: number | null }>()
       const row = (stage: string) => {
-        const entry = rows.get(stage) ?? { ...zero(), runs: new Set<string>(), input: null }
+        const entry = rows.get(stage) ?? { ...zero(), runs: new Set<string>(), input: null, elapsed: null, skipped: {} }
         rows.set(stage, entry)
         return entry
       }
-      const total = { ...zero(), input: 0 }
+      const total: YieldCounts & Extra & { input: number } = { ...zero(), input: 0, elapsed: null, skipped: {} }
       for (const run of atLevel) {
         const id = `${run.repository} ${run.id}`
+        for (const { stage, state, reason, elapsedMs } of run.stages ?? []) {
+          if (state === 'skipped') {
+            if (!levelHasStage(run.level, stage)) continue
+            const kind = skipKind(reason)
+            for (const counts of [row(stage), total]) counts.skipped[kind] = (counts.skipped[kind] ?? 0) + 1
+          } else if (elapsedMs !== null && elapsedMs !== undefined) {
+            addElapsed(row(stage), elapsedMs)
+            addElapsed(total, elapsedMs)
+          }
+        }
         for (const usage of run.usage!.rows) {
           const entry = row(usage.stage)
           entry.input = (entry.input ?? 0) + inputOf(usage.tokens)
@@ -133,14 +166,22 @@ export function stageYield(all: StatsRun[]): StageYield {
         for (const item of raisedBy(run)) {
           if (item.status !== 'new' || !item.track) continue
           const track = tracks.get(key(run, item.track))!
+          const accepted = track.decision !== 'dismissed' && (track.decision === 'filed' || track.resolved)
+          const unique = item.stages?.length === 1
           const add = (counts: YieldCounts) => {
             counts.findings++
             if (track.decision === 'filed') counts.filed++
             if (track.resolved) counts.resolved++
             if (track.decision === 'dismissed') counts.dismissed++
-            else if (track.decision === 'filed' || track.resolved) counts.accepted++
+            else if (accepted) counts.accepted++
             else counts.open++
             if ('verification' in item && item.verification) counts[item.verification]++
+            if (unique) {
+              counts.uniqueFindings++
+              if (accepted) counts.uniqueAccepted++
+            }
+            if ('category' in item && item.category === 'Blocker') counts.blockers++
+            if ('category' in item && item.category === 'Should fix') counts.shouldFix++
           }
           add(total)
           const stages = item.stages?.length ? item.stages : [UNATTRIBUTED]
@@ -151,12 +192,12 @@ export function stageYield(all: StatsRun[]): StageYield {
           }
         }
       }
-      const { input, ...counts } = total
+      const { input, elapsed, skipped, ...counts } = total
       return {
         level,
-        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input) },
-        stages: [...rows].sort(([a], [b]) => byStage(a, b)).map(([stage, { runs: seen, input: tokens, ...rest }]) => ({
-          stage, runs: seen.size, ...rest, inputTokens: tokens, acceptedPer1kInputTokens: rate(rest.accepted, tokens),
+        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed, skipped },
+        stages: [...rows].sort(([a], [b]) => byStage(a, b)).map(([stage, { runs: seen, input: tokens, elapsed: ms, skipped: skips, ...rest }]) => ({
+          stage, runs: seen.size, ...rest, inputTokens: tokens, acceptedPer1kInputTokens: rate(rest.accepted, tokens), elapsedMs: ms, skipped: skips,
         })),
       }
     }),

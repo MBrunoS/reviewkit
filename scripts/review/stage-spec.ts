@@ -21,6 +21,7 @@ import { independent, knownModel } from './verification'
 import { enabledLenses } from './ultra-lenses'
 import { revertCommand, revertOff } from './revert-job'
 import { profileOf } from './profiles'
+import { EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS } from './skip-reasons'
 
 export { NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, standardSearchRule } from './profiles'
 
@@ -65,7 +66,7 @@ function emptyLeadSection(path: string, heading: string, optional = false, expli
 
 /** The audit.md heading that lists the high-risk cases the PR's tests leave unproven, or `none`. */
 export const UNTESTED_HEADING = 'Untested high-risk cases'
-export const EXECUTE_NOT_NEEDED = 'Standard: the audit left no untested high-risk case'
+export { EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS }
 
 /**
  * Why a Standard run's execute isn't needed, or null when it should run. It runs
@@ -250,9 +251,6 @@ function noNearbyLeadsFor(run: Run, stage: Stage, stages: SpecContext['stages'])
     && (stages.some((row) => row.stage === 'execute' && row.state === 'skipped')
       || emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true))
 }
-
-/** Why `work` skips nearby, as `executeOnDemand` says why it skips Standard's execute. */
-export const NEARBY_NO_LEADS = 'no nearby leads'
 
 /**
  * Why nearby isn't needed, or null when it should run: the CLI found no lead

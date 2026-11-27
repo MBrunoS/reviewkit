@@ -47,6 +47,12 @@ For each level, and for each stage within it, `status --verbose` reports:
 | Dismissed, open | The reviewer dismissed it, or nothing has happened to it yet |
 | Confirmed, disputed | The verifier's outcome in the run that raised it |
 | Accepted per 1k input tokens | Accepted findings divided by the stage's input tokens in thousands |
+| Unique, unique accepted | Findings whose only recorded stage is this one, and how many of those were accepted: what the stage adds that no other stage raised. In the level's total, findings with exactly one stage. Never counted under `unattributed` |
+| Blockers, should fix | Findings in those categories. A finding withdrawn at finish has no category and counts in neither |
+| Time | The stage's wall time (`started_at` to `ended_at`) summed over the measured runs that recorded it. In the total, every stage's, so stages that ran at the same time count twice |
+| Skipped | How often the stage was skipped, by kind of reason: `on-demand` (Standard's execute when the audit left nothing for it), `no-leads` (nearby with no leads), `budget`, `settings` (turned off, or the project can't run its app), `headless`, `trivial` and `other`. A stage the level never has, such as Standard's nearby, is not counted |
+
+The text table shows these as UNIQUE, BLOCKER, UNIQUE ACC, TIME (minutes) and SKIPPED; `status --json` has them on each `stageYield` row as `uniqueFindings`, `uniqueAccepted`, `blockers`, `shouldFix`, `elapsedMs` and `skipped`. Together they answer whether a stage can be merged with another or skipped more often (#149): a stage with few unique accepted findings for its tokens and time adds little that the others don't.
 
 **Which stage raised a finding.** The report records `sourceStages` on each finding in `review.json` ([review-spec.md](review-spec.md)): `explain`, `nearby`, `execute`, `report` for a claim the report raised itself, and `plan` and `audit` together for a test gap. A finding that more than one stage raised counts under each of them, and once in the level's total, so stage rows don't add up to the total. The scope finding counts under `setup`. Stages that raise no findings, such as setup, handoff and finish, still show their tokens: they are the fixed cost of a review.
 

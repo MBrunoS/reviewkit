@@ -45,7 +45,7 @@ const REGEX_TESTS = new Set(['test', 'exec'])
 /** Modules that decide from the purpose and level (OWNERS), by the name they're imported as. */
 const OWNER_MODULE = /(?:^|\/)(?:profiles|run-start|start-[a-z]+|start)$/
 /** What an owner exports that only looks a run up: handing it a level is how the profile is meant to be read. */
-const LOOKUPS = new Set(['profileOf', 'levelTraits', 'resolveProfile', 'runReportProfile', 'reviewReportProfile', 'startLevels', 'purposeDefinition'])
+const LOOKUPS = new Set(['profileOf', 'levelTraits', 'levelHasStage', 'resolveProfile', 'runReportProfile', 'reviewReportProfile', 'startLevels', 'purposeDefinition'])
 /** SQL that selects by level or by purpose. */
 const SQL = /\blevel\s*(?:=|==|<>|!=|\bIN\b|\bLIKE\b)\s*\(?\s*'|\$\.purpose\b/i
 

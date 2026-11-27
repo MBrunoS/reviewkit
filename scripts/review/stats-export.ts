@@ -621,11 +621,13 @@ export function statsSummary(doc: StatsExport): string[] {
     lines.push('', `Accepted findings per 1k input tokens, over ${plural(measured, 'run')} with usage and statuses` +
       (left.length ? ` (left out: ${left.join(', ')})` : '') + '. Accepted is filed or resolved, and not dismissed.')
     const per1k = (r: number | null) => r === null ? 'n/a' : r.toFixed(3)
+    const minutes = (ms: number | null) => ms === null ? 'n/a' : `${Math.round(ms / 60_000)}m`
+    const skips = (skipped: Partial<Record<string, number>>) => Object.entries(skipped).map(([kind, n]) => `${kind} ${n}`).join(', ') || '-'
     for (const { level, total, stages } of stageYield.levels) {
-      lines.push('', ['LEVEL ' + level, 'INPUT', 'FINDINGS', 'ACCEPTED', 'DISMISSED', 'OPEN', 'PER 1K'].join('\t'))
+      lines.push('', ['LEVEL ' + level, 'INPUT', 'FINDINGS', 'UNIQUE', 'BLOCKER', 'ACCEPTED', 'UNIQUE ACC', 'DISMISSED', 'OPEN', 'PER 1K', 'TIME', 'SKIPPED'].join('\t'))
       for (const row of [...stages, { stage: 'all stages', ...total }]) {
-        lines.push([row.stage, row.inputTokens === null ? 'n/a' : tokens(row.inputTokens), row.findings, row.accepted, row.dismissed, row.open,
-          per1k(row.acceptedPer1kInputTokens)].join('\t'))
+        lines.push([row.stage, row.inputTokens === null ? 'n/a' : tokens(row.inputTokens), row.findings, row.uniqueFindings ?? 'n/a', row.blockers ?? 'n/a', row.accepted,
+          row.uniqueAccepted ?? 'n/a', row.dismissed, row.open, per1k(row.acceptedPer1kInputTokens), minutes(row.elapsedMs ?? null), skips(row.skipped ?? {})].join('\t'))
       }
     }
   }

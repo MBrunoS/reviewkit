@@ -492,6 +492,15 @@ const definition = (purpose: Purpose): PurposeDefinition => {
 /** The levels `run start` starts a purpose at. */
 export const startLevels = (purpose: Purpose): readonly ReviewLevel[] => definition(purpose).startsAt
 
+/**
+ * Whether a code review at `level` has `stage` at all. A stage it lacks is
+ * skipped on every run as the level's absence, not as a decision, so stage
+ * yield leaves those skips out. True at an unknown level.
+ */
+export function levelHasStage(level: string, stage: string): boolean {
+  return !isStoredLevel(level) || (reviewStages(level).stages as readonly string[]).includes(stage)
+}
+
 /** What a purpose is, for `run start` and its front ends: its label, flag, levels and the level it starts at. */
 export const purposeDefinition = (purpose: Purpose): Readonly<PurposeDefinition> => definition(purpose)
 

@@ -18,6 +18,7 @@ import { plannedSkips, type Stage, type StagePlan } from './runs'
 import type { EffectiveStage } from './settings'
 import { sharedPaths, type SharedPath, type SharedPathRules } from './shared-paths'
 import { discoverWorkspaces, workspaceFiles, workspaceUnit, type WorkspaceMap } from './workspaces'
+import { HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A } from './skip-reasons'
 
 /** The workspace maps at head and, when a candidate is gone at head, at base. */
 export interface TouchedWorkspaces {
@@ -104,8 +105,8 @@ export function startSkips(input: {
 }): Partial<Record<Stage, string>> {
   const skip = plannedSkips(input.plan, input.effective)
   if (input.headless) {
-    skip.execute = 'headless review does not run PR code'
-    skip.handoff = 'headless Phase A'
+    skip.execute = HEADLESS_NO_PR_CODE
+    skip.handoff = HEADLESS_PHASE_A
   }
   return skip
 }

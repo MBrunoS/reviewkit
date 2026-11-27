@@ -27,6 +27,7 @@ import { getRun, stagesOf, type Run } from './run-records'
 import { assertCoordinator, Refused, stageStep } from './run-lifecycle'
 import { inputOf } from './logs'
 import { formatTokens } from './usage-format'
+import { BUDGET_FINISHED, BUDGET_SPENT } from './skip-reasons'
 import { collectUsage } from './usage'
 import type { UserSettings } from './settings'
 
@@ -105,7 +106,7 @@ export const measureFromLogs: Measure = (db, run) => {
 }
 
 export const skipReason = (status: Pick<BudgetStatus, 'used' | 'tokens'>, chosen: boolean) =>
-  `${chosen ? 'reviewer finished at the review budget' : 'review budget spent'}${status.used !== null && status.tokens !== null ? ` (~${formatTokens(status.used)} of ${formatTokens(status.tokens)} input tokens)` : ''}`
+  `${chosen ? BUDGET_FINISHED : BUDGET_SPENT}${status.used !== null && status.tokens !== null ? ` (~${formatTokens(status.used)} of ${formatTokens(status.tokens)} input tokens)` : ''}`
 
 /**
  * Skip the optional stages not yet begun, and record each as unchecked work,

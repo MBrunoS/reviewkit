@@ -12337,6 +12337,33 @@ var init_verification = __esm({
   }
 });
 
+// scripts/review/skip-reasons.ts
+function skipKind(reason) {
+  if (!reason) return "other";
+  if (reason === EXECUTE_NOT_NEEDED) return "on-demand";
+  if (reason === NEARBY_NO_LEADS) return "no-leads";
+  if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
+  if (reason === SETTINGS_OFF || reason === NO_RUNNING_THE_APP || reason.startsWith("subagents are off")) return "settings";
+  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A) return "headless";
+  if (reason === TRIVIAL) return "trivial";
+  return "other";
+}
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL;
+var init_skip_reasons = __esm({
+  "scripts/review/skip-reasons.ts"() {
+    "use strict";
+    EXECUTE_NOT_NEEDED = "Standard: the audit left no untested high-risk case";
+    NEARBY_NO_LEADS = "no nearby leads";
+    SETTINGS_OFF = "turned off in your reviewkit settings";
+    NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
+    HEADLESS_NO_PR_CODE = "headless review does not run PR code";
+    HEADLESS_PHASE_A = "headless Phase A";
+    BUDGET_SPENT = "review budget spent";
+    BUDGET_FINISHED = "reviewer finished at the review budget";
+    TRIVIAL = "trivial";
+  }
+});
+
 // scripts/review/settings.ts
 var settings_exports = {};
 __export(settings_exports, {
@@ -12548,7 +12575,7 @@ function mutationSetting(stages) {
 }
 function mutationStage(run3) {
   if (!profileOf(run3).additions) return { run: false, reason: "only Ultra runs mutation checks" };
-  if (run3.mode === "headless") return { run: false, reason: "headless review does not run PR code" };
+  if (run3.mode === "headless") return { run: false, reason: HEADLESS_NO_PR_CODE };
   if (kindOf(run3.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
   return mutationSetting(run3.config?.stages);
 }
@@ -12573,7 +12600,7 @@ function ultraVerification(run3, host) {
 }
 function effectiveStages(settings2, projectRunsApp2) {
   const off = SETTINGS_OFF;
-  const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: 'no "Running the app" section in .reviewkit/project.md' } : on ? { run: true } : { run: false, reason: off };
+  const appOnly = (on) => !projectRunsApp2 ? { run: false, reason: NO_RUNNING_THE_APP } : on ? { run: true } : { run: false, reason: off };
   return {
     subagents: settings2.subagents,
     nearby: settings2.stages.nearby ? { run: true } : { run: false, reason: off },
@@ -12640,7 +12667,7 @@ function settingsInForce(env = process.env, root = currentRoot()) {
 function currentRoot() {
   return tryRepoRoot() ?? null;
 }
-var DEFAULT_UNFINISHED_DAYS, unfinishedDays, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject2, positive, isLevel, limitCount, SETTINGS_OFF;
+var DEFAULT_UNFINISHED_DAYS, unfinishedDays, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject2, positive, isLevel, limitCount;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
@@ -12651,6 +12678,7 @@ var init_settings = __esm({
     init_run_context();
     init_target();
     init_verification();
+    init_skip_reasons();
     DEFAULT_UNFINISHED_DAYS = 7;
     unfinishedDays = (settings2) => settings2.retention.unfinishedDays ?? DEFAULT_UNFINISHED_DAYS;
     DEFAULT_CONTEXT_LIMITS = {
@@ -12682,7 +12710,6 @@ var init_settings = __esm({
     positive = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 > 0;
     isLevel = (key) => LEVELS.includes(key);
     limitCount = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 >= 0;
-    SETTINGS_OFF = "turned off in your reviewkit settings";
   }
 });
 
@@ -13934,6 +13961,7 @@ var init_budget = __esm({
     init_run_lifecycle();
     init_logs();
     init_usage_format();
+    init_skip_reasons();
     init_usage();
     OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
     ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
@@ -13945,7 +13973,7 @@ var init_budget = __esm({
       const collection = collectUsage(db, run3);
       return { used: collection.summary ? inputOf(collection.summary.total.tokens) : null, gaps: collection.gaps };
     };
-    skipReason = (status2, chosen) => `${chosen ? "reviewer finished at the review budget" : "review budget spent"}${status2.used !== null && status2.tokens !== null ? ` (~${formatTokens(status2.used)} of ${formatTokens(status2.tokens)} input tokens)` : ""}`;
+    skipReason = (status2, chosen) => `${chosen ? BUDGET_FINISHED : BUDGET_SPENT}${status2.used !== null && status2.tokens !== null ? ` (~${formatTokens(status2.used)} of ${formatTokens(status2.tokens)} input tokens)` : ""}`;
     STAGE_WORK = {
       "second-explain": "no independent second explanation was compared",
       lenses: "the focused Ultra lenses were skipped",
@@ -16387,6 +16415,9 @@ function reviewStages(level) {
       return { stages: STAGES, absentReason: "none" };
   }
 }
+function levelHasStage(level, stage) {
+  return !isStoredLevel(level) || reviewStages(level).stages.includes(stage);
+}
 function buildReport(purpose, level) {
   const { codeFindings, label, view } = definition(purpose);
   const standard = level === "standard";
@@ -17879,13 +17910,23 @@ function stageYield(all) {
       const atLevel = measured.filter((run3) => run3.level === level);
       const rows = /* @__PURE__ */ new Map();
       const row = (stage) => {
-        const entry = rows.get(stage) ?? { ...zero2(), runs: /* @__PURE__ */ new Set(), input: null };
+        const entry = rows.get(stage) ?? { ...zero2(), runs: /* @__PURE__ */ new Set(), input: null, elapsed: null, skipped: {} };
         rows.set(stage, entry);
         return entry;
       };
-      const total = { ...zero2(), input: 0 };
+      const total = { ...zero2(), input: 0, elapsed: null, skipped: {} };
       for (const run3 of atLevel) {
         const id = `${run3.repository} ${run3.id}`;
+        for (const { stage, state, reason, elapsedMs } of run3.stages ?? []) {
+          if (state === "skipped") {
+            if (!levelHasStage(run3.level, stage)) continue;
+            const kind = skipKind(reason);
+            for (const counts2 of [row(stage), total]) counts2.skipped[kind] = (counts2.skipped[kind] ?? 0) + 1;
+          } else if (elapsedMs !== null && elapsedMs !== void 0) {
+            addElapsed(row(stage), elapsedMs);
+            addElapsed(total, elapsedMs);
+          }
+        }
         for (const usage of run3.usage.rows) {
           const entry = row(usage.stage);
           entry.input = (entry.input ?? 0) + inputOf(usage.tokens);
@@ -17895,14 +17936,22 @@ function stageYield(all) {
         for (const item of raisedBy(run3)) {
           if (item.status !== "new" || !item.track) continue;
           const track = tracks.get(key(run3, item.track));
+          const accepted = track.decision !== "dismissed" && (track.decision === "filed" || track.resolved);
+          const unique = item.stages?.length === 1;
           const add = (counts2) => {
             counts2.findings++;
             if (track.decision === "filed") counts2.filed++;
             if (track.resolved) counts2.resolved++;
             if (track.decision === "dismissed") counts2.dismissed++;
-            else if (track.decision === "filed" || track.resolved) counts2.accepted++;
+            else if (accepted) counts2.accepted++;
             else counts2.open++;
             if ("verification" in item && item.verification) counts2[item.verification]++;
+            if (unique) {
+              counts2.uniqueFindings++;
+              if (accepted) counts2.uniqueAccepted++;
+            }
+            if ("category" in item && item.category === "Blocker") counts2.blockers++;
+            if ("category" in item && item.category === "Should fix") counts2.shouldFix++;
           };
           add(total);
           const stages = item.stages?.length ? item.stages : [UNATTRIBUTED];
@@ -17913,30 +17962,50 @@ function stageYield(all) {
           }
         }
       }
-      const { input, ...counts } = total;
+      const { input, elapsed, skipped, ...counts } = total;
       return {
         level,
-        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input) },
-        stages: [...rows].sort(([a2], [b3]) => byStage2(a2, b3)).map(([stage, { runs: seen, input: tokens2, ...rest }]) => ({
+        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed, skipped },
+        stages: [...rows].sort(([a2], [b3]) => byStage2(a2, b3)).map(([stage, { runs: seen, input: tokens2, elapsed: ms2, skipped: skips, ...rest }]) => ({
           stage,
           runs: seen.size,
           ...rest,
           inputTokens: tokens2,
-          acceptedPer1kInputTokens: rate(rest.accepted, tokens2)
+          acceptedPer1kInputTokens: rate(rest.accepted, tokens2),
+          elapsedMs: ms2,
+          skipped: skips
         }))
       };
     })
   };
 }
-var UNATTRIBUTED, zero2, rate, raisedBy;
+var UNATTRIBUTED, zero2, addElapsed, rate, raisedBy;
 var init_stage_yield = __esm({
   "scripts/review/stage-yield.ts"() {
     "use strict";
     init_profiles();
     init_logs();
     init_attribution();
+    init_profiles();
+    init_skip_reasons();
     UNATTRIBUTED = "unattributed";
-    zero2 = () => ({ findings: 0, filed: 0, resolved: 0, accepted: 0, dismissed: 0, open: 0, confirmed: 0, disputed: 0 });
+    zero2 = () => ({
+      findings: 0,
+      filed: 0,
+      resolved: 0,
+      accepted: 0,
+      dismissed: 0,
+      open: 0,
+      confirmed: 0,
+      disputed: 0,
+      uniqueFindings: 0,
+      uniqueAccepted: 0,
+      blockers: 0,
+      shouldFix: 0
+    });
+    addElapsed = (extra2, ms2) => {
+      if (ms2 !== null) extra2.elapsed = (extra2.elapsed ?? 0) + ms2;
+    };
     rate = (accepted, input) => input ? Math.round(accepted / (input / 1e3) * 1e4) / 1e4 : null;
     raisedBy = (run3) => [...run3.findings?.items ?? [], ...run3.withdrawnFindings ?? []];
   }
@@ -18281,17 +18350,24 @@ function statsSummary(doc) {
     const left = [noUsage && `${noUsage} without usage`, noStatuses && `${noStatuses} without statuses`].filter(Boolean);
     lines.push("", `Accepted findings per 1k input tokens, over ${plural3(measured, "run")} with usage and statuses` + (left.length ? ` (left out: ${left.join(", ")})` : "") + ". Accepted is filed or resolved, and not dismissed.");
     const per1k = (r2) => r2 === null ? "n/a" : r2.toFixed(3);
+    const minutes = (ms2) => ms2 === null ? "n/a" : `${Math.round(ms2 / 6e4)}m`;
+    const skips = (skipped) => Object.entries(skipped).map(([kind, n3]) => `${kind} ${n3}`).join(", ") || "-";
     for (const { level, total, stages } of stageYield2.levels) {
-      lines.push("", ["LEVEL " + level, "INPUT", "FINDINGS", "ACCEPTED", "DISMISSED", "OPEN", "PER 1K"].join("	"));
+      lines.push("", ["LEVEL " + level, "INPUT", "FINDINGS", "UNIQUE", "BLOCKER", "ACCEPTED", "UNIQUE ACC", "DISMISSED", "OPEN", "PER 1K", "TIME", "SKIPPED"].join("	"));
       for (const row of [...stages, { stage: "all stages", ...total }]) {
         lines.push([
           row.stage,
           row.inputTokens === null ? "n/a" : tokens(row.inputTokens),
           row.findings,
+          row.uniqueFindings ?? "n/a",
+          row.blockers ?? "n/a",
           row.accepted,
+          row.uniqueAccepted ?? "n/a",
           row.dismissed,
           row.open,
-          per1k(row.acceptedPer1kInputTokens)
+          per1k(row.acceptedPer1kInputTokens),
+          minutes(row.elapsedMs ?? null),
+          skips(row.skipped ?? {})
         ].join("	"));
       }
     }
@@ -19040,7 +19116,7 @@ import { join as join22 } from "node:path";
 function revertOff(run3, settingOn) {
   const off = profileOf(run3).noRevertCheck;
   if (off) return off;
-  if (run3.mode === "headless") return "headless review does not run PR code";
+  if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
   if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
   if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
@@ -19155,6 +19231,7 @@ var init_revert_job = __esm({
     init_settings();
     init_target();
     init_profiles();
+    init_skip_reasons();
     REVERT_LOCK = "revert-check.lock";
     REVERT_LOG = "revert-check.log";
     live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
@@ -19406,7 +19483,7 @@ workspace: ${result.workspace}`);
     db.close();
   }
 }
-var EARLY_STAGES, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainBeforePlan, NEARBY_NO_LEADS, planStartedIn;
+var EARLY_STAGES, LIMIT_WORDS, UNTESTED_HEADING, explainBeforePlan, planStartedIn;
 var init_stage_spec = __esm({
   "scripts/review/stage-spec.ts"() {
     "use strict";
@@ -19429,6 +19506,7 @@ var init_stage_spec = __esm({
     init_ultra_lenses();
     init_revert_job();
     init_profiles();
+    init_skip_reasons();
     init_profiles();
     EARLY_STAGES = ["plan", "explain", "second-explain", "audit"];
     LIMIT_WORDS = {
@@ -19438,9 +19516,7 @@ var init_stage_spec = __esm({
       checks: "checks to prepare"
     };
     UNTESTED_HEADING = "Untested high-risk cases";
-    EXECUTE_NOT_NEEDED = "Standard: the audit left no untested high-risk case";
     explainBeforePlan = (ctx) => !ctx.trivialCandidate;
-    NEARBY_NO_LEADS = "no nearby leads";
     planStartedIn = (stages) => stages.some((row) => row.stage === "plan" && row.state !== "pending");
   }
 });
@@ -21176,8 +21252,8 @@ function routeRun(input) {
 function startSkips(input) {
   const skip = plannedSkips(input.plan, input.effective);
   if (input.headless) {
-    skip.execute = "headless review does not run PR code";
-    skip.handoff = "headless Phase A";
+    skip.execute = HEADLESS_NO_PR_CODE;
+    skip.handoff = HEADLESS_PHASE_A;
   }
   return skip;
 }
@@ -21207,6 +21283,7 @@ var init_start_routing = __esm({
     init_runs();
     init_shared_paths();
     init_workspaces();
+    init_skip_reasons();
     UNSTATED_LEVEL = "lite";
     coverageAt = (lite, head, diffFrom) => lite.head === head ? lite.coverage : moveCoverage(lite.coverage, diffFrom(lite.head));
   }
