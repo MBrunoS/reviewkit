@@ -99,7 +99,7 @@ context ─┬─ revert check (background) ────────────
 - **The plan stays blind by ordering.** It comes first in the main session, and the PR's tests are first opened by the audit.
 - **No polling.** The coordinator learns that a subagent finished from the runtime. It checks only at stage boundaries, and waits for both subagents just before the report.
 
-At Standard, nearby doesn't run, and execute runs only when the audit's "Untested high-risk cases" lists one: `reviewkit work` skips it otherwise, with that reason. Which optional stages run, and whether subagents are used, also comes from your settings (`configuration.md`). The report's header lists every stage that was skipped, and why.
+At Standard, nearby doesn't run, and execute runs only when the audit's "Untested high-risk cases" lists one: `reviewkit work` skips it otherwise, with that reason. At Deep and Ultra, `reviewkit work` skips nearby with the reason "no nearby leads" when the plan's "Noticed nearby", the explanation's "Nearby leads" and the probes' "Nearby leads" (or a skipped execute) all say none, so no agent turn is spent writing that one line. Claimed by name, nearby still runs and writes it. Which optional stages run, and whether subagents are used, also comes from your settings (`configuration.md`). The report's header lists every stage that was skipped, and why.
 
 ## What each stage does
 

@@ -4648,6 +4648,36 @@ describe('work and submit, through the bundle', () => {
     expect(go('deep', '## Untested high-risk cases\nnone\n').claim.began).toBe('execute')
   })
 
+  it('skips nearby when the CLI found no lead for it, claims it when there is one, and keeps it claimable by name', () => {
+    const go = (explainLeads: string, name?: string) => {
+      const r = seed({ level: 'deep', skip: { handoff: 'test' } })
+      meta(r)
+      const outputs: Record<string, string> = {
+        plan: '## Noticed nearby (not this PR)\nnone\n',
+        explain: `## What the diff does\nSaves a task.\n## Nearby leads\n${explainLeads}\n`,
+        audit: '## Untested high-risk cases\nnone\n',
+        execute: '## Probes\nRetry saved once.\n',
+      }
+      for (const stage of ['plan', 'explain', 'audit', 'execute']) {
+        step('stage', 'begin', r.id, stage, '--session', owner)
+        write(r.id, `${stage}.md`, outputs[stage])
+        step('stage', 'done', r.id, stage, '--session', owner)
+      }
+      const claim = json(run('work', r.id, '--host', 'claude', '--session', owner, ...(name ? ['--stage', name] : [])))
+      const result = { claim, nearby: stageOf(r.id, 'nearby') }
+      step('run', 'cancel', r.id)
+      return result
+    }
+    const none = go('none')
+    expect(none.nearby).toMatchObject({ state: 'skipped', reason: 'no nearby leads' })
+    expect(none.claim.began).toBe('report')
+    expect(go('- src/caller.ts:42: retry can duplicate a save').claim.began).toBe('nearby')
+    // Asked for by name, it runs, with the spec's one-line instruction.
+    const named = go('none', 'nearby')
+    expect(named.claim.began).toBe('nearby')
+    expect(named.claim.spec.instructions.join(' ')).toContain('found no nearby leads')
+  })
+
   it('claims subagent stages first, returns the spec with the ledger, and completes only the current attempt', () => {
     const r = seed({ level: 'deep' })
     meta(r)

@@ -19331,6 +19331,9 @@ function noNearbyLeadsFor(run3, stage, stages) {
   const workspace = join23(run3.root, run3.workspace);
   return stage === "nearby" && emptyLeadSection(join23(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join23(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join23(workspace, "execute.md"), "Nearby leads", true));
 }
+function nearbyNotNeeded(run3, stage, stages) {
+  return noNearbyLeadsFor(run3, stage, stages) ? NEARBY_NO_LEADS : null;
+}
 function runsInSubagent(run3, stage, host, ctx) {
   return routing(run3, stage, host, ctx.settings, ctx.trivialCandidate, noNearbyLeadsFor(run3, stage, ctx.stages)).background;
 }
@@ -19403,7 +19406,7 @@ workspace: ${result.workspace}`);
     db.close();
   }
 }
-var EARLY_STAGES, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainBeforePlan, planStartedIn;
+var EARLY_STAGES, LIMIT_WORDS, UNTESTED_HEADING, EXECUTE_NOT_NEEDED, explainBeforePlan, NEARBY_NO_LEADS, planStartedIn;
 var init_stage_spec = __esm({
   "scripts/review/stage-spec.ts"() {
     "use strict";
@@ -19437,6 +19440,7 @@ var init_stage_spec = __esm({
     UNTESTED_HEADING = "Untested high-risk cases";
     EXECUTE_NOT_NEEDED = "Standard: the audit left no untested high-risk case";
     explainBeforePlan = (ctx) => !ctx.trivialCandidate;
+    NEARBY_NO_LEADS = "no nearby leads";
     planStartedIn = (stages) => stages.some((row) => row.stage === "plan" && row.state !== "pending");
   }
 });
@@ -23489,7 +23493,7 @@ function selectStage(db, repo, id, { host, session, wanted, taken = /* @__PURE__
     }).filter((c3) => c3 !== void 0).sort((a2, b3) => a2.rank - b3.rank);
     if (!ordered.length) continue;
     const { stage } = ordered[0];
-    const notNeeded = wanted === void 0 ? stage === "second-explain" ? secondExplainBlocker(run3, host, ctx.stages) : executeOnDemand(run3, stage) : null;
+    const notNeeded = wanted === void 0 ? stage === "second-explain" ? secondExplainBlocker(run3, host, ctx.stages) : executeOnDemand(run3, stage) ?? nearbyNotNeeded(run3, stage, ctx.stages) : null;
     if (notNeeded) {
       try {
         stageStep(db, run3.key, "skip", stage, notNeeded, { session });

@@ -251,6 +251,19 @@ function noNearbyLeadsFor(run: Run, stage: Stage, stages: SpecContext['stages'])
       || emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true))
 }
 
+/** Why `work` skips nearby, as `executeOnDemand` says why it skips Standard's execute. */
+export const NEARBY_NO_LEADS = 'no nearby leads'
+
+/**
+ * Why nearby isn't needed, or null when it should run: the CLI found no lead
+ * for it in the plan, the explanation or the probes. Nearby waits for explain,
+ * audit and execute, so their outputs are final when `work` reaches it; a
+ * missing output or section counts as a lead, never as none.
+ */
+export function nearbyNotNeeded(run: Run, stage: Stage, stages: SpecContext['stages']): string | null {
+  return noNearbyLeadsFor(run, stage, stages) ? NEARBY_NO_LEADS : null
+}
+
 /** Whether `stage`'s spec would say `subagent`, without building the spec. */
 export function runsInSubagent(run: Run, stage: Stage, host: Host, ctx: SpecContext): boolean {
   return routing(run, stage, host, ctx.settings, ctx.trivialCandidate, noNearbyLeadsFor(run, stage, ctx.stages)).background
