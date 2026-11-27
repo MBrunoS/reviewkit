@@ -261,7 +261,26 @@
         "confirmed": { "$ref": "#/$defs/count" },
         "disputed": { "$ref": "#/$defs/count" },
         "inputTokens": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
-        "acceptedPer1kInputTokens": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] }
+        "acceptedPer1kInputTokens": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
+        "uniqueFindings": { "$ref": "#/$defs/count", "description": "Findings whose only recorded stage is this one; in a level's total, findings with exactly one stage. Added after version 1 shipped (#149), so older documents may lack it." },
+        "uniqueAccepted": { "$ref": "#/$defs/count", "description": "Of uniqueFindings, those accepted. Added after version 1 shipped (#149)." },
+        "blockers": { "$ref": "#/$defs/count", "description": "Findings in the Blocker category. Added after version 1 shipped (#149)." },
+        "shouldFix": { "$ref": "#/$defs/count", "description": "Findings in the Should fix category. Added after version 1 shipped (#149)." },
+        "elapsedMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's wall time summed over the runs that recorded it; in a total, every stage's. Added after version 1 shipped (#149)." },
+        "skipped": {
+          "type": "object",
+          "description": "Skips by kind of reason; kinds with none are left out. A stage the level never has is not counted. Added after version 1 shipped (#149).",
+          "additionalProperties": false,
+          "properties": {
+            "on-demand": { "$ref": "#/$defs/count" },
+            "no-leads": { "$ref": "#/$defs/count" },
+            "budget": { "$ref": "#/$defs/count" },
+            "settings": { "$ref": "#/$defs/count" },
+            "headless": { "$ref": "#/$defs/count" },
+            "trivial": { "$ref": "#/$defs/count" },
+            "other": { "$ref": "#/$defs/count" }
+          }
+        }
       }
     },
     "stage": {

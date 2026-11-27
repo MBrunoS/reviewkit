@@ -21,6 +21,7 @@ import { independent, knownModel } from './verification'
 import { enabledLenses } from './ultra-lenses'
 import { revertCommand, revertOff } from './revert-job'
 import { profileOf } from './profiles'
+import { EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS } from './skip-reasons'
 
 export { NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, standardSearchRule } from './profiles'
 
@@ -65,7 +66,7 @@ function emptyLeadSection(path: string, heading: string, optional = false, expli
 
 /** The audit.md heading that lists the high-risk cases the PR's tests leave unproven, or `none`. */
 export const UNTESTED_HEADING = 'Untested high-risk cases'
-export const EXECUTE_NOT_NEEDED = 'Standard: the audit left no untested high-risk case'
+export { EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS }
 
 /**
  * Why a Standard run's execute isn't needed, or null when it should run. It runs
@@ -247,8 +248,20 @@ function noNearbyLeadsFor(run: Run, stage: Stage, stages: SpecContext['stages'])
   return stage === 'nearby'
     && emptyLeadSection(join(workspace, 'plan.md'), 'Noticed nearby (not this PR)')
     && emptyLeadSection(join(workspace, 'explain.md'), 'Nearby leads')
-    && (stages.some((row) => row.stage === 'execute' && row.state === 'skipped')
-      || emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true))
+    // A skipped execute's probes, if it wrote any before it was skipped, can still name leads.
+    && (existsSync(join(workspace, 'execute.md'))
+      ? emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true)
+      : stages.some((row) => row.stage === 'execute' && row.state === 'skipped'))
+}
+
+/**
+ * Why nearby isn't needed, or null when it should run: the CLI found no lead
+ * for it in the plan, the explanation or the probes. Nearby waits for explain,
+ * audit and execute, so their outputs are final when `work` reaches it; a
+ * missing output or section counts as a lead, never as none.
+ */
+export function nearbyNotNeeded(run: Run, stage: Stage, stages: SpecContext['stages']): string | null {
+  return noNearbyLeadsFor(run, stage, stages) ? NEARBY_NO_LEADS : null
 }
 
 /** Whether `stage`'s spec would say `subagent`, without building the spec. */
