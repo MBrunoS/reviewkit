@@ -5160,7 +5160,10 @@ describe('work and submit: races, stale workers and setup', () => {
     const r = seed()
     meta(r)
     const plan = json(run('work', r.id, '--host', 'claude', '--stage', 'plan'))
+    // A directory where plan.md should be. Not empty: btrfs gives an empty directory size 0, which the
+    // missing-or-empty check refuses first, so the hashing below would never be reached.
     mkdirSync(join(repo, r.workspace, 'plan.md'))
+    writeFileSync(join(repo, r.workspace, 'plan.md', 'entry'), 'x')
     const refused = run('submit', r.id, 'plan', '--attempt', plan.attempt, '--no-claim')
     expect(refused.status).toBe(1)
     expect(refused.stderr).toContain("could not read plan's output to record it")

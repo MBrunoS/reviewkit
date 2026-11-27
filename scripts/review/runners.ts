@@ -604,4 +604,43 @@ export function parseJunit(text: string, ctx: ParseContext): FileResult[] {
   return [...results].filter(([, cases]) => cases.length).map(([file, cases]) => ({ file, cases }))
 }
 
+/**
+ * bun's JUnit report, as of bun 1.3, gives a failed case only
+ * `<failure type="AssertionError" />`: no message, even when the test threw a
+ * TypeError. Without one, isRevertCrash can't tell a missing export from a
+ * failed assertion, and every crash would read as detects-change. bun's
+ * console output has it: the error line comes before each `(fail) suite > case`
+ * line, under a `path/to/file.test.ts:` header. This fills in only the
+ * failures the report left empty.
+ */
+export function withBunFailures(results: FileResult[], output: string): FileResult[] {
+  const found: { file?: string; name: string; message: string }[] = []
+  let file: string | undefined
+  let error: string | undefined
+  for (const raw of output.replace(ANSI, '').split('\n')) {
+    const line = raw.trimEnd()
+    const header = /^(\S.*\.[cm]?[jt]sx?):$/.exec(line)
+    const outcome = /^\((pass|fail|skip|todo)\) (.+?)(?:\s+\[[\d.]+m?s\])?$/.exec(line)
+    if (header) {
+      file = header[1]
+      error = undefined
+    } else if (outcome) {
+      if (outcome[1] === 'fail' && error) found.push({ file, name: outcome[2].split(' > ').join(' '), message: error })
+      error = undefined
+    } else if (error === undefined && /^(?:[A-Z]\w*Error|error)\b[^:]*:/.test(line)) {
+      error = line
+    }
+  }
+  const sameFile = (a: string, b?: string) => b !== undefined && (a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`))
+  return results.map((result) => ({
+    ...result,
+    cases: result.cases.map((c) => {
+      if (c.status !== 'failed' || c.failure) return c
+      const named = found.filter((f) => f.name === c.name)
+      const match = named.find((f) => sameFile(c.file, f.file)) ?? (named.length === 1 ? named[0] : undefined)
+      return match ? { ...c, failure: clip(match.message) } : c
+    }),
+  }))
+}
+
 export const isRunnerName = (x: unknown): x is RunnerName => typeof x === 'string' && (RUNNER_NAMES as readonly string[]).includes(x)

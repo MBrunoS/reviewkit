@@ -70,7 +70,7 @@ import { projectConfigOf } from './run-records'
 import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
 import {
-  detectRunner, E2E, groupKey, invocation, isRunnableTest, JS_FILE, parseReport, RUNNER_LABEL,
+  detectRunner, E2E, groupKey, invocation, isRunnableTest, JS_FILE, parseReport, RUNNER_LABEL, withBunFailures,
   type Assignment, type CaseStatus, type FileResult, type Group,
 } from './runners'
 
@@ -445,6 +445,7 @@ export function main({ positionals, values }: Args): void {
       return [{ file: g.files[0], cases: [], loadError: `${RUNNER_LABEL[g.runner]} wrote no report (exit ${ran.status ?? 'signal'}): ${tail}`.slice(0, 600) }]
     }
     results = results.filter((r) => g.files.includes(r.file))
+    if (g.runner === 'bun') results = withBunFailures(results, output)
     // A file the runner's config doesn't include is skipped silently by most
     // runners. Say so, or it would vanish from the report.
     for (const f of g.files) {
