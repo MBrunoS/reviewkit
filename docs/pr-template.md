@@ -54,7 +54,7 @@ The CLI reads the `## Mobile` heading and the `**iOS**` and `**Android**` boxes 
 
 ## Add it to a repository
 
-`review init` offers it: when the repository has no PR template, it drafts one from `templates/pull_request_template.md`, with the optional sections that fit the repository, and writes it to `.github/pull_request_template.md` only after your yes ([Configuration](configuration.md#review-init)). When the repository already has one, it suggests the sections it lacks instead.
+`reviewkit init` offers it: when the repository has no PR template, it drafts one from `templates/pull_request_template.md`, with the optional sections that fit the repository, and writes it to `.github/pull_request_template.md` only after your yes ([Configuration](configuration.md#reviewkit-init)). When the repository already has one, it suggests the sections it lacks instead.
 
 To add it by hand, copy `templates/pull_request_template.md` to `.github/pull_request_template.md` in your repository and commit it.
 

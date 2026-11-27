@@ -5,8 +5,8 @@
 | Layer | File | Decides | Written by |
 | --- | --- | --- | --- |
 | Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagent use, models per host, review budgets, retention, and the Lite fast-approval verdict | Plugin setup or Manual installation creates it. You can edit it. |
-| Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `review init`, then whoever maintains it |
-| Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `review init`, then whoever maintains it |
+| Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `reviewkit init`, then whoever maintains it |
+| Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `reviewkit init`, then whoever maintains it |
 
 All three are optional.
 
@@ -143,7 +143,7 @@ Prose that every stage reads on every review, so it's kept short: about 80 lines
 | Blockers specific to the project | explain, audit, report | Defects that always warrant requesting changes here |
 | Third-party code | plan, audit | Libraries whose own behaviour is never a test gap |
 | Running the app | execute, hand-off | How to start the app from a fresh checkout on a throwaway database, sign in as each role and turn on a flag; where web routes are defined (`running-the-app.md`) |
-| Open questions | the maintainer | What `review init` couldn't tell from the code |
+| Open questions | the maintainer | What `reviewkit init` couldn't tell from the code |
 
 Every rule cites the file or doc it comes from.
 
@@ -264,22 +264,22 @@ Quote each glob so the shell doesn't expand it. A later run, including an increm
 
 Each rule becomes a section of `signals.md`, which the explainer checks the PR's claims against.
 
-## `review init`
+## `reviewkit init`
 
-Drafts both project files for the repository it runs in:
+Run `reviewkit init` in a terminal, in the repository. It's the one way to set a repository up. The setup needs an agent, so it says why, then asks how to run it:
+- **Start Claude Code or Codex here.** It offers each agent on your PATH and starts an interactive session in the repository, told to follow the review-init skill.
+- **Run it yourself.** It copies that prompt for you to paste into an agent session in the repository.
+
+In the session, the agent:
 1. Reads the agent and contributor guides, the layout, the test setup and CI, and how auth, data access, the schema and outbound sends are done, and how the app is started.
 2. Drafts `config.json` and validates it with `reviewkit check config`.
 3. Drafts `project.md`. Every rule cites a path; anything it couldn't tell goes under Open questions.
 4. If the repository has no PR template, drafts `.github/pull_request_template.md` from `templates/pull_request_template.md`, with the optional sections that fit ([The PR template](pr-template.md)). If it has one, suggests the sections it lacks.
 5. Shows you the drafts, and writes them only after your yes. It never commits.
 
-Run it again with `--update` to revise existing files; it proposes changes as a diff.
+When the agent session ends, `reviewkit init` points you to `reviewkit`, the terminal UI, to start a review.
 
-From a terminal, run `reviewkit init`. The setup needs an agent, so it says why, then asks how to run it:
-- **Start Claude Code or Codex here.** It offers each agent on your PATH, the ones with ReviewKit installed first, and starts an interactive session in the repository that opens with the in-session command below. For an agent without ReviewKit installed, the session is pointed at this skill's file instead.
-- **Run it yourself.** It copies the in-session command (`/review init`, `/reviewkit:review init` or `$review init`, for how ReviewKit is installed) for you to run in your agent.
-
-`--host claude|codex` skips the question and starts that agent. `--update` is passed on. It creates your personal settings first if they're missing. It needs a terminal; inside a session, use `review init`.
+`reviewkit init --update` revises existing files; the agent proposes changes as a diff. `--host claude|codex` skips the question and starts that agent. It creates your personal settings first if they're missing. It needs a terminal, so an agent's shell can't start it.
 
 ## `reviewkit check config`
 

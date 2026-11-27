@@ -1,6 +1,6 @@
 ---
 name: review-init
-description: Set up the PR review for this repository. Reads the repo (docs, agent guides, test layout, CI, auth, data access, schema) and drafts `.reviewkit/project.md`, `.reviewkit/config.json` and, when the repo has none, a PR template; validates the config, then writes them only after the user approves. Use when asked to set up, initialise or tune the PR review for a repository, or when the review entry point suggests it.
+description: Set up the PR review for this repository. Reads the repo (docs, agent guides, test layout, CI, auth, data access, schema) and drafts `.reviewkit/project.md`, `.reviewkit/config.json` and, when the repo has none, a PR template; validates the config, then writes them only after the user approves. Started by `reviewkit init`, which passes this skill's path, `<cli>` and `<root>`; `--update` revises existing files.
 user-invocable: false
 disable-model-invocation: true
 argument-hint: "[--update]"
@@ -8,7 +8,7 @@ argument-hint: "[--update]"
 
 # Set up the PR review for this repository
 
-**CLI path.** Use the stage spec's absolute `cli` field as `<cli>` and its `toolRoot` as `<root>`. For a direct call without a stage spec, use the caller's resolved paths or resolve this skill file's real path and take its plugin root two directories above the skill directory. Quote `<cli>` in commands. `<entry>` is the review command for the current installation (Claude plugin `/reviewkit:review`, manual Claude `/review`, or Codex `$review`).
+**CLI path.** Use the stage spec's absolute `cli` field as `<cli>` and its `toolRoot` as `<root>`. For a direct call without a stage spec, use the caller's resolved paths or resolve this skill file's real path and take its plugin root two directories above the skill directory. Quote `<cli>` in commands.
 
 You write the two optional files every review reads, so the review knows this project:
 
@@ -172,7 +172,7 @@ Show the user:
 
 Then ask whether to write them; the PR template is a separate yes. On yes, copy `project.md` and `config.json` to `.reviewkit/` and run `"<cli>" check config` once more on the real file, and copy an approved template to `.github/pull_request_template.md`. Then tell the user:
 - To commit `.reviewkit/` and the template, so the whole team's reviews use them. Don't commit them yourself.
-- That they can try it with `<entry> <N>` on an open PR. Substitute the entry command for the current installation.
+- That once they leave this session, `reviewkit` in a terminal in this repository opens the terminal UI, where they can start a review.
 
 On no, or on requested changes, revise the drafts and show them again. When you're done, delete `.review/init/` either way.
 

@@ -16,7 +16,7 @@ Every `.md` under `docs/` (other than this index) is linked here exactly once (`
 - [Budgets and evidence reuse](budgets.md) — Investigation limits, the soft token budget, and how stages reuse evidence without unblinding the planner
 - [The revert check](revert-check.md) — How the revert check proves a PR's tests depend on its change, its verdicts, and which test runners it supports
 - [The PR template](pr-template.md) — The optional template ReviewKit ships, what each section gives the review, and how to add it to a repository
-- [Configuration](configuration.md) — Your settings (which stages run), a project's `.reviewkit/` files, `review init` and `reviewkit check config`
+- [Configuration](configuration.md) — Your settings (which stages run), a project's `.reviewkit/` files, `reviewkit init` and `reviewkit check config`
 - [QA mode](testing-a-change.md) — Testing a change without a code review: the plan, probes on the running app and a checklist, for people who don't read code
 - [Running the app](running-the-app.md) — Manual checklists without app notes; optional worktree, seeded and running preparation; execute and verified startup instructions
 - [The review contract](review-spec.md) — The versioned `review.json` contract for review consumers: rendering, closeout and export without the database

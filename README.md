@@ -43,16 +43,19 @@ The same entry point does the rest:
 | --- | --- |
 | `/reviewkit:review 123` | Review PR 123. Add `--lite`, `--standard`, `--deep` or `--ultra` to pick the level. Run it again after new commits to review only those, or with `--full` to review it all again |
 | `/reviewkit:review 123 --finish` | Merge your hand-off results into the final report. Add `--post` to offer posting it as a PR comment |
-| `/reviewkit:review init` | Draft `.reviewkit/` notes and config for this repository, and offer a PR template |
 | `/reviewkit:review settings` | Show or change models and which optional stages run |
 | `/reviewkit:review cost 123` | Tokens the review used, per stage and model |
 | `/reviewkit:review clean` | Remove review workspaces |
 
-In Codex, use `$review` in place of `/reviewkit:review`; with Manual installation, `/review`. Manual installation also puts `reviewkit` in your terminal. `reviewkit help` lists the commands a person types: `ui` (the terminal UI: start, follow and read reviews, with this repository's history, your settings and `doctor` a key away; plain `reviewkit` in a terminal opens it), `init` (sets up this repository through `review init`: starts your agent for it, or copies the command), `doctor` (is this machine and repository ready for a review, and what to fix), `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more. `reviewkit help agent` lists the plumbing the review skills run for you.
+In Codex, use `$review` in place of `/reviewkit:review`; with Manual installation, `/review`.
+
+To set ReviewKit up for a repository (optional, once), run `reviewkit init` in it, in a terminal. It starts your agent to draft `.reviewkit/` notes and config, and offer a PR template, or copies the prompt for you to paste into one. `reviewkit` is in your terminal with [Manual installation](docs/getting-started.md#manual-installation).
+
+In a terminal, `reviewkit help` lists the commands a person types: `ui` (the terminal UI: start, follow and read reviews, with this repository's history, your settings and `doctor` a key away; plain `reviewkit` in a terminal opens it), `init` (sets up this repository), `doctor` (is this machine and repository ready for a review, and what to fix), `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more. `reviewkit help agent` lists the plumbing the review skills run for you.
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 
-Reviews work on any PR description. ReviewKit also ships an optional [PR template](docs/pr-template.md) that asks authors for what the review can't get from the diff: the intent, the decisions behind it, where they were unsure, and what they ran. `review init` offers to add it.
+Reviews work on any PR description. ReviewKit also ships an optional [PR template](docs/pr-template.md) that asks authors for what the review can't get from the diff: the intent, the decisions behind it, where they were unsure, and what they ran. `reviewkit init` offers to add it.
 
 **JavaScript and TypeScript only, for now.** The revert check runs JS/TS test runners (vitest, jest, node:test, mocha, bun test, or any that writes JUnit XML), and the defaults assume a Node project. In a repository in another language, a review still plans, explains and audits, but no test is proven by revert, so the report is weaker.
 

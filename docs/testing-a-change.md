@@ -28,7 +28,7 @@ The project must say how to start the app. That is a `## Running the app` sectio
 reviewkit run start: --qa needs a "## Running the app" section in .reviewkit/project.md: …
 ```
 
-Ask a developer to add the section, or ask the agent to "set up ReviewKit here" (`review init`). It drafts the section when the repository shows every step.
+Ask a developer to add the section, or run `reviewkit init` in a terminal in the repository. It drafts the section when the repository shows every step.
 
 QA mode runs only in an interactive session. Headless reviews, `watch` and the GitHub Action never start the app.
 

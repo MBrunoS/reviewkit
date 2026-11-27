@@ -289,7 +289,7 @@ exports[`settings and doctor at 60×20 > shows the settings in force, then runs 
     ✓ Origin    github.com/example/tasks
     · Project   no .reviewkit/ files; reviews use the
                 defaults
-                → optional: \`/review init\` drafts notes
+                → optional: \`reviewkit init\` drafts notes
                 and config so reviews know this project
     ✓ Tests     vitest, from the test script
     ✗ gh        gh 2.60.0, not logged in
@@ -405,7 +405,7 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
     │    ✓ git       git 2.47.0, in /home/reviewer/tasks
     │    ✓ Origin    github.com/example/tasks
     │    · Project   no .reviewkit/ files; reviews use the defaults
-    │                → optional: \`/review init\` drafts notes and config so reviews know this
+    │                → optional: \`reviewkit init\` drafts notes and config so reviews know this
     │                project
     │    ✓ Tests     vitest, from the test script
     │    ✗ gh        gh 2.60.0, not logged in
