@@ -220,7 +220,7 @@ With no setup, any GitHub repository gets the full analysis. A repository can te
 - `project.md` holds the project's conventions, test levels, and [review rules](configuration.md#review-rules-and-organization-history), including checks that apply only to certain changes. Adding app setup instructions turns on execute and the hand-off.
 - `config.json` classifies test and generated files, defines diff signals, and sets test-runner overrides.
 
-Run **`/reviewkit:review init`** (Claude plugin) or **`$review init`** (Codex) to draft these files:
+Run **`/reviewkit:review init`** (Claude plugin) or **`$review init`** (Codex) to draft these files, or **`reviewkit init`** in a terminal, which offers to start that session for you or copies the command:
 1. The agent reads the repo and drafts both files.
 2. It validates the config with `reviewkit check config`.
 3. If the repository has no PR template, it drafts one from [ReviewKit's template](pr-template.md).

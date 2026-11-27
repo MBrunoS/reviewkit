@@ -255,6 +255,7 @@ describe('in scripts/review/ and scripts/tui/, every git and gh call goes throug
     'scripts/review/prepare.ts main: spawnSync(result.plan.manager': 'the package manager installing the prepared worktree',
     'scripts/review/page.ts openFile: spawn(opener.command': 'the platform opener showing a page',
     'scripts/review/headless.ts launchAgent: spawn(host': 'the agent CLI running a headless stage',
+    'scripts/review/init.ts launch: spawnSync(cmd': 'the agent CLI, interactive, running review-init',
     'scripts/review/process-group.ts spawnGroup: spawn(command': "process-group.ts itself: its callers' programs",
     'scripts/tui/clipboard.ts run: spawnSync(command': 'the platform clipboard tool',
     'scripts/tui/editor.ts openInEditor: spawnSync(command': "the person's editor",

@@ -255,6 +255,7 @@ async function main() {
     ...(ghReady ? [] : ['gh auth login', '']),
     'In a JavaScript or TypeScript repository on GitHub, in your agent:',
     `  ${pad(`${entry[0]} init`)}tailor ReviewKit to the repository (optional, once)`,
+    `  ${pad('')}or in a terminal there: reviewkit init (starts your agent, or copies the command)`,
     `  ${pad(`${entry[0]} <N>`)}review pull request N`,
     ...(entry.length > 1 ? [`  (in Codex, ${entry[1]} in place of ${entry[0]})`] : []),
     '',

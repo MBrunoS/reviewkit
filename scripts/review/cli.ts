@@ -266,6 +266,13 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { sarif: flag, 'github-check': flag, 'inline-review': flag, out: value, publish: flag },
     load: () => import('./adapters'),
   },
+  init: {
+    usage: 'init [--update] [--host claude|codex]',
+    summary: 'set up this repository: start an agent for it, or copy the command for yours',
+    audience: 'user',
+    options: { update: flag, host: value },
+    load: () => import('./init'),
+  },
   settings: {
     usage: 'settings [init | set --json]',
     options: { json: flag },
@@ -438,8 +445,7 @@ export function helpText({ audience = 'user', all = false }: { audience?: Audien
   const plumbing = ['The review skills, hooks and integrations run these for you; a person rarely needs them:', '', ...agent]
   return [
     'usage: reviewkit <command> [args]',
-    '',
-    ...(audience === 'agent' && !all ? plumbing : [
+    ...(audience === 'agent' && !all ? ['', ...plumbing] : [
       // One line, right above the list, so every command a person types still fits one 24-line screen.
       'Run /review <N> in Claude Code or $review <N> in Codex. Which fits: docs/choosing-a-review.md',
       ...user,
