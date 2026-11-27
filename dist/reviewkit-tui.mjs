@@ -20884,7 +20884,7 @@ function codexCallText(raw) {
   if (isArray(command) && command.every((a) => typeof a === "string")) return command.join(" ");
   return typeof raw === "string" ? raw : JSON.stringify(raw);
 }
-var noTokens, addTokens, inputOf, num, isObject2, prop, at, str, idOf, isArray, list, hasCounts, ClaudeLog, isTokens, CODEX_PAYLOADS, CodexLog, OUTPUT_HEAD, RUN_STEM, RUN_ID, STAGE_NAMES, REPLY_LINE, CLAUDE, CODEX;
+var noTokens, addTokens, inputOf, num, isObject2, prop, at, str, idOf, isArray, list, hasCounts, withoutText, ClaudeLog, isTokens, CODEX_PAYLOADS, CodexLog, OUTPUT_HEAD, RUN_STEM, RUN_ID, STAGE_NAMES, REPLY_LINE, CLAUDE, CODEX;
 var init_logs = __esm({
   "scripts/review/logs.ts"() {
     "use strict";
@@ -20908,6 +20908,7 @@ var init_logs = __esm({
     isArray = (x) => Array.isArray(x);
     list = (x) => isArray(x) ? x : [];
     hasCounts = (x, ...keys) => isObject2(x) && keys.some((key) => typeof x[key] === "number");
+    withoutText = ({ text: _text, ...call }) => call;
     ClaudeLog = class _ClaudeLog {
       constructor(id) {
         this.id = id;
@@ -21012,8 +21013,9 @@ var init_logs = __esm({
         const places = /* @__PURE__ */ new Map();
         streams.forEach((s, i) => s.events.forEach((e, j) => places.set(e, [i, j])));
         const placed = (map) => [...map].map(([id, e]) => [id, ...places.get(e)]);
+        const saved = streams.map((s) => ({ ...s, events: s.events.map((e) => e.kind === "call" ? withoutText(e) : e) }));
         return {
-          streams,
+          streams: saved,
           usage: placed(this.usageById),
           calls: placed(this.callById),
           ...this.sessionId !== void 0 ? { sessionId: this.sessionId } : {},
@@ -21025,7 +21027,8 @@ var init_logs = __esm({
         if (!isObject2(raw) || !isArray(raw.streams) || !Number.isSafeInteger(raw.unrecognised)) throw new Error("not a Claude log state");
         const streams = raw.streams.map((s) => {
           if (!isObject2(s) || typeof s.id !== "string" || s.subagent !== void 0 && s.subagent !== true) throw new Error("bad stream");
-          return { id: s.id, ...s.subagent ? { subagent: true } : {}, events: savedEvents(s.events) };
+          const events = list(s.events).map((e) => isObject2(e) && e.kind === "call" && e.text === void 0 ? { ...e, text: JSON.stringify(e.input ?? {}) } : e);
+          return { id: s.id, ...s.subagent ? { subagent: true } : {}, events: savedEvents(isArray(s.events) ? events : s.events) };
         });
         for (const s of streams) log.streams.set(s.id, s);
         const find = (entry, kind) => {

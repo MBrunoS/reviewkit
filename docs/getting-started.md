@@ -243,5 +243,5 @@ For Manual installation:
 ~/reviewkit/install.sh --uninstall
 ```
 
-Manual uninstall removes its recorded links and unmodified legacy agent files. Both uninstall methods preserve shared `settings.json` for other installations. To remove what reviews left inside a repository (workspaces, review refs, temp worktrees), run `reviewkit cleanup --purge` in that repository first (`--history` also removes its finished reviews from `~/.local/share/reviewkit/state.db`).
+Manual uninstall removes its recorded links and unmodified legacy agent files. Both uninstall methods preserve shared `settings.json` for other installations. To remove what reviews left inside a repository (workspaces, review refs, temp worktrees), run `reviewkit cleanup --purge` in that repository first (`--history` also removes its finished reviews from `~/.local/share/reviewkit/state.db`). It also deletes `~/.local/share/reviewkit/log-cache/`, the parsed copy of your agents' session logs that usage measurement keeps; to remove all of ReviewKit's data, delete `~/.local/share/reviewkit/`.
 

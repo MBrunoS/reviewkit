@@ -12855,8 +12855,24 @@ import {
   writeFileSync as writeFileSync5
 } from "node:fs";
 import { dirname as dirname4, join as join12 } from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
+function parserCode(values2, self = fileURLToPath2(import.meta.url)) {
+  const known = codeKeys.get(`${self}\0${values2}`);
+  if (known !== void 0) return known;
+  let key;
+  try {
+    const files = self.endsWith(".ts") ? PARSER_SOURCES.map((name) => join12(dirname4(self), name)) : [self];
+    const hash = createHash6("sha256").update(`${LOG_CACHE_VERSION}\0${values2}`);
+    for (const file of files) hash.update(readFileSync12(file));
+    key = hash.digest("hex");
+  } catch {
+    key = null;
+  }
+  codeKeys.set(`${self}\0${values2}`, key);
+  return key;
+}
 function logCacheDir(env = process.env) {
-  return env.REVIEWKIT_STATE_DB ? `${env.REVIEWKIT_STATE_DB}.logs` : join12(dataDir(env), "log-cache");
+  return join12(dirname4(dbPath(env)), "log-cache");
 }
 function hashRange(fd, from, to) {
   const buf = Buffer.alloc(to - from);
@@ -12868,15 +12884,17 @@ function hashRange(fd, from, to) {
   }
   return createHash6("sha256").update(buf.subarray(0, got)).digest("hex");
 }
-function loadCache(file, host, path2, fd, st) {
+function loadCache(file, code, host, path2, fd, st) {
   let c3;
   try {
     c3 = JSON.parse(readFileSync12(file, "utf8"));
   } catch {
     return void 0;
   }
-  if (!c3 || typeof c3 !== "object" || c3.v !== LOG_CACHE_VERSION || c3.host !== host || c3.path !== path2) return void 0;
+  if (!c3 || typeof c3 !== "object" || c3.code !== code || c3.host !== host || c3.path !== path2) return void 0;
   if (c3.dev !== String(st.dev) || c3.ino !== String(st.ino)) return void 0;
+  if (typeof c3.size !== "string" || !/^\d+$/.test(c3.size) || st.size < BigInt(c3.size)) return void 0;
+  if (st.size === BigInt(c3.size) && c3.mtime !== String(st.mtimeNs)) return void 0;
   if (typeof c3.end !== "number" || !Number.isSafeInteger(c3.end) || c3.end <= 0 || BigInt(c3.end) > st.size) return void 0;
   if (c3.head !== headPrint(fd, c3.end) || c3.last !== lastPrint(fd, c3.end)) return void 0;
   return c3;
@@ -12918,12 +12936,12 @@ function scanLines(fd, from, onLine) {
   }
   return { end, tail: Buffer.concat(pending) };
 }
-function readLog(path2, format, cacheDir) {
+function readLog(path2, format, cache) {
   const fd = openSync(path2, "r");
   try {
     const st = fstatSync(fd, { bigint: true });
-    const file = cacheDir === null ? null : cacheFile(cacheDir, format.host, path2);
-    const cached2 = file === null ? void 0 : loadCache(file, format.host, path2, fd, st);
+    const file = cache === null ? null : cacheFile(cache.dir, format.host, path2);
+    const cached2 = file === null || cache === null ? void 0 : loadCache(file, cache.code, format.host, path2, fd, st);
     let parser;
     if (cached2) {
       try {
@@ -12936,13 +12954,15 @@ function readLog(path2, format, cacheDir) {
     const resumed = parser !== void 0;
     const p3 = parser ?? format.fresh(path2);
     const { end, tail } = scanLines(fd, from, (line) => p3.text(line));
-    if (file !== null && end > 0 && (!resumed || end > from)) {
+    if (file !== null && cache !== null && end > 0 && (!resumed || end > from)) {
       saveCache(file, {
-        v: LOG_CACHE_VERSION,
+        code: cache.code,
         host: format.host,
         path: path2,
         dev: String(st.dev),
         ino: String(st.ino),
+        size: String(st.size),
+        mtime: String(st.mtimeNs),
         end,
         head: headPrint(fd, end),
         last: lastPrint(fd, end),
@@ -12982,12 +13002,14 @@ function pruneLogCache(dir, now2 = Date.now()) {
   } catch {
   }
 }
-var LOG_CACHE_VERSION, logReads, LOG_CHUNK, PRINT, DAY, cacheFile, headPrint, lastPrint;
+var LOG_CACHE_VERSION, PARSER_SOURCES, codeKeys, logReads, LOG_CHUNK, PRINT, DAY, cacheFile, headPrint, lastPrint;
 var init_log_cache = __esm({
   "scripts/review/log-cache.ts"() {
     "use strict";
     init_repo();
-    LOG_CACHE_VERSION = 1;
+    LOG_CACHE_VERSION = 2;
+    PARSER_SOURCES = ["logs.ts", "log-cache.ts"];
+    codeKeys = /* @__PURE__ */ new Map();
     logReads = { parsed: 0 };
     LOG_CHUNK = 1 << 20;
     PRINT = 4096;
@@ -13212,21 +13234,27 @@ function findLogs(repoRoot2, since, env = process.env) {
 function readLogs(root, run3, env = process.env) {
   const day = 24 * 60 * 60 * 1e3;
   const logs = findLogs(root, run3 ? Date.parse(run3.createdAt) - day : Date.now() - 30 * day, env);
-  const cache = logCacheDir(env);
-  let unrecognised = 0;
+  const cache = logCache(env);
+  const fileOf = /* @__PURE__ */ new Map();
+  const bad = /* @__PURE__ */ new Map();
   const read2 = (path2, format) => {
     const log2 = readLog(path2, format, cache);
-    unrecognised += log2.unrecognised;
+    bad.set(path2, log2.unrecognised);
     return log2;
   };
   const streams = [
-    ...logs.claude.flatMap((p3) => read2(p3, CLAUDE).output()),
-    ...logs.codex.map((p3) => read2(p3, CODEX).output())
+    ...logs.claude.flatMap((p3) => read2(p3, CLAUDE).output().map((s) => (fileOf.set(s, p3), s))),
+    ...logs.codex.map((p3) => read2(p3, CODEX).output()).map((s, i2) => (fileOf.set(s, logs.codex[i2]), s))
   ];
-  if (logs.claude.length || logs.codex.length) pruneLogCache(cache);
-  return { streams, unrecognised };
+  if (cache && (logs.claude.length || logs.codex.length)) pruneLogCache(cache.dir);
+  const sum2 = (files) => [...new Set(files)].reduce((n3, f2) => n3 + (bad.get(f2) ?? 0), 0);
+  return {
+    streams,
+    unrecognised: sum2(bad.keys()),
+    unrecognisedIn: (some) => sum2([...some].flatMap((s) => fileOf.get(s) ?? []))
+  };
 }
-var noTokens, addTokens, inputOf, num, isObject3, prop, at2, str, idOf, isArray, list, hasCounts, ClaudeLog, isTokens, CODEX_PAYLOADS, CodexLog, OUTPUT_HEAD, RUN_STEM, RUN_ID, STAGE_NAMES, REPLY_LINE, claudeProjectDir, inRepo, CLAUDE, CODEX, readStreams;
+var noTokens, addTokens, inputOf, num, isObject3, prop, at2, str, idOf, isArray, list, hasCounts, withoutText, ClaudeLog, isTokens, CODEX_PAYLOADS, CodexLog, OUTPUT_HEAD, RUN_STEM, RUN_ID, STAGE_NAMES, REPLY_LINE, claudeProjectDir, inRepo, CLAUDE, CODEX, logCache, readStreams;
 var init_logs = __esm({
   "scripts/review/logs.ts"() {
     "use strict";
@@ -13250,6 +13278,7 @@ var init_logs = __esm({
     isArray = (x2) => Array.isArray(x2);
     list = (x2) => isArray(x2) ? x2 : [];
     hasCounts = (x2, ...keys) => isObject3(x2) && keys.some((key) => typeof x2[key] === "number");
+    withoutText = ({ text: _text, ...call }) => call;
     ClaudeLog = class _ClaudeLog {
       constructor(id) {
         this.id = id;
@@ -13354,8 +13383,9 @@ var init_logs = __esm({
         const places = /* @__PURE__ */ new Map();
         streams.forEach((s, i2) => s.events.forEach((e, j2) => places.set(e, [i2, j2])));
         const placed = (map) => [...map].map(([id, e]) => [id, ...places.get(e)]);
+        const saved = streams.map((s) => ({ ...s, events: s.events.map((e) => e.kind === "call" ? withoutText(e) : e) }));
         return {
-          streams,
+          streams: saved,
           usage: placed(this.usageById),
           calls: placed(this.callById),
           ...this.sessionId !== void 0 ? { sessionId: this.sessionId } : {},
@@ -13367,7 +13397,8 @@ var init_logs = __esm({
         if (!isObject3(raw) || !isArray(raw.streams) || !Number.isSafeInteger(raw.unrecognised)) throw new Error("not a Claude log state");
         const streams = raw.streams.map((s) => {
           if (!isObject3(s) || typeof s.id !== "string" || s.subagent !== void 0 && s.subagent !== true) throw new Error("bad stream");
-          return { id: s.id, ...s.subagent ? { subagent: true } : {}, events: savedEvents(s.events) };
+          const events = list(s.events).map((e) => isObject3(e) && e.kind === "call" && e.text === void 0 ? { ...e, text: JSON.stringify(e.input ?? {}) } : e);
+          return { id: s.id, ...s.subagent ? { subagent: true } : {}, events: savedEvents(isArray(s.events) ? events : s.events) };
         });
         for (const s of streams) log2.streams.set(s.id, s);
         const find = (entry, kind) => {
@@ -13562,6 +13593,10 @@ var init_logs = __esm({
     inRepo = (cwd, repoRoot2) => typeof cwd === "string" && (cwd === repoRoot2 || cwd.startsWith(`${repoRoot2}/`));
     CLAUDE = { host: "claude", fresh: (path2) => new ClaudeLog(path2), restore: ClaudeLog.restore };
     CODEX = { host: "codex", fresh: (path2) => new CodexLog(path2), restore: CodexLog.restore };
+    logCache = (env = process.env) => {
+      const code = parserCode(`${REPLY_LINE.source}\0${OUTPUT_HEAD}`);
+      return code === null ? null : { dir: logCacheDir(env), code };
+    };
     readStreams = (root, run3, env = process.env) => readLogs(root, run3, env).streams;
   }
 });
@@ -13754,10 +13789,11 @@ function reviewSlices(streams, pr, startedBy, run3) {
   }
   return { start, slices };
 }
-function summarize(streams, pr, startedBy, run3) {
+function attribute(streams, pr, startedBy, run3) {
   const guardians = streams.filter((s) => s.guardian);
   const review = reviewSlices(streams.filter((s) => !s.guardian), pr, startedBy, run3);
   if (!review) return null;
+  const used = new Set(review.slices.map(({ stream: stream2 }) => stream2));
   const { start } = review;
   const rows = /* @__PURE__ */ new Map();
   const sessions = { claude: 0, codex: 0 };
@@ -13777,7 +13813,7 @@ function summarize(streams, pr, startedBy, run3) {
     let stage = first;
     let rank = stage === null ? -1 : RANK[stage];
     const before = [];
-    let used = false;
+    let used2 = false;
     const explicitTracking = events.some((event) => {
       if (event.kind !== "call") return false;
       const marker = explicitStage(event.text, pr, event.result);
@@ -13813,13 +13849,13 @@ function summarize(streams, pr, startedBy, run3) {
           applied.add(c3);
           move(c3);
         }
-        used = true;
+        used2 = true;
         if (stage === null) before.push(e);
         else count(s.tool, stage, e);
       }
     }
     before.forEach((u5) => count(s.tool, "other", u5));
-    if (used) sessions[s.tool]++;
+    if (used2) sessions[s.tool]++;
   }
   for (const g2 of guardians) {
     let served = false;
@@ -13832,7 +13868,10 @@ function summarize(streams, pr, startedBy, run3) {
       count("codex", at3?.[1] ?? "other", e, "guardian");
       served = true;
     }
-    if (served) sessions.guardian = (sessions.guardian ?? 0) + 1;
+    if (served) {
+      sessions.guardian = (sessions.guardian ?? 0) + 1;
+      used.add(g2);
+    }
   }
   const list2 = [...rows.values()].sort((a2, b3) => RANK[a2.stage] - RANK[b3.stage] || (a2.role ?? "").localeCompare(b3.role ?? "") || a2.model.localeCompare(b3.model) || a2.agent.localeCompare(b3.agent));
   const total = { calls: 0, tokens: noTokens() };
@@ -13840,7 +13879,7 @@ function summarize(streams, pr, startedBy, run3) {
     total.calls += r2.calls;
     addTokens(total.tokens, r2.tokens);
   }
-  return { pr, start, sessions, rows: list2, total };
+  return { summary: { pr, start, sessions, rows: list2, total }, streams: used };
 }
 function lastOf(list2, keep) {
   for (let i2 = list2.length - 1; i2 >= 0; i2--) if (keep(list2[i2])) return list2[i2];
@@ -14192,8 +14231,10 @@ function collectUsage(db, run3, stages = stagesOf(db, run3.key)) {
       gaps.push("Collection may omit calls after the closeout snapshot.");
     }
   }
-  if (unrecognised) gaps.push(`${unrecognised} host log line${unrecognised === 1 ? " was" : "s were"} in a shape ReviewKit doesn't recognise, so some usage may be missing.`);
-  return { schema: 1, collectedAt, phase, summary: summary?.rows.length ? summary : null, gaps };
+  const found = !!summary?.rows.length;
+  const lines = found ? unrecognised.review : unrecognised.all;
+  if (lines) gaps.push(found ? UNRECOGNISED_IN_REVIEW : UNRECOGNISED_IN_LOGS);
+  return { schema: 1, collectedAt, phase, summary: found ? summary : null, gaps, ...lines ? { unrecognisedLines: lines } : {} };
 }
 function recordCollection(db, run3, candidate, { diffBytes, trainEstimate = true } = {}) {
   return transaction(db, () => {
@@ -14231,8 +14272,9 @@ function preferStored(stored, live2) {
   });
 }
 function readUsage(root, pr, run3) {
-  const { streams, unrecognised } = readLogs(root, run3);
-  return { summary: summarize(streams, pr, run3?.createdAt, run3), unrecognised };
+  const logs = readLogs(root, run3);
+  const found = attribute(logs.streams, pr, run3?.createdAt, run3);
+  return { summary: found?.summary ?? null, unrecognised: { review: found ? logs.unrecognisedIn(found.streams) : 0, all: logs.unrecognised } };
 }
 function main5({ positionals, values: values2 }) {
   const target = positionals[0];
@@ -14259,7 +14301,13 @@ function main5({ positionals, values: values2 }) {
   if (values2.json && collection) {
     console.log(JSON.stringify({
       ...summary,
-      collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps },
+      collection: {
+        collectedAt: collection.collectedAt,
+        available: !!summary,
+        fromRecord,
+        gaps: collection.gaps,
+        ...collection.unrecognisedLines ? { unrecognisedLines: collection.unrecognisedLines } : {}
+      },
       ...estimate && { estimate }
     }, null, 2));
     if (!summary) process.exitCode = 1;
@@ -14283,6 +14331,7 @@ function main5({ positionals, values: values2 }) {
     collection?.gaps.forEach((gap) => console.log(gap));
   }
 }
+var UNRECOGNISED_IN_REVIEW, UNRECOGNISED_IN_LOGS;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -14299,6 +14348,8 @@ var init_usage = __esm({
     init_logs();
     init_attribution();
     init_usage_format();
+    UNRECOGNISED_IN_REVIEW = "Some lines of this review's host logs are in a shape ReviewKit doesn't recognise, so some usage may be missing.";
+    UNRECOGNISED_IN_LOGS = "Some lines of this repository's recent host logs are in a shape ReviewKit doesn't recognise; if they hold this review, its usage is missing.";
   }
 });
 
@@ -20901,6 +20952,7 @@ function main14({ values: values2 }) {
     ["temp worktrees", [.../* @__PURE__ */ new Set([...tempWorktrees, ...tempEntries])]],
     ["review workspaces", workspaces.map((ws) => `${ws} (${readdirSync5(ws).join(", ") || "empty"})`)],
     ["review refs", refs],
+    ["the host log cache (every repository's; the next measurement parses the logs again)", existsSync22(logCacheDir()) ? [logCacheDir()] : []],
     [history ? "this repo's recorded runs" : "this repo's unfinished runs (finished runs stay; --history removes them)", records]
   ];
   const total = plan.reduce((n3, [, items]) => n3 + items.length, 0);
@@ -20934,6 +20986,7 @@ ${unfiled.map((f2) => `  - ${f2}`).join("\n")}`);
   for (const p3 of tempEntries) attempt(p3, () => rmSync5(p3, { recursive: true, force: true }));
   for (const r2 of refs) attempt(`ref ${r2}`, () => git3(["update-ref", "-d", r2], root));
   for (const ws of workspaces) attempt(ws, () => rmSync5(ws, { recursive: true, force: true }));
+  attempt("host log cache", () => rmSync5(logCacheDir(), { recursive: true, force: true }));
   attempt("recorded runs", () => purgeRepo(db, repo, history));
   db.close();
   if (failures.length) {
@@ -20951,6 +21004,7 @@ var init_purge = __esm({
     init_run_context();
     init_db();
     init_history();
+    init_log_cache();
     init_cleanup();
   }
 });

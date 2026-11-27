@@ -7,11 +7,11 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { claudeLines, codexLines } from '../../../scripts/dev/bench-logs'
 import { ensureRepo, openDb } from '../../../scripts/review/db'
-import { LOG_CACHE_VERSION, LOG_CHUNK, logCacheDir, logReads, pruneLogCache, readLog } from '../../../scripts/review/log-cache'
-import { ClaudeLog, CodexLog, parseClaudeLog, parseCodexLog, readLogs, type LogStream } from '../../../scripts/review/logs'
+import { LOG_CHUNK, logCacheDir, logReads, parserCode, pruneLogCache, readLog, type LogCache } from '../../../scripts/review/log-cache'
+import { ClaudeLog, CodexLog, logCache, parseClaudeLog, parseCodexLog, readLogs, type LogStream } from '../../../scripts/review/logs'
 import { repoKey } from '../../../scripts/review/repo'
 import { startRun } from '../../../scripts/review/run-lifecycle'
-import { collectUsage } from '../../../scripts/review/usage'
+import { collectUsage, UNRECOGNISED_IN_LOGS, UNRECOGNISED_IN_REVIEW } from '../../../scripts/review/usage'
 
 const FIXTURES = join(__dirname, '../../fixtures/traces')
 /**
@@ -36,14 +36,16 @@ const CODEX = { host: 'codex', fresh: (path: string) => new CodexLog(path), rest
 
 let dir: string
 let cache: string
+let store: LogCache
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'reviewkit-logs-'))
-  cache = logCacheDir({ REVIEWKIT_STATE_DB: join(dir, 'state.db') })
+  store = logCache({ REVIEWKIT_STATE_DB: join(dir, 'state.db') })!
+  cache = store.dir
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 /** A log read through the cache, and the bytes that read parsed. */
-function read(path: string, host: 'claude' | 'codex' = path.includes('rollout-') ? 'codex' : 'claude', cacheDir: string | null = cache) {
+function read(path: string, host: 'claude' | 'codex' = path.includes('rollout-') ? 'codex' : 'claude', cacheDir: LogCache | null = store) {
   const before = logReads.parsed
   const streams: LogStream[] = host === 'claude' ? readLog(path, CLAUDE, cacheDir).output() : [readLog(path, CODEX, cacheDir).output()]
   return { streams, parsed: logReads.parsed - before }
@@ -242,6 +244,24 @@ describe('a cache that no longer holds', () => {
     expect(again.streams).toStrictEqual(whole(path))
   })
 
+  it('is dropped when the log was edited in place without growing', () => {
+    const path = join(dir, 'a.jsonl')
+    writeFileSync(path, log(1, 30))
+    const before = read(path).streams
+    const bytes = readFileSync(path)
+    // A token count, between the two fingerprinted 4 KiB windows, the size unchanged.
+    const middle = bytes.indexOf('"cache_read_input_tokens":4', bytes.length / 2) + '"cache_read_input_tokens":'.length
+    expect(middle).toBeGreaterThan(8192)
+    expect(middle).toBeLessThan(bytes.length - 8192)
+    bytes.write('5', middle)
+    writeFileSync(path, bytes)
+    utimesSync(path, new Date(), new Date(Date.now() + 5000))
+    const again = read(path)
+    expect(again.parsed).toBe(bytes.length)
+    expect(again.streams).toStrictEqual(whole(path))
+    expect(again.streams).not.toStrictEqual(before)
+  })
+
   it('is parsed again when unreadable, from another version, or its state is damaged', () => {
     const path = join(dir, 'a.jsonl')
     writeFileSync(path, log(1))
@@ -251,7 +271,8 @@ describe('a cache that no longer holds', () => {
     const damaged = [
       '{"v":1,"host":"claude"',
       'null',
-      JSON.stringify({ ...saved, v: LOG_CACHE_VERSION + 1 }),
+      JSON.stringify({ ...saved, code: 'another build' }),
+      JSON.stringify({ ...saved, size: 'x' }),
       JSON.stringify({ ...saved, end: saved.end + 5 }),
       JSON.stringify({ ...saved, state: { ...saved.state, usage: [['msg_0', 0, 9999]] } }),
       JSON.stringify({ ...saved, state: { ...saved.state, streams: [{ id: 'x', events: [{ kind: 'usage', ts: '', model: 'm', tokens: { input: '1' } }] }] } }),
@@ -265,12 +286,46 @@ describe('a cache that no longer holds', () => {
     }
   })
 
+  it('is written by one build only: the code key changes with the parsing code', () => {
+    const sources = (name: string, logs: string) => {
+      const at = join(dir, name)
+      mkdirSync(at)
+      writeFileSync(join(at, 'logs.ts'), logs)
+      writeFileSync(join(at, 'log-cache.ts'), 'cache')
+      return join(at, 'log-cache.ts')
+    }
+    const a = parserCode('v', sources('a', 'one'))
+    expect(a).toMatch(/^[0-9a-f]{64}$/)
+    expect(parserCode('v', sources('b', 'one'))).toBe(a)
+    expect(parserCode('v', sources('c', 'two'))).not.toBe(a)
+    expect(parserCode('w', sources('d', 'one'))).not.toBe(a)
+    // From a bundle, the bundle itself.
+    writeFileSync(join(dir, 'reviewkit.mjs'), 'one')
+    writeFileSync(join(dir, 'other.mjs'), 'two')
+    expect(parserCode('v', join(dir, 'reviewkit.mjs'))).not.toBe(parserCode('v', join(dir, 'other.mjs')))
+    expect(parserCode('v', join(dir, 'missing.mjs'))).toBeNull()
+    // The sources this test runs from.
+    expect(store.code).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('keeps a call’s input once, not again as its text', () => {
+    const path = join(dir, 'w.jsonl')
+    const content = 'x'.repeat(200_000)
+    writeFileSync(path, jsonl([{ type: 'assistant', sessionId: 'S', timestamp: 't', message: { id: 'm', model: 'claude-opus-4-1',
+      usage: { input_tokens: 1, output_tokens: 1 }, content: [{ type: 'tool_use', id: 'toolu_1', name: 'Write', input: { file_path: '/repo/a', content } }] } }]))
+    const cold = read(path).streams
+    const [file] = cacheFiles()
+    expect(statSync(file).size).toBeLessThan(content.length * 1.2)
+    expect(read(path).streams).toStrictEqual(cold)
+    expect(cold[0].events.find((e) => e.kind === 'call')).toMatchObject({ text: JSON.stringify({ file_path: '/repo/a', content }) })
+  })
+
   it('never stops a read when it can’t be written', () => {
     const path = join(dir, 'a.jsonl')
     writeFileSync(path, log(1))
     writeFileSync(join(dir, 'blocked'), '')
-    expect(read(path, 'claude', join(dir, 'blocked')).streams).toStrictEqual(whole(path))
-    expect(read(path, 'claude', join(dir, 'blocked', 'deeper')).streams).toStrictEqual(whole(path))
+    expect(read(path, 'claude', { ...store, dir: join(dir, 'blocked') }).streams).toStrictEqual(whole(path))
+    expect(read(path, 'claude', { ...store, dir: join(dir, 'blocked', 'deeper') }).streams).toStrictEqual(whole(path))
   })
 
   it('is pruned after 31 days untouched, at most once a day', () => {
@@ -312,12 +367,14 @@ describe('a repository’s logs', () => {
   const codexLog = () => join(dir, 'codex', 'sessions', '2026', '11', '10', 'rollout-1.jsonl')
 
   it('are cached next to the state database', () => {
-    expect(logCacheDir({ REVIEWKIT_STATE_DB: '/x/state.db' })).toBe('/x/state.db.logs')
+    expect(logCacheDir({ REVIEWKIT_STATE_DB: '/x/state.db' })).toBe('/x/log-cache')
     expect(logCacheDir({ REVIEWKIT_DATA_DIR: '/data' })).toBe('/data/log-cache')
+    // A headless agent gets the database's absolute path, so it caches in the same place.
+    expect(logCacheDir({ REVIEWKIT_STATE_DB: join(logCacheDir({ REVIEWKIT_DATA_DIR: '/data' }), '..', 'state.db') })).toBe('/data/log-cache')
     mkdirSync(dirname(claudeLog()), { recursive: true })
     writeFileSync(claudeLog(), jsonl(claudeLines(repo, 3, 1)))
     readLogs(repo)
-    expect(readdirSync(join(dir, 'state.db.logs')).filter((n) => n.endsWith('.json'))).toHaveLength(1)
+    expect(readdirSync(join(dir, 'log-cache')).filter((n) => n.endsWith('.json'))).toHaveLength(1)
   })
 
   it('count the lines no accessor recognises, and only those, and report them as a collection gap', () => {
@@ -346,11 +403,36 @@ describe('a repository’s logs', () => {
     expect(streams[0].events.filter((e) => e.kind === 'usage')).toHaveLength(1)
     // The same, warm.
     expect(readLogs(repo).unrecognised).toBe(8)
+  })
 
+  it("report unrecognised lines in the review's own logs, else in all of them, in a gap with no number in it", () => {
+    mkdirSync(dirname(claudeLog()), { recursive: true })
+    const review = claudeLines(repo, 30, 1)
+    const other = join(dirname(claudeLog()), 'other.jsonl')
+    const base = { cwd: repo, sessionId: 'unrelated', timestamp: '2026-11-10T13:00:00.000Z' }
+    writeFileSync(other, jsonl([{ ...base, type: 'user', message: { content: 'hi' } }, 'junk', 'junk', 'junk',
+      { ...base, type: 'assistant', message: { id: 'o1', model: 'claude-opus-4-1', usage: { input_tokens: 40, output_tokens: 1 }, content: [] } }]))
+    writeFileSync(claudeLog(), jsonl([...review.slice(0, 10), 'not json', ...review.slice(10)]))
     const db = openDb(process.env.REVIEWKIT_STATE_DB!)
     const started = startRun(db, { repo: ensureRepo(db, repoKey(repo)), pr: 7, root: repo, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
     if (!('started' in started)) throw new Error('expected a new run')
-    expect(collectUsage(db, started.started).gaps).toContain("8 host log lines were in a shape ReviewKit doesn't recognise, so some usage may be missing.")
+    const run = started.started
+    const gaps = (c: ReturnType<typeof collectUsage>) => c.gaps.filter((g) => g === UNRECOGNISED_IN_REVIEW || g === UNRECOGNISED_IN_LOGS)
+    let c = collectUsage(db, run)
+    expect(c.summary).not.toBeNull()
+    expect(gaps(c)).toEqual([UNRECOGNISED_IN_REVIEW])
+    expect(c.unrecognisedLines).toBe(1)
+    // Only the unrelated session's lines: no gap for this review.
+    writeFileSync(claudeLog(), jsonl(review))
+    c = collectUsage(db, run)
+    expect(gaps(c)).toEqual([])
+    expect(c.unrecognisedLines).toBeUndefined()
+    // No review in the logs: then every log's count, which may be why.
+    rmSync(claudeLog())
+    c = collectUsage(db, run)
+    expect(c.summary).toBeNull()
+    expect(gaps(c)).toEqual([UNRECOGNISED_IN_LOGS])
+    expect(c.unrecognisedLines).toBe(3)
     db.close()
   })
 

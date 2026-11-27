@@ -1909,6 +1909,21 @@ require('node:module').syncBuiltinESMExports()
     expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(true)
   })
 
+  it('cleanup --purge removes the host log cache, which holds prompts and commands copied from the logs (#151)', () => {
+    const log = join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
+    mkdirSync(dirname(log), { recursive: true })
+    writeFileSync(log, JSON.stringify({ type: 'user', cwd: repo, sessionId: 's', timestamp: new Date().toISOString(), message: { content: '/review-pr 7' } }) + '\n')
+    run('status', '7', '--verbose')
+    const cache = join(dirname(env.REVIEWKIT_STATE_DB!), 'log-cache')
+    expect(readdirSync(cache).some((name) => name.endsWith('.json'))).toBe(true)
+    expect(run('cleanup', '--purge', '--dry-run').stdout).toContain(`would remove the host log cache (every repository's; the next measurement parses the logs again):\n  - ${cache}`)
+    expect(existsSync(cache)).toBe(true)
+    const purged = run('cleanup', '--purge')
+    expect(purged.status, purged.stderr).toBe(0)
+    expect(existsSync(cache)).toBe(false)
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(true)
+  })
+
   it('previews and prunes runs outside the count or age limits, with baseline and open-PR protection', () => {
     taskCommit(12)
     mockPr('printf "7\\n9\\n"')
