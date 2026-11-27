@@ -25,7 +25,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { STAGES as RUN_STAGES } from './runs'
 import type { Run } from './run-records'
-import { logCacheDir, pruneLogCache, readLog, type LineParser, type LogFormat } from './log-cache'
+import { logCacheDir, parserCode, pruneLogCache, readLog, type LineParser, type LogCache, type LogFormat } from './log-cache'
 
 export interface Tokens {
   /** Input sent at full price (not read from or written to the cache). */
@@ -167,8 +167,11 @@ function claudeTokens(u: unknown): Tokens {
 /** Where an event sits in a saved state: its stream (Claude) and index. */
 type Place = [number, number]
 
+/** A Claude call as saved: its text is rebuilt from its input. */
+const withoutText = ({ text: _text, ...call }: Call): Omit<Call, 'text'> => call
+
 interface ClaudeState {
-  streams: { id: string; subagent?: true; events: LogEvent[] }[]
+  streams: { id: string; subagent?: true; events: (LogEvent | Omit<Call, 'text'>)[] }[]
   /** Usage events by the id their later lines update, and calls by tool-use id. */
   usage: [string, ...Place][]
   calls: [string, ...Place][]
@@ -286,8 +289,10 @@ export class ClaudeLog implements LineParser {
     const places = new Map<LogEvent, Place>()
     streams.forEach((s, i) => s.events.forEach((e, j) => places.set(e, [i, j])))
     const placed = <E extends LogEvent>(map: Map<string, E>) => [...map].map(([id, e]): [string, ...Place] => [id, ...places.get(e)!])
+    // A call's text is its input as JSON (a Write's whole content, twice): saved once, rebuilt on restore.
+    const saved = streams.map((s) => ({ ...s, events: s.events.map((e) => (e.kind === 'call' ? withoutText(e) : e)) }))
     return {
-      streams, usage: placed(this.usageById), calls: placed(this.callById),
+      streams: saved, usage: placed(this.usageById), calls: placed(this.callById),
       ...(this.sessionId !== undefined ? { sessionId: this.sessionId } : {}), unrecognised: this.unrecognised,
     }
   }
@@ -297,7 +302,8 @@ export class ClaudeLog implements LineParser {
     if (!isObject(raw) || !isArray(raw.streams) || !Number.isSafeInteger(raw.unrecognised)) throw new Error('not a Claude log state')
     const streams = raw.streams.map((s) => {
       if (!isObject(s) || typeof s.id !== 'string' || (s.subagent !== undefined && s.subagent !== true)) throw new Error('bad stream')
-      return { id: s.id, ...(s.subagent ? { subagent: true as const } : {}), events: savedEvents(s.events) }
+      const events = list(s.events).map((e) => (isObject(e) && e.kind === 'call' && e.text === undefined ? { ...e, text: JSON.stringify(e.input ?? {}) } : e))
+      return { id: s.id, ...(s.subagent ? { subagent: true as const } : {}), events: savedEvents(isArray(s.events) ? events : s.events) }
     })
     for (const s of streams) log.streams.set(s.id, s)
     const find = (entry: unknown, kind: LogEvent['kind']) => {
@@ -777,6 +783,14 @@ export interface LogRead {
   streams: LogStream[]
   /** Lines of the logs read that no accessor recognised: a host log format ReviewKit doesn't know. */
   unrecognised: number
+  /** The same, in only the files these streams came from. */
+  unrecognisedIn(streams: Iterable<LogStream>): number
+}
+
+/** What a log cache file must have been written by: this code, and the reply lines it keeps. */
+export const logCache = (env: NodeJS.ProcessEnv = process.env): LogCache | null => {
+  const code = parserCode(`${REPLY_LINE.source}\u0000${OUTPUT_HEAD}`)
+  return code === null ? null : { dir: logCacheDir(env), code }
 }
 
 /**
@@ -787,19 +801,24 @@ export interface LogRead {
 export function readLogs(root: string, run?: Pick<Run, 'createdAt'>, env: NodeJS.ProcessEnv = process.env): LogRead {
   const day = 24 * 60 * 60 * 1000
   const logs = findLogs(root, run ? Date.parse(run.createdAt) - day : Date.now() - 30 * day, env)
-  const cache = logCacheDir(env)
-  let unrecognised = 0
+  const cache = logCache(env)
+  const fileOf = new Map<LogStream, string>()
+  const bad = new Map<string, number>()
   const read = <P extends LineParser & { unrecognised: number }>(path: string, format: LogFormat<P>) => {
     const log = readLog(path, format, cache)
-    unrecognised += log.unrecognised
+    bad.set(path, log.unrecognised)
     return log
   }
   const streams = [
-    ...logs.claude.flatMap((p) => read(p, CLAUDE).output()),
-    ...logs.codex.map((p) => read(p, CODEX).output()),
+    ...logs.claude.flatMap((p) => read(p, CLAUDE).output().map((s) => (fileOf.set(s, p), s))),
+    ...logs.codex.map((p) => read(p, CODEX).output()).map((s, i) => (fileOf.set(s, logs.codex[i]), s)),
   ]
-  if (logs.claude.length || logs.codex.length) pruneLogCache(cache)
-  return { streams, unrecognised }
+  if (cache && (logs.claude.length || logs.codex.length)) pruneLogCache(cache.dir)
+  const sum = (files: Iterable<string>) => [...new Set(files)].reduce((n, f) => n + (bad.get(f) ?? 0), 0)
+  return {
+    streams, unrecognised: sum(bad.keys()),
+    unrecognisedIn: (some) => sum([...some].flatMap((s) => fileOf.get(s) ?? [])),
+  }
 }
 
 /** `readLogs`' streams. */

@@ -1,19 +1,25 @@
 /**
- * Reading a host's session log once (#151). Logs only grow, so each file is
- * read line by line in chunks, and the parser's state after its last complete
- * line is saved in the data folder. The next read restores that state and
- * parses only the bytes appended since; nothing reads a whole log into memory.
+ * Reading a host's session log once (#151). The hosts only append to their
+ * logs, and the cache relies on that: each file is read line by line in
+ * chunks, and the parser's state after its last complete line is saved in the
+ * data folder. The next read restores that state and parses only the bytes
+ * appended since; nothing reads a whole log into memory.
  *
- *   - Where: `$REVIEWKIT_STATE_DB.logs/` when the state database's path is
- *     overridden (the tests), else `log-cache/` in the data folder (repo.ts).
- *     One JSON file per log, named after a hash of its host and path.
- *   - What: the log's device and inode, the offset just past its last complete
- *     line, hashes of the 4 KiB at its start and of the 4 KiB before that
- *     offset, and the parser's state there (logs.ts).
+ *   - Where: `log-cache/` beside the state database (repo.ts `dbPath`), so a
+ *     test's database gets its own. One JSON file per log, named after a hash
+ *     of its host and path.
+ *   - What: the code that parsed it (a hash of the bundle, or of logs.ts and
+ *     this file when run from the sources, so another version of ReviewKit
+ *     never reads it), the log's device, inode, size and mtime when saved, the
+ *     offset just past its last complete line, fingerprints (hashes) of the
+ *     4 KiB at its start and of the 4 KiB before that offset, and the
+ *     parser's state there (logs.ts).
  *   - Discarded, and the log parsed from its start, when the file is shorter
- *     than the offset, is another file (inode), or its bytes at either hashed
- *     place changed, and when the cache file can't be read, is from another
- *     cache version, or its state doesn't restore.
+ *     than when saved, is another file (inode), has the same size but another
+ *     mtime (edited in place), or its bytes at either fingerprint changed;
+ *     and when the cache file can't be read, was written by other code, or its
+ *     state doesn't restore. An edit in place that also grows the file, and
+ *     leaves both fingerprints alone, isn't caught: the hosts don't do that.
  *   - A trailing line without its newline (still being written) is parsed into
  *     the answer, after the state is saved, so the next read parses it again.
  *   - Written atomically (a temporary file, then a rename), so two processes
@@ -26,10 +32,39 @@ import {
   closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { dataDir } from './repo'
+import { fileURLToPath } from 'node:url'
+import { dbPath } from './repo'
 
-/** Bumped whenever the saved state's shape or the parsers' output changes, so older caches are parsed again. */
-export const LOG_CACHE_VERSION = 1
+/** Part of the code key below; it changes anyway whenever the code does. */
+export const LOG_CACHE_VERSION = 2
+
+/** The sources hashed into the code key when ReviewKit runs from them (tsx, vitest), not from the bundle. */
+const PARSER_SOURCES = ['logs.ts', 'log-cache.ts']
+
+const codeKeys = new Map<string, string | null>()
+
+/**
+ * What a cache file must have been written by: a hash of the code that parses
+ * the logs, and of `values` (constants from other modules the parsers use).
+ * From the bundle it is the whole bundle, so any other build, older or newer,
+ * parses afresh rather than trusting a state its parsers might not have made.
+ * `null` when the code can't be read: then nothing is cached.
+ */
+export function parserCode(values: string, self = fileURLToPath(import.meta.url)): string | null {
+  const known = codeKeys.get(`${self}\u0000${values}`)
+  if (known !== undefined) return known
+  let key: string | null
+  try {
+    const files = self.endsWith('.ts') ? PARSER_SOURCES.map((name) => join(dirname(self), name)) : [self]
+    const hash = createHash('sha256').update(`${LOG_CACHE_VERSION}\u0000${values}`)
+    for (const file of files) hash.update(readFileSync(file))
+    key = hash.digest('hex')
+  } catch {
+    key = null
+  }
+  codeKeys.set(`${self}\u0000${values}`, key)
+  return key
+}
 
 /** A host log's parser: fed one decoded line at a time, its state saved as JSON. */
 export interface LineParser {
@@ -54,16 +89,20 @@ export const LOG_CHUNK = 1 << 20
 const PRINT = 4096
 const DAY = 24 * 60 * 60 * 1000
 
+/** Beside the state database: `<data folder>/log-cache/`, or next to `REVIEWKIT_STATE_DB` (headless agents get it absolute). */
 export function logCacheDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.REVIEWKIT_STATE_DB ? `${env.REVIEWKIT_STATE_DB}.logs` : join(dataDir(env), 'log-cache')
+  return join(dirname(dbPath(env)), 'log-cache')
 }
 
 interface CacheFile {
-  v: number
+  code: string
   host: string
   path: string
   dev: string
   ino: string
+  /** The file's size and mtime (ns) when saved. */
+  size: string
+  mtime: string
   end: number
   head: string
   last: string
@@ -88,19 +127,24 @@ const headPrint = (fd: number, end: number) => hashRange(fd, 0, Math.min(end, PR
 const lastPrint = (fd: number, end: number) => hashRange(fd, Math.max(0, end - PRINT), end)
 
 /** The saved state for this log, if it still describes the file's first `end` bytes. */
-function loadCache(file: string, host: string, path: string, fd: number, st: { dev: bigint; ino: bigint; size: bigint }): CacheFile | undefined {
+function loadCache(file: string, code: string, host: string, path: string, fd: number, st: Stat): CacheFile | undefined {
   let c: Partial<CacheFile>
   try {
     c = JSON.parse(readFileSync(file, 'utf8'))
   } catch {
     return undefined
   }
-  if (!c || typeof c !== 'object' || c.v !== LOG_CACHE_VERSION || c.host !== host || c.path !== path) return undefined
+  if (!c || typeof c !== 'object' || c.code !== code || c.host !== host || c.path !== path) return undefined
   if (c.dev !== String(st.dev) || c.ino !== String(st.ino)) return undefined
+  // Shorter than it was: rewritten. The same size, another mtime: edited in place.
+  if (typeof c.size !== 'string' || !/^\d+$/.test(c.size) || st.size < BigInt(c.size)) return undefined
+  if (st.size === BigInt(c.size) && c.mtime !== String(st.mtimeNs)) return undefined
   if (typeof c.end !== 'number' || !Number.isSafeInteger(c.end) || c.end <= 0 || BigInt(c.end) > st.size) return undefined
   if (c.head !== headPrint(fd, c.end) || c.last !== lastPrint(fd, c.end)) return undefined
   return c as CacheFile
 }
+
+interface Stat { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint }
 
 function saveCache(file: string, entry: CacheFile): void {
   const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`
@@ -151,12 +195,18 @@ function scanLines(fd: number, from: number, onLine: (line: string) => void): { 
  * complete lines parsed and the cache saved, then its unfinished last line, if
  * any, parsed into the answer only. Errors reading the log itself are thrown.
  */
-export function readLog<P extends LineParser>(path: string, format: LogFormat<P>, cacheDir: string | null): P {
+export interface LogCache {
+  dir: string
+  /** `parserCode()`: what a cache file must have been written by. */
+  code: string
+}
+
+export function readLog<P extends LineParser>(path: string, format: LogFormat<P>, cache: LogCache | null): P {
   const fd = openSync(path, 'r')
   try {
     const st = fstatSync(fd, { bigint: true })
-    const file = cacheDir === null ? null : cacheFile(cacheDir, format.host, path)
-    const cached = file === null ? undefined : loadCache(file, format.host, path, fd, st)
+    const file = cache === null ? null : cacheFile(cache.dir, format.host, path)
+    const cached = file === null || cache === null ? undefined : loadCache(file, cache.code, format.host, path, fd, st)
     let parser: P | undefined
     if (cached) {
       try {
@@ -169,9 +219,9 @@ export function readLog<P extends LineParser>(path: string, format: LogFormat<P>
     const resumed = parser !== undefined
     const p = parser ?? format.fresh(path)
     const { end, tail } = scanLines(fd, from, (line) => p.text(line))
-    if (file !== null && end > 0 && (!resumed || end > from)) {
+    if (file !== null && cache !== null && end > 0 && (!resumed || end > from)) {
       saveCache(file, {
-        v: LOG_CACHE_VERSION, host: format.host, path, dev: String(st.dev), ino: String(st.ino),
+        code: cache.code, host: format.host, path, dev: String(st.dev), ino: String(st.ino), size: String(st.size), mtime: String(st.mtimeNs),
         end, head: headPrint(fd, end), last: lastPrint(fd, end), state: p.save(),
       })
     }
