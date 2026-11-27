@@ -61,10 +61,12 @@ export interface ActiveRunOptions {
   revertCheck?: boolean
   mode?: Run['mode']
   skip?: Partial<Record<Stage, string>>
+  /** The agent session that holds the run, as `run start --session` records it. Without one, an interactive run no stage has begun shows as unclaimed. */
+  session?: string
 }
 
 /** A run of PR 7 still going, with a pinned config as `run start` records one; `step` then moves its stages. */
-export function seedActive(dbFile: string, root: string, { head = 'h9', level = 'standard', testing = false, tokens = null, revertCheck = true, mode = 'interactive', skip = {} }: ActiveRunOptions = {}): Run {
+export function seedActive(dbFile: string, root: string, { head = 'h9', level = 'standard', testing = false, tokens = null, revertCheck = true, mode = 'interactive', skip = {}, session }: ActiveRunOptions = {}): Run {
   const db = openDb(dbFile)
   try {
     const repo = ensureRepo(db, repoKey(root))
@@ -75,7 +77,7 @@ export function seedActive(dbFile: string, root: string, { head = 'h9', level = 
       budget: { tokens, limits: DEFAULT_SETTINGS.budget.limits, headless: 'skip-optional' },
       ...(testing ? { purpose: 'testing' as const } : {}),
     }
-    const started = startRun(db, { repo, pr: 7, root, base: 'b', mergeBase: 'b', head, level, incremental: false, previous: null, skip, config, mode })
+    const started = startRun(db, { repo, pr: 7, root, base: 'b', mergeBase: 'b', head, level, incremental: false, previous: null, skip, config, mode, ...(session ? { coordinatorSession: session } : {}) })
     if (!('started' in started)) throw new Error('expected a new run')
     return started.started
   } finally {
