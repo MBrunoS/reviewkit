@@ -55,6 +55,7 @@ import { knownModel } from './verification'
 import { revertLaunchFor } from './revert-job'
 import { toolRoot } from './tool-root'
 import { settleDelivery, type Settled } from './settle'
+import { timed } from './timings'
 
 /**
  * Why a reply claimed nothing, or `claimed`:
@@ -557,11 +558,13 @@ export function submit({ positionals, values }: Args): void {
     }
     if (!repeated) {
       try {
+        // Script work inside the stage's time, recorded apart from the agent's (timings.ts, #152).
+        const script = { stage, attempt }
         if (stage === 'report') {
-          const problem = renderForSubmit(db, repo, run, host ?? run.config?.host ?? 'claude', session, attempt)
+          const problem = timed(db, run.key, 'script/render', () => renderForSubmit(db, repo, run, host ?? run.config?.host ?? 'claude', session, attempt), script)
           if (problem) throw new Refused(problem)
         }
-        completeStage(db, run, root, stage, { model: model as string | undefined, session, attempt, inlineReason })
+        timed(db, run.key, 'script/checks', () => completeStage(db, run, root, stage, { model: model as string | undefined, session, attempt, inlineReason }), script)
       } catch (error) {
         if (!(error instanceof Refused)) throw error
         // An earlier submission of this attempt completed the stage while this one ran: answer as its repeat.

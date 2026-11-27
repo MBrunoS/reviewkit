@@ -13,7 +13,8 @@ import { openDb } from '../../../scripts/review/db'
 import type { Run } from '../../../scripts/review/run-records'
 import { abandonRun } from '../../../scripts/review/run-lifecycle'
 import { App, type Size } from '../../../scripts/tui/app'
-import { duration } from '../../../scripts/tui/progress'
+import { attemptsMs, duration, timingSuffix } from '../../../scripts/tui/progress'
+import { recordSpans } from '../../../scripts/review/timings'
 import { PROGRESS_ACTIONS } from '../../../scripts/tui/screens/RunProgress'
 import { initialRun, openSource, type ReviewSource } from '../../../scripts/tui/source'
 import { codeReview, flat, INJECTED, paneText, PAYLOADS } from './fixtures'
@@ -568,6 +569,47 @@ describe('run data in the terminal', () => {
     for (const frame of frames) expect(frame).not.toMatch(INJECTED)
     const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
     for (const text of ['not applicable: reason', '2 verdict', 'click here']) expect(all).toContain(text)
+  })
+})
+
+describe('where the time went (#152)', () => {
+  it("ends the status line with setup's and the scripts' time, and shows a retried stage's attempts in its pane", async () => {
+    const run = seedActive(dbFile, root)
+    const db = openDb(dbFile)
+    try {
+      recordSpans(db, run.key, [{ name: 'setup', startedAt: new Date(T0 - 40_000).toISOString(), endedAt: new Date(T0).toISOString() }])
+    } finally { db.close() }
+    step(dbFile, run, 'begin', 'plan')
+    later(20)
+    step(dbFile, run, 'fail', 'plan', 'the worker stopped')
+    later(5)
+    step(dbFile, run, 'begin', 'plan')
+    later(30)
+    const scripted = openDb(dbFile)
+    try {
+      recordSpans(scripted, run.key, [{ name: 'script/checks', stage: 'plan', attempt: 'x', startedAt: new Date(Date.now() - 3000).toISOString(), endedAt: new Date().toISOString() }])
+    } finally { scripted.close() }
+    step(dbFile, run, 'done', 'plan')
+    const view = watch(run, SIZES[0])
+    await view.start()
+    const frame = await view.tick()
+    fits(frame, SIZES[0])
+    expect(frame).toMatch(/· setup 40s · scripts 3s/)
+    expect(paneText(frame)).toContain(flat('Attempts 2 · 50s in all'))
+    expect(paneText(frame)).toContain(flat('Scripts 3s of it rendering, checking or reading usage'))
+    view.close()
+  })
+
+  it('counts the attempt still running, up to now, in the attempts\' time', () => {
+    const now = Date.parse('2026-11-26T10:01:00.000Z')
+    expect(attemptsMs({ count: 2, ms: 30_000, runningSince: '2026-11-26T10:00:40.000Z' }, now)).toBe(50_000)
+    expect(attemptsMs({ count: 2, ms: 30_000 }, now)).toBe(30_000)
+    expect(attemptsMs({ count: 2, ms: null }, now)).toBeNull()
+  })
+
+  it('adds nothing for a run without timings', () => {
+    expect(timingSuffix({})).toBe('')
+    expect(timingSuffix({ setupMs: 65_000 })).toBe(' · setup 1m 05s')
   })
 })
 
