@@ -145,7 +145,7 @@ function main() {
   const totalMb = Number(values.mb)
   const appendMb = Number(values['append-mb'])
   const repeat = Number(values.repeat)
-  const dir = mkdtempSync(join(tmpdir(), 'reviewkit-bench-'))
+  const dir = mkdtempSync(join(resolve(tmpdir()), 'reviewkit-bench-'))
   try {
     const repo = join(dir, 'repo')
     mkdirSync(repo)
@@ -204,7 +204,8 @@ function main() {
       ['`status <run> --verbose`', ['status', run.id, '--verbose']],
       ['`status <run> --verbose --json` (TUI)', ['status', run.id, '--verbose', '--json']],
     ]
-    const caches = [join(dir, 'state.db.logs'), join(env.XDG_DATA_HOME!, 'reviewkit', 'log-cache')]
+    // Both bundles' caches: beside the state database (this build), or `<db>.logs` (the first cached build, 6906cc2).
+    const caches = [join(dir, 'log-cache'), join(dir, 'state.db.logs')]
     const clearCache = () => caches.forEach((c) => rmSync(c, { recursive: true, force: true }))
     const rows: string[] = []
     console.error(`${files.length} logs, ${(logBytes / 1024 / 1024).toFixed(0)} MB, in ${dir}`)
