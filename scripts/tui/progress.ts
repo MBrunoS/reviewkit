@@ -107,25 +107,32 @@ const at = (iso: string | null | undefined): number | undefined => {
 }
 
 /**
- * When the review was delivered: its report's end, and once closeout ran, that
- * much later. Undefined before the report is done. A run left waiting for you
- * stops counting here, however long it waits (#153).
+ * When the review's work ended (#153): its delivery (the hand-off's end when it
+ * ran, else the report's) plus closeout's own time once that ran. Undefined
+ * before the report is done. The days a run waited for closeout don't count.
  */
 export function deliveredAt(progress: Pick<RunProgress, 'stages'>): number | undefined {
   const stage = (name: string) => progress.stages.find((s) => s.stage === name)
-  const report = stage('report')
-  const end = report?.state === 'done' ? at(report.endedAt) : undefined
-  if (end === undefined) return undefined
+  const done = (name: string) => (stage(name)?.state === 'done' ? at(stage(name)!.endedAt) : undefined)
+  if (done('report') === undefined) return undefined
+  const end = done('handoff') ?? done('report')!
   const finish = stage('finish')
   const [began, ended] = [at(finish?.startedAt), at(finish?.endedAt)]
   return finish?.state === 'done' && began !== undefined && ended !== undefined ? end + Math.max(0, ended - began) : end
 }
 
-/** How long the run has taken: to now while it goes on, to its delivery once its report is done, to its end once it stopped. */
+/**
+ * How long the run has taken: to now while it works, to its delivery while
+ * only closeout is left (however long that waits), to the end of its work
+ * once finished, to its end once it stopped.
+ */
 export function runElapsed(progress: RunProgress, now: number): string {
   const start = at(progress.createdAt)
   if (start === undefined) return '-'
-  const end = deliveredAt(progress) ?? at(progress.finishedAt) ?? (progress.state === 'active' || progress.state === 'preparing' ? now : at(progress.dispositionAt) ?? now)
+  const going = progress.state === 'active' || progress.state === 'preparing'
+  const end = progress.state === 'finished' ? deliveredAt(progress) ?? at(progress.finishedAt) ?? now
+    : going ? (progress.run.deliveredAt ? deliveredAt(progress) ?? now : now)
+    : at(progress.finishedAt) ?? at(progress.dispositionAt) ?? now
   return duration(end - start)
 }
 
@@ -183,9 +190,7 @@ export function runLine(progress: RunProgress, now: number): { text: string; ton
       if (progress.activity === 'draft') return { text: `Headless draft ready; finish it from an agent session · ${elapsed}`, tone: 'accent' }
       if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}, in the agent session · ${elapsed}`, tone: 'warn' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
-      if (deliveredAt(progress) !== undefined && !running.length) {
-        return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}. ${progress.waitingReason ? 'Answer in your agent (R copies how to resume it)' : 'F finishes it if nothing needs you; R copies how to resume it in your agent'}`, tone: 'warn' }
-      }
+      if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}`, tone: 'warn' }
       if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}: answer in the agent session · ${elapsed}`, tone: 'warn' }
       if (running.length) return { text: `Running ${running.join(', ')} · ${elapsed}`, tone: 'accent' }
       if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work · ${elapsed}`, tone: 'warn' }
@@ -224,6 +229,14 @@ export function tokensLine(budget: BudgetProgress, gaps: string[], measuredAgo?:
 
 export const REVERT_TONE: Record<RevertState, Tone | 'muted' | 'accent'> = {
   off: 'muted', waiting: 'muted', 'not run': 'muted', running: 'accent', done: 'good',
+}
+
+/** What to do about a delivered run waiting for you, under its status line, where it wraps (#153). */
+export function deliveredLines(progress: RunProgress): string[] {
+  if (progress.state !== 'active' || !progress.run.deliveredAt) return []
+  return [progress.waitingReason
+    ? `Closeout needs you for ${progress.waitingReason}: answer in your agent (R copies how to resume it), or say "--finish" there later.`
+    : 'Only closeout is left: F finishes it if nothing needs you; R copies how to resume it in your agent.']
 }
 
 /**

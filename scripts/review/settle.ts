@@ -21,7 +21,7 @@
  *
  * Nothing here posts, files issues or trims a workspace.
  */
-import { deliveryBlocker, finishBlocker } from './finish-refusal'
+import { closeoutLeft, finishBlocker } from './finish-refusal'
 import { finishRun, type FinishOptions } from './run-finish'
 import { DEFAULT_UNFINISHED_DAYS } from './settings'
 import { short } from './target'
@@ -33,8 +33,18 @@ import {
 export const AUTO_FINISH_REASON = 'finished on delivery: nothing needed the reviewer'
 /** What a run started with `--post` waits for once delivered: closeout shows the comment and asks before posting. */
 export const POST_WAIT = 'post requested'
+/** What a delivered run waits for when its finish was refused: the agent's closeout. */
+const CLOSEOUT_IN_AGENT = 'closeout in your agent'
 
 const DAY_MS = 86_400_000
+/**
+ * How long a run must sit with nothing happening before a sweep touches it
+ * for anything but the day cutoff: a session that just delivered it, or
+ * whose PR just closed or moved, may still be at work on it.
+ */
+export const IDLE_GRACE_MS = 60 * 60_000
+/** The same for a run a session owns and isn't waiting on: that session may be about to close it out. */
+export const OWNED_GRACE_MS = 12 * 60 * 60_000
 
 /** What settling did to a run, or, in a dry run, would do. */
 export interface Settled {
@@ -44,19 +54,7 @@ export interface Settled {
   reason: string
 }
 
-/**
- * Whether closeout is all that's left of `run`: an active interactive run,
- * no headless claim, not waiting for its estimate, its report done, its
- * hand-off done or skipped, finish still pending, and nothing running.
- * Read-only.
- */
-export function closeoutLeft(db: Db, run: Run): boolean {
-  if (run.mode !== 'interactive' || deliveryBlocker(db, run)) return false
-  const stages = stagesOf(db, run.key)
-  const state = (name: string) => stages.find(({ stage }) => stage === name)?.state
-  const handoff = state('handoff')
-  return (handoff === undefined || handoff === 'done' || handoff === 'skipped') && state('finish') === 'pending'
-}
+export { closeoutLeft }
 
 /**
  * Settle a run that was just delivered, or that sits delivered: finish it when
@@ -85,7 +83,7 @@ export function settleDelivery(db: Db, repo: number, id: string, { usage }: Pick
     // Something changed under the lock (a stage began, the run was settled): leave it as it is now.
     const now = getRun(db, repo, id)
     if (!now || !closeoutLeft(db, now)) return undefined
-    return wait(/doesn't render/.test(error.message) ? 'closeout in your agent (the final report does not render)' : 'closeout in your agent')
+    return wait(/doesn't render/.test(error.message) ? `${CLOSEOUT_IN_AGENT} (the final report does not render)` : CLOSEOUT_IN_AGENT)
   }
 }
 
@@ -103,24 +101,34 @@ export interface SweepOptions {
   dryRun?: boolean
   /** The host-log usage to record on each run finished (closeoutUsage by default; null records none). Tests pass null. */
   usage?: UsageFor
+  /** Told of a run that couldn't be settled; the sweep goes on with the next. */
+  onError?: (run: Run, error: Error) => void
 }
 
 type UsageFor = FinishOptions['usage'] | ((run: Run) => FinishOptions['usage'])
 
+/** How long nothing has happened to `run`, in ms: since its wait began, else since its newest stage step. */
+function idleFor(db: Db, run: Run, now: number): number {
+  const last = Date.parse(lastActivityAt(db, run.key))
+  const waited = run.waitingFor && run.waitingSince ? Date.parse(run.waitingSince) : NaN
+  return now - (Number.isNaN(waited) ? last : Math.max(last, waited))
+}
+
+/** How long `run` must sit idle before a sweep settles it short of the day cutoff. */
+const graceOf = (run: Run) => run.coordinatorSession && !run.waitingFor ? OWNED_GRACE_MS : IDLE_GRACE_MS
+
 /**
- * Why `run` has gone stale, or undefined while it hasn't: its PR closed, its
- * PR moved to a new head while nothing of the run runs, or it has waited or
- * sat idle `days` or longer. Read-only.
+ * Why `run` has gone stale, or undefined while it hasn't: its PR closed or
+ * moved to a new head while nothing of the run runs and nothing happened to it
+ * for a grace period, or it has waited or sat idle `days` or longer. Read-only.
  */
 export function staleReason(db: Db, run: Run, { open, days = DEFAULT_UNFINISHED_DAYS, now = Date.now() }: Pick<SweepOptions, 'open' | 'days' | 'now'> = {}): string | undefined {
-  if (run.pr > 0 && open) {
+  const idle = idleFor(db, run, now)
+  if (run.pr > 0 && open && idle >= graceOf(run) && !stagesOf(db, run.key).some(({ state }) => state === 'running')) {
     if (!open.has(run.pr)) return `PR #${run.pr} is closed`
     const head = open.get(run.pr)
-    const running = stagesOf(db, run.key).some(({ state }) => state === 'running')
-    if (head && head !== run.head && !running) return `PR #${run.pr} moved on to ${short(head)}`
+    if (head && head !== run.head) return `PR #${run.pr} moved on to ${short(head)}`
   }
-  const since = run.waitingFor ? run.waitingSince ?? lastActivityAt(db, run.key) : lastActivityAt(db, run.key)
-  const idle = now - Date.parse(since)
   if (!(idle >= days * DAY_MS)) return undefined
   const span = `${Math.floor(idle / DAY_MS)} day${Math.floor(idle / DAY_MS) === 1 ? '' : 's'}`
   return run.waitingFor === 'confirmation' ? `its estimate waited ${span} for confirmation`
@@ -147,12 +155,19 @@ export function sweepRuns(db: Db, repo: number, options: SweepOptions = {}): Set
   const usageOf = (run: Run) => typeof options.usage === 'function' ? options.usage(run) : options.usage
   const active = allRows<{ id: string }>(db.prepare("SELECT id FROM runs WHERE repo = ? AND state = 'active' AND headless_lease_until IS NULL ORDER BY created_at, key"), repo)
   const settled: Settled[] = []
+  const at = options.now ?? Date.now()
   for (const { id } of active) {
     const run = getRun(db, repo, id)
     if (!run || run.state !== 'active' || run.headlessLeaseUntil !== undefined) continue
-    const stale = staleReason(db, run, options)
-    const outcome = stale ? settleStale(db, repo, run, stale, dryRun, usageOf(run)) : settleIdle(db, repo, run, dryRun, usageOf(run))
-    if (outcome) settled.push(outcome)
+    // One run that can't be read or settled leaves the others to be settled.
+    try {
+      const stale = staleReason(db, run, options)
+      const outcome = stale ? settleStale(db, repo, run, stale, dryRun, usageOf(run))
+        : idleFor(db, run, at) >= graceOf(run) ? settleIdle(db, repo, run, dryRun, usageOf(run)) : undefined
+      if (outcome) settled.push(outcome)
+    } catch (error) {
+      options.onError?.(run, error as Error)
+    }
   }
   return settled
 }
@@ -168,7 +183,7 @@ function settleStale(db: Db, repo: number, run: Run, why: string, dryRun: boolea
   if (!delivered) return abandon(why)
   // Nothing needs a person, or the run has been waited on long enough: finish it with what it left undone.
   const blocker = closeoutLeft(db, run) ? finishBlocker(db, run) : { message: '', waiting: undefined }
-  const left = !blocker ? undefined : blocker.waiting ?? leftUndone(db, run)
+  const left = run.config?.post ? POST_WAIT : !blocker ? undefined : blocker.waiting ?? leftUndone(db, run)
   const reason = left ? `finished as stale (${why}); left undone: ${left}` : `finished as stale (${why}): nothing needed the reviewer`
   if (dryRun) return { run, outcome: 'finished', reason }
   try {
@@ -191,6 +206,8 @@ function settleIdle(db: Db, repo: number, run: Run, dryRun: boolean, usage: Fini
   if (!closeoutLeft(db, run)) return undefined
   const waiting = run.config?.post ? POST_WAIT : finishBlocker(db, run)?.waiting
   if (run.waitingFor === 'reviewer' && waiting !== undefined && run.waitingReason === waiting) return undefined
+  // A finish the final render refused waits for the agent: trying again each sweep would only refuse again.
+  if (run.waitingFor === 'reviewer' && waiting === undefined && run.waitingReason?.startsWith(CLOSEOUT_IN_AGENT)) return undefined
   if (dryRun) {
     if (waiting) return { run, outcome: 'waiting', reason: waiting }
     return finishBlocker(db, run) ? undefined : { run, outcome: 'finished', reason: 'nothing needed the reviewer' }

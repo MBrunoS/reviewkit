@@ -1063,8 +1063,8 @@ ${commands}
 
   it('recognizes an interactive draft and a finished interactive review at the same head', () => {
     const { head } = prepare('codex')
-    // --post keeps the delivered draft open for closeout (#153): the headless start's sweep leaves it waiting.
-    step('run', 'start', '7', '--standard', '--post')
+    // Just delivered with stage done: the headless start's sweep leaves it to its session for the grace period (#153).
+    step('run', 'start', '7', '--standard')
     for (const stage of ['plan', 'explain', 'audit']) {
       step('stage', 'begin', '7-1', stage)
       write('7-1', stage + '.md', stage === 'explain' ? '## What the diff does\nSaves a task.\n' : 'x')

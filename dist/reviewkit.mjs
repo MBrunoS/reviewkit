@@ -18758,6 +18758,13 @@ function deliveryBlocker(db, run2) {
   if (running.length) return { message: `${running.join(", ")} ${running.length === 1 ? "is" : "are"} still running in run ${run2.id}; let the session finish it, or cancel the run` };
   return void 0;
 }
+function closeoutLeft(db, run2) {
+  if (run2.mode !== "interactive" || deliveryBlocker(db, run2)) return false;
+  const stages = stagesOf(db, run2.key);
+  const state = (name) => stages.find(({ stage }) => stage === name)?.state;
+  const handoff = state("handoff");
+  return (handoff === void 0 || handoff === "done" || handoff === "skipped") && state("finish") === "pending";
+}
 function personNeeded(db, run2) {
   const ws = join17(run2.root, run2.workspace);
   if (!hasStructuredReview(db, run2)) return { message: `run ${run2.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (an older report)" };
@@ -19636,13 +19643,6 @@ var init_run_finish = __esm({
 });
 
 // scripts/review/settle.ts
-function closeoutLeft(db, run2) {
-  if (run2.mode !== "interactive" || deliveryBlocker(db, run2)) return false;
-  const stages = stagesOf(db, run2.key);
-  const state = (name) => stages.find(({ stage }) => stage === name)?.state;
-  const handoff = state("handoff");
-  return (handoff === void 0 || handoff === "done" || handoff === "skipped") && state("finish") === "pending";
-}
 function settleDelivery(db, repo, id, { usage } = {}) {
   const run2 = getRun(db, repo, id);
   if (!run2 || !closeoutLeft(db, run2)) return void 0;
@@ -19659,18 +19659,21 @@ function settleDelivery(db, repo, id, { usage } = {}) {
     if (!(error instanceof Refused)) throw error;
     const now2 = getRun(db, repo, id);
     if (!now2 || !closeoutLeft(db, now2)) return void 0;
-    return wait2(/doesn't render/.test(error.message) ? "closeout in your agent (the final report does not render)" : "closeout in your agent");
+    return wait2(/doesn't render/.test(error.message) ? `${CLOSEOUT_IN_AGENT} (the final report does not render)` : CLOSEOUT_IN_AGENT);
   }
 }
+function idleFor(db, run2, now2) {
+  const last = Date.parse(lastActivityAt(db, run2.key));
+  const waited = run2.waitingFor && run2.waitingSince ? Date.parse(run2.waitingSince) : NaN;
+  return now2 - (Number.isNaN(waited) ? last : Math.max(last, waited));
+}
 function staleReason(db, run2, { open, days = DEFAULT_UNFINISHED_DAYS, now: now2 = Date.now() } = {}) {
-  if (run2.pr > 0 && open) {
+  const idle = idleFor(db, run2, now2);
+  if (run2.pr > 0 && open && idle >= graceOf(run2) && !stagesOf(db, run2.key).some(({ state }) => state === "running")) {
     if (!open.has(run2.pr)) return `PR #${run2.pr} is closed`;
     const head = open.get(run2.pr);
-    const running = stagesOf(db, run2.key).some(({ state }) => state === "running");
-    if (head && head !== run2.head && !running) return `PR #${run2.pr} moved on to ${short(head)}`;
+    if (head && head !== run2.head) return `PR #${run2.pr} moved on to ${short(head)}`;
   }
-  const since = run2.waitingFor ? run2.waitingSince ?? lastActivityAt(db, run2.key) : lastActivityAt(db, run2.key);
-  const idle = now2 - Date.parse(since);
   if (!(idle >= days * DAY_MS)) return void 0;
   const span = `${Math.floor(idle / DAY_MS)} day${Math.floor(idle / DAY_MS) === 1 ? "" : "s"}`;
   return run2.waitingFor === "confirmation" ? `its estimate waited ${span} for confirmation` : run2.waitingFor ? `it waited ${span} for the reviewer` : `nothing happened to it for ${span}`;
@@ -19680,12 +19683,17 @@ function sweepRuns(db, repo, options = {}) {
   const usageOf2 = (run2) => typeof options.usage === "function" ? options.usage(run2) : options.usage;
   const active2 = allRows(db.prepare("SELECT id FROM runs WHERE repo = ? AND state = 'active' AND headless_lease_until IS NULL ORDER BY created_at, key"), repo);
   const settled = [];
+  const at2 = options.now ?? Date.now();
   for (const { id } of active2) {
     const run2 = getRun(db, repo, id);
     if (!run2 || run2.state !== "active" || run2.headlessLeaseUntil !== void 0) continue;
-    const stale = staleReason(db, run2, options);
-    const outcome = stale ? settleStale(db, repo, run2, stale, dryRun, usageOf2(run2)) : settleIdle(db, repo, run2, dryRun, usageOf2(run2));
-    if (outcome) settled.push(outcome);
+    try {
+      const stale = staleReason(db, run2, options);
+      const outcome = stale ? settleStale(db, repo, run2, stale, dryRun, usageOf2(run2)) : idleFor(db, run2, at2) >= graceOf(run2) ? settleIdle(db, repo, run2, dryRun, usageOf2(run2)) : void 0;
+      if (outcome) settled.push(outcome);
+    } catch (error) {
+      options.onError?.(run2, error);
+    }
   }
   return settled;
 }
@@ -19697,7 +19705,7 @@ function settleStale(db, repo, run2, why, dryRun, usage) {
   };
   if (!delivered) return abandon(why);
   const blocker = closeoutLeft(db, run2) ? finishBlocker(db, run2) : { message: "", waiting: void 0 };
-  const left = !blocker ? void 0 : blocker.waiting ?? leftUndone(db, run2);
+  const left = run2.config?.post ? POST_WAIT : !blocker ? void 0 : blocker.waiting ?? leftUndone(db, run2);
   const reason = left ? `finished as stale (${why}); left undone: ${left}` : `finished as stale (${why}): nothing needed the reviewer`;
   if (dryRun) return { run: run2, outcome: "finished", reason };
   try {
@@ -19716,6 +19724,7 @@ function settleIdle(db, repo, run2, dryRun, usage) {
   if (!closeoutLeft(db, run2)) return void 0;
   const waiting = run2.config?.post ? POST_WAIT : finishBlocker(db, run2)?.waiting;
   if (run2.waitingFor === "reviewer" && waiting !== void 0 && run2.waitingReason === waiting) return void 0;
+  if (run2.waitingFor === "reviewer" && waiting === void 0 && run2.waitingReason?.startsWith(CLOSEOUT_IN_AGENT)) return void 0;
   if (dryRun) {
     if (waiting) return { run: run2, outcome: "waiting", reason: waiting };
     return finishBlocker(db, run2) ? void 0 : { run: run2, outcome: "finished", reason: "nothing needed the reviewer" };
@@ -19726,7 +19735,7 @@ function describeSettled({ run: run2, outcome, reason }, dryRun = false) {
   const verb = outcome === "finished" ? dryRun ? "would finish" : "finished" : outcome === "waiting" ? dryRun ? "would wait for you" : "waiting for you" : dryRun ? "would abandon as stale" : "abandoned as stale";
   return `run ${run2.id}: ${verb}: ${reason}`;
 }
-var AUTO_FINISH_REASON, POST_WAIT, DAY_MS;
+var AUTO_FINISH_REASON, POST_WAIT, CLOSEOUT_IN_AGENT, DAY_MS, IDLE_GRACE_MS, OWNED_GRACE_MS, graceOf;
 var init_settle = __esm({
   "scripts/review/settle.ts"() {
     "use strict";
@@ -19737,7 +19746,11 @@ var init_settle = __esm({
     init_state();
     AUTO_FINISH_REASON = "finished on delivery: nothing needed the reviewer";
     POST_WAIT = "post requested";
+    CLOSEOUT_IN_AGENT = "closeout in your agent";
     DAY_MS = 864e5;
+    IDLE_GRACE_MS = 60 * 6e4;
+    OWNED_GRACE_MS = 12 * 60 * 6e4;
+    graceOf = (run2) => run2.coordinatorSession && !run2.waitingFor ? OWNED_GRACE_MS : IDLE_GRACE_MS;
   }
 });
 
@@ -20070,8 +20083,8 @@ function openPrs(root, log, env = process.env) {
     log(`cleanup skipped: could not list open PRs; no reviews were removed. ${reason}`);
     return null;
   }
-  const rows = r.stdout.trim().split("\n").map((line) => line.trim().split(/\s+/)).filter((row) => row[0]);
-  if (rows.length >= 1e3 || rows.some(([n, head, ...rest]) => !/^[1-9]\d*$/.test(n) || rest.length || head !== void 0 && !/^[0-9a-f]{40,64}$/.test(head))) {
+  const rows = r.stdout.trim().split("\n").map((line) => line.trim().split(/\s+/)).filter((row) => row[0]).map(([n, head, ...rest]) => [n, head === "null" ? void 0 : head, rest]);
+  if (rows.length >= 1e3 || rows.some(([n, head, rest]) => !/^[1-9]\d*$/.test(n) || rest.length || head !== void 0 && !/^[0-9a-f]{40,64}$/.test(head))) {
     log("cleanup skipped: could not get a complete list of open PRs");
     return null;
   }
@@ -20080,7 +20093,12 @@ function openPrs(root, log, env = process.env) {
 function settleRuns(root, { open, dryRun = false, log = console.log, days } = {}) {
   const { db, repo } = openRepoDb(root);
   try {
-    const settled = sweepRuns(db, repo, { open, dryRun, days: days ?? unfinishedDays(loadSettings()) });
+    const settled = sweepRuns(db, repo, {
+      open,
+      dryRun,
+      days: days ?? unfinishedDays(loadSettings()),
+      onError: (run2, error) => log(`could not settle run ${run2.id}: ${error.message.split("\n")[0]}`)
+    });
     for (const item of settled) log(describeSettled(item, dryRun));
     return settled;
   } catch (error) {

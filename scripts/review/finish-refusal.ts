@@ -81,6 +81,20 @@ export function deliveryBlocker(db: Db, run: Run): FinishBlocker | undefined {
   return undefined
 }
 
+/**
+ * Whether closeout is all that's left of `run` (#153): an active interactive
+ * run, no headless claim, not waiting for its estimate, its report done, its
+ * hand-off done or skipped, finish still pending, and nothing running.
+ * Read-only: settling and the TUI decide "delivered" by it alike.
+ */
+export function closeoutLeft(db: Db, run: Run): boolean {
+  if (run.mode !== 'interactive' || deliveryBlocker(db, run)) return false
+  const stages = stagesOf(db, run.key)
+  const state = (name: string) => stages.find(({ stage }) => stage === name)?.state
+  const handoff = state('handoff')
+  return (handoff === undefined || handoff === 'done' || handoff === 'skipped') && state('finish') === 'pending'
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** What still needs the reviewer in the run's workspace: a pending hand-off, manual checks without a result, unfiled issue drafts. */

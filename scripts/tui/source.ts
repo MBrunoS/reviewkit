@@ -17,7 +17,7 @@ import { liveJob, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings } from '../review/settings'
-import { finishRefusal } from '../review/finish-refusal'
+import { closeoutLeft, finishRefusal } from '../review/finish-refusal'
 import { activeRuns, finishedRuns, getRun, leaseExpired, openRepoDb, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Db, type Run } from '../review/state'
 import { isTargetKey } from '../review/target'
 import { inputOf, type UsageSummary } from '../review/usage'
@@ -48,7 +48,10 @@ export interface RunSummary {
   waitingFor?: 'confirmation' | 'reviewer'
   /** What it waits for, in words ("2 issue drafts"), when the CLI recorded it. */
   waitingReason?: string
-  /** When its report was done: the review was delivered. Absent before. */
+  /**
+   * When the review was delivered (its hand-off's end, else its report's), set
+   * only while closeout is all that's left of a run still going (closeoutLeft, #153).
+   */
   deliveredAt?: string
   /** How a stopped run stopped (cancelled, replaced, stale…). */
   disposition?: string
@@ -152,7 +155,7 @@ function labelOf(run: Run): Pick<RunSummary, 'label' | 'codeFindings'> {
 
 function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
   const state = run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state
-  const deliveredAt = db && state === 'active' ? reportDoneAt(db, run.key) : undefined
+  const deliveredAt = db && state === 'active' && closeoutLeft(db, run) ? deliveryOf(db, run) : undefined
   return {
     id: run.id, head: run.head, state, pr: run.pr, target: run.target,
     subject: run.pr > 0 ? `PR #${run.pr}` : run.target, level: run.level,
@@ -162,6 +165,12 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
     ...(deliveredAt ? { deliveredAt } : {}),
     ...(state === 'abandoned' && run.disposition ? { disposition: run.disposition } : {}),
   }
+}
+
+/** When a run was delivered: its hand-off's end when it ran, else its report's. */
+function deliveryOf(db: Db, run: Run): string | undefined {
+  const handoff = stagesOf(db, run.key).find(({ stage }) => stage === 'handoff')
+  return (handoff?.state === 'done' ? handoff.endedAt ?? undefined : undefined) ?? reportDoneAt(db, run.key)
 }
 
 /** The newest moment a run was active: its finish, else its start. */

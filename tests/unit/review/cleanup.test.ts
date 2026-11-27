@@ -270,6 +270,9 @@ describe('settling runs at start (#153)', () => {
       }
       const closed = start(999997)
       const open = start(999998)
+      // Past the sweep's grace period: nobody is at work on them.
+      const before = new Date(Date.now() - 2 * 60 * 60_000).toISOString()
+      db.prepare('UPDATE runs SET created_at = ?, waiting_since = ?').run(before, before)
       db.close()
       vi.mocked(spawnSync).mockImplementation((command) => ({
         status: 0, stdout: command === 'gh' ? `999998 ${'a'.repeat(40)}\n` : '', stderr: '',

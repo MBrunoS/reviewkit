@@ -10,6 +10,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Text, type Key } from 'ink'
 import { copiedMessage, type Copied } from './clipboard'
+import { runState } from './model'
 import { cancelRefusal, type ReviewSource, type RunCommand, type RunSummary } from './source'
 import { resumeLines } from './start'
 import { ACCENT, MUTED } from './theme'
@@ -34,8 +35,8 @@ export const RUN_LOCAL_ACTIONS = [
 const RESUMABLE = ['active', 'preparing', 'interrupted']
 
 /** Why a run can't be handed back to an agent, or undefined. */
-export function resumeRefusal(run: Pick<RunSummary, 'id' | 'state'>): string | undefined {
-  return RESUMABLE.includes(run.state) ? undefined : `run ${run.id} is ${run.state === 'abandoned' ? 'cancelled' : run.state}: there is nothing to resume`
+export function resumeRefusal(run: Pick<RunSummary, 'id' | 'state' | 'disposition'>): string | undefined {
+  return RESUMABLE.includes(run.state) ? undefined : `run ${run.id} is ${runState(run)}: there is nothing to resume`
 }
 
 export interface RunCommands {

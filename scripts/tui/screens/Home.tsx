@@ -84,9 +84,10 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
 }) {
   const { exit } = useApp()
   const { active } = useShell()
-  const going = runs.find((run) => run.state !== 'finished')
+  // A run that waits for you comes first: the one running goes on without you.
+  const going = runs.find((run) => run.state !== 'finished' && waitsForYou(run)) ?? runs.find((run) => run.state !== 'finished')
   const waiting = going && waitsForYou(going)
-  const delivered = going && going.waitingFor !== 'confirmation' && waiting !== undefined
+  const delivered = Boolean(going?.deliveredAt)
   const finished = runs.find((run) => run.state === 'finished')
   const verdict = latest?.review && verdictOf(latest.review)
   const entries: Entry[] = [

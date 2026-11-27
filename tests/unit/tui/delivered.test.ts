@@ -1,6 +1,6 @@
 // How the TUI reads a delivered run that never finished (#153): waiting for you, never running, its clock stopped at the report.
 import { runState, waitsForYou } from '../../../scripts/tui/model'
-import { deliveredAt, runElapsed, runLine, type RunProgress, type StageProgress } from '../../../scripts/tui/progress'
+import { deliveredAt, deliveredLines, runElapsed, runLine, type RunProgress, type StageProgress } from '../../../scripts/tui/progress'
 
 const T = (minutes: number) => new Date(Date.parse('2026-11-25T10:00:00.000Z') + minutes * 60_000).toISOString()
 const stage = (name: StageProgress['stage'], state: StageProgress['state'], startedAt?: number, endedAt?: number): StageProgress => ({
@@ -10,7 +10,7 @@ const stage = (name: StageProgress['stage'], state: StageProgress['state'], star
 
 function progress(over: Partial<RunProgress> = {}): RunProgress {
   return {
-    run: { id: '7-1', state: 'active', subject: 'PR #7', pr: 7, target: 'pr-7', level: 'standard', codeFindings: true, createdAt: T(0), finishedAt: null, findings: 0, head: 'abc' },
+    run: { id: '7-1', state: 'active', subject: 'PR #7', pr: 7, target: 'pr-7', level: 'standard', codeFindings: true, createdAt: T(0), finishedAt: null, findings: 0, head: 'abc', deliveredAt: T(20) },
     state: 'active', mode: 'interactive', activity: 'ready', createdAt: T(0), finishedAt: null,
     stages: [stage('plan', 'done', 0, 5), stage('report', 'done', 10, 20), stage('handoff', 'skipped'), { ...stage('finish', 'pending'), ready: true }],
     budget: { tokens: null, used: null, measured: false, recorded: null, state: 'none', decision: null, checkpoint: false, optionalPending: [] },
@@ -28,7 +28,12 @@ describe('a delivered run in the TUI', () => {
     expect(runElapsed(progress(), now)).toBe('20m 00s')
     // Still going before the report: the clock runs.
     const going = progress({ stages: [stage('plan', 'done', 0, 5), stage('report', 'running', 10)] })
-    expect(runElapsed(going, Date.parse(T(30)))).toBe('30m 00s')
+    expect(runElapsed({ ...going, run: { ...going.run, deliveredAt: undefined } }, Date.parse(T(30)))).toBe('30m 00s')
+    // A hand-off after the report: the clock runs on through it, and stops at its end.
+    const handoff = progress({ run: { ...progress().run, deliveredAt: undefined }, stages: [stage('report', 'done', 10, 20), stage('handoff', 'running', 20)] })
+    expect(runElapsed(handoff, Date.parse(T(25)))).toBe('25m 00s')
+    const handedOff = progress({ run: { ...progress().run, deliveredAt: T(30) }, stages: [stage('report', 'done', 10, 20), stage('handoff', 'done', 20, 30), stage('finish', 'pending')] })
+    expect(runElapsed(handedOff, now)).toBe('30m 00s')
   })
 
   it('adds closeout’s own time once it ran, not the days the run waited for it', () => {
@@ -37,15 +42,23 @@ describe('a delivered run in the TUI', () => {
       stages: [stage('plan', 'done', 0, 5), stage('report', 'done', 10, 20), stage('finish', 'done', 60 * 24 * 3, 60 * 24 * 3 + 2)],
     })
     expect(runElapsed(finished, Date.now())).toBe('22m 00s')
+    const withHandoff = progress({ ...finished, stages: [stage('report', 'done', 10, 20), stage('handoff', 'done', 20, 30), stage('finish', 'done', 30, 32)] })
+    expect(runElapsed(withHandoff, Date.now())).toBe('32m 00s')
     expect(runLine(finished, Date.now())).toEqual({ text: 'Finished in 22m 00s', tone: 'good' })
   })
 
   it('says it waits for you, and for what, never that it runs', () => {
     const waiting = progress({ activity: 'waiting', waitingFor: 'reviewer', waitingReason: '2 issue drafts' })
-    expect(runLine(waiting, Date.now())).toEqual({ text: 'Delivered in 20m 00s · waiting for you: 2 issue drafts. Answer in your agent (R copies how to resume it)', tone: 'warn' })
+    expect(runLine(waiting, Date.now())).toEqual({ text: 'Delivered in 20m 00s · waiting for you: 2 issue drafts', tone: 'warn' })
+    expect(deliveredLines(waiting)).toEqual([expect.stringContaining('Closeout needs you for 2 issue drafts')])
     // Delivered before the CLI settled it: closeout is left, and F may finish it.
-    expect(runLine(progress(), Date.now()).text).toBe('Delivered in 20m 00s · waiting for you: closeout. F finishes it if nothing needs you; R copies how to resume it in your agent')
-    const confirm = progress({ activity: 'waiting', waitingFor: 'confirmation', waitingReason: 'confirm the estimate', stages: [stage('plan', 'pending')] })
+    expect(runLine(progress(), Date.now()).text).toBe('Delivered in 20m 00s · waiting for you: closeout')
+    expect(deliveredLines(progress())).toEqual([expect.stringContaining('F finishes it if nothing needs you')])
+    // More than closeout left (a hand-off to run): not delivered, so the line says what runs.
+    const handoff = progress({ run: { ...progress().run, deliveredAt: undefined }, stages: [stage('report', 'done', 10, 20), stage('handoff', 'running', 20)] })
+    expect(runLine(handoff, Date.parse(T(25))).text).toBe('Running handoff · 25m 00s')
+    expect(deliveredLines(handoff)).toEqual([])
+    const confirm = progress({ run: { ...progress().run, deliveredAt: undefined }, activity: 'waiting', waitingFor: 'confirmation', waitingReason: 'confirm the estimate', stages: [stage('plan', 'pending')] })
     expect(runLine(confirm, Date.parse(T(5))).text).toBe('Waiting for you: confirm the estimate, in the agent session · 5m 00s')
   })
 
@@ -58,6 +71,8 @@ describe('a delivered run in the TUI', () => {
     expect(waitsForYou({ state: 'active', waitingFor: 'reviewer', waitingReason: '1 issue draft' })).toBe('1 issue draft')
     expect(waitsForYou({ state: 'active', deliveredAt: T(20) })).toBe('closeout')
     expect(waitsForYou({ state: 'active' })).toBeUndefined()
+    // A question asked mid-review is no closeout.
+    expect(waitsForYou({ state: 'active', waitingFor: 'reviewer' })).toBe('your answer, in the agent session')
     expect(waitsForYou({ state: 'finished', deliveredAt: T(20) })).toBeUndefined()
     expect(runState({ state: 'active', deliveredAt: T(20) })).toBe('waiting for you')
     expect(runState({ state: 'active', waitingFor: 'confirmation' })).toBe('waiting for you')

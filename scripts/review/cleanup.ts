@@ -331,8 +331,10 @@ function openPrs(root: string, log: (message: string) => void, env = process.env
     log(`cleanup skipped: could not list open PRs; no reviews were removed. ${reason}`)
     return null
   }
+  // A PR gh gives no head for prints "null": its head is unknown, the list still whole.
   const rows = r.stdout.trim().split('\n').map((line) => line.trim().split(/\s+/)).filter((row) => row[0])
-  if (rows.length >= 1000 || rows.some(([n, head, ...rest]) => !/^[1-9]\d*$/.test(n) || rest.length || (head !== undefined && !/^[0-9a-f]{40,64}$/.test(head)))) {
+    .map(([n, head, ...rest]): [string, string | undefined, string[]] => [n, head === 'null' ? undefined : head, rest])
+  if (rows.length >= 1000 || rows.some(([n, head, rest]) => !/^[1-9]\d*$/.test(n) || rest.length || (head !== undefined && !/^[0-9a-f]{40,64}$/.test(head)))) {
     log('cleanup skipped: could not get a complete list of open PRs')
     return null
   }
@@ -347,7 +349,10 @@ function openPrs(root: string, log: (message: string) => void, env = process.env
 export function settleRuns(root: string, { open, dryRun = false, log = console.log, days }: { open?: ReadonlyMap<number, string>; dryRun?: boolean; log?: (message: string) => void; days?: number } = {}): Settled[] {
   const { db, repo } = openRepoDb(root)
   try {
-    const settled = sweepRuns(db, repo, { open, dryRun, days: days ?? unfinishedDays(loadSettings()) })
+    const settled = sweepRuns(db, repo, {
+      open, dryRun, days: days ?? unfinishedDays(loadSettings()),
+      onError: (run, error) => log(`could not settle run ${run.id}: ${error.message.split('\n')[0]}`),
+    })
     for (const item of settled) log(describeSettled(item, dryRun))
     return settled
   } catch (error) {

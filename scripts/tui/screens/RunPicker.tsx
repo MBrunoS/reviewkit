@@ -234,7 +234,9 @@ function statusOf(target: TargetSummary): { text: string; color?: string } {
   const counts = target.findings
   if (!counts) {
     if (target.runs.some((run) => run.state === 'finished')) return { text: `${TONE_GLYPH.good} done`, color: TONE.good }
-    return goingRun(target) ? { text: 'no report yet', color: MUTED } : { text: `no report · ${runState(target.runs[0])}`, color: MUTED }
+    const going = goingRun(target)
+    if (going?.deliveredAt) return { text: 'report delivered', color: MUTED }
+    return going ? { text: 'no report yet', color: MUTED } : { text: `no report · ${runState(target.runs[0])}`, color: MUTED }
   }
   const { open, dismissed, resolved } = counts
   if (!open && !dismissed && !resolved) return { text: `${TONE_GLYPH.good} no findings`, color: TONE.good }
