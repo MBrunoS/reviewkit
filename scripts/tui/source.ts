@@ -223,6 +223,10 @@ function revertSetting(): boolean {
   }
 }
 
+/** An interactive run still going that no agent session holds and that has never begun a stage: set up, and waiting for an agent to resume it. */
+const unclaimed = (run: Run, state: string, stages: ReturnType<typeof stagesOf>): boolean =>
+  state === 'active' && run.mode === 'interactive' && !run.coordinatorSession && !stages.some((s) => s.startedAt)
+
 /** A run's progress, read from the database: what `status <run>` shows, `assess` for the budget (never `checkpoint`, which writes), and the revert check. */
 export function progressOf(db: Db, run: Run, measured: number | null | undefined, settingOn: boolean): RunProgress {
   const stages = stagesOf(db, run.key)
@@ -258,6 +262,7 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
     ...(details.activity ? { activity: details.activity as RunProgress['activity'] } : {}),
     ...(details.waitingFor ? { waitingFor: details.waitingFor } : {}),
     ...(details.waitingReason ? { waitingReason: details.waitingReason } : {}),
+    ...(unclaimed(run, details.state, stages) ? { unclaimed: true } : {}),
     ...(details.disposition ? { disposition: details.disposition } : {}),
     ...(details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {}),
     ...(details.dispositionAt ? { dispositionAt: details.dispositionAt } : {}),
