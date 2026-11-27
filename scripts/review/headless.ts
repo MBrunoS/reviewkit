@@ -20,6 +20,7 @@ import { enqueueReviews, HEADLESS_HEARTBEAT_MS, publishHeadlessReview, releaseHe
 import type { Stage, StageRow } from './runs'
 import { nextClaim, standing } from './work'
 import { checkpoint, type Measure } from './budget'
+import { recordSpans } from './timings'
 
 interface Options {
   host: Host
@@ -192,14 +193,29 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   return { args, env, cwd: workspace }
 }
 
-function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal, stages?: Stage[]): Promise<string | undefined> {
+/**
+ * Start one agent session and resolve when it exits, with its error if any.
+ * Records the session's span, launch to exit, and the launcher's own part of
+ * it, up to the agent's spawn (timings.ts, #152). The time from the spawn to
+ * the session's first `work` shows as its first stage attempt's start.
+ */
+function launchAgent(db: Db, run: Run, host: Host, database: string, signal: AbortSignal, stages?: Stage[]): Promise<string | undefined> {
+  const began = new Date().toISOString()
   const { args, env, cwd } = agentLaunch(run, host, database, stages)
   return new Promise((resolveLaunch) => {
+    let spawned: string | null = null
     const child = spawn(host, args, { cwd, env, signal, stdio: ['ignore', 2, 2] })
     let error: Error | undefined
+    child.once('spawn', () => { spawned = new Date().toISOString() })
     child.once('error', (cause) => { error = cause })
     child.once('close', (code, killedBy) => {
-      resolveLaunch(error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`))
+      const failure = error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`)
+      const stage = stages?.join(',') ?? null
+      recordSpans(db, run.key, [
+        { name: 'session', stage, startedAt: began, endedAt: new Date().toISOString(), outcome: failure ? 'failed' : null },
+        { name: 'session/launch', stage, startedAt: began, endedAt: spawned, outcome: spawned ? null : 'failed' },
+      ])
+      resolveLaunch(failure)
     })
   })
 }
@@ -350,7 +366,7 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
     if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) throw new Error(`run ${started.id} lost its headless claim`)
     const stop = AbortSignal.any([signal, lostClaim.signal])
     const error = reportDone(db, started.key) ? undefined
-      : await runStages(db, repo, started, options.host, (stages) => launchAgent(started, options.host, database, stop, stages), stop)
+      : await runStages(db, repo, started, options.host, (stages) => launchAgent(db, started, options.host, database, stop, stages), stop)
     const artifacts = publishHeadlessReview(db, started.key, (run) => {
       if (!reportDone(db, run.key)) {
         throw new Error(`run ${run.id} ended without completing the report${error ? `: ${error}` : ''}`)

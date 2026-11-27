@@ -8,6 +8,7 @@ import { git as runGit } from './proc'
 import { openRun } from './run-context'
 import { APP_WORKTREE_PREFIX, worktreeOwner } from './cleanup'
 import { detectPackageManager, LOCKFILES, lockedInstall } from './package-manager'
+import { recordSpans, SpanLog } from './timings'
 
 export interface PreparationPlan {
   manager: string
@@ -93,6 +94,10 @@ export function main({ positionals, values }: Args): void {
     const ws = join(run.root, run.workspace)
     const lock = join(ws, 'prepare.lock')
     takeLock(lock)
+    // The preparation's time, and its install's (timings.ts, #152).
+    const timing = new SpanLog()
+    const began = new Date().toISOString()
+    let outcome: string | null = 'failed'
     try {
       const path = join(tmpdir(), `${APP_WORKTREE_PREFIX}${run.id}`)
       const marker = join(ws, 'app-preparation.json')
@@ -123,8 +128,10 @@ export function main({ positionals, values }: Args): void {
         } else if (values.install && !result.installed) {
           const log = openSync(join(ws, 'prepare-install.log'), 'w', 0o600)
           try {
+            const installStarted = new Date().toISOString()
             const installed = spawnSync(result.plan.manager, result.plan.install, { cwd: path, stdio: ['ignore', log, log], timeout: 300_000 })
             result.installed = installed.status === 0
+            timing.spans.push({ name: 'prepare/install', startedAt: installStarted, endedAt: new Date().toISOString(), outcome: result.installed ? null : 'failed' })
             if (!result.installed) result.limitations.push(`Dependency installation failed (${installed.error?.message ?? `exit ${installed.status}`}); see prepare-install.log.`)
           } finally { closeSync(log) }
         }
@@ -132,7 +139,11 @@ export function main({ positionals, values }: Args): void {
         result.limitations.push(...result.plan.limitations)
       }
       writeFileSync(marker, JSON.stringify(result, null, 2) + '\n')
+      outcome = null
       console.log(JSON.stringify(result))
-    } finally { rmSync(lock, { recursive: true, force: true }) }
+    } finally {
+      recordSpans(db, run.key, [{ name: 'prepare', startedAt: began, endedAt: new Date().toISOString(), outcome }, ...timing.spans])
+      rmSync(lock, { recursive: true, force: true })
+    }
   } finally { db.close() }
 }

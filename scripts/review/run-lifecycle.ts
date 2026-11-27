@@ -28,6 +28,7 @@ import {
   type WaitingFor,
 } from './run-records'
 import { recordStageOutputs } from './stage-outputs'
+import { adoptAttempt, beginAttempt, endAttempts, recordSpans, type Span } from './timings'
 
 export interface StartRun {
   coordinatorSession?: string
@@ -192,7 +193,13 @@ function preparingRun(db: Db, repo: number, pr: number, scope?: { head: string; 
 
 /** Commit the run id before installing files, then activate the completed workspace. */
 export function startRun(
-  db: Db, start: StartRun, opts: { replace?: boolean; replaceRun?: string; install?: (run: Run) => void } = {},
+  db: Db, start: StartRun, opts: {
+    replace?: boolean
+    replaceRun?: string
+    install?: (run: Run) => void
+    /** Run start's setup spans (timings.ts SpanBuffer), written with the activation: a start that fails leaves none. */
+    spans?: () => Span[]
+  } = {},
 ): StartResult {
   const { repo, pr } = start
   const target = start.target ?? prKey(pr)
@@ -277,6 +284,7 @@ export function startRun(
       }
       db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, setup_scope = NULL, headless_lease_until = ? WHERE key = ?")
         .run(start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key)
+      if (opts.spans) recordSpans(db, reserved.key, opts.spans())
       return { started: runByKey(db, reserved.key)! }
     })
   } catch (error) {
@@ -302,6 +310,7 @@ export function abandonRun(db: Db, run: number, disposition: AbandonDisposition,
 /** Fail the run's running stages, saying why: their workers are gone. */
 export function interruptStages(db: Db, key: number, detail: string, at = now()): void {
   db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND state = 'running'").run(detail, at, key)
+  endAttempts(db, key, undefined, at, 'failed')
 }
 
 function interruptRun(db: Db, key: number, disposition: 'failed' | 'interrupted', detail: string): void {
@@ -473,6 +482,7 @@ export function stageStep(
     const state = AFTER[action]
     const at = now()
     const begin = action === 'begin'
+    const attemptId = begin ? attempt ?? randomUUID() : null
     db.prepare(
       `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
@@ -482,8 +492,11 @@ export function stageStep(
          claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END,
          attempt_bound = CASE WHEN ? THEN excluded.attempt_bound ELSE attempt_bound END`,
     ).run(key, stage, state, reason ?? (action === 'fail' ? 'Stage failed' : null), begin ? at : null, begin ? null : at,
-      action === 'done' ? model ?? null : null, begin ? attempt ?? randomUUID() : null, begin ? claimedBy ?? null : null, begin && bound ? 1 : 0,
+      action === 'done' ? model ?? null : null, attemptId, begin ? claimedBy ?? null : null, begin && bound ? 1 : 0,
       action === 'done' ? inlineReason ?? null : null, begin ? 1 : 0, begin ? 1 : 0, begin ? 1 : 0)
+    // Each attempt keeps its own span (timings.ts), so a retry doesn't lose the failed attempt's time (#152).
+    if (begin) beginAttempt(db, key, stage, attemptId!, at)
+    else endAttempts(db, key, stage, at, state)
     // What plan and audit produced, while their outputs are still in the workspace. Never refuses the step.
     if (action === 'done') recordStageOutputs(db, run, stage)
     if (action === 'done' && stage === 'finish') {
@@ -514,6 +527,8 @@ export function adoptStage(db: Db, key: number, stage: Stage, session: string | 
   return transaction(db, () => {
     const run = checkAdopt(db, key, stage, session)
     db.prepare('UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?').run(attempt, key, stage)
+    // The attempt's span goes on under its new id: the work is the same, its owner changed (#152).
+    adoptAttempt(db, key, stage, attempt)
     return run
   })
 }

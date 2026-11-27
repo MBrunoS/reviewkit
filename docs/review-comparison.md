@@ -17,7 +17,31 @@ To measure Ultra's second explainer, compare full Deep and Ultra reviews of the 
 
 `reviewkit status <run> --verbose --record` saves calls and uncached input, cache writes, cache reads, and output by stage, host and model. The interactive finish workflow runs this command for the report footer. A comparison collects usage on demand when there is no usable record or the saved record predates closeout. Usage collected during closeout stays valid when finish is retried. If a refresh would lose measurements, the comparison keeps the saved counts and identifies records collected before closeout. Comparisons of drafts do not train depth estimates. Re-run `status <run> --verbose --record` to capture late entries. A record survives workspace trim and deletion of host logs. Missing usage and attribution gaps are shown explicitly. The collector can only see the logs the host exposes. Stage attribution is approximate, and a closeout record can miss its last calls. Older runs may lack a saved breakdown or settings. The whole-review estimate continues to use full runs only. Per-stage estimates keep full and incremental runs apart, so an incremental run is estimated from past incremental runs.
 
-The automated timing is the union of recorded intervals for plan through report. Concurrent time is the part of that union with two or more stages active. Idle gaps, handoff, and finish are outside the automated figure. Handoff and finish each have a separate elapsed time because their stages can include human interaction. The gap before finish measures from handoff completion, or from report completion when no handoff ran. Stage timers measure elapsed wall time, and retries can replace earlier attempt timestamps. Setup before the first stage and active human effort need separate measurement.
+The automated timing is the union of recorded intervals for plan through report. Concurrent time is the part of that union with two or more stages active. Idle gaps, handoff, and finish are outside the automated figure. Handoff and finish each have a separate elapsed time because their stages can include human interaction. The gap before finish measures from handoff completion, or from report completion when no handoff ran. Stage timers measure elapsed wall time from the last attempt's begin to its end; every attempt is kept as well (below). Active human effort needs separate measurement.
+
+## Where the time goes
+
+Since #152 a run also records **spans**: one start and end time each, in `run_timings` (`scripts/review/timings.ts`). They cover what the stage timers can't see:
+
+| Span | From, to |
+| --- | --- |
+| `setup` | `run start`, from its arguments to the run's activation. Its steps: `args` (the arguments, inferring the target, opening the database), `target` (resolving it), `housekeeping` (the sweep, and listing open PRs when due), `fetch` (a PR's head), `baseline`, `diff`, `routing`, `estimate`, `context` (what the PR says, through GraphQL, and the Lite run it escalates) and `workspace` (written and installed). A step that ran in parts is one step: its `elapsedMs` is the parts' time summed, and its `startedAt` and `endedAt` the first part's start and the last part's end. A headless start's setup, which has no `args` step, counts from the launcher's call |
+| `stage` | One stage attempt, `begin` to `done`, `fail`, `skip` or an interruption, with its attempt id and outcome. A retry adds a span; the failed attempt's time stays. A stage taken over with `work --adopt` keeps its span under the new attempt id |
+| `script/render`, `script/checks` | `submit`'s own work inside a stage: rendering the report, and checking the output (`check report`, `check review`, hashes) before marking it done |
+| `script/usage` | Reading the host logs for usage: at the budget checkpoint, between stages, so under no stage; and at closeout, under `finish` |
+| `revert-check` | The revert check, once it holds its lock, to its exit, with its outcome (`not applicable`, `failed`, `interrupted`, or none when it finished). Its steps are its passes: `install`, `head` and `reverted`. A check that only reuses a saved result records nothing |
+| `mutation` | Ultra's mutation check, inside the revert check |
+| `prepare` | `reviewkit prepare`, with its `install` step |
+| `session` | A headless session, launch to exit, with the stages it runs (none when one session runs all of Phase A). Its `launch` step is the launcher's own part, up to the agent's spawn; `firstWorkMs` is from the launch to the first attempt of one of its stages, or of any stage for a session that names none |
+
+Script work recorded under a stage is part of that stage's time, so it isn't added to the stage times again; the budget checkpoint's reads run between stages and belong to none. A run's `scriptMs` is all of it. Run start's spans wait in memory until the run is activated, and are written with it: a start that fails or loses its reservation writes none. Recording never refuses or fails the work it times. Runs from before #152 have no spans, and their setup and script times read as unknown.
+
+```sh
+reviewkit status 42-1          # a "time:" line under the stages
+reviewkit status 42-1 --json   # timings: setup with its steps, revertCheck, mutation, prepare, attempts, scripts, sessions
+```
+
+`compare` prints setup and script time under the automated time, and its JSON has `timings` for each run. In the stats export, `timing` has `setupMs` and `scriptMs`, each run has `timings`, and each stage `attempts`, `attemptsMs` and `scriptMs` ([stats-export.md](stats-export.md)).
 
 ## Estimate against actual
 
@@ -49,10 +73,12 @@ For each level, and for each stage within it, `status --verbose` reports:
 | Accepted per 1k input tokens | Accepted findings divided by the stage's input tokens in thousands |
 | Unique, unique accepted | Findings whose only recorded stage is this one, and how many of those were accepted: what the stage adds that no other stage raised. In the level's total, findings with exactly one stage. Never counted under `unattributed` |
 | Blockers, should fix | Findings in those categories. A finding withdrawn at finish has no category and counts in neither |
-| Time | The stage's wall time (`started_at` to `ended_at`) summed over the measured runs that recorded it. In the total, every stage's, so stages that ran at the same time count twice |
+| Time | The stage's wall time (`started_at` to `ended_at`, its last attempt) summed over the measured runs that recorded it. In the total, every stage's, so stages that ran at the same time count twice |
+| Time over attempts | Added with #152 (`timeMs`): the stage's time over every attempt, failed ones included, where the run recorded attempts, else its last attempt's; on the setup row, run start's time (also `setupMs`, on that row and the total). This is the time to read next to the tokens, which cover every attempt too; the analytics page shows it |
+| Script time | The script work recorded under the stage (`script/render`, `script/checks`, and closeout's `script/usage` under finish) summed over the runs that recorded it. In the total, all script work, including the budget checkpoint's usage reads between stages |
 | Skipped | How often the stage was skipped, by kind of reason: `on-demand` (Standard's execute when the audit left nothing for it), `no-leads` (nearby with no leads), `budget`, `settings` (turned off, or the project can't run its app), `headless`, `trivial` and `other`. A stage the level never has, such as Standard's nearby, is not counted |
 
-The text table shows these as UNIQUE, BLOCKER, UNIQUE ACC, TIME (minutes) and SKIPPED; `status --json` has them on each `stageYield` row as `uniqueFindings`, `uniqueAccepted`, `blockers`, `shouldFix`, `elapsedMs` and `skipped`. Together they answer whether a stage can be merged with another or skipped more often (#149): a stage with few unique accepted findings for its tokens and time adds little that the others don't.
+The text table shows these as UNIQUE, BLOCKER, UNIQUE ACC, TIME (minutes) and SKIPPED; `status --json` has them on each `stageYield` row as `uniqueFindings`, `uniqueAccepted`, `blockers`, `shouldFix`, `elapsedMs`, `timeMs`, `setupMs`, `scriptMs` and `skipped`. Together they answer whether a stage can be merged with another or skipped more often (#149): a stage with few unique accepted findings for its tokens and time adds little that the others don't.
 
 **Which stage raised a finding.** The report records `sourceStages` on each finding in `review.json` ([review-spec.md](review-spec.md)): `explain`, `nearby`, `execute`, `report` for a claim the report raised itself, and `plan` and `audit` together for a test gap. A finding that more than one stage raised counts under each of them, and once in the level's total, so stage rows don't add up to the total. The scope finding counts under `setup`. Stages that raise no findings, such as setup, handoff and finish, still show their tokens: they are the fixed cost of a review.
 
