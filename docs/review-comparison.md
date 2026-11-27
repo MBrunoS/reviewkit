@@ -34,7 +34,7 @@ This is the metric for deciding what each review level keeps. Keep a stage at a 
 ```sh
 reviewkit status --verbose      # the table per level, after the finding outcomes
 reviewkit status --json          # stageYield
-reviewkit status --open         # the same table on the analytics page
+reviewkit status --open         # tokens, findings and outcomes per stage on the analytics page
 ```
 
 For each level, and for each stage within it, `status --verbose` reports:

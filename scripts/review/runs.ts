@@ -7,6 +7,7 @@
  * skipped both satisfy a later stage's prerequisite; failed does not.
  */
 import { parseRunIdOf, runIdOf } from './target'
+import { TURNED_OFF } from './skip-reasons'
 export const STAGES = ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby', 'lenses', 'report', 'handoff', 'finish'] as const
 export type Stage = (typeof STAGES)[number]
 export type StageState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
@@ -167,7 +168,7 @@ export function plannedSkips(plan: StagePlan, settings: StageSettings): Partial<
   for (const stage of order) {
     if (isOptInStage(stage)) continue
     const setting = plan.followsStageSettings && (SETTING_STAGES as readonly Stage[]).includes(stage) ? settings[stage as keyof StageSettings] : undefined
-    if (setting && !setting.run) skips[stage] = setting.reason ?? 'turned off'
+    if (setting && !setting.run) skips[stage] = setting.reason ?? TURNED_OFF
     else if (!plan.stages.includes(stage)) skips[stage] = plan.absentReason
   }
   return skips

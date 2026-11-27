@@ -493,7 +493,8 @@ export function renderViews(model: PageModel, reviewPages: Record<string, string
       : yv && yv.levels.length ? yv.levels.map(({ level, total, stages }) => `<h3>Level: ${esc(level)}</h3>` +
         table(`Findings per input token by stage, ${level} reviews (over ${plural(total.runs, 'review')})`,
           ['Stage', 'Reviews', 'Input tokens', 'Findings', 'Accepted', 'Filed', 'Resolved', 'Dismissed', 'Open', 'Confirmed', 'Disputed', 'Accepted per 1k input'],
-          [...stages, { stage: 'all stages', ...total }].map((r) => [r.stage, r.runs, r.inputTokens === null ? 'not measured' : tokens(r.inputTokens),
+          // Rows with only time or skips (stats --json has them) have nothing this table shows.
+          [...stages.filter((r) => r.inputTokens !== null || r.findings > 0), { stage: 'all stages', ...total }].map((r) => [r.stage, r.runs, r.inputTokens === null ? 'not measured' : tokens(r.inputTokens),
             r.findings, r.accepted, r.filed, r.resolved, r.dismissed, r.open, r.confirmed, r.disputed, per1k(r.acceptedPer1kInputTokens)]),
           [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])).join('')
         : nothing('No review in this range has both a usage record and finding statuses.')))

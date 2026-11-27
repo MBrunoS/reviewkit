@@ -13,6 +13,12 @@ export const NEARBY_NO_LEADS = 'no nearby leads'
 export const SETTINGS_OFF = 'turned off in your reviewkit settings'
 /** Execute and hand-off in a project that doesn't say how to run its app. */
 export const NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md'
+/** A stage the plan turns off without a reason of its own (runs.ts `plannedSkips`). */
+export const TURNED_OFF = 'turned off'
+/** Ultra's second explainer when the configured models can't give an independent one. */
+export const SECOND_EXPLAIN_MODELS = 'the configured explain and explainDeep models must be known and distinct'
+/** Ultra's second explainer in headless Codex. */
+export const HEADLESS_CODEX_SECOND_EXPLAIN = 'headless Codex cannot dispatch a distinct explainer model'
 /** What headless Phase A leaves to the reviewer's finish. */
 export const HEADLESS_NO_PR_CODE = 'headless review does not run PR code'
 export const HEADLESS_PHASE_A = 'headless Phase A'
@@ -31,8 +37,8 @@ export function skipKind(reason: string | null | undefined): SkipKind {
   if (reason === EXECUTE_NOT_NEEDED) return 'on-demand'
   if (reason === NEARBY_NO_LEADS) return 'no-leads'
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return 'budget'
-  if (reason === SETTINGS_OFF || reason === NO_RUNNING_THE_APP || reason.startsWith('subagents are off')) return 'settings'
-  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A) return 'headless'
+  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === SECOND_EXPLAIN_MODELS || reason.startsWith('subagents are off')) return 'settings'
+  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN) return 'headless'
   if (reason === TRIVIAL) return 'trivial'
   return 'other'
 }

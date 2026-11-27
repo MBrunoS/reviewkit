@@ -28,10 +28,9 @@
  * skip of a stage the level never has (Standard's nearby) is not counted.
  */
 import type { StatsRun } from './stats-export'
-import { countsAsReview } from './profiles'
+import { countsAsReview, levelHasStage } from './profiles'
 import { inputOf } from './logs'
 import { STAGES } from './attribution'
-import { levelHasStage } from './profiles'
 import { skipKind, type SkipKind } from './skip-reasons'
 
 export const UNATTRIBUTED = 'unattributed'

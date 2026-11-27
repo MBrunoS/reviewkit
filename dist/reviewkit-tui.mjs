@@ -11041,6 +11041,21 @@ var init_target = __esm({
   }
 });
 
+// scripts/review/skip-reasons.ts
+var SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A;
+var init_skip_reasons = __esm({
+  "scripts/review/skip-reasons.ts"() {
+    "use strict";
+    SETTINGS_OFF = "turned off in your reviewkit settings";
+    NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
+    TURNED_OFF = "turned off";
+    SECOND_EXPLAIN_MODELS = "the configured explain and explainDeep models must be known and distinct";
+    HEADLESS_CODEX_SECOND_EXPLAIN = "headless Codex cannot dispatch a distinct explainer model";
+    HEADLESS_NO_PR_CODE = "headless review does not run PR code";
+    HEADLESS_PHASE_A = "headless Phase A";
+  }
+});
+
 // scripts/review/runs.ts
 function refusal(run3, stages, action, stage) {
   if (run3 === "finished") return "this run is finished. Start a new run to review again";
@@ -11081,7 +11096,7 @@ function plannedSkips(plan, settings) {
   for (const stage of order) {
     if (isOptInStage(stage)) continue;
     const setting = plan.followsStageSettings && SETTING_STAGES.includes(stage) ? settings[stage] : void 0;
-    if (setting && !setting.run) skips[stage] = setting.reason ?? "turned off";
+    if (setting && !setting.run) skips[stage] = setting.reason ?? TURNED_OFF;
     else if (!plan.stages.includes(stage)) skips[stage] = plan.absentReason;
   }
   return skips;
@@ -11091,6 +11106,7 @@ var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
     init_target();
+    init_skip_reasons();
     STAGES = ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses", "report", "handoff", "finish"];
     PREREQUISITES = {
       plan: [],
@@ -20410,18 +20426,6 @@ var init_verification = __esm({
   }
 });
 
-// scripts/review/skip-reasons.ts
-var SETTINGS_OFF, NO_RUNNING_THE_APP, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A;
-var init_skip_reasons = __esm({
-  "scripts/review/skip-reasons.ts"() {
-    "use strict";
-    SETTINGS_OFF = "turned off in your reviewkit settings";
-    NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
-    HEADLESS_NO_PR_CODE = "headless review does not run PR code";
-    HEADLESS_PHASE_A = "headless Phase A";
-  }
-});
-
 // scripts/review/settings.ts
 import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync5, realpathSync, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
@@ -20597,11 +20601,11 @@ function secondExplainStage(run3, host = run3.config?.host) {
   const config = run3.config;
   if (!profileOf(run3).additions || !config?.stages.secondExplain) return { run: false };
   if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
-  if (run3.mode === "headless" && host === "codex") return { run: false, reason: "headless Codex cannot dispatch a distinct explainer model" };
+  if (run3.mode === "headless" && host === "codex") return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN };
   if (host) {
     const { explain, explainDeep } = config.models[host];
     if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
-      return { run: false, reason: "the configured explain and explainDeep models must be known and distinct" };
+      return { run: false, reason: SECOND_EXPLAIN_MODELS };
     }
   }
   return { run: true };
@@ -24058,7 +24062,6 @@ var init_stage_yield = __esm({
     init_profiles();
     init_logs();
     init_attribution();
-    init_profiles();
     init_skip_reasons();
     UNATTRIBUTED = "unattributed";
   }

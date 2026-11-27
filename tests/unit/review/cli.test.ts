@@ -4649,19 +4649,20 @@ describe('work and submit, through the bundle', () => {
   })
 
   it('skips nearby when the CLI found no lead for it, claims it when there is one, and keeps it claimable by name', () => {
-    const go = (explainLeads: string, name?: string) => {
+    const go = (explainLeads: string, name?: string, { plan = '## Noticed nearby (not this PR)\nnone\n', execute = '## Probes\nRetry saved once.\n', executeSkipped = false } = {}) => {
       const r = seed({ level: 'deep', skip: { handoff: 'test' } })
       meta(r)
       const outputs: Record<string, string> = {
-        plan: '## Noticed nearby (not this PR)\nnone\n',
+        plan,
         explain: `## What the diff does\nSaves a task.\n## Nearby leads\n${explainLeads}\n`,
         audit: '## Untested high-risk cases\nnone\n',
-        execute: '## Probes\nRetry saved once.\n',
+        execute,
       }
       for (const stage of ['plan', 'explain', 'audit', 'execute']) {
         step('stage', 'begin', r.id, stage, '--session', owner)
         write(r.id, `${stage}.md`, outputs[stage])
-        step('stage', 'done', r.id, stage, '--session', owner)
+        if (stage === 'execute' && executeSkipped) step('stage', 'fail', r.id, stage, '--reason', 'the app would not start', '--session', owner)
+        step('stage', executeSkipped && stage === 'execute' ? 'skip' : 'done', r.id, stage, ...(executeSkipped && stage === 'execute' ? ['--reason', 'test'] : []), '--session', owner)
       }
       const claim = json(run('work', r.id, '--host', 'claude', '--session', owner, ...(name ? ['--stage', name] : [])))
       const result = { claim, nearby: stageOf(r.id, 'nearby') }
@@ -4672,6 +4673,10 @@ describe('work and submit, through the bundle', () => {
     expect(none.nearby).toMatchObject({ state: 'skipped', reason: 'no nearby leads' })
     expect(none.claim.began).toBe('report')
     expect(go('- src/caller.ts:42: retry can duplicate a save').claim.began).toBe('nearby')
+    // A plan with no "Noticed nearby" section is a lead, never none.
+    expect(go('none', undefined, { plan: '## Cases\n- P1 retry\n' }).claim.began).toBe('nearby')
+    // An execute that wrote leads and then failed and was skipped: its leads still count.
+    expect(go('none', undefined, { execute: '## Nearby leads\n- src/queue.ts:9: drops a retry\n', executeSkipped: true }).claim.began).toBe('nearby')
     // Asked for by name, it runs, with the spec's one-line instruction.
     const named = go('none', 'nearby')
     expect(named.claim.began).toBe('nearby')

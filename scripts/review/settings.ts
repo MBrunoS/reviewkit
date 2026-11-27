@@ -26,7 +26,7 @@ import { tryRepoRoot } from './run-context'
 import type { Run } from './run-records'
 import { kindOf } from './target'
 import { independent, knownModel } from './verification'
-import { HEADLESS_NO_PR_CODE, NO_RUNNING_THE_APP, SETTINGS_OFF } from './skip-reasons'
+import { HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, NO_RUNNING_THE_APP, SECOND_EXPLAIN_MODELS, SETTINGS_OFF } from './skip-reasons'
 
 export type Host = 'claude' | 'codex'
 export type ModelRole = 'explain' | 'explainDeep' | 'nearby' | 'verify' | 'verifyUltra'
@@ -419,11 +419,11 @@ export function secondExplainStage(run: Pick<Run, 'level' | 'mode' | 'config'>, 
   const config = run.config
   if (!profileOf(run).additions || !config?.stages.secondExplain) return { run: false }
   if (!config.subagents) return { run: false, reason: 'subagents are off in settings' }
-  if (run.mode === 'headless' && host === 'codex') return { run: false, reason: 'headless Codex cannot dispatch a distinct explainer model' }
+  if (run.mode === 'headless' && host === 'codex') return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN }
   if (host) {
     const { explain, explainDeep } = config.models[host]
     if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
-      return { run: false, reason: 'the configured explain and explainDeep models must be known and distinct' }
+      return { run: false, reason: SECOND_EXPLAIN_MODELS }
     }
   }
   return { run: true }

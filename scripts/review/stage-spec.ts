@@ -248,8 +248,10 @@ function noNearbyLeadsFor(run: Run, stage: Stage, stages: SpecContext['stages'])
   return stage === 'nearby'
     && emptyLeadSection(join(workspace, 'plan.md'), 'Noticed nearby (not this PR)')
     && emptyLeadSection(join(workspace, 'explain.md'), 'Nearby leads')
-    && (stages.some((row) => row.stage === 'execute' && row.state === 'skipped')
-      || emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true))
+    // A skipped execute's probes, if it wrote any before it was skipped, can still name leads.
+    && (existsSync(join(workspace, 'execute.md'))
+      ? emptyLeadSection(join(workspace, 'execute.md'), 'Nearby leads', true)
+      : stages.some((row) => row.stage === 'execute' && row.state === 'skipped'))
 }
 
 /**

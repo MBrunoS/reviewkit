@@ -1315,6 +1315,36 @@ var init_target = __esm({
   }
 });
 
+// scripts/review/skip-reasons.ts
+function skipKind(reason) {
+  if (!reason) return "other";
+  if (reason === EXECUTE_NOT_NEEDED) return "on-demand";
+  if (reason === NEARBY_NO_LEADS) return "no-leads";
+  if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
+  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === SECOND_EXPLAIN_MODELS || reason.startsWith("subagents are off")) return "settings";
+  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN) return "headless";
+  if (reason === TRIVIAL) return "trivial";
+  return "other";
+}
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL;
+var init_skip_reasons = __esm({
+  "scripts/review/skip-reasons.ts"() {
+    "use strict";
+    EXECUTE_NOT_NEEDED = "Standard: the audit left no untested high-risk case";
+    NEARBY_NO_LEADS = "no nearby leads";
+    SETTINGS_OFF = "turned off in your reviewkit settings";
+    NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
+    TURNED_OFF = "turned off";
+    SECOND_EXPLAIN_MODELS = "the configured explain and explainDeep models must be known and distinct";
+    HEADLESS_CODEX_SECOND_EXPLAIN = "headless Codex cannot dispatch a distinct explainer model";
+    HEADLESS_NO_PR_CODE = "headless review does not run PR code";
+    HEADLESS_PHASE_A = "headless Phase A";
+    BUDGET_SPENT = "review budget spent";
+    BUDGET_FINISHED = "reviewer finished at the review budget";
+    TRIVIAL = "trivial";
+  }
+});
+
 // scripts/review/runs.ts
 function loggedText(text4) {
   const strings = (value2) => typeof value2 === "string" ? [value2] : value2 && typeof value2 === "object" ? Object.values(value2).flatMap(strings) : [];
@@ -1373,7 +1403,7 @@ function plannedSkips(plan, settings2) {
   for (const stage of order) {
     if (isOptInStage(stage)) continue;
     const setting = plan.followsStageSettings && SETTING_STAGES.includes(stage) ? settings2[stage] : void 0;
-    if (setting && !setting.run) skips[stage] = setting.reason ?? "turned off";
+    if (setting && !setting.run) skips[stage] = setting.reason ?? TURNED_OFF;
     else if (!plan.stages.includes(stage)) skips[stage] = plan.absentReason;
   }
   return skips;
@@ -1392,6 +1422,7 @@ var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
     init_target();
+    init_skip_reasons();
     STAGES = ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses", "report", "handoff", "finish"];
     PREREQUISITES = {
       plan: [],
@@ -12337,33 +12368,6 @@ var init_verification = __esm({
   }
 });
 
-// scripts/review/skip-reasons.ts
-function skipKind(reason) {
-  if (!reason) return "other";
-  if (reason === EXECUTE_NOT_NEEDED) return "on-demand";
-  if (reason === NEARBY_NO_LEADS) return "no-leads";
-  if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
-  if (reason === SETTINGS_OFF || reason === NO_RUNNING_THE_APP || reason.startsWith("subagents are off")) return "settings";
-  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A) return "headless";
-  if (reason === TRIVIAL) return "trivial";
-  return "other";
-}
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL;
-var init_skip_reasons = __esm({
-  "scripts/review/skip-reasons.ts"() {
-    "use strict";
-    EXECUTE_NOT_NEEDED = "Standard: the audit left no untested high-risk case";
-    NEARBY_NO_LEADS = "no nearby leads";
-    SETTINGS_OFF = "turned off in your reviewkit settings";
-    NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
-    HEADLESS_NO_PR_CODE = "headless review does not run PR code";
-    HEADLESS_PHASE_A = "headless Phase A";
-    BUDGET_SPENT = "review budget spent";
-    BUDGET_FINISHED = "reviewer finished at the review budget";
-    TRIVIAL = "trivial";
-  }
-});
-
 // scripts/review/settings.ts
 var settings_exports = {};
 __export(settings_exports, {
@@ -12583,11 +12587,11 @@ function secondExplainStage(run3, host = run3.config?.host) {
   const config = run3.config;
   if (!profileOf(run3).additions || !config?.stages.secondExplain) return { run: false };
   if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
-  if (run3.mode === "headless" && host === "codex") return { run: false, reason: "headless Codex cannot dispatch a distinct explainer model" };
+  if (run3.mode === "headless" && host === "codex") return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN };
   if (host) {
     const { explain, explainDeep } = config.models[host];
     if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
-      return { run: false, reason: "the configured explain and explainDeep models must be known and distinct" };
+      return { run: false, reason: SECOND_EXPLAIN_MODELS };
     }
   }
   return { run: true };
@@ -17986,7 +17990,6 @@ var init_stage_yield = __esm({
     init_profiles();
     init_logs();
     init_attribution();
-    init_profiles();
     init_skip_reasons();
     UNATTRIBUTED = "unattributed";
     zero2 = () => ({
@@ -18902,7 +18905,8 @@ function renderViews(model, reviewPages = {}) {
     !header.runs ? nothing(noRuns) : yv && yv.levels.length ? yv.levels.map(({ level, total, stages }) => `<h3>Level: ${esc(level)}</h3>` + table2(
       `Findings per input token by stage, ${level} reviews (over ${plural4(total.runs, "review")})`,
       ["Stage", "Reviews", "Input tokens", "Findings", "Accepted", "Filed", "Resolved", "Dismissed", "Open", "Confirmed", "Disputed", "Accepted per 1k input"],
-      [...stages, { stage: "all stages", ...total }].map((r2) => [
+      // Rows with only time or skips (stats --json has them) have nothing this table shows.
+      [...stages.filter((r2) => r2.inputTokens !== null || r2.findings > 0), { stage: "all stages", ...total }].map((r2) => [
         r2.stage,
         r2.runs,
         r2.inputTokens === null ? "not measured" : tokens2(r2.inputTokens),
@@ -19406,7 +19410,7 @@ function specContext(db, run3) {
 }
 function noNearbyLeadsFor(run3, stage, stages) {
   const workspace = join23(run3.root, run3.workspace);
-  return stage === "nearby" && emptyLeadSection(join23(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join23(workspace, "explain.md"), "Nearby leads") && (stages.some((row) => row.stage === "execute" && row.state === "skipped") || emptyLeadSection(join23(workspace, "execute.md"), "Nearby leads", true));
+  return stage === "nearby" && emptyLeadSection(join23(workspace, "plan.md"), "Noticed nearby (not this PR)") && emptyLeadSection(join23(workspace, "explain.md"), "Nearby leads") && (existsSync19(join23(workspace, "execute.md")) ? emptyLeadSection(join23(workspace, "execute.md"), "Nearby leads", true) : stages.some((row) => row.stage === "execute" && row.state === "skipped"));
 }
 function nearbyNotNeeded(run3, stage, stages) {
   return noNearbyLeadsFor(run3, stage, stages) ? NEARBY_NO_LEADS : null;
