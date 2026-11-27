@@ -332,20 +332,24 @@ describe('a cache that no longer holds', () => {
     mkdirSync(cache, { recursive: true })
     const day = 24 * 60 * 60 * 1000
     const now = Date.now()
-    const old = join(cache, 'old.json')
-    const fresh = join(cache, 'fresh.json')
-    const tmp = join(cache, 'x.json.1.a.tmp')
-    for (const p of [old, fresh, tmp]) writeFileSync(p, '{}')
-    utimesSync(old, new Date(now - 32 * day), new Date(now - 32 * day))
+    const name = (c: string) => `${c.repeat(32)}.json`
+    const old = join(cache, name('a'))
+    const fresh = join(cache, name('b'))
+    const tmp = join(cache, `${name('c')}.123.k3x.tmp`)
+    // Not the cache's names: never touched, however old.
+    const others = ['notes.txt', 'old.json', `${name('d')}.bak`].map((n) => join(cache, n))
+    for (const p of [old, fresh, tmp, ...others]) writeFileSync(p, '{}')
+    for (const p of [old, ...others]) utimesSync(p, new Date(now - 32 * day), new Date(now - 32 * day))
     utimesSync(tmp, new Date(now - 2 * day), new Date(now - 2 * day))
     pruneLogCache(cache, now)
-    expect(readdirSync(cache).sort()).toEqual(['.pruned', 'fresh.json'])
+    expect(readdirSync(cache).sort()).toEqual(['.pruned', name('b'), `${name('d')}.bak`, 'notes.txt', 'old.json'])
     writeFileSync(old, '{}')
     utimesSync(old, new Date(now - 32 * day), new Date(now - 32 * day))
     pruneLogCache(cache, now + day / 2)
-    expect(readdirSync(cache)).toContain('old.json')
+    expect(readdirSync(cache)).toContain(name('a'))
     pruneLogCache(cache, now + 2 * day)
-    expect(readdirSync(cache)).not.toContain('old.json')
+    expect(readdirSync(cache)).not.toContain(name('a'))
+    expect(readdirSync(cache)).toContain('notes.txt')
   })
 })
 
@@ -403,6 +407,33 @@ describe('a repository’s logs', () => {
     expect(streams[0].events.filter((e) => e.kind === 'usage')).toHaveLength(1)
     // The same, warm.
     expect(readLogs(repo).unrecognised).toBe(8)
+  })
+
+  it("count a subagent log of the review that gave nothing, every line unrecognised, and fall back to every log's count for one tied to nothing", () => {
+    mkdirSync(dirname(claudeLog()), { recursive: true })
+    writeFileSync(claudeLog(), jsonl(claudeLines(repo, 30, 1)))
+    // The review's session is main.jsonl's: its subagent's log, in a format we don't read.
+    const agent = join(dirname(claudeLog()), 'main', 'subagents', 'agent-a.jsonl')
+    mkdirSync(dirname(agent), { recursive: true })
+    writeFileSync(agent, jsonl(Array.from({ length: 5 }, (_, i) => ({ type: 'assistant', cwd: repo, uuid: `x${i}`, timestamp: '2026-11-10T12:00:00.000Z' }))))
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    const started = startRun(db, { repo: ensureRepo(db, repoKey(repo)), pr: 7, root: repo, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {} })
+    if (!('started' in started)) throw new Error('expected a new run')
+    expect(readLogs(repo).unrecognised).toBe(5)
+    let c = collectUsage(db, started.started)
+    expect(c.summary).not.toBeNull()
+    expect(c.gaps).toContain(UNRECOGNISED_IN_REVIEW)
+    expect(c.gaps).not.toContain(UNRECOGNISED_IN_LOGS)
+    expect(c.unrecognisedLines).toBe(5)
+    // The same lines in a log of another session, by its sessionId: tied to nothing of the review's.
+    rmSync(agent)
+    const stray = join(dirname(claudeLog()), 'stray.jsonl')
+    writeFileSync(stray, jsonl(Array.from({ length: 2 }, () => ({ type: 'assistant', cwd: repo, sessionId: 'elsewhere' }))))
+    c = collectUsage(db, started.started)
+    expect(c.gaps).toContain(UNRECOGNISED_IN_LOGS)
+    expect(c.gaps).not.toContain(UNRECOGNISED_IN_REVIEW)
+    expect(c.unrecognisedLines).toBe(2)
+    db.close()
   })
 
   it("report unrecognised lines in the review's own logs, else in all of them, in a gap with no number in it", () => {
