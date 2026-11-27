@@ -110,6 +110,7 @@ function runLines(runs: RunCounts, of: string): Line[] {
     ...(abandoned.cancelled ? [line('cancelled', abandoned.cancelled, true)] : []),
     ...(abandoned.replaced ? [line('replaced', abandoned.replaced, true)] : []),
     ...(abandoned.setupFailed ? [line('setup failed', abandoned.setupFailed, true)] : []),
+    ...(abandoned.stale ? [line('expired', abandoned.stale, true)] : []),
     ...(abandoned.unknown ? [line('why not recorded', abandoned.unknown, true)] : []),
   ]
 }

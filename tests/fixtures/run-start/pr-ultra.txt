@@ -29,6 +29,8 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
   "incremental": false,
   "mode": "interactive",
   "waitingFor": "confirmation",
+  "waitingReason": "confirm the estimate",
+  "waitingSince": "<time>",
   "previous": null,
   "scope": null,
   "config": {
@@ -474,6 +476,8 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   "mode": "interactive",
   "coordinatorSession": "<uuid>",
   "waitingFor": "confirmation",
+  "waitingReason": "confirm the estimate",
+  "waitingSince": "<time>",
   "previous": null,
   "scope": null,
   "config": {

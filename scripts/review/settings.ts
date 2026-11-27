@@ -34,7 +34,20 @@ export type Models = Record<Host, Record<ModelRole, string>>
 export interface Retention {
   perPr?: number
   days?: number
+  /**
+   * Days an unfinished interactive run may wait (for its estimate, or for you
+   * at closeout) or sit idle before it is settled: finished with what it left
+   * undone if its report was delivered, else abandoned as stale (#153).
+   * Unset: DEFAULT_UNFINISHED_DAYS.
+   */
+  unfinishedDays?: number
 }
+
+/** How long an unfinished interactive run may wait or sit idle before a sweep settles it, unless `retention.unfinishedDays` says otherwise (#153). */
+export const DEFAULT_UNFINISHED_DAYS = 7
+
+/** The cutoff for unfinished runs, in days (Retention `unfinishedDays`). */
+export const unfinishedDays = (settings: Pick<UserSettings, 'retention'>): number => settings.retention.unfinishedDays ?? DEFAULT_UNFINISHED_DAYS
 
 export type BudgetLevel = ReviewLevel
 
@@ -208,9 +221,10 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
 
   if (isObject(partial.retention)) {
     for (const [key, value] of Object.entries(partial.retention)) {
-      if (key === 'perPr' || key === 'days') {
+      if (key === 'perPr' || key === 'days' || key === 'unfinishedDays') {
         if (value === null) continue
-        if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+        // An unfinished run gets at least a day: 0 would settle a review while its session is still at work.
+        if (typeof value === 'number' && Number.isSafeInteger(value) && value >= (key === 'unfinishedDays' ? 1 : 0)) {
           settings.retention[key] = value
           continue
         }

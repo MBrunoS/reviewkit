@@ -86,6 +86,25 @@ describe('Home', () => {
     empty.app.unmount()
   })
 
+  it('offers to finish a delivered review waiting for you, with what for, instead of following it (#153)', async () => {
+    const waiting: RunSummary = { id: '9-1', state: 'active', subject: 'PR #9', pr: 9, target: 'pr-9', level: 'deep', codeFindings: true, createdAt: '2026-11-26T10:00:00.000Z', finishedAt: null, findings: 0, head: 'abc', waitingFor: 'reviewer', waitingReason: '2 issue drafts', deliveredAt: '2026-11-26T10:20:00.000Z' }
+    const home = open({ columns: 100, rows: 30 }, { active: [waiting] })
+    await settle()
+    // Issue drafts need the agent: Home says to answer it, not that it finishes here.
+    expect(home.frame()).toMatch(/Answer the review waiting for you\s+PR #9 · 2 issue drafts !/)
+    expect(home.frame()).not.toContain('Follow the running review')
+    home.app.unmount()
+    // Delivered before the CLI recorded why: still waiting for you, at closeout.
+    const legacy = open({ columns: 100, rows: 30 }, { active: [{ ...waiting, waitingFor: undefined, waitingReason: undefined }] })
+    await settle()
+    expect(legacy.frame()).toMatch(/Finish the review waiting for you\s+PR #9 · closeout !/)
+    legacy.app.unmount()
+    const confirming = open({ columns: 100, rows: 30 }, { active: [{ ...waiting, waitingFor: 'confirmation', waitingReason: 'confirm the estimate', deliveredAt: undefined }] })
+    await settle()
+    expect(confirming.frame()).toMatch(/Answer the review waiting for you\s+PR #9 · confirm the estimat/)
+    confirming.app.unmount()
+  })
+
   it('opens each entry, and comes back to Home: from the sidebar, which esc reaches, or with esc from the start wizard', async () => {
     const { app, press } = open({ columns: 100, rows: 30 })
     await settle()

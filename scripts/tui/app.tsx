@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
 import { copyText, type Copied } from './clipboard'
+import { waitsForYou } from './model'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary, type TargetSummary } from './source'
 import { Home } from './screens/Home'
 import { countOf, ReportBrowser, RUNS, STAGES, targetCrumb, targetTabs, verdictBadges, type ReportMemory } from './screens/ReportBrowser'
@@ -202,7 +203,8 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   // No New review entry: ctrl-n starts one from any screen, and Home's first entry does too.
   const nav: NavEntry[] = [
     { id: 'home', label: 'Home' },
-    { id: 'run', label: 'Review', live: going.length > 0, ...(runs.length || screen.name === 'run' ? {} : { reason: 'no review yet' }) },
+    // Live while a run works; one that only waits for you isn't running (#153).
+    { id: 'run', label: 'Review', live: going.some((run) => !waitsForYou(run)), ...(runs.length || screen.name === 'run' ? {} : { reason: 'no review yet' }) },
     { id: 'history', label: 'History' },
     { id: 'usage', label: 'Usage' },
     { id: 'settings', label: 'Settings', ...(setup ? {} : { reason: 'settings can’t be read here' }) },

@@ -9,9 +9,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { copiedMessage } from '../clipboard'
 import { runLevelText } from '../history'
-import { safeText, truncate, wrap } from '../model'
+import { runState, safeText, truncate, waitsForYou, wrap } from '../model'
 import {
-  checkpointLines, duration, REVERT_TONE, runLine, settled, STAGE_TONE, stageDetail, stageElapsed, tokensLine,
+  checkpointLines, deliveredLines, duration, REVERT_TONE, runLine, settled, STAGE_TONE, stageDetail, stageElapsed, tokensLine,
   type RunProgress as Progress, type StageUsage, type Usage,
 } from '../progress'
 import { formatTokens } from '../../review/usage'
@@ -169,6 +169,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   const quiet = progress ? stalledFor(progress, now) : undefined
   const checkpoint = progress ? [
     ...checkpointLines(progress),
+    ...deliveredLines(progress),
     ...(quiet ? [`Nothing has happened for ${quiet}: the session running it may have stopped. R copies how to resume it in your agent; F finishes it once its report is done and nothing needs you; x cancels it, keeping its work.`] : []),
   ].flatMap((text) => wrap(text, stagesWidth - PANE_X - 2)) : []
   // Tall enough, the selected stage's state is a pane of its own under the stages.
@@ -301,8 +302,9 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   const focusRow = linked ? at * 2 : at
 
   const doneOf = `${progress.stages.filter((s) => s.state === 'done').length}/${progress.stages.length}`
-  const headerRight = header?.node ? header.node : width >= 70 ? <Badge tone={line.tone === 'accent' ? 'info' : line.tone}>{lineGlyph} {progress.state === 'active' ? 'running' : progress.state}</Badge> : undefined
-  const headerRightWidth = header?.node ? header.width : width >= 70 ? badgeWidth(`x ${progress.state === 'active' ? 'running' : progress.state}`) : 0
+  const stateWord = runState({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor })
+  const headerRight = header?.node ? header.node : width >= 70 ? <Badge tone={line.tone === 'accent' ? 'info' : line.tone}>{lineGlyph} {stateWord}</Badge> : undefined
+  const headerRightWidth = header?.node ? header.width : width >= 70 ? badgeWidth(`x ${stateWord}`) : 0
 
   return (
     <Shell
@@ -392,7 +394,8 @@ const title = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
 
 /** How long a run still going has sat with no stage running, from STALLED_AFTER_MS on; undefined before. */
 function stalledFor(progress: Progress, now: number): string | undefined {
-  if (progress.state !== 'active' || progress.stages.some((s) => s.state === 'running')) return undefined
+  // A run waiting for you isn't stalled: it says what it waits for instead.
+  if (progress.state !== 'active' || progress.stages.some((s) => s.state === 'running') || waitsForYou({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor, waitingReason: progress.waitingReason })) return undefined
   const last = Math.max(Date.parse(progress.createdAt), ...progress.stages.map((s) => Date.parse(s.endedAt ?? s.startedAt ?? '') || 0))
   return now - last >= STALLED_AFTER_MS ? duration(now - last) : undefined
 }
