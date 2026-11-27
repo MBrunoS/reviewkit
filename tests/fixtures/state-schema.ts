@@ -1,4 +1,4 @@
-import type { Db } from '../../scripts/review/state'
+import type { Db } from '../../scripts/review/db'
 
 // Old-schema fixtures start from a current database and remove later migrations.
 export function dropOwnershipColumns(db: Db): void {
