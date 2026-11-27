@@ -11,10 +11,10 @@
  * Every checkout and worktree of one repository resolves to the same repo
  * key (repoKey).
  */
-import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { git as runGit } from './proc'
 
 export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.REVIEWKIT_DATA_DIR) return env.REVIEWKIT_DATA_DIR
@@ -92,7 +92,7 @@ export function normaliseRemote(url: string): string {
 export function repoKey(root: string): string {
   const git = (args: string[]) => {
     try {
-      return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+      return runGit(args, { cwd: root, stderr: 'ignore' })
     } catch {
       return ''
     }

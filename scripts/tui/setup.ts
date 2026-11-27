@@ -10,7 +10,7 @@
 import type { Check } from '../review/doctor'
 import { applySettingsPatch, loadSettings, settingsInForce, type SettingsInForce, type SettingsPatch, type UserSettings } from '../review/settings'
 import { safeText, sanitize } from './model'
-import { spawnGroup, stopGroup } from './process-group'
+import { spawnGroup, stopGroup } from '../review/process-group'
 import { cliBundle } from './source'
 
 export type { Check, SettingsInForce, SettingsPatch, UserSettings }

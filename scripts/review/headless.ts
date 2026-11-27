@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { accessSync, constants, readFileSync, realpathSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
+import { gh } from './proc'
 import { validateReviewArtifacts, type Review } from './check-review'
 import { COMMANDS, toolRoot } from './cli'
 import { LEVEL_FLAGS, levelOverride, type ReviewLevel } from './depth'
@@ -433,11 +434,9 @@ export async function watch({ positionals, values }: Args): Promise<void> {
   const options = optionsOf(values)
   requireHost(options.host)
   await inRepository(async (db, repo, root, database, signal) => {
-    const pages = JSON.parse(execFileSync('gh', [
-      'api', '--paginate', '--slurp', 'repos/{owner}/{repo}/pulls?state=open&per_page=100',
-    ], {
-      cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'],
-      env: { ...process.env, GH_PROMPT_DISABLED: '1' },
+    // Every page of open PRs: a large repository's list takes a while, so it gets longer than gh's usual minute.
+    const pages = JSON.parse(gh(['api', '--paginate', '--slurp', 'repos/{owner}/{repo}/pulls?state=open&per_page=100'], {
+      cwd: root, trim: false, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60_000,
     })) as OpenPr[][]
     const open = pages.flat().filter((pr) => Number.isSafeInteger(pr.number) && pr.number > 0 && isHead(pr.head.sha))
     const toHead = (pr: OpenPr) => ({ pr: pr.number, head: pr.head.sha })

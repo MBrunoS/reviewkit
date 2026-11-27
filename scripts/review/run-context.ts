@@ -1,16 +1,24 @@
-import { execFileSync } from 'node:child_process'
 import { usageError } from './args'
+import { git } from './proc'
 import { parseRunId } from './runs'
 import { openRepoDb, type Db } from './db'
 import { getRun, type Run } from './run-records'
-import { noInput } from './spawn'
 
 /** The top of the git repository the command runs in, or an error that says to run it inside one. */
 export function repoRoot(): string {
   try {
-    return execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: noInput('pipe') }).trim()
+    return git(['rev-parse', '--show-toplevel'], { cwd: process.cwd(), stderr: 'pipe' })
   } catch {
     throw new Error(`${process.cwd()} is not inside a git repository. Run reviewkit from the repository under review`)
+  }
+}
+
+/** The top of the git repository the command runs in, or undefined outside one. */
+export function tryRepoRoot(): string | undefined {
+  try {
+    return repoRoot()
+  } catch {
+    return undefined
   }
 }
 

@@ -7,14 +7,14 @@
  * The start wizard's preview runs this bundle again in a child process, as
  * `previewChild` (start-preview.ts), so it is exported here.
  */
-import { spawnSync } from 'node:child_process'
 import { basename } from 'node:path'
 import { render } from 'ink'
 import { usageError, type Args } from '../review/args'
+import { git } from '../review/proc'
 import { App } from './app'
 import { parseRunId } from '../review/runs'
 import { initialRun, openSource, safeSource } from './source'
-import { keptCommands, keptGroups, waitingMessage } from './process-group'
+import { keptCommands, keptGroups, waitingMessage } from '../review/process-group'
 import { openStarter } from './start-preview'
 import { openSetup } from './setup'
 import { MODE, PLAIN, screenColors } from './theme'
@@ -24,8 +24,10 @@ export { previewChild } from './start-preview'
 /** "my-app · main": the checkout's folder and its branch, for the header. Nothing when git can't say. */
 export function repoName(root: string): string {
   const name = basename(root)
-  const branch = spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8', timeout: 2000 })
-  const head = branch.status === 0 ? branch.stdout.trim() : ''
+  let head = ''
+  try {
+    head = git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, stderr: 'ignore', timeout: 2000 })
+  } catch { /* no commits yet, or git is slow: the folder alone */ }
   return head && head !== 'HEAD' ? `${name} · ${head}` : name
 }
 
