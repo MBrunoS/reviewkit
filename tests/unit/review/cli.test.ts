@@ -455,6 +455,15 @@ describe('saved review analytics', () => {
     expect(invalid.stderr).toContain('rates need a currency code')
   })
 
+  it('pairs heads reviewed twice with --pairs, reading saved records only, and refuses run ids with it', () => {
+    const empty = run('compare', '--pairs')
+    expect(empty.status, empty.stderr).toBe(0)
+    expect(empty.stdout).toContain('No head was reviewed twice by measured runs')
+    expect(JSON.parse(run('compare', '--pairs', '--json').stdout)).toEqual({ paired: 0, unmeasured: 0, pairs: [], byVariation: [] })
+    expect(run('compare', '--pairs', '1-1').stderr).toContain('compare --pairs [--all-repos] [--json]')
+    expect(run('compare', '1-1', '1-2', '--all-repos').stderr).toContain('usage: reviewkit compare')
+  })
+
   it('collects draft usage on demand and compares shared settings when a host is unknown', () => {
     const config = {
       schema: 1 as const, version: '0.2.0', diffBytes: 100,
