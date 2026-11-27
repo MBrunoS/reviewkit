@@ -9,6 +9,7 @@ import type { RunState, Stage, StageState } from '../review/runs'
 import { formatTokens } from '../review/usage-format'
 import type { Tone } from './model'
 import type { RunSummary } from './source'
+import { resumeLines } from './start'
 
 export interface StageProgress {
   stage: Stage
@@ -69,6 +70,12 @@ export interface RunProgress {
   waitingFor?: string
   /** What it waits for, in words ("2 issue drafts"), when the CLI recorded it (#153). */
   waitingReason?: string
+  /**
+   * Active and interactive, with no agent session holding it and no stage ever
+   * begun: `run start` (the TUI's wizard, or a terminal) set it up and nobody
+   * has resumed it yet. Nothing will move until an agent does.
+   */
+  unclaimed?: boolean
   disposition?: string
   dispositionDetail?: string
   dispositionAt?: string
@@ -193,6 +200,7 @@ export function runLine(progress: RunProgress, now: number): { text: string; ton
     case 'preparing':
       return { text: `Preparing the workspace · ${elapsed}`, tone: 'accent' }
     case 'active':
+      if (progress.unclaimed) return { text: `Not started: no agent is running this review yet · ${elapsed}`, tone: 'warn' }
       if (progress.activity === 'draft') return { text: `Headless draft ready; finish it from an agent session · ${elapsed}`, tone: 'accent' }
       if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}, in the agent session · ${elapsed}`, tone: 'warn' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
@@ -235,6 +243,19 @@ export function tokensLine(budget: BudgetProgress, gaps: string[], measuredAgo?:
 
 export const REVERT_TONE: Record<RevertState, Tone | 'muted' | 'accent'> = {
   off: 'muted', waiting: 'muted', 'not run': 'muted', running: 'accent', done: 'good',
+}
+
+/**
+ * What to do about a run no agent has picked up: the TUI only follows a
+ * review, so say at once how to hand it to an agent rather than look busy.
+ */
+export function unclaimedLines(progress: RunProgress): string[] {
+  if (progress.state !== 'active' || !progress.unclaimed) return []
+  return [
+    'No agent session has picked this run up, so no stage will start: this screen only follows a review, an agent runs it. In the repository, ask your agent to resume it (R copies the line):',
+    ...resumeLines(progress.run.id).map((line) => line.trim()),
+    'x cancels it instead, keeping its work.',
+  ]
 }
 
 /** What to do about a delivered run waiting for you, under its status line, where it wraps (#153). */

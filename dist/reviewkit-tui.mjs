@@ -34917,6 +34917,7 @@ function revertSetting() {
     return DEFAULT_SETTINGS.stages.revertCheck;
   }
 }
+var unclaimed = (run3, state, stages) => state === "active" && run3.mode === "interactive" && !run3.coordinatorSession && !stages.some((s) => s.startedAt);
 function progressOf(db, run3, measured, settingOn) {
   const stages = stagesOf(db, run3.key);
   const details = runDetails(db, run3, stages);
@@ -34955,6 +34956,7 @@ function progressOf(db, run3, measured, settingOn) {
     ...details.activity ? { activity: details.activity } : {},
     ...details.waitingFor ? { waitingFor: details.waitingFor } : {},
     ...details.waitingReason ? { waitingReason: details.waitingReason } : {},
+    ...unclaimed(run3, details.state, stages) ? { unclaimed: true } : {},
     ...details.disposition ? { disposition: details.disposition } : {},
     ...details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {},
     ...details.dispositionAt ? { dispositionAt: details.dispositionAt } : {},
@@ -37649,6 +37651,7 @@ function runLine2(progress, now2) {
     case "preparing":
       return { text: `Preparing the workspace \xB7 ${elapsed}`, tone: "accent" };
     case "active":
+      if (progress.unclaimed) return { text: `Not started: no agent is running this review yet \xB7 ${elapsed}`, tone: "warn" };
       if (progress.activity === "draft") return { text: `Headless draft ready; finish it from an agent session \xB7 ${elapsed}`, tone: "accent" };
       if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}, in the agent session \xB7 ${elapsed}`, tone: "warn" };
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}`, tone: "warn" };
@@ -37684,6 +37687,14 @@ var REVERT_TONE = {
   running: "accent",
   done: "good"
 };
+function unclaimedLines(progress) {
+  if (progress.state !== "active" || !progress.unclaimed) return [];
+  return [
+    "No agent session has picked this run up, so no stage will start: this screen only follows a review, an agent runs it. In the repository, ask your agent to resume it (R copies the line):",
+    ...resumeLines(progress.run.id).map((line) => line.trim()),
+    "x cancels it instead, keeping its work."
+  ];
+}
 function deliveredLines(progress) {
   if (progress.state !== "active" || !progress.run.deliveredAt) return [];
   return [progress.waitingReason ? `Closeout needs you for ${progress.waitingReason}: answer in your agent (R copies how to resume it), or say "--finish" there later.` : "Only closeout is left: F finishes it if nothing needs you; R copies how to resume it in your agent."];
@@ -37799,6 +37810,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   const stagesWidth = body.width;
   const quiet = progress ? stalledFor(progress, now2) : void 0;
   const checkpoint2 = progress ? [
+    ...unclaimedLines(progress),
     ...checkpointLines(progress),
     ...deliveredLines(progress),
     ...quiet ? [`Nothing has happened for ${quiet}: the session running it may have stopped. R copies how to resume it in your agent; F finishes it once its report is done and nothing needs you; x cancels it, keeping its work.`] : []
@@ -38013,7 +38025,7 @@ function stageRows(stage, now2, spent, measured) {
 }
 var title2 = (name) => name.charAt(0).toUpperCase() + name.slice(1);
 function stalledFor(progress, now2) {
-  if (progress.state !== "active" || progress.stages.some((s) => s.state === "running") || waitsForYou({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor, waitingReason: progress.waitingReason })) return void 0;
+  if (progress.state !== "active" || progress.unclaimed || progress.stages.some((s) => s.state === "running") || waitsForYou({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor, waitingReason: progress.waitingReason })) return void 0;
   const last = Math.max(Date.parse(progress.createdAt), ...progress.stages.map((s) => Date.parse(s.endedAt ?? s.startedAt ?? "") || 0));
   return now2 - last >= STALLED_AFTER_MS ? duration2(now2 - last) : void 0;
 }

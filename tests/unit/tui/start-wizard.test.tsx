@@ -130,7 +130,7 @@ describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
     // enter follows the run it started.
     const progress = await view.press(KEY.enter)
     expect(progress).toMatch(/review  ›  [0-9a-f]{7}\.\.[0-9a-f]{7}/)
-    expect(progress).toContain('Next: plan')
+    expect(progress).toContain('Not started: no agent is running this review yet')
     view.close()
   }, 60_000)
 })
