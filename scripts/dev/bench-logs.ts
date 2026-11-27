@@ -162,6 +162,9 @@ function main() {
     if (!('started' in result)) throw new Error('expected a new run')
     const run = result.started
     mkdirSync(join(repo, run.workspace), { recursive: true })
+    // The budget, set before there is any usage to refuse it by.
+    const set = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundles[0], 'budget', run.id, '--continue', '50_000_000', '--json'], { cwd: repo, env, encoding: 'utf8' })
+    if (set.status !== 0) throw new Error(`budget: ${set.stderr}`)
 
     // About 60% Claude Code, 40% Codex, in files of about 25 MB.
     const claudeDir = join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'))
@@ -195,9 +198,6 @@ function main() {
 
     const preload = join(dir, 'rss.mjs')
     writeFileSync(preload, "import { writeFileSync } from 'node:fs'\nprocess.on('exit', () => writeFileSync(process.env.BENCH_RSS_OUT, JSON.stringify(process.resourceUsage())))\n")
-    const bin = (bundle: string, ...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { cwd: repo, env, encoding: 'utf8' })
-    const set = bin(bundles[0], 'budget', run.id, '--continue', '50_000_000', '--json')
-    if (set.status !== 0) throw new Error(`budget: ${set.stderr}`)
 
     const commands: [string, string[]][] = [
       ['`next <run> --json` (budget checkpoint)', ['next', run.id, '--json']],
