@@ -27,6 +27,7 @@ import { levelTraits } from './profiles'
 import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type RouteRecord } from './lite-misses'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
+import { stageOutputsOf, type StageOutputs } from './stage-outputs'
 import type { Db } from './db'
 import { getRun, publicRunConfig, reviewRecordOf, stagesOf, type Run, type RunConfig } from './run-records'
 import { finishedRunsWhere, runEstimateOf, usageCollectionOf, type RunFilter } from './history'
@@ -180,6 +181,12 @@ export interface StatsRun {
    * version 1 shipped, so older documents may lack it.
    */
   escalates?: StatsEscalation | null
+  /**
+   * What plan and audit produced, counted from their outputs when each was
+   * done (stage-outputs.ts, #149). Empty for runs before it was recorded.
+   * Added after version 1 shipped, so older documents may lack it.
+   */
+  stageOutputs?: StageOutputs
 }
 
 export interface StatsEscalation {
@@ -361,6 +368,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     liteSuggestion: levelTraits(run.level).recordsCoverage ? suggestionOf(run) : null,
     fastApproval,
     escalates,
+    stageOutputs: stageOutputsOf(db, run.key),
   }
 }
 
@@ -514,7 +522,7 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2)
 }
 
-const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n)
+export const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n)
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
 /** The text `reviewkit status --verbose` prints: reviews by level and scope, median tokens, heaviest stages and models, stage failures, finding outcomes. */
@@ -628,6 +636,19 @@ export function statsSummary(doc: StatsExport): string[] {
       for (const row of [...stages, { stage: 'all stages', ...total }]) {
         lines.push([row.stage, row.inputTokens === null ? 'n/a' : tokens(row.inputTokens), row.findings, row.uniqueFindings ?? 'n/a', row.blockers ?? 'n/a', row.accepted,
           row.uniqueAccepted ?? 'n/a', row.dismissed, row.open, per1k(row.acceptedPer1kInputTokens), minutes(row.elapsedMs ?? null), skips(row.skipped ?? {})].join('\t'))
+      }
+      for (const { stage, outputs } of stages) {
+        if (!outputs) continue
+        // A count some runs didn't record says how many it covers.
+        const over = (field: keyof NonNullable<typeof outputs.known>) => outputs.known?.[field] === undefined ? '' : ` in ${plural(outputs.known[field]!, 'run')}`
+        const known = (n: number | undefined, words: string) => n === undefined ? [] : [`${n} ${words}`]
+        const parts = [
+          ...known(outputs.casesPlanned, `cases planned${over('casesPlanned')}${outputs.highRiskCases === undefined ? '' : ` (H: ${outputs.highRiskCases}${over('highRiskCases')})`}`),
+          ...(outputs.casesMapped === undefined ? [] : [`${outputs.casesMapped} of ${outputs.casesAssessed} cases mapped to a test${over('casesMapped')}`]),
+          ...known(outputs.untestedHighRisk, `untested high-risk${over('untestedHighRisk')}`),
+          ...(outputs.revertTests ? [`revert check tests${over('revertTests')}: ${Object.entries(outputs.revertTests).map(([verdict, n]) => `${verdict} ${n}`).join(', ')}`] : []),
+        ]
+        if (parts.length) lines.push(`${stage} produced, over ${plural(outputs.runs, 'run')}: ${parts.join('; ')}`)
       }
     }
   }

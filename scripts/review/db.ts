@@ -125,7 +125,8 @@ const INLINE_REASON_SCHEMA_VERSION = 20
 const TARGETS_SCHEMA_VERSION = 21
 const DISMISSAL_KINDS_SCHEMA_VERSION = 22
 const WAITING_REASON_SCHEMA_VERSION = 23
-export const SCHEMA_VERSION = WAITING_REASON_SCHEMA_VERSION
+const STAGE_OUTPUTS_SCHEMA_VERSION = 24
+export const SCHEMA_VERSION = STAGE_OUTPUTS_SCHEMA_VERSION
 
 function reviewRecords(db: Db): void {
   db.exec(`
@@ -287,6 +288,16 @@ export function openDb(path: string): Db {
         if (version < WAITING_REASON_SCHEMA_VERSION) db.exec(`
           ALTER TABLE runs ADD COLUMN waiting_reason TEXT;
           ALTER TABLE runs ADD COLUMN waiting_since TEXT;
+        `)
+        // What plan and audit produced, counted from their outputs when each is done (stage-outputs.ts, #149).
+        if (version < STAGE_OUTPUTS_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE IF NOT EXISTS stage_outputs (
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            stage TEXT NOT NULL,
+            outputs_json TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            PRIMARY KEY (run, stage)
+          );
         `)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })

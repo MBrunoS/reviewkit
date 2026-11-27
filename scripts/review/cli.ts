@@ -238,10 +238,10 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     subcommands: CHECK_COMMANDS,
   },
   compare: {
-    usage: 'compare <before-run> <after-run> [--rates <file>] [--json]',
-    summary: 'compare the usage, timing, settings and findings of two reviews',
+    usage: 'compare <before-run> <after-run> [--rates <file>] [--json] | compare --pairs [--all-repos] [--json]',
+    summary: 'compare two reviews, or (--pairs) every head reviewed twice',
     audience: 'user',
-    options: { rates: value, json: flag },
+    options: { rates: value, json: flag, pairs: flag, 'all-repos': flag },
     load: () => import('./compare'),
   },
   'revert-check': withForms({

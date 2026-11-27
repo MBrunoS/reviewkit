@@ -8,7 +8,11 @@ import { matchFindings } from './fingerprint'
 import { estimateCost, ratesFrom, type Rates } from './rates'
 import { repoRoot } from './run-context'
 import { parseRunId, type StageRow } from './runs'
-import { openRepoDb } from './db'
+import { dbPath } from './repo'
+import { openDb, openRepoDb, type Db } from './db'
+import { runPairs, pairsText } from './pairs'
+import { statsExport, tokens } from './stats-export'
+import type { RunFilter } from './history'
 import { getRun, publicRunConfig, reviewRecordOf, stagesOf, type Run } from './run-records'
 import { runEstimateOf, usageCollectionOf } from './history'
 import { estimateAgainstActual, formatTable } from './usage-format'
@@ -148,10 +152,36 @@ const findingLabel = (finding: Review['findings'][number]) => {
   return `[${finding.category}, ${finding.risk}${verification ? `, ${verification}` : ''}] ${finding.rule} ${location}`.trimEnd()
 }
 
+const USAGE = 'usage: reviewkit compare <before-run> <after-run> [--rates <file>] [--json] | compare --pairs [--all-repos] [--json]'
+
+/** `compare --pairs`: every head reviewed twice, paired and added up by what the pair varies (pairs.ts). Reads saved records only. */
+function pairsMain(values: Args['values']): void {
+  let db: Db
+  const filter: RunFilter = {}
+  if (values['all-repos']) db = openDb(dbPath())
+  else {
+    const opened = openRepoDb(repoRoot())
+    db = opened.db
+    filter.repo = opened.repo
+  }
+  try {
+    const result = runPairs(statsExport(db, filter).runs)
+    if (values.json) console.log(JSON.stringify(result, null, 2))
+    else console.log(stripVTControlCharacters(pairsText(result, tokens).join('\n')))
+  } finally {
+    db.close()
+  }
+}
+
 export function main({ positionals, values }: Args): void {
+  if (values.pairs) {
+    if (positionals.length || values.rates !== undefined) usageError(USAGE)
+    return pairsMain(values)
+  }
+  if (values['all-repos']) usageError(USAGE)
   const [left, right] = positionals
   if (positionals.length !== 2 || !parseRunId(left) || !parseRunId(right)) {
-    usageError('usage: reviewkit compare <before-run> <after-run> [--rates <file>] [--json]')
+    usageError(USAGE)
   }
   const rates = typeof values.rates === 'string' ? ratesFrom(values.rates) : undefined
   const { db, repo } = openRepoDb(repoRoot())

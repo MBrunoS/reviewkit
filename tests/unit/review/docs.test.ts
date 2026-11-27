@@ -182,7 +182,7 @@ describe('architecture.md', () => {
   })
 
   it('names every table of the state database, and only those', () => {
-    const tables = [...read('scripts/review/db.ts').matchAll(/CREATE TABLE (\w+)/g)].map((m) => m[1]).sort()
+    const tables = [...read('scripts/review/db.ts').matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/g)].map((m) => m[1]).sort()
     expect(tables.length).toBeGreaterThan(10)
     const listed = architecture.split('\n').find((line) => line.startsWith('- **Tables:**'))!
     // A table is named as the subject of its sentence: "`runs` holds …", "`a`, `b` and `c` hold …".
