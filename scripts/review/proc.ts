@@ -26,6 +26,8 @@
  * there, not a failure (tests/unit/review/proc.test.ts lists it).
  */
 import { execFile, spawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
+import { delimiter, join } from 'node:path'
 import { noInput } from './spawn'
 
 /** Runs `git` or `gh` and returns its output, trimmed unless `trim` is false. */
@@ -155,5 +157,13 @@ export function runAsync(cmd: 'git' | 'gh', args: readonly string[], { cwd, env 
       const why = (error as { killed?: boolean }).killed && !signal?.aborted ? `timed out after ${duration(timeout)}` : firstLine(stderr) ?? error.message
       reject(new ProcError(described(cmd, args), why, status, stdout, stderr, code))
     })
+  })
+}
+
+/** Whether a program is on PATH and executable, without running it: `claude` or `codex` before a launch. */
+export function onPath(program: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.PATH ?? '').split(delimiter).some((dir) => {
+    if (!dir) return false
+    try { accessSync(join(dir, program), constants.X_OK); return true } catch { return false }
   })
 }

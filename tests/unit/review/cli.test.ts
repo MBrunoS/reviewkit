@@ -187,7 +187,7 @@ describe('the bundled CLI', () => {
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
       'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding status',
-      'check config', 'compare', 'revert-check --base', 'export', 'settings', 'doctor', 'cleanup',
+      'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
       'run wait', 'run resume', 'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',

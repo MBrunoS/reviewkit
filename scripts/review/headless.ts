@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { accessSync, constants, readFileSync, realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
-import { gh } from './proc'
+import { gh, onPath } from './proc'
 import { validateReviewArtifacts, type Review } from './check-review'
 import { COMMANDS, toolRoot } from './cli'
 import { LEVEL_FLAGS, levelOverride, type ReviewLevel } from './depth'
@@ -31,11 +31,7 @@ interface Options {
 
 const isHead = (head: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
 
-function installed(host: Host): boolean {
-  return (process.env.PATH ?? '').split(delimiter).some((dir) => {
-    try { accessSync(join(dir, host), constants.X_OK); return true } catch { return false }
-  })
-}
+const installed = (host: Host): boolean => onPath(host)
 
 function requireHost(host: Host): void {
   if (!installed(host)) throw new Error(`could not find ${host} on PATH; install and authenticate the agent first`)
