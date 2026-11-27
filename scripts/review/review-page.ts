@@ -39,7 +39,7 @@ import { getRun, reviewRecordOf, runsOf, stagesOf, type Run } from './run-record
 import { usageCollectionOf } from './history'
 import { caseOutcome } from './testing-report'
 import { reviewReportProfile, type PageLayout } from './profiles'
-import type { Tokens } from './usage'
+import type { Tokens } from './logs'
 
 export const REVIEW_PAGE_USAGE = 'usage: reviewkit report <run|pr> --html [--open] [--out <file>]'
 

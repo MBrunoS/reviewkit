@@ -20610,6 +20610,96 @@ var init_settings = __esm({
   }
 });
 
+// scripts/review/logs.ts
+var noTokens, addTokens, inputOf, RUN_STEM, RUN_ID, STAGE_NAMES, REPLY_LINE;
+var init_logs = __esm({
+  "scripts/review/logs.ts"() {
+    "use strict";
+    init_target();
+    init_runs();
+    noTokens = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+    addTokens = (a, b) => {
+      a.input += b.input;
+      a.cacheWrite += b.cacheWrite;
+      a.cacheRead += b.cacheRead;
+      a.output += b.output;
+    };
+    inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
+    RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
+    RUN_ID = String.raw`${RUN_STEM}-\d+`;
+    STAGE_NAMES = STAGES.join("|");
+    REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
+  }
+});
+
+// scripts/review/rates.ts
+import { readFileSync as readFileSync6 } from "node:fs";
+function ratesFrom(path) {
+  const data = JSON.parse(readFileSync6(path, "utf8"));
+  const date = data?.asOf && Date.parse(data.asOf);
+  if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
+    throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
+  }
+  return data;
+}
+function estimateCost(summary, rates) {
+  if (!summary?.rows.length) return { amount: null, missingModels: [] };
+  let amount = 0;
+  const missing = /* @__PURE__ */ new Set();
+  for (const { model, tokens: tokens2 } of summary.rows) {
+    if (!knownModel(model) || !Object.hasOwn(rates.models, model)) {
+      missing.add(model || "unknown");
+      continue;
+    }
+    for (const kind of tokenKinds) amount += tokens2[kind] / 1e6 * rates.models[model][kind];
+  }
+  return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() };
+}
+var tokenKinds, formatAmount;
+var init_rates = __esm({
+  "scripts/review/rates.ts"() {
+    "use strict";
+    init_verification();
+    tokenKinds = ["input", "cacheWrite", "cacheRead", "output"];
+    formatAmount = (n) => n >= 1 || n === 0 ? n.toFixed(2) : n.toPrecision(2);
+  }
+});
+
+// scripts/review/attribution.ts
+var STAGES2, RANK, CLI, SKILL_MARKER, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
+var init_attribution = __esm({
+  "scripts/review/attribution.ts"() {
+    "use strict";
+    init_runs();
+    init_logs();
+    STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
+    RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
+    CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
+    SKILL_MARKER = new RegExp(String.raw`skills\/review-(${STAGES.filter((s) => s !== "report" && s !== "finish").join("|")})\/SKILL\.md`);
+    LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
+    otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
+    ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`);
+    GUARDIAN_GRACE_MS = 2 * 60 * 1e3;
+  }
+});
+
+// scripts/review/usage-format.ts
+function formatTokens(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+  return String(n);
+}
+var init_usage_format = __esm({
+  "scripts/review/usage-format.ts"() {
+    "use strict";
+    init_target();
+    init_depth();
+    init_rates();
+    init_logs();
+    init_attribution();
+  }
+});
+
 // scripts/review/history.ts
 function lastFinished(db, repo, pr) {
   const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
@@ -20686,46 +20776,7 @@ var init_history = __esm({
   }
 });
 
-// scripts/review/rates.ts
-import { readFileSync as readFileSync6 } from "node:fs";
-function ratesFrom(path) {
-  const data = JSON.parse(readFileSync6(path, "utf8"));
-  const date = data?.asOf && Date.parse(data.asOf);
-  if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
-    throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
-  }
-  return data;
-}
-function estimateCost(summary, rates) {
-  if (!summary?.rows.length) return { amount: null, missingModels: [] };
-  let amount = 0;
-  const missing = /* @__PURE__ */ new Set();
-  for (const { model, tokens: tokens2 } of summary.rows) {
-    if (!knownModel(model) || !Object.hasOwn(rates.models, model)) {
-      missing.add(model || "unknown");
-      continue;
-    }
-    for (const kind of tokenKinds) amount += tokens2[kind] / 1e6 * rates.models[model][kind];
-  }
-  return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() };
-}
-var tokenKinds, formatAmount;
-var init_rates = __esm({
-  "scripts/review/rates.ts"() {
-    "use strict";
-    init_verification();
-    tokenKinds = ["input", "cacheWrite", "cacheRead", "output"];
-    formatAmount = (n) => n >= 1 || n === 0 ? n.toFixed(2) : n.toPrecision(2);
-  }
-});
-
 // scripts/review/usage.ts
-function formatTokens(n) {
-  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)}M`;
-  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
-  return String(n);
-}
-var STAGES2, noTokens, addTokens, inputOf, RANK, RUN_STEM, RUN_ID, CLI, STAGE_NAMES, REPLY_LINE, SKILL_MARKER, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
 var init_usage = __esm({
   "scripts/review/usage.ts"() {
     "use strict";
@@ -20738,28 +20789,10 @@ var init_usage = __esm({
     init_run_records();
     init_history();
     init_depth();
-    init_rates();
     init_verification();
-    STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
-    noTokens = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
-    addTokens = (a, b) => {
-      a.input += b.input;
-      a.cacheWrite += b.cacheWrite;
-      a.cacheRead += b.cacheRead;
-      a.output += b.output;
-    };
-    inputOf = (t) => t.input + t.cacheWrite + t.cacheRead;
-    RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
-    RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
-    RUN_ID = String.raw`${RUN_STEM}-\d+`;
-    CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
-    STAGE_NAMES = STAGES.join("|");
-    REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
-    SKILL_MARKER = new RegExp(String.raw`skills\/review-(${STAGES.filter((s) => s !== "report" && s !== "finish").join("|")})\/SKILL\.md`);
-    LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
-    otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
-    ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`);
-    GUARDIAN_GRACE_MS = 2 * 60 * 1e3;
+    init_logs();
+    init_attribution();
+    init_usage_format();
   }
 });
 
@@ -20805,6 +20838,8 @@ var init_budget = __esm({
     init_db();
     init_run_records();
     init_run_lifecycle();
+    init_logs();
+    init_usage_format();
     init_usage();
     OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
     ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
@@ -23910,7 +23945,8 @@ var init_stage_yield = __esm({
   "scripts/review/stage-yield.ts"() {
     "use strict";
     init_profiles();
-    init_usage();
+    init_logs();
+    init_attribution();
     UNATTRIBUTED = "unattributed";
   }
 });
@@ -23986,6 +24022,7 @@ var init_compare = __esm({
     init_db();
     init_run_records();
     init_history();
+    init_usage_format();
     init_usage();
   }
 });
@@ -24007,7 +24044,7 @@ var init_stats_export = __esm({
     init_stage_yield();
     init_run_records();
     init_history();
-    init_usage();
+    init_logs();
     TOKEN_COLUMNS = ["calls", "input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens", "total_tokens"];
     CSV_COLUMNS = {
       runs: [
@@ -34469,7 +34506,7 @@ init_profiles();
 init_stage_yield();
 init_db();
 init_run_records();
-init_usage();
+init_logs();
 var noRuns = () => ({
   total: 0,
   finished: 0,
@@ -34588,7 +34625,7 @@ init_db();
 init_run_records();
 init_history();
 init_target();
-init_usage();
+init_logs();
 
 // scripts/tui/process-group.ts
 import { spawn } from "node:child_process";
@@ -37426,7 +37463,7 @@ function statusOf(target) {
 var import_react44 = __toESM(require_react(), 1);
 
 // scripts/tui/progress.ts
-init_usage();
+init_usage_format();
 var settled = (progress) => progress.state === "finished" || progress.state === "abandoned";
 function duration(ms) {
   const s = Math.max(0, Math.floor(ms / 1e3));
@@ -37559,7 +37596,7 @@ function checkpointLines(progress) {
 }
 
 // scripts/tui/screens/RunProgress.tsx
-init_usage();
+init_usage_format();
 var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
 var POLL_MS = 1e3;
 var MEASURE_MS = 15e3;
@@ -39141,7 +39178,7 @@ var QUESTION = {
 // scripts/tui/screens/Usage.tsx
 var import_react47 = __toESM(require_react(), 1);
 init_profiles();
-init_usage();
+init_usage_format();
 var import_jsx_runtime15 = __toESM(require_jsx_runtime(), 1);
 var USAGE_TABS = ["Tokens", "Runs", "Findings"];
 var USAGE_MORE = "More: reviewkit status --verbose \xB7 analytics page: reviewkit status --open";
@@ -39538,7 +39575,8 @@ init_depth();
 init_profiles();
 init_rates();
 init_runs();
-init_usage();
+init_logs();
+init_attribution();
 function scaleFactor(level, sampleInput, sampleDiffBytes, diffBytes) {
   if (sampleInput <= 0) return 1;
   const fixed = Math.min(levelTraits(level).typicalInput, sampleInput);

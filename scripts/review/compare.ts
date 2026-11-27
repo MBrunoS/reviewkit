@@ -11,7 +11,8 @@ import { parseRunId, type StageRow } from './runs'
 import { openRepoDb } from './db'
 import { getRun, publicRunConfig, reviewRecordOf, stagesOf, type Run } from './run-records'
 import { runEstimateOf, usageCollectionOf } from './history'
-import { collectUsage, estimateAgainstActual, formatTable, recordCollection, type UsageCollection } from './usage'
+import { estimateAgainstActual, formatTable } from './usage-format'
+import { collectUsage, recordCollection, type UsageCollection } from './usage'
 
 type TimedStage = Pick<StageRow, 'state'> & { stage: string; startedAt: string | null; endedAt: string | null }
 

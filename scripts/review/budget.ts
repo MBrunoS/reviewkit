@@ -25,7 +25,9 @@ import { recordUnchecked } from './evidence'
 import { transaction, type Db } from './db'
 import { getRun, stagesOf, type Run } from './run-records'
 import { assertCoordinator, Refused, stageStep } from './run-lifecycle'
-import { collectUsage, formatTokens, inputOf } from './usage'
+import { inputOf } from './logs'
+import { formatTokens } from './usage-format'
+import { collectUsage } from './usage'
 import type { UserSettings } from './settings'
 
 /** Optional investigation that a spent budget stops. */

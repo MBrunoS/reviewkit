@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import type { RunConfig } from '../../../scripts/review/run-records'
 import { describe, expect, it, vi } from 'vitest'
 
-// Records what usage.ts reads, to show findLogs reads only the start of each log.
+// Records what logs.ts reads, to show findLogs reads only the start of each log.
 const reads = vi.hoisted(() => ({ files: [] as string[], bytes: 0 }))
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
@@ -20,25 +20,10 @@ vi.mock('node:fs', async (original) => {
   }) as typeof fs.readSync
   return { ...fs, default: { ...fs, readFileSync, readSync }, readFileSync, readSync }
 })
-import {
-  claudeLogCwd,
-  claudeProjectDir,
-  findLogs,
-  formatLine,
-  formatTable,
-  formatTokens,
-  inputOf,
-  parseClaudeLog,
-  parseCodexLog,
-  stageMarker,
-  claimedStage,
-  claimedStages,
-  keptOutput,
-  preferStored,
-  readHead,
-  summarize,
-  type LogStream,
-} from '../../../scripts/review/usage'
+import { claudeLogCwd, claudeProjectDir, findLogs, inputOf, parseClaudeLog, parseCodexLog, keptOutput, readHead, type LogStream } from '../../../scripts/review/logs'
+import { stageMarker, claimedStage, claimedStages, summarize } from '../../../scripts/review/attribution'
+import { formatLine, formatTable, formatTokens } from '../../../scripts/review/usage-format'
+import { preferStored } from '../../../scripts/review/usage'
 
 const jsonl = (xs: object[]) => xs.map((x) => JSON.stringify(x)).join('\n')
 let clock = 0

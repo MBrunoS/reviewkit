@@ -30,7 +30,8 @@ import { stageYield, type StageYield } from './stage-yield'
 import type { Db } from './db'
 import { getRun, publicRunConfig, reviewRecordOf, stagesOf, type Run, type RunConfig } from './run-records'
 import { finishedRunsWhere, runEstimateOf, usageCollectionOf, type RunFilter } from './history'
-import { addTokens, inputOf, noTokens, type Tokens, type UsageRow } from './usage'
+import { addTokens, inputOf, noTokens, type Tokens } from './logs'
+import type { UsageRow } from './attribution'
 
 export const STATS_VERSION = 1
 

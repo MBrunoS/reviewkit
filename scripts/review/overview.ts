@@ -23,7 +23,8 @@ import { reviewHistorySql } from './profiles'
 import { byStage } from './stage-yield'
 import { allRows, type Db } from './db'
 import { runOutcome, type Disposition } from './run-records'
-import { addTokens, inputOf, noTokens, type Tokens, type UsageCollection } from './usage'
+import { addTokens, inputOf, noTokens, type Tokens } from './logs'
+import type { UsageCollection } from './usage'
 
 /** What some calls used. */
 export interface TokenCount {
@@ -39,7 +40,7 @@ export interface LevelTokens {
   /** Finished runs at this level with a usage record, and without one (left out of the counts). */
   runs: { measured: number; unmeasured: number }
   total: TokenCount
-  /** Usage stages (usage.ts) in workflow order; only stages that used tokens. */
+  /** Usage stages (attribution.ts) in workflow order; only stages that used tokens. */
   stages: ({ stage: string } & TokenCount)[]
 }
 

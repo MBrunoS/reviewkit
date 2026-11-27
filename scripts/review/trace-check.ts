@@ -33,7 +33,8 @@ import type { ReviewConfig } from './config'
 import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { hasParaphrase, OUTPUT } from './runs'
-import { claimedStage, claimedStages, CLI, readStreams, reviewSlices, stemOf, type Stem, type LogEvent, type LogStream, type ReviewSlice } from './usage'
+import { readStreams, type LogEvent, type LogStream } from './logs'
+import { claimedStage, claimedStages, CLI, reviewSlices, stemOf, type Stem, type ReviewSlice } from './attribution'
 import { projectConfigOf, stagesOf, type Run } from './run-records'
 
 export interface ToolCall {

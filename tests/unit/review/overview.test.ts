@@ -10,7 +10,8 @@ import type { Run, RunConfig } from '../../../scripts/review/run-records'
 import { abandonRun, cancelRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { saveUsageCollection } from '../../../scripts/review/history'
 import { statsExport } from '../../../scripts/review/stats-export'
-import type { UsageCollection, UsageRow } from '../../../scripts/review/usage'
+import type { UsageRow } from '../../../scripts/review/attribution'
+import type { UsageCollection } from '../../../scripts/review/usage'
 
 let dir: string
 let db: Db
