@@ -139,7 +139,10 @@ export function selectMutations(candidates: Mutation[], cap: number): Mutation[]
 
 /**
  * Start the test runner as a process group on POSIX so timeout also stops its
- * workers. The wrapper reserves exit 124 for its deadline.
+ * workers. The wrapper reserves exit 124 for its deadline. It is a string for
+ * `node -e`, so it can't import anything: process-group.ts (spawnGroup,
+ * signalGroup) is the reference for how a group is started and killed, and a
+ * change there belongs here too.
  */
 const timedRunner = `
   const { spawn } = require('node:child_process')

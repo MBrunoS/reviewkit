@@ -25,7 +25,7 @@ import { isTargetKey } from '../review/target'
 import { inputOf } from '../review/logs'
 import type { UsageSummary } from '../review/attribution'
 import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
-import { runGroup, withoutSession } from './process-group'
+import { runGroup, withoutSession } from '../review/process-group'
 import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
 /** One run, as the run picker lists it: a finished review (the rows of `reviewkit status`), or one still going. */

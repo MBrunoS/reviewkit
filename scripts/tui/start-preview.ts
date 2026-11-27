@@ -46,7 +46,7 @@ import type { Db } from '../review/db'
 import { describeTarget, prKey, short } from '../review/target'
 import { TESTING_PURPOSE } from '../review/testing'
 import { safeText, sanitize } from './model'
-import { runGroup, waitingMessage, withoutSession } from './process-group'
+import { runGroup, waitingMessage, withoutSession } from '../review/process-group'
 import { cliBundle } from './source'
 import type { Purpose, TargetChoice } from './start'
 
@@ -301,7 +301,7 @@ export function previewInChild(root: string, input: PreviewInput, signal?: Abort
 }
 
 // SESSION_ENV and withoutSession live in process-group.ts, which the review screen's run commands share.
-export { SESSION_ENV, withoutSession } from './process-group'
+export { SESSION_ENV, withoutSession } from '../review/process-group'
 
 /** What `reviewkit run start` did: its exit code and what it printed. */
 export interface StartOutcome { code: number; stdout: string; stderr: string }
