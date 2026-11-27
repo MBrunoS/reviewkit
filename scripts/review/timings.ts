@@ -4,14 +4,17 @@
  * each. Nothing here times an agent's thinking beyond its stage spans.
  *
  *   setup             `run start`, from its arguments to activation
- *   setup/<step>      its steps: target (resolved), housekeeping, fetch (a
+ *   setup/<step>      its steps: args (the arguments, the inferred target,
+ *                     the database), target (resolved), housekeeping, fetch (a
  *                     PR's head), baseline, diff, routing and estimate
  *                     (planReview), context (what the PR says, the Lite run
  *                     it escalates) and workspace (written and installed)
  *   stage             one stage attempt, with its stage, attempt id and
  *                     outcome; a retry adds a span instead of replacing one
- *   script/<step>     script work in `work` and `submit` for a stage
- *                     attempt: render, checks, usage
+ *   script/<step>     script work: render and checks in `submit`, for its
+ *                     stage attempt; usage, reading the host logs at the
+ *                     budget checkpoint (between stages: no stage) and at
+ *                     closeout (stage finish)
  *   revert-check      the revert check, holding its lock; steps install, head
  *                     and reverted (its passes)
  *   mutation          Ultra's mutation check, inside the revert check
@@ -20,8 +23,8 @@
  *                     is the launcher's own part, up to the agent's spawn
  *
  * A step is a span named `<parent>/<step>`, and belongs to the parent span of
- * that name running when it started; a step that ran in parts is summed. Run start runs before the run row
- * exists, so its spans wait in a SpanBuffer and are written with the run's
+ * that name running when it started; a step that ran in parts is summed. Run
+ * start runs before the run row exists, so its spans wait in a SpanBuffer and are written with the run's
  * activation (run-lifecycle.ts startRun): a start that fails writes none.
  * Recording never refuses or fails the work it times.
  */
@@ -46,8 +49,13 @@ const iso = (ms: number) => new Date(ms).toISOString()
 export class SpanBuffer {
   readonly spans: Span[] = []
   private current?: { name: string; start: number }
-  /** When `setup` began: `run start`'s argument parsing, or the call that started the review. */
-  constructor(readonly startedAt = Date.now()) {}
+  /**
+   * When `setup` began: `run start`'s argument parsing, or the call that
+   * started the review. With `first`, that step runs from then until the next.
+   */
+  constructor(readonly startedAt = Date.now(), first?: string) {
+    if (first !== undefined) this.current = { name: first, start: startedAt }
+  }
 
   /**
    * End the step running, if any, and begin `setup/<name>`: for code that runs
@@ -129,6 +137,15 @@ export function endAttempts(db: Db, key: number, stage: string | undefined, at: 
   }
 }
 
+/** An adopted stage keeps its open attempt span, under the attempt id that took it over. */
+export function adoptAttempt(db: Db, key: number, stage: string, attempt: string): void {
+  try {
+    db.prepare("UPDATE run_timings SET attempt = ? WHERE run = ? AND name = 'stage' AND stage = ? AND ended_at IS NULL").run(attempt, key, stage)
+  } catch {
+    // As recordSpans: never refuses the step.
+  }
+}
+
 interface SpanRow { name: string; stage: string | null; attempt: string | null; started_at: string; ended_at: string | null; outcome: string | null }
 
 /** A run's spans, oldest first. */
@@ -142,9 +159,10 @@ export interface TimedSpan {
   name: string
   stage: string | null
   attempt: string | null
+  /** For a step that ran in parts (run start's estimate), the first part's start and the last part's end. */
   startedAt: string
   endedAt: string | null
-  /** Null while it runs or when its end wasn't recorded. */
+  /** Null while it runs or when its end wasn't recorded. For a step in parts, the parts' time summed, not endedAt − startedAt. */
   elapsedMs: number | null
   outcome: string | null
 }
@@ -154,7 +172,11 @@ export interface SpanGroup extends TimedSpan {
 }
 
 export interface SessionTiming extends SpanGroup {
-  /** From the session's launch to its first stage attempt's begin: the agent's start-up and its first `work`. */
+  /**
+   * From the session's launch to its first stage attempt's begin: the agent's
+   * start-up and its first `work`. A session that names no stages (a whole
+   * Phase A in one session) counts the first attempt of any stage from its launch.
+   */
   firstWorkMs: number | null
 }
 
@@ -188,8 +210,9 @@ const timedSpan = (span: Span, name = span.name): TimedSpan => ({
   elapsedMs: elapsed(span.startedAt, span.endedAt), outcome: span.outcome ?? null,
 })
 
-const sum = (values: (number | null)[]): number | null => {
-  const known = values.filter((v): v is number => v !== null)
+/** Known times summed; null when none is known, never zero. */
+export const sumKnown = (values: (number | null | undefined)[]): number | null => {
+  const known = values.filter((v): v is number => v !== null && v !== undefined)
   return known.length ? known.reduce((a, b) => a + b, 0) : null
 }
 
@@ -210,19 +233,19 @@ export function runTimings(spans: Span[]): RunTimings | null {
     // A step that ran in parts (run start's estimate) is one step: its parts' time summed, from the first's start to the last's end.
     const same = owner.steps.find((s) => s.name === step.name)
     if (!same) owner.steps.push(step)
-    else Object.assign(same, { endedAt: step.endedAt, elapsedMs: sum([same.elapsedMs, step.elapsedMs]) })
+    else Object.assign(same, { endedAt: step.endedAt, elapsedMs: sumKnown([same.elapsedMs, step.elapsedMs]) })
   }
   const attempts = spans.filter((s) => s.name === 'stage').map((s) => timedSpan(s))
   const scripts = spans.filter((s) => s.name.startsWith('script/')).map((s) => timedSpan(s, s.name.slice('script/'.length)))
   const sessions = groups.session.map((session): SessionTiming => {
     const stages = (session.stage ?? '').split(',').filter(Boolean)
-    const first = attempts.find((a) => a.stage !== null && stages.includes(a.stage) && Date.parse(a.startedAt) >= Date.parse(session.startedAt))
+    const first = attempts.find((a) => a.stage !== null && (!stages.length || stages.includes(a.stage)) && Date.parse(a.startedAt) >= Date.parse(session.startedAt))
     return { ...session, firstWorkMs: first ? elapsed(session.startedAt, first.startedAt) : null }
   })
   const setup = groups.setup.at(-1) ?? null
   return {
     setupMs: setup?.elapsedMs ?? null,
-    scriptMs: sum(scripts.map((s) => s.elapsedMs)),
+    scriptMs: sumKnown(scripts.map((s) => s.elapsedMs)),
     setup,
     revertCheck: groups['revert-check'],
     mutation: spans.filter((s) => s.name === 'mutation').map((s) => timedSpan(s)),
@@ -236,7 +259,15 @@ export function runTimings(spans: Span[]): RunTimings | null {
 /** A run's timings, read from the database. */
 export const timingsOf = (db: Db, key: number): RunTimings | null => runTimings(spansOf(db, key))
 
-const seconds = (ms: number | null) => ms === null ? '?' : ms < 1000 ? `${ms}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}s`
+/** 12ms, 4.2s, 2m 05s: rounded to whole seconds before minutes are split off, so never "1m 60s". */
+export function seconds(ms: number | null): string {
+  if (ms === null) return '?'
+  if (ms < 1000) return `${ms}ms`
+  // Below this, one decimal can't round up to 60.0s.
+  if (ms < 59_950) return `${(ms / 1000).toFixed(1)}s`
+  const whole = Math.round(ms / 1000)
+  return `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, '0')}s`
+}
 
 /**
  * One line for `reviewkit status <run>`: setup and its steps, the revert

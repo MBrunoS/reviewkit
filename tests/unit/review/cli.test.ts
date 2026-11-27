@@ -19,6 +19,7 @@ import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord } from '../../../scripts/review/run-records'
 import { cancelRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { recordSpans } from '../../../scripts/review/timings'
 import { usageOf } from '../../../scripts/review/history'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
@@ -439,6 +440,23 @@ describe('saved review analytics', () => {
     writeFileSync(rates, JSON.stringify({ currency: 'USD', source: 'Example rates', asOf: '2026-11-13',
       models: { 'claude-test': { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } } }))
     rmSync(logPath())
+    // Setup and script time from the spans a run recorded (#152); a run without them reads unavailable.
+    const spans = openState()
+    try {
+      recordSpans(spans.db, before.key, [
+        { name: 'setup', startedAt: '2026-11-27T10:00:00.000Z', endedAt: '2026-11-27T10:00:05.000Z' },
+        { name: 'setup/diff', startedAt: '2026-11-27T10:00:01.000Z', endedAt: '2026-11-27T10:00:03.000Z' },
+        { name: 'script/render', stage: 'report', startedAt: '2026-11-27T10:05:00.000Z', endedAt: '2026-11-27T10:05:02.000Z' },
+      ])
+    } finally { spans.db.close() }
+    const timed = json('compare', before.id, after.id)
+    expect(timed.before.timing).toMatchObject({ setupMs: 5000, scriptMs: 2000 })
+    expect(timed.before.timings.setup.steps).toMatchObject([{ name: 'diff', elapsedMs: 2000 }])
+    expect(timed.after.timing).toMatchObject({ setupMs: null, scriptMs: null })
+    expect(timed.after.timings).toBeNull()
+    const printed = run('compare', before.id, after.id).stdout
+    expect(printed).toContain('  Setup 5.000s; script work (render, checks, usage) 2.000s')
+    expect(printed).toContain('  Setup unavailable; script work (render, checks, usage) unavailable')
     const result = json('compare', before.id, after.id, '--rates', rates)
     expect(result.warnings).toEqual(expect.arrayContaining(['Different head.', 'Different incremental.']))
     expect(result.before.cost.amount).toBeNull()
@@ -3577,6 +3595,20 @@ describe('evidence and budgets, through the bundle', () => {
     expect(artifact(r.id, 'report.md')).not.toContain('Incomplete:')
   })
 
+  it("records a revert check that doesn't apply as not applicable, with no passes (#152)", () => {
+    const base = taskCommit(12)
+    writeFileSync(join(repo, 'src', 'only-source.ts'), 'export const value = 2\n')
+    git('add', 'src')
+    const head = commit('Change source only')
+    const r = seed({ base, mergeBase: base, head })
+    write(r.id, 'meta.json', JSON.stringify({ base, head }))
+    const checked = run('revert-check', r.id)
+    expect(checked.status, checked.stderr).toBe(0)
+    expect(checked.stdout).toContain('revert check not applicable')
+    const { timings } = JSON.parse(run('status', r.id, '--json').stdout).runs[0]
+    expect(timings.revertCheck).toMatchObject([{ outcome: 'not applicable', steps: [], elapsedMs: expect.any(Number) }])
+  })
+
   it('records both revert-check passes after the worktree is gone, checked against the revisions each pass pinned', () => {
     const save = (verb: string) => `export const save = () => '${verb}'\n`
     writeFileSync(join(repo, 'package.json'), JSON.stringify({ devDependencies: { vitest: '*' } }))
@@ -3899,7 +3931,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     // run start's own time, with its steps, written when it activated the run (#152).
     const { timings } = JSON.parse(run('status', `commit-${head.slice(0, 12)}-1`, '--json').stdout).runs[0]
     expect(timings.setupMs).toEqual(expect.any(Number))
-    expect(timings.setup.steps.map(({ name }: { name: string }) => name)).toEqual(['target', 'housekeeping', 'baseline', 'diff', 'routing', 'estimate', 'context', 'workspace'])
+    expect(timings.setup.steps.map(({ name }: { name: string }) => name)).toEqual(['args', 'target', 'housekeeping', 'baseline', 'diff', 'routing', 'estimate', 'context', 'workspace'])
     expect(run('status', `commit-${head.slice(0, 12)}-1`).stdout).toMatch(/\n {2}time: setup \d/)
 
     git('checkout', '--detach', base)
@@ -5354,6 +5386,10 @@ describe('reviewer focus and manual testing (#114)', () => {
     step('prepare', r.id, '--install')
     writeFileSync(join(result.path, 'src/task.ts'), 'Changed by a reviewer\n')
     expect(run('prepare', r.id).stderr).toContain('reviewed files were modified')
+    // Each preparation's time, its install as a step (#152): installed, reused with nothing to install, refused.
+    const { timings } = JSON.parse(run('status', r.id, '--json').stdout).runs[0]
+    expect(timings.prepare.map(({ outcome, steps }: { outcome: string | null; steps: { name: string; outcome: string | null }[] }) =>
+      [outcome, steps.map((s) => [s.name, s.outcome])])).toEqual([[null, [['install', null]]], [null, []], ['failed', []]])
     git('-C', result.path, 'restore', '--', 'src/task.ts')
     write(r.id, 'report.md', 'A retained report.')
     step('cleanup', '--trim', r.id)

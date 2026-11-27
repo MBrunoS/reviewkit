@@ -28,7 +28,7 @@ import {
   type WaitingFor,
 } from './run-records'
 import { recordStageOutputs } from './stage-outputs'
-import { beginAttempt, endAttempts, recordSpans, type Span } from './timings'
+import { adoptAttempt, beginAttempt, endAttempts, recordSpans, type Span } from './timings'
 
 export interface StartRun {
   coordinatorSession?: string
@@ -527,6 +527,8 @@ export function adoptStage(db: Db, key: number, stage: Stage, session: string | 
   return transaction(db, () => {
     const run = checkAdopt(db, key, stage, session)
     db.prepare('UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?').run(attempt, key, stage)
+    // The attempt's span goes on under its new id: the work is the same, its owner changed (#152).
+    adoptAttempt(db, key, stage, attempt)
     return run
   })
 }

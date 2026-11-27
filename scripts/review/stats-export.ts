@@ -28,7 +28,7 @@ import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type Rout
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
 import { stageOutputsOf, type StageOutputs } from './stage-outputs'
-import { runTimings, spansOf, type RunTimings } from './timings'
+import { runTimings, spansOf, sumKnown, type RunTimings } from './timings'
 import type { Db } from './db'
 import { getRun, publicRunConfig, reviewRecordOf, stagesOf, type Run, type RunConfig } from './run-records'
 import { finishedRunsWhere, runEstimateOf, usageCollectionOf, type RunFilter } from './history'
@@ -65,7 +65,7 @@ export interface StatsStage {
    */
   attempts?: number | null
   attemptsMs?: number | null
-  /** Script work inside the stage (render, checks); null when none was recorded. Added after version 1 shipped (#152). */
+  /** Script work recorded under the stage (submit's render and checks, closeout's usage under finish); null when none was recorded. Added after version 1 shipped (#152). */
   scriptMs?: number | null
 }
 
@@ -365,8 +365,8 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
       const scripts = timings?.scripts.filter((s) => s.stage === stage) ?? []
       return {
         stage, state, reason: reason ?? null, model, startedAt, endedAt, elapsedMs: elapsed.get(stage) ?? null,
-        attempts: attempts?.length || null, attemptsMs: attempts?.length ? sumMs(attempts.map((a) => a.elapsedMs)) : null,
-        scriptMs: sumMs(scripts.map((s) => s.elapsedMs)),
+        attempts: attempts?.length || null, attemptsMs: attempts?.length ? sumKnown(attempts.map((a) => a.elapsedMs)) : null,
+        scriptMs: sumKnown(scripts.map((s) => s.elapsedMs)),
       }
     }),
     usage: summary && collection
@@ -396,12 +396,6 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     stageOutputs: stageOutputsOf(db, run.key),
     timings,
   }
-}
-
-/** Known times summed; null when none is known. */
-const sumMs = (values: (number | null)[]): number | null => {
-  const known = values.filter((v): v is number => v !== null)
-  return known.length ? known.reduce((a, b) => a + b, 0) : null
 }
 
 /**
@@ -523,11 +517,9 @@ function stageCells(run: StatsRun): Cell[][] {
   const usage = usageByStage(run)
   const stage = (name: string, recorded?: StatsStage): Cell[] => {
     const used = usage.get(name)
-    // Setup's usage row carries run start's time, when it was recorded (#152).
-    const elapsed = recorded ? recorded.elapsedMs : name === 'setup' ? run.timing.setupMs ?? null : null
     return [
       run.repository, run.id, run.pr, run.level, run.incremental, name, recorded?.state, recorded?.reason, recorded?.model,
-      recorded?.startedAt, recorded?.endedAt, elapsed, ...tokenCells(used ?? null), join(used ? [...used.models].sort() : []),
+      recorded?.startedAt, recorded?.endedAt, recorded?.elapsedMs, ...tokenCells(used ?? null), join(used ? [...used.models].sort() : []),
       recorded?.attempts, recorded?.attemptsMs, recorded?.scriptMs,
     ]
   }

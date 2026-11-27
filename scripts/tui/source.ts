@@ -23,7 +23,7 @@ import { activeRuns, getRun, leaseExpired, reportDoneAt, reviewRecordOf, runDeta
 import { finishedRuns } from '../review/history'
 import { isTargetKey } from '../review/target'
 import { inputOf } from '../review/logs'
-import { timingsOf } from '../review/timings'
+import { sumKnown, timingsOf } from '../review/timings'
 import type { UsageSummary } from '../review/attribution'
 import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
 import { runGroup, withoutSession } from '../review/process-group'
@@ -240,10 +240,12 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
   const timings = timingsOf(db, run.key)
   const attemptsOf = (stage: string) => {
     const attempts = timings?.attempts.filter((a) => a.stage === stage) ?? []
-    return attempts.length > 1 ? { attempts: { count: attempts.length, ms: msSum(attempts.map((a) => a.elapsedMs)) } } : {}
+    // The attempt still running counts too: the screen adds its time so far.
+    const open = attempts.find((a) => a.endedAt === null)
+    return attempts.length > 1 ? { attempts: { count: attempts.length, ms: sumKnown(attempts.map((a) => a.elapsedMs)), ...(open ? { runningSince: open.startedAt } : {}) } } : {}
   }
   const scriptOf = (stage: string) => {
-    const ms = msSum(timings?.scripts.filter((s) => s.stage === stage).map((s) => s.elapsedMs) ?? [])
+    const ms = sumKnown(timings?.scripts.filter((s) => s.stage === stage).map((s) => s.elapsedMs) ?? [])
     return ms === null ? {} : { scriptMs: ms }
   }
   const views: StageProgress[] = stages.map((row) => ({
@@ -289,12 +291,6 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
     ...(timings?.setupMs != null ? { setupMs: timings.setupMs } : {}),
     ...(timings?.scriptMs != null ? { scriptMs: timings.scriptMs } : {}),
   }
-}
-
-/** Known times summed; null when none is known. */
-const msSum = (values: (number | null)[]): number | null => {
-  const known = values.filter((v): v is number => v !== null)
-  return known.length ? known.reduce((a, b) => a + b, 0) : null
 }
 
 /** The structured review a finished run keeps: the database's copy, which survives cleanup, else the workspace's review.json once it passes the review schema. */

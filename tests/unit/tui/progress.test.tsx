@@ -13,7 +13,7 @@ import { openDb } from '../../../scripts/review/db'
 import type { Run } from '../../../scripts/review/run-records'
 import { abandonRun } from '../../../scripts/review/run-lifecycle'
 import { App, type Size } from '../../../scripts/tui/app'
-import { duration, timingSuffix } from '../../../scripts/tui/progress'
+import { attemptsMs, duration, timingSuffix } from '../../../scripts/tui/progress'
 import { recordSpans } from '../../../scripts/review/timings'
 import { PROGRESS_ACTIONS } from '../../../scripts/tui/screens/RunProgress'
 import { initialRun, openSource, type ReviewSource } from '../../../scripts/tui/source'
@@ -598,6 +598,13 @@ describe('where the time went (#152)', () => {
     expect(paneText(frame)).toContain(flat('Attempts 2 · 50s in all'))
     expect(paneText(frame)).toContain(flat('Scripts 3s of it rendering, checking or reading usage'))
     view.close()
+  })
+
+  it('counts the attempt still running, up to now, in the attempts\' time', () => {
+    const now = Date.parse('2026-11-26T10:01:00.000Z')
+    expect(attemptsMs({ count: 2, ms: 30_000, runningSince: '2026-11-26T10:00:40.000Z' }, now)).toBe(50_000)
+    expect(attemptsMs({ count: 2, ms: 30_000 }, now)).toBe(30_000)
+    expect(attemptsMs({ count: 2, ms: null }, now)).toBeNull()
   })
 
   it('adds nothing for a run without timings', () => {

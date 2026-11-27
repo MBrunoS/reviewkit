@@ -10582,6 +10582,12 @@ function endAttempts(db, key, stage, at2, outcome) {
   } catch {
   }
 }
+function adoptAttempt(db, key, stage, attempt) {
+  try {
+    db.prepare("UPDATE run_timings SET attempt = ? WHERE run = ? AND name = 'stage' AND stage = ? AND ended_at IS NULL").run(attempt, key, stage);
+  } catch {
+  }
+}
 function spansOf(db, key) {
   const rows = db.prepare("SELECT name, stage, attempt, started_at, ended_at, outcome FROM run_timings WHERE run = ? ORDER BY started_at, id").all(key);
   return rows.map((row) => ({ name: row.name, stage: row.stage, attempt: row.attempt, startedAt: row.started_at, endedAt: row.ended_at, outcome: row.outcome }));
@@ -10600,19 +10606,19 @@ function runTimings(spans) {
     const step = timedSpan(span, span.name.slice(slash + 1));
     const same = owner.steps.find((s) => s.name === step.name);
     if (!same) owner.steps.push(step);
-    else Object.assign(same, { endedAt: step.endedAt, elapsedMs: sum([same.elapsedMs, step.elapsedMs]) });
+    else Object.assign(same, { endedAt: step.endedAt, elapsedMs: sumKnown([same.elapsedMs, step.elapsedMs]) });
   }
   const attempts = spans.filter((s) => s.name === "stage").map((s) => timedSpan(s));
   const scripts = spans.filter((s) => s.name.startsWith("script/")).map((s) => timedSpan(s, s.name.slice("script/".length)));
   const sessions = groups.session.map((session) => {
     const stages = (session.stage ?? "").split(",").filter(Boolean);
-    const first = attempts.find((a2) => a2.stage !== null && stages.includes(a2.stage) && Date.parse(a2.startedAt) >= Date.parse(session.startedAt));
+    const first = attempts.find((a2) => a2.stage !== null && (!stages.length || stages.includes(a2.stage)) && Date.parse(a2.startedAt) >= Date.parse(session.startedAt));
     return { ...session, firstWorkMs: first ? elapsed(session.startedAt, first.startedAt) : null };
   });
   const setup2 = groups.setup.at(-1) ?? null;
   return {
     setupMs: setup2?.elapsedMs ?? null,
-    scriptMs: sum(scripts.map((s) => s.elapsedMs)),
+    scriptMs: sumKnown(scripts.map((s) => s.elapsedMs)),
     setup: setup2,
     revertCheck: groups["revert-check"],
     mutation: spans.filter((s) => s.name === "mutation").map((s) => timedSpan(s)),
@@ -10621,6 +10627,13 @@ function runTimings(spans) {
     scripts,
     sessions
   };
+}
+function seconds(ms2) {
+  if (ms2 === null) return "?";
+  if (ms2 < 1e3) return `${ms2}ms`;
+  if (ms2 < 59950) return `${(ms2 / 1e3).toFixed(1)}s`;
+  const whole = Math.round(ms2 / 1e3);
+  return `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, "0")}s`;
 }
 function timingLine(timings) {
   if (!timings) return void 0;
@@ -10637,15 +10650,19 @@ function timingLine(timings) {
   if (retried.length) parts.push(`attempts: ${retried.map(([stage, n3]) => `${stage} ${n3}`).join(", ")}`);
   return parts.length ? parts.join(" \xB7 ") : void 0;
 }
-var iso, SpanBuffer, SpanLog, elapsed, timedSpan, sum, timingsOf, seconds;
+var iso, SpanBuffer, SpanLog, elapsed, timedSpan, sumKnown, timingsOf;
 var init_timings = __esm({
   "scripts/review/timings.ts"() {
     "use strict";
     iso = (ms2) => new Date(ms2).toISOString();
     SpanBuffer = class {
-      /** When `setup` began: `run start`'s argument parsing, or the call that started the review. */
-      constructor(startedAt = Date.now()) {
+      /**
+       * When `setup` began: `run start`'s argument parsing, or the call that
+       * started the review. With `first`, that step runs from then until the next.
+       */
+      constructor(startedAt = Date.now(), first) {
         this.startedAt = startedAt;
+        if (first !== void 0) this.current = { name: first, start: startedAt };
       }
       startedAt;
       spans = [];
@@ -10695,12 +10712,11 @@ var init_timings = __esm({
       elapsedMs: elapsed(span.startedAt, span.endedAt),
       outcome: span.outcome ?? null
     });
-    sum = (values2) => {
-      const known = values2.filter((v) => v !== null);
+    sumKnown = (values2) => {
+      const known = values2.filter((v) => v !== null && v !== void 0);
       return known.length ? known.reduce((a2, b3) => a2 + b3, 0) : null;
     };
     timingsOf = (db, key) => runTimings(spansOf(db, key));
-    seconds = (ms2) => ms2 === null ? "?" : ms2 < 1e3 ? `${ms2}ms` : ms2 < 6e4 ? `${(ms2 / 1e3).toFixed(1)}s` : `${Math.floor(ms2 / 6e4)}m ${String(Math.round(ms2 % 6e4 / 1e3)).padStart(2, "0")}s`;
   }
 });
 
@@ -11080,6 +11096,7 @@ function adoptStage(db, key, stage, session, attempt) {
   return transaction(db, () => {
     const run3 = checkAdopt(db, key, stage, session);
     db.prepare("UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?").run(attempt, key, stage);
+    adoptAttempt(db, key, stage, attempt);
     return run3;
   });
 }
@@ -18041,18 +18058,23 @@ function stageYield(all) {
       const atLevel = measured.filter((run3) => run3.level === level);
       const rows = /* @__PURE__ */ new Map();
       const row = (stage) => {
-        const entry = rows.get(stage) ?? { ...zero2(), runs: /* @__PURE__ */ new Set(), input: null, elapsed: null, script: null, skipped: {} };
+        const entry = rows.get(stage) ?? { ...zero2(), runs: /* @__PURE__ */ new Set(), input: null, ...noTime(), skipped: {} };
         rows.set(stage, entry);
         return entry;
       };
-      const total = { ...zero2(), input: 0, elapsed: null, script: null, skipped: {} };
+      const total = { ...zero2(), input: 0, ...noTime(), skipped: {} };
       for (const run3 of atLevel) {
         const id = `${run3.repository} ${run3.id}`;
         for (const stage of ["plan", "audit"]) {
           const outputs = run3.stageOutputs?.[stage];
           if (outputs) row(stage).outputs = addOutputs(row(stage).outputs, outputs);
         }
-        for (const { stage, state, reason, elapsedMs } of run3.stages ?? []) {
+        for (const { stage, state, reason, elapsedMs, attemptsMs } of run3.stages ?? []) {
+          const time2 = attemptsMs ?? (state === "skipped" ? null : elapsedMs ?? null);
+          if (time2 !== null) {
+            addTo(row(stage), "time", time2);
+            addTo(total, "time", time2);
+          }
           if (state === "skipped") {
             if (!levelHasStage(run3.level, stage)) continue;
             const kind = skipKind(reason);
@@ -18064,12 +18086,14 @@ function stageYield(all) {
         }
         const setupMs = run3.timing?.setupMs ?? null;
         if (setupMs !== null) {
-          addElapsed(row("setup"), setupMs);
-          addElapsed(total, setupMs);
+          for (const counts2 of [row("setup"), total]) {
+            addTo(counts2, "setup", setupMs);
+            addTo(counts2, "time", setupMs);
+          }
         }
         for (const script2 of run3.timings?.scripts ?? []) {
-          if (script2.stage) addScript(row(script2.stage), script2.elapsedMs);
-          addScript(total, script2.elapsedMs);
+          if (script2.stage) addTo(row(script2.stage), "script", script2.elapsedMs);
+          addTo(total, "script", script2.elapsedMs);
         }
         for (const usage of run3.usage.rows) {
           const entry = row(usage.stage);
@@ -18106,17 +18130,19 @@ function stageYield(all) {
           }
         }
       }
-      const { input, elapsed: elapsed2, script, skipped, ...counts } = total;
+      const { input, elapsed: elapsed2, time, setup: setup2, script, skipped, ...counts } = total;
       return {
         level,
-        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed2, scriptMs: script, skipped },
-        stages: [...rows].sort(([a2], [b3]) => byStage2(a2, b3)).map(([stage, { runs: seen, input: tokens2, elapsed: ms2, script: scriptMs, skipped: skips, outputs, ...rest }]) => ({
+        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed2, timeMs: time, setupMs: setup2, scriptMs: script, skipped },
+        stages: [...rows].sort(([a2], [b3]) => byStage2(a2, b3)).map(([stage, { runs: seen, input: tokens2, elapsed: ms2, time: timeMs, setup: setupMs, script: scriptMs, skipped: skips, outputs, ...rest }]) => ({
           stage,
           runs: seen.size,
           ...rest,
           inputTokens: tokens2,
           acceptedPer1kInputTokens: rate(rest.accepted, tokens2),
           elapsedMs: ms2,
+          timeMs,
+          setupMs,
           scriptMs,
           skipped: skips,
           ...outputs ? { outputs: finishOutputs(outputs) } : {}
@@ -18125,7 +18151,7 @@ function stageYield(all) {
     })
   };
 }
-var UNATTRIBUTED, zero2, addElapsed, addScript, rate, raisedBy;
+var UNATTRIBUTED, zero2, addTo, addElapsed, noTime, rate, raisedBy;
 var init_stage_yield = __esm({
   "scripts/review/stage-yield.ts"() {
     "use strict";
@@ -18148,12 +18174,11 @@ var init_stage_yield = __esm({
       blockers: 0,
       shouldFix: 0
     });
-    addElapsed = (extra2, ms2) => {
-      if (ms2 !== null) extra2.elapsed = (extra2.elapsed ?? 0) + ms2;
+    addTo = (extra2, field, ms2) => {
+      if (ms2 !== null && ms2 !== void 0) extra2[field] = (extra2[field] ?? 0) + ms2;
     };
-    addScript = (extra2, ms2) => {
-      if (ms2 !== null) extra2.script = (extra2.script ?? 0) + ms2;
-    };
+    addElapsed = (extra2, ms2) => addTo(extra2, "elapsed", ms2);
+    noTime = () => ({ elapsed: null, time: null, setup: null, script: null });
     rate = (accepted, input) => input ? Math.round(accepted / (input / 1e3) * 1e4) / 1e4 : null;
     raisedBy = (run3) => [...run3.findings?.items ?? [], ...run3.withdrawnFindings ?? []];
   }
@@ -18214,7 +18239,7 @@ function pairOf(x2, y2, accepted) {
   const side = (run3) => ({
     run: run3.id,
     level: run3.level,
-    inputTokens: run3.usage.rows.reduce((sum3, row) => sum3 + inputOf(row.tokens), 0),
+    inputTokens: run3.usage.rows.reduce((sum2, row) => sum2 + inputOf(row.tokens), 0),
     automatedMs: run3.timing.automatedMs,
     findings: items(run3).length,
     accepted: items(run3).filter((f2) => accepted(run3, f2)).length
@@ -18234,7 +18259,7 @@ function pairOf(x2, y2, accepted) {
     const alone = raised.filter((f2) => ids.has(f2.findingId));
     return {
       state: !row ? "absent" : row.state === "skipped" ? `skipped: ${skipKind(row.reason)}` : row.state,
-      inputTokens: run3.usage.rows.filter((r2) => r2.stage === stage).reduce((sum3, r2) => sum3 + inputOf(r2.tokens), 0),
+      inputTokens: run3.usage.rows.filter((r2) => r2.stage === stage).reduce((sum2, r2) => sum2 + inputOf(r2.tokens), 0),
       // A stage that didn't run took no time; one that ran without recorded times is unknown.
       elapsedMs: !row || row.state === "skipped" ? 0 : row.elapsedMs ?? null,
       findings: raised.length,
@@ -18272,12 +18297,12 @@ function totals(pairs) {
     entry.pairs++;
     const timed2 = pair.a.automatedMs !== null && pair.b.automatedMs !== null;
     for (const side of ["a", "b"]) {
-      const sum3 = entry[side];
+      const sum2 = entry[side];
       const from = pair[side];
-      sum3.inputTokens += from.inputTokens;
-      if (timed2) sum3.automatedMs = addMs(sum3.automatedMs, from.automatedMs);
-      sum3.findings += from.findings;
-      sum3.accepted += from.accepted;
+      sum2.inputTokens += from.inputTokens;
+      if (timed2) sum2.automatedMs = addMs(sum2.automatedMs, from.automatedMs);
+      sum2.findings += from.findings;
+      sum2.accepted += from.accepted;
     }
     for (const side of ["onlyA", "onlyB"]) {
       entry[side].findings += pair[side].findings;
@@ -18287,13 +18312,13 @@ function totals(pairs) {
       let row = entry.stages.find((s) => s.stage === stage);
       if (!row) entry.stages.push(row = { stage, a: stageZero(), b: stageZero() });
       const stageTimed = a2.elapsedMs !== null && b3.elapsedMs !== null;
-      for (const [sum3, from] of [[row.a, a2], [row.b, b3]]) {
-        sum3.inputTokens += from.inputTokens;
-        if (stageTimed) sum3.elapsedMs = addMs(sum3.elapsedMs, from.elapsedMs);
-        sum3.findings += from.findings;
-        sum3.onlyHere += from.onlyHere;
-        sum3.onlyHereAccepted += from.onlyHereAccepted;
-        if (from.state.startsWith("skipped")) sum3.skipped++;
+      for (const [sum2, from] of [[row.a, a2], [row.b, b3]]) {
+        sum2.inputTokens += from.inputTokens;
+        if (stageTimed) sum2.elapsedMs = addMs(sum2.elapsedMs, from.elapsedMs);
+        sum2.findings += from.findings;
+        sum2.onlyHere += from.onlyHere;
+        sum2.onlyHereAccepted += from.onlyHereAccepted;
+        if (from.state.startsWith("skipped")) sum2.skipped++;
       }
     }
   }
@@ -18356,7 +18381,7 @@ var init_pairs = __esm({
       startLine: finding.startLine ?? void 0,
       endLine: finding.endLine ?? void 0
     });
-    addMs = (sum3, ms2) => ms2 === null ? sum3 : (sum3 ?? 0) + ms2;
+    addMs = (sum2, ms2) => ms2 === null ? sum2 : (sum2 ?? 0) + ms2;
   }
 });
 
@@ -18549,7 +18574,7 @@ function main10({ positionals, values: values2 }) {
       lines.push(`  Stages: ${run3.stages.map(({ stage, state, model }) => `${stage} ${state}${model ? ` (${model})` : ""}`).join(", ")}`);
       const { automatedMs, concurrentMs, handoffMs, beforeFinishMs, finishMs, setupMs, scriptMs, missing } = run3.timing;
       lines.push(`  Automated review ${ms(automatedMs)} (concurrent ${ms(concurrentMs)}); handoff stage ${ms(handoffMs)}; gap before finish ${ms(beforeFinishMs)}; finish stage ${ms(finishMs)}`);
-      lines.push(`  Setup ${ms(setupMs)}; script work inside stages ${ms(scriptMs)}`);
+      lines.push(`  Setup ${ms(setupMs)}; script work (render, checks, usage) ${ms(scriptMs)}`);
       if (missing.length) lines.push(`  Timing missing for ${missing.join(", ")}`);
       if (run3.usage?.summary) lines.push(formatTable(run3.usage.summary));
       else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit status ${run3.id} --verbose --record.`);
@@ -18712,8 +18737,8 @@ function describe2(db, run3) {
         endedAt,
         elapsedMs: elapsed2.get(stage) ?? null,
         attempts: attempts?.length || null,
-        attemptsMs: attempts?.length ? sumMs(attempts.map((a2) => a2.elapsedMs)) : null,
-        scriptMs: sumMs(scripts.map((s) => s.elapsedMs))
+        attemptsMs: attempts?.length ? sumKnown(attempts.map((a2) => a2.elapsedMs)) : null,
+        scriptMs: sumKnown(scripts.map((s) => s.elapsedMs))
       };
     }),
     usage: summary && collection ? {
@@ -18834,7 +18859,6 @@ function stageCells(run3) {
   const usage = usageByStage(run3);
   const stage = (name, recorded) => {
     const used = usage.get(name);
-    const elapsed2 = recorded ? recorded.elapsedMs : name === "setup" ? run3.timing.setupMs ?? null : null;
     return [
       run3.repository,
       run3.id,
@@ -18847,7 +18871,7 @@ function stageCells(run3) {
       recorded?.model,
       recorded?.startedAt,
       recorded?.endedAt,
-      elapsed2,
+      recorded?.elapsedMs,
       ...tokenCells(used ?? null),
       join21(used ? [...used.models].sort() : []),
       recorded?.attempts,
@@ -18997,7 +19021,7 @@ function statsSummary(doc) {
   }
   return lines;
 }
-var STATS_VERSION, allTokens, sumMs, TOKEN_COLUMNS, tokenCells, CSV_COLUMNS, CSV_KINDS, join21, findingCells, tokens, plural3;
+var STATS_VERSION, allTokens, TOKEN_COLUMNS, tokenCells, CSV_COLUMNS, CSV_KINDS, join21, findingCells, tokens, plural3;
 var init_stats_export = __esm({
   "scripts/review/stats-export.ts"() {
     "use strict";
@@ -19019,10 +19043,6 @@ var init_stats_export = __esm({
     init_logs();
     STATS_VERSION = 1;
     allTokens = (t2) => inputOf(t2) + t2.output;
-    sumMs = (values2) => {
-      const known = values2.filter((v) => v !== null);
-      return known.length ? known.reduce((a2, b3) => a2 + b3, 0) : null;
-    };
     TOKEN_COLUMNS = ["calls", "input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens", "total_tokens"];
     tokenCells = (usage) => usage ? [usage.calls, usage.tokens.input, usage.tokens.cacheWrite, usage.tokens.cacheRead, usage.tokens.output, allTokens(usage.tokens)] : TOKEN_COLUMNS.map(() => null);
     CSV_COLUMNS = {
@@ -19154,7 +19174,7 @@ import { existsSync as existsSync18 } from "node:fs";
 import { dirname as dirname7, join as join22, relative as relative2, resolve as resolve4, sep } from "node:path";
 function pageViews(doc) {
   const runs = doc.runs;
-  const sum3 = (t2) => t2.input + t2.cacheWrite + t2.cacheRead + t2.output;
+  const sum2 = (t2) => t2.input + t2.cacheWrite + t2.cacheRead + t2.output;
   const several = doc.repositories.length > 1;
   const label2 = (run3) => `${several ? `${run3.repository} ` : ""}run ${run3.id}${run3.incremental ? " (incremental)" : ""}`;
   const finished = runs.map((run3) => run3.finishedAt).filter((at2) => typeof at2 === "string").sort();
@@ -19163,7 +19183,7 @@ function pageViews(doc) {
     label: label2(run3),
     diffBytes: run3.settings ? run3.settings.diffBytes : null,
     tokens: run3.usage ? run3.usage.total.tokens : null,
-    total: run3.usage ? sum3(run3.usage.total.tokens) : null,
+    total: run3.usage ? sum2(run3.usage.total.tokens) : null,
     estimatedInput: run3.estimate ? run3.estimate.inputTokens : null,
     gaps: run3.gaps
   })).sort((a2, b3) => Number(a2.diffBytes === null) - Number(b3.diffBytes === null) || (a2.diffBytes ?? 0) - (b3.diffBytes ?? 0));
@@ -19177,11 +19197,11 @@ function pageViews(doc) {
     noDiffSize: runs.filter((run3) => !run3.settings).length,
     partial: measured.filter((run3) => run3.gaps.length).length,
     gaps: [...gapCounts].map(([text4, n3]) => ({ text: text4, runs: n3 })).sort((a2, b3) => b3.runs - a2.runs || a2.text.localeCompare(b3.text)),
-    max: Math.max(0, ...measured.map((run3) => sum3(run3.usage.total.tokens)))
+    max: Math.max(0, ...measured.map((run3) => sum2(run3.usage.total.tokens)))
   };
   const totals2 = (key) => {
     const out = /* @__PURE__ */ new Map();
-    for (const run3 of runs) for (const row of run3.usage?.rows ?? []) out.set(key(row), (out.get(key(row)) ?? 0) + sum3(row.tokens));
+    for (const run3 of runs) for (const row of run3.usage?.rows ?? []) out.set(key(row), (out.get(key(row)) ?? 0) + sum2(row.tokens));
     return [...out].sort((a2, b3) => b3[1] - a2[1] || a2[0].localeCompare(b3[0])).map(([name]) => name);
   };
   const OTHERS = "all others";
@@ -19193,7 +19213,7 @@ function pageViews(doc) {
     const values2 = series.map(() => 0);
     for (const row of run3.usage.rows) {
       const at2 = series.indexOf(key(row));
-      values2[at2 < 0 ? series.length - 1 : at2] += sum3(row.tokens);
+      values2[at2 < 0 ? series.length - 1 : at2] += sum2(row.tokens);
     }
     return values2;
   };
@@ -19205,11 +19225,11 @@ function pageViews(doc) {
       finishedAt: run3.finishedAt,
       byStage: split(run3, stageSeries.series, (row) => row.stage),
       byModel: split(run3, modelSeries.series, (row) => `${row.agent}/${row.model}`),
-      total: run3.usage ? sum3(run3.usage.total.tokens) : null
+      total: run3.usage ? sum2(run3.usage.total.tokens) : null
     })),
     unmeasured: runs.length - measured.length,
     folded: { stages: stageSeries.folded, models: modelSeries.folded },
-    max: Math.max(0, ...measured.map((run3) => run3.usage.rows.reduce((n3, row) => n3 + sum3(row.tokens), 0)))
+    max: Math.max(0, ...measured.map((run3) => run3.usage.rows.reduce((n3, row) => n3 + sum2(row.tokens), 0)))
   };
   const prs = /* @__PURE__ */ new Map();
   for (const run3 of runs) {
@@ -19524,11 +19544,11 @@ function renderViews(model, reviewPages = {}) {
     ) + details("Table: stage states", table2("Final stage states per stage", ["Stage", ...sv.states], sv.rows.map((row) => [row.stage, ...row.counts]), sv.states.map((_2, i2) => i2 + 1))) + `<h3>Failures</h3>${sv.failures.length ? table2("Stages left failed", ["Review", "Stage", "Reason"], sv.failures.map((f2) => [f2.run, f2.stage, f2.reason ?? "no reason recorded"])) : nothing("No stage was left failed.")}<h3>Skips</h3>${sv.skips.length ? table2("Skipped stages by reason", ["Stage", "Reason", "Reviews", "Which"], sv.skips.map((s) => [s.stage, s.reason ?? "no reason recorded", s.runs.length, s.runs.join(", ")]), [2]) : nothing("No stage was skipped.")}` : nothing(header.runs ? "No stage records in these reviews." : noRuns)
   ));
   const per1k = (r2) => r2 === null ? "no tokens" : r2.toFixed(3);
-  const wall = (ms2) => ms2 === null || ms2 === void 0 ? "not recorded" : ms2 >= 6e4 ? `${(ms2 / 6e4).toFixed(1)} min` : `${(ms2 / 1e3).toFixed(1)} s`;
+  const wall = (ms2) => ms2 === null || ms2 === void 0 ? "not recorded" : ms2 >= 59950 ? `${(ms2 / 6e4).toFixed(1)} min` : `${(ms2 / 1e3).toFixed(1)} s`;
   parts.push(section(
     "yield",
     "Accepted findings per 1k input tokens, by level and stage",
-    `Per review level and stage: input tokens (uncached input, cache writes and cache reads), wall time summed over the reviews that recorded it (setup's is run start's; stages that ran at the same time both count in "all stages"), the script work inside it (rendering, checks, reading host logs for usage), findings the stage raised for the first time, and what became of them. Accepted is filed or resolved by a later head, and not dismissed. A finding that more than one stage raised counts under each, and once in "all stages". Only reviews with both a usage record and finding statuses count. This is the measurement for deciding what each level keeps, not a quality score.`,
+    `Per review level and stage: input tokens (uncached input, cache writes and cache reads), wall time over every attempt, as the tokens are (the last attempt's for reviews that didn't record attempts; setup's is run start's; stages that ran at the same time both count in "all stages"), the script work recorded under it (rendering and checks, and reading host logs for usage at closeout, under finish; "all stages" adds the budget checkpoint's reads between stages), findings the stage raised for the first time, and what became of them. Accepted is filed or resolved by a later head, and not dismissed. A finding that more than one stage raised counts under each, and once in "all stages". Only reviews with both a usage record and finding statuses count. This is the measurement for deciding what each level keeps, not a quality score.`,
     yv ? [
       ...yv.runs.noUsage ? [`${plural4(yv.runs.noUsage, "review")} without a usage record ${yv.runs.noUsage === 1 ? "is" : "are"} left out.`] : [],
       ...yv.runs.noStatuses ? [`${plural4(yv.runs.noStatuses, "review")} that predate${yv.runs.noStatuses === 1 ? "s" : ""} finding statuses ${yv.runs.noStatuses === 1 ? "is" : "are"} left out.`] : [],
@@ -19542,8 +19562,8 @@ function renderViews(model, reviewPages = {}) {
         r2.stage,
         r2.runs,
         r2.inputTokens === null ? "not measured" : tokens2(r2.inputTokens),
-        wall(r2.elapsedMs),
-        wall(r2.scriptMs ?? null),
+        wall(r2.timeMs),
+        wall(r2.scriptMs),
         r2.findings,
         r2.accepted,
         r2.filed,
@@ -21258,20 +21278,20 @@ function estimateReview(input) {
   const comparable = stageHistory2.filter((sample) => sample.level === level && sample.incremental === incremental);
   const stages = stagesToEstimate(skipped, input.secondExplain, input.lenses).map((stage) => {
     const candidates = comparable.filter((sample) => !runStage(stage) || sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)).filter((sample) => !routed(stage) || sample.explainInline === explainInline).map((sample) => {
-      const by = scaleFactor(level, inputOf(sum2(sample.rows)), sample.diffBytes, diffBytes);
+      const by = scaleFactor(level, inputOf(sum(sample.rows)), sample.diffBytes, diffBytes);
       const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens3 }) => ({ agent, model, tokens: scaled(tokens3, by) }));
-      return { rows, input: inputOf(sum2(rows)) };
+      return { rows, input: inputOf(sum(rows)) };
     }).sort((a2, b3) => a2.input - b3.input);
     const median3 = candidates[Math.floor(candidates.length / 2)];
-    return { stage, samples: candidates.length, tokens: median3 ? sum2(median3.rows) : null, rows: median3?.rows ?? [] };
+    return { stage, samples: candidates.length, tokens: median3 ? sum(median3.rows) : null, rows: median3?.rows ?? [] };
   });
   const missingStages = stages.filter(({ tokens: tokens3 }) => tokens3 === null).map(({ stage }) => stage);
   const whole = estimateInput(level, diffBytes, history);
   const known = stages.filter(({ tokens: tokens3 }) => tokens3);
-  const knownInput = Math.ceil(inputOf(sum2(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 })))) / 1e3) * 1e3;
+  const knownInput = Math.ceil(inputOf(sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 })))) / 1e3) * 1e3;
   const basis = !known.length ? "total" : missingStages.length ? "fallback" : "stages";
   const inputTokens = basis === "stages" ? knownInput : Math.max(whole.inputTokens, basis === "fallback" ? knownInput : 0);
-  const tokens2 = basis === "stages" ? sum2(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 }))) : null;
+  const tokens2 = basis === "stages" ? sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 }))) : null;
   const estimate = {
     schema: 1,
     madeAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),
@@ -21326,7 +21346,7 @@ function describeEstimate(estimate) {
   }
   return lines;
 }
-var zero3, sum2, scaled, runStage, routed, formatK, samplesText;
+var zero3, sum, scaled, runStage, routed, formatK, samplesText;
 var init_estimate = __esm({
   "scripts/review/estimate.ts"() {
     "use strict";
@@ -21337,7 +21357,7 @@ var init_estimate = __esm({
     init_logs();
     init_attribution();
     zero3 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
-    sum2 = (rows) => {
+    sum = (rows) => {
       const total = zero3();
       for (const { tokens: tokens2 } of rows) for (const kind of tokenKinds) total[kind] += tokens2[kind];
       return total;
@@ -22969,7 +22989,7 @@ function startReview(db, repo, root, subject, options) {
   if (headless && typeof subject !== "string") throw new Error("headless reviews are for PRs");
   const testing = options.testing === true;
   const purpose = testing ? TESTING_PURPOSE : "review";
-  const timer = new SpanBuffer(options.startedAt);
+  const timer = new SpanBuffer(options.startedAt, options.startedAt === void 0 ? void 0 : "args");
   const selected = options.replaceRun ? getRun(db, repo, options.replaceRun) : void 0;
   const pinned = selected?.target.startsWith("uncommitted-") ? selected : void 0;
   let prDir = "";
@@ -40145,6 +40165,7 @@ var init_revert_verdicts = __esm({
 var revert_check_exports = {};
 __export(revert_check_exports, {
   main: () => main21,
+  recordForRun: () => recordForRun,
   revertInstall: () => revertInstall
 });
 import { spawnSync as spawnSync4 } from "node:child_process";
@@ -40164,6 +40185,21 @@ function printSaved(outDir) {
   }
   console.log(`${Object.entries(report.summary ?? {}).map(([k, n3]) => `${k}: ${n3}`).join("  ")}
 \u2192 ${join39(outDir, "revert-check.md")}`);
+}
+function recordForRun(path2, run3, spans) {
+  try {
+    const db = openDb(path2);
+    try {
+      const row = db.prepare("SELECT id, created_at FROM runs WHERE key = ?").get(run3.key);
+      if (row?.id !== run3.id || row.created_at !== run3.createdAt) return false;
+      recordSpans(db, run3.key, spans);
+      return true;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
 }
 function main21({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
@@ -40192,12 +40228,12 @@ function main21({ positionals, values: values2 }) {
     console.error("reviewkit revert-check: --rerun is for a run: reviewkit revert-check <run> --rerun");
     process.exit(2);
   }
-  let runKey;
+  let runIdentity;
   if (id) {
     if (mutation) throw new Error("--mutation is only for standalone checks; Ultra uses stages.mutation");
     const { db, run: run3 } = openRun(id);
     db.close();
-    runKey = run3.key;
+    runIdentity = { key: run3.key, id: run3.id, createdAt: run3.createdAt };
     cfg = projectConfigOf(run3);
     mutation = mutationStage(run3).run;
     if (profileOf(run3).alwaysConfirms && run3.waitingFor === "confirmation") throw new Error(`run ${id} is awaiting Ultra confirmation`);
@@ -40241,20 +40277,13 @@ function main21({ positionals, values: values2 }) {
   }
   const timing = new SpanLog();
   let outcome = "failed";
-  if (id && runKey !== void 0) {
-    const key = runKey;
+  if (runIdentity) {
+    const identity = runIdentity;
     const began = (/* @__PURE__ */ new Date()).toISOString();
-    process.once("exit", () => {
-      try {
-        const { db } = openRun(id);
-        try {
-          recordSpans(db, key, [{ name: "revert-check", startedAt: began, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome }, ...timing.spans]);
-        } finally {
-          db.close();
-        }
-      } catch {
-      }
-    });
+    process.once("exit", () => recordForRun(dbPath(), identity, [
+      { name: "revert-check", startedAt: began, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome },
+      ...timing.spans
+    ]));
   }
   if (mutation) {
     for (const name of ["mutation-check.json", "mutation-check.md"]) rmSync10(join39(outDir, name), { force: true });
@@ -40781,6 +40810,8 @@ var init_revert_check = __esm({
     init_revert_verdicts();
     init_revert_job();
     init_timings();
+    init_db();
+    init_repo();
     init_runners();
   }
 });

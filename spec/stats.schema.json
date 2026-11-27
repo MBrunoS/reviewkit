@@ -266,8 +266,10 @@
         "uniqueAccepted": { "$ref": "#/$defs/count", "description": "Of uniqueFindings, those accepted. Added after version 1 shipped (#149)." },
         "blockers": { "$ref": "#/$defs/count", "description": "Findings in the Blocker category. Added after version 1 shipped (#149)." },
         "shouldFix": { "$ref": "#/$defs/count", "description": "Findings in the Should fix category. Added after version 1 shipped (#149)." },
-        "elapsedMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's wall time summed over the runs that recorded it; in a total, every stage's. On the setup row, run start's time (#152). Added after version 1 shipped (#149)." },
-        "scriptMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "Script work inside the stage (render, checks, usage) summed over the runs that recorded it; in a total, all of it. Added after version 1 shipped (#152)." },
+        "elapsedMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's wall time summed over the runs that recorded it; in a total, every stage's. Added after version 1 shipped (#149)." },
+        "timeMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's time over all its attempts where the run recorded them, else its last attempt's; on the setup row, run start's; summed over the runs that recorded it; in a total, every row's. Added after version 1 shipped (#152)." },
+        "setupMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "On the setup row and in a total: run start's time summed over the runs that recorded it; null elsewhere. Added after version 1 shipped (#152)." },
+        "scriptMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "Script work recorded under the stage (render, checks, closeout's usage read under finish) summed over the runs that recorded it; in a total, all script work, the budget checkpoint's usage reads between stages included. Added after version 1 shipped (#152)." },
         "skipped": {
           "type": "object",
           "description": "Skips by kind of reason; kinds with none are left out. A stage the level never has is not counted. Added after version 1 shipped (#149).",
@@ -313,7 +315,7 @@
         "elapsedMs": { "$ref": "#/$defs/ms" },
         "attempts": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "The stage's recorded attempts, retries and failures included; null for runs before attempts were recorded. Added after version 1 shipped (#152)." },
         "attemptsMs": { "$ref": "#/$defs/ms", "description": "Every recorded attempt's time summed. Added after version 1 shipped (#152)." },
-        "scriptMs": { "$ref": "#/$defs/ms", "description": "Script work inside the stage (render, checks); null when none was recorded. Added after version 1 shipped (#152)." }
+        "scriptMs": { "$ref": "#/$defs/ms", "description": "Script work recorded under the stage (submit's render and checks, closeout's usage read under finish); null when none was recorded. Added after version 1 shipped (#152)." }
       }
     },
     "timedSpan": {
@@ -459,7 +461,7 @@
             "beforeFinishMs": { "$ref": "#/$defs/ms" },
             "finishMs": { "$ref": "#/$defs/ms" },
             "setupMs": { "$ref": "#/$defs/ms", "description": "run start's time, from its arguments to activation; null when not recorded. Added after version 1 shipped (#152)." },
-            "scriptMs": { "$ref": "#/$defs/ms", "description": "Script work inside stages (render, checks, usage) summed; null when none was recorded. Added after version 1 shipped (#152)." },
+            "scriptMs": { "$ref": "#/$defs/ms", "description": "All script work the run recorded summed: render, checks, and host-log reads for usage at the budget checkpoint (between stages) and closeout; null when none was recorded. Added after version 1 shipped (#152)." },
             "missing": { "type": "array", "items": { "type": "string" } }
           }
         },

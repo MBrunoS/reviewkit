@@ -69,7 +69,9 @@ import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMuta
 import { projectConfigOf } from './run-records'
 import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
-import { recordSpans, SpanLog } from './timings'
+import { recordSpans, SpanLog, type Span } from './timings'
+import { openDb } from './db'
+import { dbPath } from './repo'
 import {
   detectRunner, E2E, groupKey, invocation, isRunnableTest, JS_FILE, parseReport, RUNNER_LABEL, withBunFailures,
   type Assignment, type CaseStatus, type FileResult, type Group,
@@ -97,6 +99,28 @@ function printSaved(outDir: string): void {
     return
   }
   console.log(`${Object.entries(report.summary ?? {}).map(([k, n]) => `${k}: ${n}`).join('  ')}\n→ ${join(outDir, 'revert-check.md')}`)
+}
+
+/** The run a check belongs to, as it was when the check began: its key may be reused after cleanup deletes it. */
+export interface RunIdentity { key: number; id: string; createdAt: string }
+
+/**
+ * Write a check's spans for its run, if the run is still the one the check
+ * began for. Runs from the check's exit listener, so it never exits and never
+ * throws: a run deleted meanwhile, or a key reused by another run, records nothing.
+ */
+export function recordForRun(path: string, run: RunIdentity, spans: Span[]): boolean {
+  try {
+    const db = openDb(path)
+    try {
+      const row = db.prepare('SELECT id, created_at FROM runs WHERE key = ?').get(run.key) as { id: string; created_at: string } | undefined
+      if (row?.id !== run.id || row.created_at !== run.createdAt) return false
+      recordSpans(db, run.key, spans)
+      return true
+    } finally { db.close() }
+  } catch {
+    return false // the check's result stands; its time stays unknown
+  }
 }
 
 export function main({ positionals, values }: Args): void {
@@ -130,12 +154,12 @@ export function main({ positionals, values }: Args): void {
     console.error('reviewkit revert-check: --rerun is for a run: reviewkit revert-check <run> --rerun')
     process.exit(2)
   }
-  let runKey: number | undefined
+  let runIdentity: RunIdentity | undefined
   if (id) {
     if (mutation) throw new Error('--mutation is only for standalone checks; Ultra uses stages.mutation')
     const { db, run } = openRun(id)
     db.close()
-    runKey = run.key
+    runIdentity = { key: run.key, id: run.id, createdAt: run.createdAt }
     cfg = projectConfigOf(run)
     mutation = mutationStage(run).run
     if (profileOf(run).alwaysConfirms && run.waitingFor === 'confirmation') throw new Error(`run ${id} is awaiting Ultra confirmation`)
@@ -183,17 +207,13 @@ export function main({ positionals, values }: Args): void {
   // A run's check records its time, and its passes', when it exits, however it exits (timings.ts, #152).
   const timing = new SpanLog()
   let outcome: string | null = 'failed'
-  if (id && runKey !== undefined) {
-    const key = runKey
+  if (runIdentity) {
+    const identity = runIdentity
     const began = new Date().toISOString()
-    process.once('exit', () => {
-      try {
-        const { db } = openRun(id)
-        try {
-          recordSpans(db, key, [{ name: 'revert-check', startedAt: began, endedAt: new Date().toISOString(), outcome }, ...timing.spans])
-        } finally { db.close() }
-      } catch { /* the check's result stands; its time stays unknown */ }
-    })
+    // Nothing in here may exit or throw: it would change the check's exit status and skip later listeners.
+    process.once('exit', () => recordForRun(dbPath(), identity, [
+      { name: 'revert-check', startedAt: began, endedAt: new Date().toISOString(), outcome }, ...timing.spans,
+    ]))
   }
   if (mutation) {
     for (const name of ['mutation-check.json', 'mutation-check.md']) rmSync(join(outDir, name), { force: true })

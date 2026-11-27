@@ -482,10 +482,10 @@ export function renderViews(model: PageModel, reviewPages: Record<string, string
 
   // 6. Accepted findings per 1k input tokens, by level and stage.
   const per1k = (r: number | null) => r === null ? 'no tokens' : r.toFixed(3)
-  // Summed wall time (#152): minutes past one, else seconds. Never drawn as zero when it wasn't recorded.
-  const wall = (ms: number | null | undefined) => ms === null || ms === undefined ? 'not recorded' : ms >= 60_000 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`
+  // Summed wall time (#152): seconds below the point where one decimal would read 60.0, else minutes. Never drawn as zero when it wasn't recorded.
+  const wall = (ms: number | null | undefined) => ms === null || ms === undefined ? 'not recorded' : ms >= 59_950 ? `${(ms / 60_000).toFixed(1)} min` : `${(ms / 1000).toFixed(1)} s`
   parts.push(section('yield', 'Accepted findings per 1k input tokens, by level and stage',
-    `Per review level and stage: input tokens (uncached input, cache writes and cache reads), wall time summed over the reviews that recorded it (setup's is run start's; stages that ran at the same time both count in "all stages"), the script work inside it (rendering, checks, reading host logs for usage), findings the stage raised for the first time, and what became of them. Accepted is filed or resolved by a later head, and not dismissed. A finding that more than one stage raised counts under each, and once in "all stages". Only reviews with both a usage record and finding statuses count. This is the measurement for deciding what each level keeps, not a quality score.`,
+    `Per review level and stage: input tokens (uncached input, cache writes and cache reads), wall time over every attempt, as the tokens are (the last attempt's for reviews that didn't record attempts; setup's is run start's; stages that ran at the same time both count in "all stages"), the script work recorded under it (rendering and checks, and reading host logs for usage at closeout, under finish; "all stages" adds the budget checkpoint's reads between stages), findings the stage raised for the first time, and what became of them. Accepted is filed or resolved by a later head, and not dismissed. A finding that more than one stage raised counts under each, and once in "all stages". Only reviews with both a usage record and finding statuses count. This is the measurement for deciding what each level keeps, not a quality score.`,
     yv ? [
       ...(yv.runs.noUsage ? [`${plural(yv.runs.noUsage, 'review')} without a usage record ${yv.runs.noUsage === 1 ? 'is' : 'are'} left out.`] : []),
       ...(yv.runs.noStatuses ? [`${plural(yv.runs.noStatuses, 'review')} that predate${yv.runs.noStatuses === 1 ? 's' : ''} finding statuses ${yv.runs.noStatuses === 1 ? 'is' : 'are'} left out.`] : []),
@@ -497,7 +497,7 @@ export function renderViews(model: PageModel, reviewPages: Record<string, string
           ['Stage', 'Reviews', 'Input tokens', 'Time', 'Script time', 'Findings', 'Accepted', 'Filed', 'Resolved', 'Dismissed', 'Open', 'Confirmed', 'Disputed', 'Accepted per 1k input'],
           // Rows with only time or skips (stats --json has them) have nothing this table shows.
           [...stages.filter((r) => r.inputTokens !== null || r.findings > 0), { stage: 'all stages', ...total }].map((r) => [r.stage, r.runs, r.inputTokens === null ? 'not measured' : tokens(r.inputTokens),
-            wall(r.elapsedMs), wall(r.scriptMs ?? null),
+            wall(r.timeMs), wall(r.scriptMs),
             r.findings, r.accepted, r.filed, r.resolved, r.dismissed, r.open, r.confirmed, r.disputed, per1k(r.acceptedPer1kInputTokens)]),
           [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])).join('')
         : nothing('No review in this range has both a usage record and finding statuses.')))

@@ -19757,19 +19757,19 @@ function runTimings(spans) {
     const step = timedSpan(span, span.name.slice(slash + 1));
     const same = owner.steps.find((s) => s.name === step.name);
     if (!same) owner.steps.push(step);
-    else Object.assign(same, { endedAt: step.endedAt, elapsedMs: sum([same.elapsedMs, step.elapsedMs]) });
+    else Object.assign(same, { endedAt: step.endedAt, elapsedMs: sumKnown([same.elapsedMs, step.elapsedMs]) });
   }
   const attempts = spans.filter((s) => s.name === "stage").map((s) => timedSpan(s));
   const scripts = spans.filter((s) => s.name.startsWith("script/")).map((s) => timedSpan(s, s.name.slice("script/".length)));
   const sessions = groups.session.map((session) => {
     const stages = (session.stage ?? "").split(",").filter(Boolean);
-    const first = attempts.find((a) => a.stage !== null && stages.includes(a.stage) && Date.parse(a.startedAt) >= Date.parse(session.startedAt));
+    const first = attempts.find((a) => a.stage !== null && (!stages.length || stages.includes(a.stage)) && Date.parse(a.startedAt) >= Date.parse(session.startedAt));
     return { ...session, firstWorkMs: first ? elapsed(session.startedAt, first.startedAt) : null };
   });
   const setup = groups.setup.at(-1) ?? null;
   return {
     setupMs: setup?.elapsedMs ?? null,
-    scriptMs: sum(scripts.map((s) => s.elapsedMs)),
+    scriptMs: sumKnown(scripts.map((s) => s.elapsedMs)),
     setup,
     revertCheck: groups["revert-check"],
     mutation: spans.filter((s) => s.name === "mutation").map((s) => timedSpan(s)),
@@ -19779,7 +19779,7 @@ function runTimings(spans) {
     sessions
   };
 }
-var elapsed, timedSpan, sum, timingsOf;
+var elapsed, timedSpan, sumKnown, timingsOf;
 var init_timings = __esm({
   "scripts/review/timings.ts"() {
     "use strict";
@@ -19797,8 +19797,8 @@ var init_timings = __esm({
       elapsedMs: elapsed(span.startedAt, span.endedAt),
       outcome: span.outcome ?? null
     });
-    sum = (values) => {
-      const known = values.filter((v) => v !== null);
+    sumKnown = (values) => {
+      const known = values.filter((v) => v !== null && v !== void 0);
       return known.length ? known.reduce((a, b) => a + b, 0) : null;
     };
     timingsOf = (db, key) => runTimings(spansOf(db, key));
@@ -34838,10 +34838,10 @@ function repoOverview(db, repo) {
   }
   const stageList = (stages) => [...stages].sort(([a], [b]) => byStage(a, b)).map(([stage, count3]) => ({ stage, ...count3 }));
   tokens3.stages = stageList(allStages);
-  tokens3.levels = [...tokenLevels].sort(([a], [b]) => a.localeCompare(b)).map(([level, { runs, total: sum3, stages }]) => ({
+  tokens3.levels = [...tokenLevels].sort(([a], [b]) => a.localeCompare(b)).map(([level, { runs, total: sum2, stages }]) => ({
     level,
     runs,
-    total: sum3,
+    total: sum2,
     stages: stageList(stages)
   }));
   const { tracks, unknown, runs: findingRuns } = findingTracks(db, repo);
@@ -35076,10 +35076,11 @@ function progressOf(db, run3, measured, settingOn) {
   const timings = timingsOf(db, run3.key);
   const attemptsOf = (stage) => {
     const attempts = timings?.attempts.filter((a) => a.stage === stage) ?? [];
-    return attempts.length > 1 ? { attempts: { count: attempts.length, ms: msSum(attempts.map((a) => a.elapsedMs)) } } : {};
+    const open = attempts.find((a) => a.endedAt === null);
+    return attempts.length > 1 ? { attempts: { count: attempts.length, ms: sumKnown(attempts.map((a) => a.elapsedMs)), ...open ? { runningSince: open.startedAt } : {} } } : {};
   };
   const scriptOf = (stage) => {
-    const ms = msSum(timings?.scripts.filter((s) => s.stage === stage).map((s) => s.elapsedMs) ?? []);
+    const ms = sumKnown(timings?.scripts.filter((s) => s.stage === stage).map((s) => s.elapsedMs) ?? []);
     return ms === null ? {} : { scriptMs: ms };
   };
   const views = stages.map((row2) => ({
@@ -35137,10 +35138,6 @@ function progressOf(db, run3, measured, settingOn) {
     ...timings?.scriptMs != null ? { scriptMs: timings.scriptMs } : {}
   };
 }
-var msSum = (values) => {
-  const known = values.filter((v) => v !== null);
-  return known.length ? known.reduce((a, b) => a + b, 0) : null;
-};
 function reviewOfRun(db, run3) {
   const stored = reviewRecordOf(db, run3.key)?.review;
   if (stored?.findings) return stored;
@@ -37768,6 +37765,11 @@ function runElapsed(progress, now2) {
   const end = progress.state === "finished" ? deliveredAt(progress) ?? at(progress.finishedAt) ?? now2 : going ? progress.run.deliveredAt ? deliveredAt(progress) ?? now2 : now2 : at(progress.finishedAt) ?? at(progress.dispositionAt) ?? now2;
   return duration2(end - start);
 }
+function attemptsMs(attempts, now2) {
+  const since = at(attempts.runningSince);
+  const running2 = since === void 0 ? null : Math.max(0, now2 - since);
+  return attempts.ms === null && running2 === null ? null : (attempts.ms ?? 0) + (running2 ?? 0);
+}
 function stageElapsed(stage, now2) {
   const start = at(stage.startedAt);
   if (start === void 0) return "";
@@ -38191,7 +38193,8 @@ function stageRows(stage, now2, spent, measured) {
   ];
   if (stage.startedAt) rows.push(["Started", `${clock(stage.startedAt)}${stage.endedAt ? `  \xB7  ended ${clock(stage.endedAt)}` : ""}`, void 0]);
   if (took) rows.push([stage.state === "running" ? "Running" : "Took", took, void 0]);
-  if (stage.attempts) rows.push(["Attempts", `${stage.attempts.count}${stage.attempts.ms === null ? "" : ` \xB7 ${duration2(stage.attempts.ms)} in all`}`, void 0]);
+  const allAttempts = stage.attempts ? attemptsMs(stage.attempts, now2) : null;
+  if (stage.attempts) rows.push(["Attempts", `${stage.attempts.count}${allAttempts === null ? "" : ` \xB7 ${duration2(allAttempts)} in all${stage.attempts.runningSince ? " so far" : ""}`}`, void 0]);
   if (stage.scriptMs !== void 0) rows.push(["Scripts", `${duration2(stage.scriptMs)} of it rendering, checking or reading usage`, MUTED]);
   if (spent) rows.push(["Tokens", `~${formatTokens(spent.tokens)} input \xB7 ${spent.calls} call${spent.calls === 1 ? "" : "s"}`, void 0]);
   else if (stage.state !== "pending" && stage.state !== "skipped") rows.push(["Tokens", measured ? "none attributed to this stage in the host logs" : "measuring\u2026", MUTED]);
@@ -39886,7 +39889,7 @@ function estimateInput(level, diffBytes, history) {
   return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
 }
 var zero2 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
-var sum2 = (rows) => {
+var sum = (rows) => {
   const total = zero2();
   for (const { tokens: tokens3 } of rows) for (const kind of tokenKinds) total[kind] += tokens3[kind];
   return total;
@@ -39904,20 +39907,20 @@ function estimateReview(input) {
   const comparable = stageHistory2.filter((sample) => sample.level === level && sample.incremental === incremental);
   const stages = stagesToEstimate(skipped, input.secondExplain, input.lenses).map((stage) => {
     const candidates = comparable.filter((sample) => !runStage(stage) || sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)).filter((sample) => !routed(stage) || sample.explainInline === explainInline).map((sample) => {
-      const by = scaleFactor(level, inputOf(sum2(sample.rows)), sample.diffBytes, diffBytes);
+      const by = scaleFactor(level, inputOf(sum(sample.rows)), sample.diffBytes, diffBytes);
       const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens4 }) => ({ agent, model, tokens: scaled(tokens4, by) }));
-      return { rows, input: inputOf(sum2(rows)) };
+      return { rows, input: inputOf(sum(rows)) };
     }).sort((a, b) => a.input - b.input);
     const median2 = candidates[Math.floor(candidates.length / 2)];
-    return { stage, samples: candidates.length, tokens: median2 ? sum2(median2.rows) : null, rows: median2?.rows ?? [] };
+    return { stage, samples: candidates.length, tokens: median2 ? sum(median2.rows) : null, rows: median2?.rows ?? [] };
   });
   const missingStages = stages.filter(({ tokens: tokens4 }) => tokens4 === null).map(({ stage }) => stage);
   const whole = estimateInput(level, diffBytes, history);
   const known = stages.filter(({ tokens: tokens4 }) => tokens4);
-  const knownInput = Math.ceil(inputOf(sum2(known.map(({ tokens: tokens4 }) => ({ tokens: tokens4 })))) / 1e3) * 1e3;
+  const knownInput = Math.ceil(inputOf(sum(known.map(({ tokens: tokens4 }) => ({ tokens: tokens4 })))) / 1e3) * 1e3;
   const basis = !known.length ? "total" : missingStages.length ? "fallback" : "stages";
   const inputTokens = basis === "stages" ? knownInput : Math.max(whole.inputTokens, basis === "fallback" ? knownInput : 0);
-  const tokens3 = basis === "stages" ? sum2(known.map(({ tokens: tokens4 }) => ({ tokens: tokens4 }))) : null;
+  const tokens3 = basis === "stages" ? sum(known.map(({ tokens: tokens4 }) => ({ tokens: tokens4 }))) : null;
   const estimate = {
     schema: 1,
     madeAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),

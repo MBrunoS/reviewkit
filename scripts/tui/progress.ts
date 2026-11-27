@@ -27,8 +27,11 @@ export interface StageProgress {
   ready: boolean
   /** What the run's profile says about this stage (profiles.ts), e.g. a Lite run's single pass. */
   note?: string
-  /** Its recorded attempts (timings.ts, #152), when there were more than one: how many, and their time summed. */
-  attempts?: { count: number; ms: number | null }
+  /**
+   * Its recorded attempts (timings.ts, #152), when there were more than one:
+   * how many, the ended ones' time summed, and when the one still running began.
+   */
+  attempts?: { count: number; ms: number | null; runningSince?: string }
   /** Script work inside it (render, checks, usage), when recorded. */
   scriptMs?: number
 }
@@ -154,6 +157,13 @@ export function runElapsed(progress: RunProgress, now: number): string {
     : going ? (progress.run.deliveredAt ? deliveredAt(progress) ?? now : now)
     : at(progress.finishedAt) ?? at(progress.dispositionAt) ?? now
   return duration(end - start)
+}
+
+/** Every attempt's time: the ended ones', and the running one's so far. Null when none is known. */
+export function attemptsMs(attempts: NonNullable<StageProgress['attempts']>, now: number): number | null {
+  const since = at(attempts.runningSince)
+  const running = since === undefined ? null : Math.max(0, now - since)
+  return attempts.ms === null && running === null ? null : (attempts.ms ?? 0) + (running ?? 0)
 }
 
 /** A stage's time: running so far, or from begin to end. Blank for a stage that never began. */

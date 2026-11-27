@@ -10,10 +10,11 @@ import { ensureRepo, openDb, SCHEMA_VERSION, type Db } from '../../../scripts/re
 import { saveUsageCollection } from '../../../scripts/review/history'
 import { recordLifecycle } from '../../../scripts/review/lifecycle'
 import { stagesOf, type Run } from '../../../scripts/review/run-records'
-import { interruptStages, Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { adoptStage, interruptStages, Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { recordForRun } from '../../../scripts/review/revert-check'
 import { CSV_COLUMNS, statsCsv, statsExport, statsProblems } from '../../../scripts/review/stats-export'
 import {
-  recordSpans, runTimings, SpanBuffer, SpanLog, spansOf, timed, timingLine, timingsOf, type Span,
+  recordSpans, runTimings, seconds, SpanBuffer, SpanLog, spansOf, timed, timingLine, timingsOf, type Span,
 } from '../../../scripts/review/timings'
 import type { UsageCollection } from '../../../scripts/review/usage'
 import type { UsageRow } from '../../../scripts/review/attribution'
@@ -108,6 +109,19 @@ describe('setup spans', () => {
   })
 })
 
+describe('setup from run start\'s arguments', () => {
+  it('opens an args step at the start time, ended by the first planned step', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    clock(5)
+    const timer = new SpanBuffer(T0, 'args')
+    timer.step('target')
+    clock(6)
+    expect(timer.close().map(({ name, startedAt, endedAt }) => [name, startedAt, endedAt])).toEqual([
+      ['setup', at(0), at(6)], ['setup/args', at(0), at(5)], ['setup/target', at(5), at(6)],
+    ])
+  })
+})
+
 describe('stage attempts', () => {
   it('keeps every attempt across a retry, while the stage row keeps the last attempt\'s times', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
@@ -127,6 +141,14 @@ describe('stage attempts', () => {
     // stages.started_at is the last begin, as reviewTiming, the TUI and the stats export read it.
     expect(stagesOf(db, run.key).find((s) => s.stage === 'plan')).toMatchObject({ startedAt: at(50), endedAt: at(70) })
     expect(timingLine(timingsOf(db, run.key))).toBe('attempts: plan 2')
+  })
+
+  it('keeps an adopted stage\'s open span under the new attempt id', () => {
+    const run = start()
+    stageStep(db, run.key, 'begin', 'plan', undefined, { attempt: 'lost' })
+    adoptStage(db, run.key, 'plan', undefined, 'adopted')
+    stageStep(db, run.key, 'done', 'plan', undefined, { attempt: 'adopted' })
+    expect(timingsOf(db, run.key)!.attempts.map(({ attempt, outcome }) => [attempt, outcome])).toEqual([['adopted', 'done']])
   })
 
   it('ends a running attempt when the run is interrupted, and a refused step records nothing', () => {
@@ -179,8 +201,40 @@ describe('spans from the scripts and the checks', () => {
     expect(timings.sessions[0]).toMatchObject({ stage: 'plan,explain', elapsedMs: 100_000, firstWorkMs: 12_000, steps: [{ name: 'launch', elapsedMs: 1000 }] })
     expect(timings.scriptMs).toBe(1000)
     expect(timingLine(timings)).toBe('revert check 1m 40s · revert check 30.0s failed · mutation 14.0s · prepare 40.0s · script work 1.0s')
+    // One session for all of Phase A names no stages: its first work is the first attempt of any stage after its launch.
+    expect(runTimings([
+      span('stage', 10, 20, { stage: 'plan' }), span('session', 30, 100), span('session/launch', 30, 31), span('stage', 37, 60, { stage: 'explain' }),
+    ])!.sessions[0].firstWorkMs).toBe(7000)
     // A span whose process died before it ended has no time, and counts as unknown, not zero.
     expect(runTimings([span('revert-check', 0, null)])!.revertCheck[0].elapsedMs).toBeNull()
+  })
+})
+
+describe('the revert check\'s exit listener', () => {
+  it('writes only for the run it began for: not once the run is deleted, nor when its key is reused', () => {
+    db.close()
+    const path = join(dir, 'state.db')
+    db = openDb(path)
+    const run = start()
+    const identity = { key: run.key, id: run.id, createdAt: run.createdAt }
+    const spans: Span[] = [{ name: 'revert-check', startedAt: at(0), endedAt: at(1) }]
+    expect(recordForRun(path, identity, spans)).toBe(true)
+    expect(timingsOf(db, run.key)!.revertCheck).toHaveLength(1)
+    // Another run with the same key, after cleanup deleted this one: nothing is written to it.
+    db.prepare('DELETE FROM runs WHERE key = ?').run(run.key)
+    expect(recordForRun(path, identity, spans)).toBe(false)
+    const reused = start({ head: 'h2' })
+    db.prepare('UPDATE runs SET key = ? WHERE key = ?').run(run.key, reused.key)
+    expect(recordForRun(path, identity, spans)).toBe(false)
+    expect(spansOf(db, run.key)).toEqual([])
+    // A database that can't be opened (its folder is a file) is no error either.
+    expect(recordForRun(join(path, 'state.db'), identity, spans)).toBe(false)
+  })
+})
+
+describe('durations in the status line', () => {
+  it('round to whole seconds before splitting off minutes', () => {
+    expect([999, 4200, 59_949, 59_960, 119_600, 3_599_500].map(seconds)).toEqual(['999ms', '4.2s', '59.9s', '1m 00s', '2m 00s', '60m 00s'])
   })
 })
 
@@ -256,14 +310,17 @@ describe('the stats export and the analytics page', () => {
     const cell = (row: string[], column: string) => row[(CSV_COLUMNS.stages as readonly string[]).indexOf(column)]
     const plan = stages.find((row) => cell(row, 'stage') === 'plan')!
     expect([cell(plan, 'attempts'), cell(plan, 'attempts_ms'), cell(plan, 'script_ms')]).toEqual(['2', '50000', ''])
-    // Setup's usage row carries run start's time.
-    expect(cell(stages.find((row) => cell(row, 'stage') === 'setup')!, 'elapsed_ms')).toBe('30000')
+    // Setup's usage row keeps its meaning: it has no stage row, so no elapsed time. Run start's time is in setup_ms.
+    expect(cell(stages.find((row) => cell(row, 'stage') === 'setup')!, 'elapsed_ms')).toBe('')
 
-    // Stage yield: the setup row's time is run start's, and the report row has its script work.
+    // Stage yield: elapsedMs keeps its meaning (the last attempt; none on setup). timeMs covers every attempt, and
+    // run start on the setup row; setupMs is run start's time alone; the report row has its script work.
     const [{ total, stages: rows }] = doc.stageYield!.levels
-    expect(rows.find((r) => r.stage === 'setup')).toMatchObject({ elapsedMs: 30_000, scriptMs: null })
-    expect(rows.find((r) => r.stage === 'report')).toMatchObject({ elapsedMs: 20_000, scriptMs: 4000 })
-    expect(total.scriptMs).toBe(4000)
+    expect(rows.find((r) => r.stage === 'setup')).toMatchObject({ elapsedMs: null, timeMs: 30_000, setupMs: 30_000, scriptMs: null })
+    expect(rows.find((r) => r.stage === 'plan')).toMatchObject({ elapsedMs: 20_000, timeMs: 50_000, setupMs: null })
+    expect(rows.find((r) => r.stage === 'report')).toMatchObject({ elapsedMs: 20_000, timeMs: 20_000, scriptMs: 4000 })
+    // plan 20 + explain 10 + audit 10 + report 20 + finish 5 seconds, last attempts; over attempts plan is 50, and setup adds 30.
+    expect(total).toMatchObject({ elapsedMs: 65_000, timeMs: 125_000, setupMs: 30_000, scriptMs: 4000 })
   })
 
   it('reads runs from before timings as unmeasured: null, never zero', () => {
@@ -274,7 +331,9 @@ describe('the stats export and the analytics page', () => {
     expect(doc.runs[0].timings).toBeNull()
     expect(doc.runs[0].timing).toMatchObject({ setupMs: null, scriptMs: null })
     expect(doc.runs[0].stages.find((s) => s.stage === 'plan')).toMatchObject({ attempts: null, attemptsMs: null, scriptMs: null })
-    expect(doc.stageYield!.levels[0].stages.find((r) => r.stage === 'setup')).toMatchObject({ elapsedMs: null })
+    expect(doc.stageYield!.levels[0].stages.find((r) => r.stage === 'setup')).toMatchObject({ elapsedMs: null, timeMs: null, setupMs: null })
+    // Without attempts, the time over attempts is the last attempt's.
+    expect(doc.stageYield!.levels[0].stages.find((r) => r.stage === 'plan')).toMatchObject({ elapsedMs: 20_000, timeMs: 20_000 })
     expect(renderViews(pageViews(doc))).toContain('not recorded')
   })
 
@@ -283,9 +342,19 @@ describe('the stats export and the analytics page', () => {
     const page = renderViews(pageViews(statsExport(db, { repo })))
     const yieldTable = page.slice(page.indexOf('Findings per input token by stage'))
     expect(yieldTable).toMatch(/<th[^>]*>Input tokens<\/th><th[^>]*>Time<\/th><th[^>]*>Script time<\/th>/)
-    // Plan: 5k input tokens, 20 s (its last attempt); report: 4 s of script work; setup: run start's 30 s.
-    expect(yieldTable).toMatch(/plan<\/t[hd]>.*?5\.0k<\/td><td[^>]*>20\.0 s<\/td><td[^>]*>not recorded<\/td>/s)
+    // Plan: 5k input tokens, 50 s over both attempts, as the tokens are; report: 4 s of script work; setup: run start's 30 s.
+    expect(yieldTable).toMatch(/plan<\/t[hd]>.*?5\.0k<\/td><td[^>]*>50\.0 s<\/td><td[^>]*>not recorded<\/td>/s)
     expect(yieldTable).toMatch(/report<\/t[hd]>.*?3\.0k<\/td><td[^>]*>20\.0 s<\/td><td[^>]*>4\.0 s<\/td>/s)
     expect(yieldTable).toMatch(/setup<\/t[hd]>.*?1\.0k<\/td><td[^>]*>30\.0 s<\/td>/s)
+  })
+
+  it('rolls time over to minutes instead of showing 60.0 s', () => {
+    measuredRun()
+    const doc = statsExport(db, { repo })
+    const plan = doc.stageYield!.levels[0].stages.find((r) => r.stage === 'plan')!
+    plan.timeMs = 59_960
+    const page = renderViews(pageViews(doc))
+    expect(page).toMatch(/plan<\/t[hd]>.*?5\.0k<\/td><td[^>]*>1\.0 min<\/td>/s)
+    expect(page).not.toContain('60.0 s')
   })
 })

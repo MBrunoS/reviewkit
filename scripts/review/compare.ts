@@ -24,7 +24,8 @@ type TimedStage = Pick<StageRow, 'state'> & { stage: string; startedAt: string |
 /**
  * A run's wall time from its stages (the last attempt's begin and end), and
  * with its recorded spans (timings.ts, #152), the setup before the first
- * stage and the script work inside stages. Runs without spans have null for both.
+ * stage and all the script work it recorded (render, checks, and host-log reads
+ * for usage, between stages or at closeout). Runs without spans have null for both.
  */
 export function reviewTiming(stages: TimedStage[], recorded: Span[] = []) {
   const missing: string[] = []
@@ -239,7 +240,7 @@ export function main({ positionals, values }: Args): void {
       lines.push(`  Stages: ${run.stages.map(({ stage, state, model }) => `${stage} ${state}${model ? ` (${model})` : ''}`).join(', ')}`)
       const { automatedMs, concurrentMs, handoffMs, beforeFinishMs, finishMs, setupMs, scriptMs, missing } = run.timing
       lines.push(`  Automated review ${ms(automatedMs)} (concurrent ${ms(concurrentMs)}); handoff stage ${ms(handoffMs)}; gap before finish ${ms(beforeFinishMs)}; finish stage ${ms(finishMs)}`)
-      lines.push(`  Setup ${ms(setupMs)}; script work inside stages ${ms(scriptMs)}`)
+      lines.push(`  Setup ${ms(setupMs)}; script work (render, checks, usage) ${ms(scriptMs)}`)
       if (missing.length) lines.push(`  Timing missing for ${missing.join(', ')}`)
       if (run.usage?.summary) lines.push(formatTable(run.usage.summary))
       else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit status ${run.id} --verbose --record.`)

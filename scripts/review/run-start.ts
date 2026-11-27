@@ -276,8 +276,9 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   if (headless && typeof subject !== 'string') throw new Error('headless reviews are for PRs')
   const testing = options.testing === true
   const purpose: Purpose = testing ? TESTING_PURPOSE : 'review'
-  // Setup's steps, held until the run is activated (timings.ts).
-  const timer = new SpanBuffer(options.startedAt)
+  // Setup's steps, held until the run is activated (timings.ts). From run start's arguments,
+  // `args` covers what comes before the plan: inferring the target, the repository, the database.
+  const timer = new SpanBuffer(options.startedAt, options.startedAt === undefined ? undefined : 'args')
 
   // ── plan: target, baseline, diff, routing, estimate ────────────────────────
   // A level change replaces the selected snapshot, even if the developer has
