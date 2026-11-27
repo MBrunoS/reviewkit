@@ -1933,6 +1933,57 @@ require('node:module').syncBuiltinESMExports()
     expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(true)
   })
 
+  it('cleanup --purge removes the host log cache, which holds prompts and commands copied from the logs (#151)', () => {
+    const log = join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
+    mkdirSync(dirname(log), { recursive: true })
+    writeFileSync(log, JSON.stringify({ type: 'user', cwd: repo, sessionId: 's', timestamp: new Date().toISOString(), message: { content: '/review-pr 7' } }) + '\n')
+    run('status', '7', '--verbose')
+    const cache = join(dirname(env.REVIEWKIT_STATE_DB!), 'log-cache')
+    const files = readdirSync(cache).filter((name) => /^[0-9a-f]{32}\.json$/.test(name))
+    expect(files).toHaveLength(1)
+    // Only the cache's own files are listed and go; the folder goes once empty.
+    const preview = run('cleanup', '--purge', '--dry-run').stdout
+    expect(preview).toContain("would remove the host log cache (every repository's; the next measurement parses the logs again):\n")
+    expect(preview).toContain(`  - ${join(cache, files[0])}\n`)
+    expect(preview).not.toContain(`  - ${cache}\n`)
+    expect(existsSync(cache)).toBe(true)
+    const purged = run('cleanup', '--purge')
+    expect(purged.status, purged.stderr).toBe(0)
+    expect(existsSync(cache)).toBe(false)
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(true)
+  })
+
+  it('cleanup --purge deletes only the log cache’s own files, wherever REVIEWKIT_STATE_DB points', () => {
+    const log = join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
+    mkdirSync(dirname(log), { recursive: true })
+    writeFileSync(log, JSON.stringify({ type: 'user', cwd: repo, sessionId: 's', timestamp: new Date().toISOString(), message: { content: '/review-pr 7' } }) + '\n')
+    // A shared folder: someone else's log-cache/ with their own notes in it.
+    const shared = join(repo, 'tmp', 'shared')
+    mkdirSync(join(shared, 'log-cache'), { recursive: true })
+    writeFileSync(join(shared, 'log-cache', 'notes.txt'), 'keep me')
+    const sharedEnv = { ...env, REVIEWKIT_STATE_DB: join(shared, 'state.db') }
+    const inShared = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { encoding: 'utf8', cwd: repo, env: sharedEnv })
+    inShared('status', '7', '--verbose')
+    expect(readdirSync(join(shared, 'log-cache')).filter((n) => n.endsWith('.json'))).toHaveLength(1)
+    const preview = inShared('cleanup', '--purge', '--dry-run').stdout
+    expect(preview).not.toContain('notes.txt')
+    expect(inShared('cleanup', '--purge').status).toBe(0)
+    expect(readdirSync(join(shared, 'log-cache'))).toEqual(['notes.txt'])
+
+    // A relative path: the cache is ./log-cache in the working directory, here the repository, where a tracked log-cache/ exists.
+    mkdirSync(join(repo, 'log-cache'))
+    writeFileSync(join(repo, 'log-cache', 'index.ts'), 'export {}\n')
+    execFileSync('git', ['-C', repo, 'add', 'log-cache/index.ts'])
+    const relEnv = { ...env, REVIEWKIT_STATE_DB: 'state.db' }
+    const inRepo = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { encoding: 'utf8', cwd: repo, env: relEnv })
+    inRepo('status', '7', '--verbose')
+    expect(readdirSync(join(repo, 'log-cache')).filter((n) => n.endsWith('.json'))).toHaveLength(1)
+    const purged = inRepo('cleanup', '--purge')
+    expect(purged.status, purged.stderr).toBe(0)
+    expect(readdirSync(join(repo, 'log-cache'))).toEqual(['index.ts'])
+    expect(readFileSync(join(repo, 'log-cache', 'index.ts'), 'utf8')).toBe('export {}\n')
+  })
+
   it('previews and prunes runs outside the count or age limits, with baseline and open-PR protection', () => {
     taskCommit(12)
     mockPr('printf "7\\n9\\n"')
