@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_CONFIG, mergeConfig } from '../../../scripts/review/config'
 import {
   detectRunner, invocation, isRunnableTest, locateTitle, nodeFlags, parseJestJson, parseJunit, parseNodeEvents, parseXml,
-  runnerInScript, vitestConfigFor, type ParseContext,
+  runnerInScript, vitestConfigFor, withBunFailures, type ParseContext,
 } from '../../../scripts/review/runners'
 
 // Recorded reporter output: each runner ran the same small suite (a pass, an
@@ -283,4 +283,48 @@ describe('parseXml / locateTitle', () => {
 
 it('has no runner entries by default', () => {
   expect(DEFAULT_CONFIG.revert.runners).toEqual([])
+})
+
+describe('withBunFailures', () => {
+  // bun 1.3.10's console output for one file: an assertion failure, a pass, and a throw.
+  const output = [
+    'bun test v1.3.10 (30e609e0)',
+    '',
+    'test/price.test.mjs:',
+    '5 |     expect(price.total(0.1, 0.2)).toBe(0.3)',
+    '                                      ^',
+    'error: expect(received).toBe(expected)',
+    '',
+    'Expected: 0.3',
+    'Received: 0.30000000000000004',
+    '',
+    '      at <anonymous> (/ROOT/test/price.test.mjs:5:35)',
+    '\u001b[31m(fail)\u001b[0m price > rounds to cents [0.40ms]',
+    '(pass) price > adds',
+    '5 |     expect(price.discount(10)).toBe(9)',
+    '                     ^',
+    "TypeError: price.discount is not a function. (In 'price.discount(10)', 'price.discount' is undefined)",
+    '      at <anonymous> (/ROOT/test/price.test.mjs:5:18)',
+    '(fail) price > discounts',
+    '',
+    ' 1 pass',
+    ' 2 fail',
+  ].join('\n')
+  const failed = (name: string, failure?: string) => ({ file: 'test/price.test.mjs', name, title: name, status: 'failed' as const, failure })
+
+  it("takes each empty failure's message from the error line above its (fail) line", () => {
+    const [result] = withBunFailures([{ file: 'test/price.test.mjs', cases: [
+      failed('price rounds to cents'), { file: 'test/price.test.mjs', name: 'price adds', title: 'adds', status: 'passed' }, failed('price discounts'),
+    ] }], output)
+    expect(result.cases.map((c) => c.failure)).toEqual([
+      'error: expect(received).toBe(expected)',
+      undefined,
+      "TypeError: price.discount is not a function. (In 'price.discount(10)', 'price.discount' is undefined)",
+    ])
+  })
+
+  it("keeps a message the report gave, and leaves a case the output doesn't name alone", () => {
+    const [result] = withBunFailures([{ file: 'test/price.test.mjs', cases: [failed('price discounts', 'from the report'), failed('price other')] }], output)
+    expect(result.cases.map((c) => c.failure)).toEqual(['from the report', undefined])
+  })
 })

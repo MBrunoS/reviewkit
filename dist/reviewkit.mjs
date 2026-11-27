@@ -919,6 +919,35 @@ function parseJunit(text3, ctx) {
   walk2(parseXml(text3));
   return [...results].filter(([, cases2]) => cases2.length).map(([file, cases2]) => ({ file, cases: cases2 }));
 }
+function withBunFailures(results, output) {
+  const found = [];
+  let file;
+  let error;
+  for (const raw of output.replace(ANSI, "").split("\n")) {
+    const line = raw.trimEnd();
+    const header = /^(\S.*\.[cm]?[jt]sx?):$/.exec(line);
+    const outcome = /^\((pass|fail|skip|todo)\) (.+?)(?:\s+\[[\d.]+m?s\])?$/.exec(line);
+    if (header) {
+      file = header[1];
+      error = void 0;
+    } else if (outcome) {
+      if (outcome[1] === "fail" && error) found.push({ file, name: outcome[2].split(" > ").join(" "), message: error });
+      error = void 0;
+    } else if (error === void 0 && /^(?:[A-Z]\w*Error|error)\b[^:]*:/.test(line)) {
+      error = line;
+    }
+  }
+  const sameFile = (a, b) => b !== void 0 && (a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`));
+  return results.map((result) => ({
+    ...result,
+    cases: result.cases.map((c) => {
+      if (c.status !== "failed" || c.failure) return c;
+      const named = found.filter((f) => f.name === c.name);
+      const match = named.find((f) => sameFile(c.file, f.file)) ?? (named.length === 1 ? named[0] : void 0);
+      return match ? { ...c, failure: clip(match.message) } : c;
+    })
+  }));
+}
 var RUNNER_LABEL, SPEC_NAME, JS_FILE, E2E, NODE_TEST_NAME, CALLS_TESTS, CONFIGS, IMPORTS, depsOf, RUNNER_DEPS, ancestors, inDir, indexes, VITEST_CONFIG, VITE_CONFIG, NODE_REPORTER, quote, ANSI, clip, decode, isRunnerName;
 var init_runners = __esm({
   "scripts/review/runners.ts"() {
@@ -39691,6 +39720,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
       return [{ file: g.files[0], cases: [], loadError: `${RUNNER_LABEL[g.runner]} wrote no report (exit ${ran.status ?? "signal"}): ${tail}`.slice(0, 600) }];
     }
     results = results.filter((r) => g.files.includes(r.file));
+    if (g.runner === "bun") results = withBunFailures(results, output);
     for (const f of g.files) {
       if (!results.some((r) => r.file === f)) {
         results.push({ file: f, cases: [], loadError: `not collected: ${g.config ?? `the ${RUNNER_LABEL[g.runner]} defaults`} did not run this file (set revert.runners in .reviewkit/config.json)` });
