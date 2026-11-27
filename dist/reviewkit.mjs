@@ -13828,7 +13828,7 @@ function preferStored(stored, live2) {
   const next2 = live2.summary;
   if (!old) return false;
   if (!next2 || next2.start !== old.start || next2.sessions.claude < old.sessions.claude || next2.sessions.codex < old.sessions.codex) return true;
-  const totals = (rows) => {
+  const totals2 = (rows) => {
     const out = /* @__PURE__ */ new Map();
     for (const row of rows) {
       const key = [row.agent, row.role ?? "", row.model].join("\0");
@@ -13839,8 +13839,8 @@ function preferStored(stored, live2) {
     }
     return out;
   };
-  const now2 = totals(next2.rows);
-  return [...totals(old.rows)].some(([key, was]) => {
+  const now2 = totals2(next2.rows);
+  return [...totals2(old.rows)].some(([key, was]) => {
     const current = now2.get(key);
     return !current || current.calls < was.calls || Object.entries(was.tokens).some(([name, count]) => current.tokens[name] < count);
   });
@@ -16509,6 +16509,13 @@ function subagentLayout({ subagents, host, headless }) {
   if (headless && host === "codex") return { inline: true, reason: HEADLESS_CODEX_INLINE };
   return { inline: false };
 }
+function inLevelOrder(rows) {
+  const rank = (level) => {
+    const i2 = LEVELS.indexOf(level);
+    return i2 < 0 ? LEVELS.length : i2;
+  };
+  return [...rows].sort((a2, b3) => rank(a2.level) - rank(b3.level) || a2.level.localeCompare(b3.level)).map((row) => ({ ...row, levelLabel: isStoredLevel(row.level) ? levelName(row.level) : row.level }));
+}
 function reviewStages(level) {
   switch (level) {
     case "lite":
@@ -17778,222 +17785,9 @@ var init_finish_refusal = __esm({
   }
 });
 
-// scripts/review/compare.ts
-var compare_exports = {};
-__export(compare_exports, {
-  compareFindings: () => compareFindings,
-  main: () => main10,
-  predatesFinish: () => predatesFinish,
-  reviewTiming: () => reviewTiming
-});
-import { isDeepStrictEqual as isDeepStrictEqual4, stripVTControlCharacters } from "node:util";
-function reviewTiming(stages) {
-  const missing = [];
-  const spans = /* @__PURE__ */ new Map();
-  for (const { stage, state, startedAt, endedAt } of stages) {
-    if (state === "skipped" && !startedAt || state === "pending") continue;
-    const start = Date.parse(startedAt ?? "");
-    const end = Date.parse(endedAt ?? "");
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || state === "skipped") {
-      missing.push(stage);
-      continue;
-    }
-    spans.set(stage, { start, end });
-  }
-  const automated = [...spans].filter(([stage]) => stage !== "handoff" && stage !== "finish").map(([, span]) => span);
-  const events = automated.flatMap(({ start, end }) => [{ at: start, delta: 1 }, { at: end, delta: -1 }]).sort((a2, b3) => a2.at - b3.at);
-  let active2 = 0;
-  let union = 0;
-  let concurrent = 0;
-  let previous = events[0]?.at ?? 0;
-  for (const { at: at2, delta } of events) {
-    if (active2 > 0) union += at2 - previous;
-    if (active2 > 1) concurrent += at2 - previous;
-    previous = at2;
-    active2 += delta;
-  }
-  const handoff = spans.get("handoff");
-  const finish = spans.get("finish");
-  const ready = handoff ?? spans.get("report");
-  return {
-    automatedMs: automated.length ? union : null,
-    concurrentMs: automated.length ? concurrent : null,
-    handoffMs: handoff ? handoff.end - handoff.start : null,
-    beforeFinishMs: ready && finish && finish.start >= ready.end ? finish.start - ready.end : null,
-    finishMs: finish ? finish.end - finish.start : null,
-    missing,
-    stages: [...spans].map(([stage, { start, end }]) => ({ stage, elapsedMs: end - start }))
-  };
-}
-function compareFindings(before, after) {
-  const { matched, added, removed } = matchFindings(before, after);
-  return {
-    added,
-    removed,
-    matched: matched.map(({ before: previous, after: current }) => {
-      const { findingId: _before, ...previousFields } = previous;
-      const { findingId: _after, ...currentFields } = current;
-      return { before: previous, after: current, changed: !isDeepStrictEqual4(previousFields, currentFields) };
-    })
-  };
-}
-function predatesFinish(run3, usage, stages) {
-  if (run3.state !== "finished") return false;
-  if (usage.phase) return usage.phase === "draft";
-  const closeout = stages.find(({ stage }) => stage === "finish")?.startedAt ?? run3.finishedAt;
-  return closeout !== null && usage.collectedAt < closeout;
-}
-function describeRun({ run: run3, review, stages, usage: stored, estimate }, rates) {
-  const usage = stored && predatesFinish(run3, stored, stages) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before closeout."] } : stored ?? null;
-  return {
-    id: run3.id,
-    pr: run3.pr > 0 ? run3.pr : null,
-    target: run3.target,
-    base: run3.base,
-    mergeBase: run3.mergeBase,
-    head: run3.head,
-    level: run3.level,
-    scope: run3.scope ?? null,
-    incremental: run3.incremental,
-    previous: run3.previous,
-    mode: run3.mode,
-    phase: review?.phase ?? (run3.state === "finished" ? "final" : "draft"),
-    version: run3.config?.version ?? review?.verdict.producedBy.version ?? null,
-    config: run3.config ?? null,
-    stages: stages.map(({ stage, state, reason, model }) => ({ stage, state, reason, model })),
-    timing: reviewTiming(stages),
-    usage,
-    estimate: estimate ?? null,
-    ...rates && { cost: estimateCost(usage?.summary ?? null, rates) },
-    findings: review?.findings ?? null
-  };
-}
-function differences(before, after) {
-  const fields = ["pr", "base", "mergeBase", "head", "scope", "incremental", "previous", "level", "mode", "phase", "version"];
-  const warnings = fields.filter((key) => !isDeepStrictEqual4(before[key], after[key])).map((key) => `Different ${key}.`);
-  if (!before.config || !after.config) warnings.push("Run settings or version may be unavailable.");
-  else {
-    const { host, subagents, stages, models, diffBytes, project } = before.config;
-    const next2 = after.config;
-    if (host === null || next2.host === null) warnings.push("Host unavailable for at least one run.");
-    if (host && next2.host && host !== next2.host) warnings.push("Different hosts.");
-    if (diffBytes !== next2.diffBytes) warnings.push("Different diff sizes.");
-    if (subagents !== next2.subagents || !isDeepStrictEqual4(stages, next2.stages) || host && next2.host && !isDeepStrictEqual4(models[host], next2.models[next2.host])) {
-      warnings.push("Different settings or configured models.");
-    }
-    if (!isDeepStrictEqual4(before.config.budget ?? null, next2.budget ?? null)) warnings.push("Different review budgets or investigation limits.");
-    if (!isDeepStrictEqual4(before.config.exclude?.patterns ?? [], next2.exclude?.patterns ?? [])) warnings.push("Different exclude patterns.");
-    if (project && next2.project && !isDeepStrictEqual4(mergeConfig(project), mergeConfig(next2.project))) {
-      warnings.push("Different project settings.");
-    }
-  }
-  if (!isDeepStrictEqual4(before.stages, after.stages)) warnings.push("Different recorded stage outcomes or models.");
-  const loggedModels = (run3) => [...new Set(run3.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort();
-  if (!isDeepStrictEqual4(loggedModels(before), loggedModels(after))) warnings.push("Different models in collected usage.");
-  return warnings;
-}
-function main10({ positionals, values: values2 }) {
-  const [left, right] = positionals;
-  if (positionals.length !== 2 || !parseRunId(left) || !parseRunId(right)) {
-    usageError("usage: reviewkit compare <before-run> <after-run> [--rates <file>] [--json]");
-  }
-  const rates = typeof values2.rates === "string" ? ratesFrom(values2.rates) : void 0;
-  const { db, repo } = openRepoDb(repoRoot());
-  try {
-    const load = (id) => {
-      const run3 = getRun(db, repo, id);
-      if (!run3) throw new Error(`no run ${id} in this repository; reviewkit status lists finished runs`);
-      const stages = stagesOf(db, run3.key);
-      if (run3.state !== "finished" && (run3.state !== "active" || run3.headlessLeaseUntil !== void 0 || !stages.some(({ stage, state }) => stage === "report" && state === "done"))) {
-        throw new Error(`run ${id} has no completed review`);
-      }
-      return { run: run3, stages, review: reviewRecordOf(db, run3.key)?.review, usage: usageCollectionOf(db, run3.key), estimate: runEstimateOf(db, run3.key) };
-    };
-    db.exec("BEGIN");
-    const first = load(left);
-    const second = left === right ? first : load(right);
-    db.exec("COMMIT");
-    for (const snapshot4 of /* @__PURE__ */ new Set([first, second])) {
-      const { run: run3, stages, usage } = snapshot4;
-      if (!usage?.summary || predatesFinish(run3, usage, stages)) {
-        snapshot4.usage = recordCollection(db, run3, collectUsage(db, run3, stages), { trainEstimate: run3.state === "finished" });
-      }
-    }
-    const previous = describeRun(first, rates);
-    const current = describeRun(second, rates);
-    const warnings = differences(previous, current);
-    const [before, after] = [previous, current].map((run3) => ({ ...run3, config: publicRunConfig(run3.config) }));
-    const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null;
-    if (values2.json) {
-      console.log(JSON.stringify({ before, after, warnings, findings, rates: rates ?? null }, null, 2));
-      return;
-    }
-    const lines = [...warnings.map((warning) => `Compare with care: ${warning}`)];
-    if (rates) {
-      lines.push(`API-equivalent estimate in ${rates.currency} at rates supplied by ${rates.source} (${rates.asOf}). Subscription charges are outside this estimate.`);
-      lines.push(`Rates per million tokens: ${JSON.stringify(rates.models)}`);
-    }
-    for (const run3 of [before, after]) {
-      lines.push("", `${run3.id} \xB7 ${run3.pr === null ? describeTarget(run3.target) : `PR #${run3.pr}`} \xB7 ${run3.level} ${run3.incremental ? `incremental from ${run3.previous ?? "unknown"}` : "full"} \xB7 ${run3.mode} ${run3.phase} \xB7 ReviewKit ${run3.version ?? "unknown"}`);
-      lines.push(`  base ${run3.base} \xB7 merge base ${run3.mergeBase} \xB7 head ${run3.head}`);
-      lines.push(`  Run settings: ${run3.config ? JSON.stringify(run3.config) : "unavailable"}`);
-      lines.push(`  Expected scope: ${run3.scope ? JSON.stringify(run3.scope.expectedPaths) : "unavailable"}`);
-      lines.push(`  Stages: ${run3.stages.map(({ stage, state, model }) => `${stage} ${state}${model ? ` (${model})` : ""}`).join(", ")}`);
-      const { automatedMs, concurrentMs, handoffMs, beforeFinishMs, finishMs, missing } = run3.timing;
-      lines.push(`  Automated review ${ms(automatedMs)} (concurrent ${ms(concurrentMs)}); handoff stage ${ms(handoffMs)}; gap before finish ${ms(beforeFinishMs)}; finish stage ${ms(finishMs)}`);
-      if (missing.length) lines.push(`  Timing missing for ${missing.join(", ")}`);
-      if (run3.usage?.summary) lines.push(formatTable(run3.usage.summary));
-      else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit status ${run3.id} --verbose --record.`);
-      run3.usage?.gaps.forEach((gap) => lines.push(`  ${gap}`));
-      if (run3.estimate && run3.usage?.summary) estimateAgainstActual(run3.estimate, run3.usage.summary).forEach((line) => lines.push(`  ${line}`));
-      else if (run3.estimate) lines.push(`  Estimate at run start: ~${run3.estimate.inputTokens.toLocaleString("en-US")} input tokens; actual usage unavailable.`);
-      else lines.push("  No estimate was stored at run start.");
-      if (run3.cost) {
-        const { amount, missingModels } = run3.cost;
-        lines.push(`  API-equivalent estimate: ${amount === null ? "unavailable" : `${amount.toFixed(6)} ${rates?.currency} for recorded tokens`}`);
-        if (missingModels.length) lines.push(`  Missing rates or attribution: ${missingModels.join(", ")}`);
-      }
-    }
-    if (findings) {
-      lines.push("", "Finding changes (assess usefulness and correctness by hand)");
-      findings.added.forEach((finding) => lines.push(`+ ${findingLabel(finding)}`));
-      findings.removed.forEach((finding) => lines.push(`- ${findingLabel(finding)}`));
-      findings.matched.filter(({ changed }) => changed).forEach(({ before: before2, after: after2 }) => lines.push(`~ ${findingLabel(before2)} \u2192 ${findingLabel(after2)}`, `    Evidence: ${JSON.stringify(before2.evidence)} \u2192 ${JSON.stringify(after2.evidence)}`));
-      lines.push(`  ${findings.matched.filter(({ changed }) => !changed).length} matched without changes`);
-    } else lines.push("", "Finding differences unavailable: at least one run has no stored structured review.");
-    console.log(stripVTControlCharacters(lines.join("\n")));
-  } finally {
-    db.close();
-  }
-}
-var ms, findingLabel;
-var init_compare = __esm({
-  "scripts/review/compare.ts"() {
-    "use strict";
-    init_target();
-    init_args();
-    init_config();
-    init_fingerprint();
-    init_rates();
-    init_run_context();
-    init_runs();
-    init_db();
-    init_run_records();
-    init_history();
-    init_usage_format();
-    init_usage();
-    ms = (value2) => value2 === null ? "unavailable" : `${(value2 / 1e3).toFixed(3)}s`;
-    findingLabel = (finding) => {
-      const location2 = "path" in finding ? `${finding.path}:${finding.startLine} ${JSON.stringify(finding.quote)}` : "";
-      const verification = "verification" in finding ? finding.verification?.outcome : void 0;
-      return `[${finding.category}, ${finding.risk}${verification ? `, ${verification}` : ""}] ${finding.rule} ${location2}`.trimEnd();
-    };
-  }
-});
-
 // scripts/review/stage-yield.ts
-function addOutputs(totals, outputs) {
-  const next2 = totals ?? { runs: 0 };
+function addOutputs(totals2, outputs) {
+  const next2 = totals2 ?? { runs: 0 };
   next2.runs++;
   for (const [key, value2] of Object.entries(outputs)) {
     if (key === "revertTests") {
@@ -18145,6 +17939,446 @@ var init_stage_yield = __esm({
     };
     rate = (accepted, input) => input ? Math.round(accepted / (input / 1e3) * 1e4) / 1e4 : null;
     raisedBy = (run3) => [...run3.findings?.items ?? [], ...run3.withdrawnFindings ?? []];
+  }
+});
+
+// scripts/review/pairs.ts
+function variation(x2, y2) {
+  if (x2.level !== y2.level) {
+    const [a3, b4] = inLevelOrder([x2, y2]);
+    return { varies: `level ${a3.level}\u2192${b4.level}`, a: a3, b: b4 };
+  }
+  const stages = (run3) => run3.settings?.stages ?? {};
+  const keys = [.../* @__PURE__ */ new Set([...Object.keys(stages(x2)), ...Object.keys(stages(y2))])].sort();
+  const toggled = keys.filter((key) => stages(x2)[key] !== stages(y2)[key]);
+  if (toggled.length) {
+    const [a3, b4] = stages(x2)[toggled[0]] === true ? [y2, x2] : [x2, y2];
+    return { varies: toggled.map((key) => `${key} ${stages(a3)[key] === true ? "on" : "off"}\u2192${stages(b4)[key] === true ? "on" : "off"}`).join(", "), a: a3, b: b4 };
+  }
+  const [a2, b3] = x2.startedAt <= y2.startedAt ? [x2, y2] : [y2, x2];
+  const { stages: _x, ...restX } = x2.settings ?? {};
+  const { stages: _y, ...restY } = y2.settings ?? {};
+  return { varies: JSON.stringify(restX) === JSON.stringify(restY) ? "repeat" : "other settings", a: a2, b: b3 };
+}
+function acceptance(runs) {
+  const resolved = /* @__PURE__ */ new Set();
+  const key = (run3, track) => JSON.stringify([run3.repository, targetOf(run3), track]);
+  for (const run3 of runs) for (const { track } of run3.resolvedFindings ?? []) resolved.add(key(run3, track));
+  return (run3, finding) => finding.decision !== "dismissed" && (finding.decision === "filed" || (finding.track ? resolved.has(key(run3, finding.track)) : false));
+}
+function runPairs(all) {
+  const runs = all.filter((run3) => countsAsReview({ config: run3.settings }));
+  const accepted = acceptance(runs);
+  const groups = /* @__PURE__ */ new Map();
+  for (const run3 of runs) {
+    const key = JSON.stringify([run3.repository, targetOf(run3), run3.head, run3.base, run3.incremental, run3.scope?.expectedPaths ?? null]);
+    groups.set(key, [...groups.get(key) ?? [], run3]);
+  }
+  const pairs = [];
+  let paired = 0;
+  let unmeasured = 0;
+  for (const group2 of groups.values()) {
+    if (group2.length < 2) continue;
+    const measured = group2.filter((run3) => run3.usage && run3.outcomes && run3.findings);
+    if (measured.length < 2) {
+      unmeasured++;
+      continue;
+    }
+    paired += measured.length;
+    for (let i2 = 0; i2 < measured.length; i2++) {
+      for (let j2 = i2 + 1; j2 < measured.length; j2++) pairs.push(pairOf(measured[i2], measured[j2], accepted));
+    }
+  }
+  pairs.sort((p3, q) => p3.varies.localeCompare(q.varies) || p3.repository.localeCompare(q.repository) || p3.target.localeCompare(q.target) || p3.a.run.localeCompare(q.a.run));
+  return { paired, unmeasured, pairs, byVariation: totals(pairs) };
+}
+function pairOf(x2, y2, accepted) {
+  const { varies, a: a2, b: b3 } = variation(x2, y2);
+  const items = (run3) => run3.findings.items;
+  const { added, removed } = matchFindings(items(a2).map(matchable), items(b3).map(matchable));
+  const onlyA = new Set(removed.map(({ findingId }) => findingId));
+  const onlyB = new Set(added.map(({ findingId }) => findingId));
+  const side = (run3) => ({
+    run: run3.id,
+    level: run3.level,
+    inputTokens: run3.usage.rows.reduce((sum2, row) => sum2 + inputOf(row.tokens), 0),
+    automatedMs: run3.timing.automatedMs,
+    findings: items(run3).length,
+    accepted: items(run3).filter((f2) => accepted(run3, f2)).length
+  });
+  const only = (run3, ids) => {
+    const found = items(run3).filter((f2) => ids.has(f2.findingId));
+    return { findings: found.length, accepted: found.filter((f2) => accepted(run3, f2)).length };
+  };
+  const names = /* @__PURE__ */ new Set();
+  for (const run3 of [a2, b3]) {
+    for (const { stage } of run3.stages) names.add(stage);
+    for (const { stage } of run3.usage.rows) names.add(stage);
+  }
+  const stageSide = (run3, stage, ids) => {
+    const row = run3.stages.find((s) => s.stage === stage);
+    const raised = items(run3).filter((f2) => f2.stages?.includes(stage));
+    const alone = raised.filter((f2) => ids.has(f2.findingId));
+    return {
+      state: !row ? "absent" : row.state === "skipped" ? `skipped: ${skipKind(row.reason)}` : row.state,
+      inputTokens: run3.usage.rows.filter((r2) => r2.stage === stage).reduce((sum2, r2) => sum2 + inputOf(r2.tokens), 0),
+      elapsedMs: row?.state === "skipped" ? null : row?.elapsedMs ?? null,
+      findings: raised.length,
+      onlyHere: alone.length,
+      onlyHereAccepted: alone.filter((f2) => accepted(run3, f2)).length
+    };
+  };
+  return {
+    repository: a2.repository,
+    target: targetOf(a2),
+    head: a2.head,
+    varies,
+    a: side(a2),
+    b: side(b3),
+    onlyA: only(a2, onlyA),
+    onlyB: only(b3, onlyB),
+    stages: [...names].sort(byStage2).map((stage) => ({ stage, a: stageSide(a2, stage, onlyA), b: stageSide(b3, stage, onlyB) }))
+  };
+}
+function totals(pairs) {
+  const byVariation = /* @__PURE__ */ new Map();
+  const zero4 = () => ({ inputTokens: 0, automatedMs: null, findings: 0, accepted: 0 });
+  const stageZero = () => ({ inputTokens: 0, elapsedMs: null, findings: 0, onlyHere: 0, onlyHereAccepted: 0, skipped: 0 });
+  for (const pair of pairs) {
+    const entry = byVariation.get(pair.varies) ?? {
+      varies: pair.varies,
+      pairs: 0,
+      a: zero4(),
+      b: zero4(),
+      onlyA: { findings: 0, accepted: 0 },
+      onlyB: { findings: 0, accepted: 0 },
+      stages: []
+    };
+    byVariation.set(pair.varies, entry);
+    entry.pairs++;
+    for (const side of ["a", "b"]) {
+      const sum2 = entry[side];
+      const from = pair[side];
+      sum2.inputTokens += from.inputTokens;
+      sum2.automatedMs = addMs(sum2.automatedMs, from.automatedMs);
+      sum2.findings += from.findings;
+      sum2.accepted += from.accepted;
+    }
+    for (const side of ["onlyA", "onlyB"]) {
+      entry[side].findings += pair[side].findings;
+      entry[side].accepted += pair[side].accepted;
+    }
+    for (const { stage, a: a2, b: b3 } of pair.stages) {
+      let row = entry.stages.find((s) => s.stage === stage);
+      if (!row) entry.stages.push(row = { stage, a: stageZero(), b: stageZero() });
+      for (const [sum2, from] of [[row.a, a2], [row.b, b3]]) {
+        sum2.inputTokens += from.inputTokens;
+        sum2.elapsedMs = addMs(sum2.elapsedMs, from.elapsedMs);
+        sum2.findings += from.findings;
+        sum2.onlyHere += from.onlyHere;
+        sum2.onlyHereAccepted += from.onlyHereAccepted;
+        if (from.state.startsWith("skipped")) sum2.skipped++;
+      }
+    }
+  }
+  for (const entry of byVariation.values()) entry.stages.sort((p3, q) => byStage2(p3.stage, q.stage));
+  return [...byVariation.values()].sort((p3, q) => p3.varies.localeCompare(q.varies));
+}
+function pairsText(result, tokens2) {
+  if (!result.pairs.length) {
+    return [`No head was reviewed twice by measured runs${result.unmeasured ? ` (${result.unmeasured} reviewed twice without usage or statuses recorded for both)` : ""}. Review a head again at another level, or with a stage turned on or off, then finish both runs.`];
+  }
+  const minutes = (ms2) => ms2 === null ? "n/a" : `${Math.round(ms2 / 6e4)}m`;
+  const lines = [
+    `${result.pairs.length} pair${result.pairs.length === 1 ? "" : "s"} over ${result.paired} measured runs of heads reviewed more than once${result.unmeasured ? `; ${result.unmeasured} head${result.unmeasured === 1 ? "" : "s"} left out for missing usage or statuses` : ""}.`,
+    "A is the run with the lower level or the setting off. Only A / only B: findings the other run did not raise (accepted in brackets)."
+  ];
+  for (const total of result.byVariation) {
+    lines.push(
+      "",
+      `${total.varies}: ${total.pairs} pair${total.pairs === 1 ? "" : "s"}`,
+      `  input A ${tokens2(total.a.inputTokens)} \xB7 B ${tokens2(total.b.inputTokens)}; time A ${minutes(total.a.automatedMs)} \xB7 B ${minutes(total.b.automatedMs)}; findings A ${total.a.findings} (${total.a.accepted}) \xB7 B ${total.b.findings} (${total.b.accepted}); only A ${total.onlyA.findings} (${total.onlyA.accepted}) \xB7 only B ${total.onlyB.findings} (${total.onlyB.accepted})`,
+      ["  STAGE", "A INPUT", "B INPUT", "A TIME", "B TIME", "A FINDINGS", "B FINDINGS", "ONLY A", "ONLY B", "A SKIPPED", "B SKIPPED"].join("	")
+    );
+    for (const { stage, a: a2, b: b3 } of total.stages) {
+      lines.push([
+        `  ${stage}`,
+        tokens2(a2.inputTokens),
+        tokens2(b3.inputTokens),
+        minutes(a2.elapsedMs),
+        minutes(b3.elapsedMs),
+        a2.findings,
+        b3.findings,
+        `${a2.onlyHere} (${a2.onlyHereAccepted})`,
+        `${b3.onlyHere} (${b3.onlyHereAccepted})`,
+        a2.skipped,
+        b3.skipped
+      ].join("	"));
+    }
+    for (const pair of result.pairs.filter((p3) => p3.varies === total.varies)) {
+      lines.push(`  ${pair.a.run} vs ${pair.b.run} (${pair.target ? describeTarget(pair.target) : pair.repository} at ${pair.head.slice(0, 12)})`);
+    }
+  }
+  return lines;
+}
+var targetOf, matchable, addMs;
+var init_pairs = __esm({
+  "scripts/review/pairs.ts"() {
+    "use strict";
+    init_target();
+    init_fingerprint();
+    init_logs();
+    init_profiles();
+    init_skip_reasons();
+    init_stage_yield();
+    targetOf = (run3) => run3.target ?? (run3.pr === null ? "" : prKey(run3.pr));
+    matchable = (finding) => ({
+      ...finding,
+      path: finding.path ?? void 0,
+      quote: finding.quote ?? void 0,
+      startLine: finding.startLine ?? void 0,
+      endLine: finding.endLine ?? void 0
+    });
+    addMs = (sum2, ms2) => ms2 === null ? sum2 : (sum2 ?? 0) + ms2;
+  }
+});
+
+// scripts/review/compare.ts
+var compare_exports = {};
+__export(compare_exports, {
+  compareFindings: () => compareFindings,
+  main: () => main10,
+  predatesFinish: () => predatesFinish,
+  reviewTiming: () => reviewTiming
+});
+import { isDeepStrictEqual as isDeepStrictEqual4, stripVTControlCharacters } from "node:util";
+function reviewTiming(stages) {
+  const missing = [];
+  const spans = /* @__PURE__ */ new Map();
+  for (const { stage, state, startedAt, endedAt } of stages) {
+    if (state === "skipped" && !startedAt || state === "pending") continue;
+    const start = Date.parse(startedAt ?? "");
+    const end = Date.parse(endedAt ?? "");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || state === "skipped") {
+      missing.push(stage);
+      continue;
+    }
+    spans.set(stage, { start, end });
+  }
+  const automated = [...spans].filter(([stage]) => stage !== "handoff" && stage !== "finish").map(([, span]) => span);
+  const events = automated.flatMap(({ start, end }) => [{ at: start, delta: 1 }, { at: end, delta: -1 }]).sort((a2, b3) => a2.at - b3.at);
+  let active2 = 0;
+  let union = 0;
+  let concurrent = 0;
+  let previous = events[0]?.at ?? 0;
+  for (const { at: at2, delta } of events) {
+    if (active2 > 0) union += at2 - previous;
+    if (active2 > 1) concurrent += at2 - previous;
+    previous = at2;
+    active2 += delta;
+  }
+  const handoff = spans.get("handoff");
+  const finish = spans.get("finish");
+  const ready = handoff ?? spans.get("report");
+  return {
+    automatedMs: automated.length ? union : null,
+    concurrentMs: automated.length ? concurrent : null,
+    handoffMs: handoff ? handoff.end - handoff.start : null,
+    beforeFinishMs: ready && finish && finish.start >= ready.end ? finish.start - ready.end : null,
+    finishMs: finish ? finish.end - finish.start : null,
+    missing,
+    stages: [...spans].map(([stage, { start, end }]) => ({ stage, elapsedMs: end - start }))
+  };
+}
+function compareFindings(before, after) {
+  const { matched, added, removed } = matchFindings(before, after);
+  return {
+    added,
+    removed,
+    matched: matched.map(({ before: previous, after: current }) => {
+      const { findingId: _before, ...previousFields } = previous;
+      const { findingId: _after, ...currentFields } = current;
+      return { before: previous, after: current, changed: !isDeepStrictEqual4(previousFields, currentFields) };
+    })
+  };
+}
+function predatesFinish(run3, usage, stages) {
+  if (run3.state !== "finished") return false;
+  if (usage.phase) return usage.phase === "draft";
+  const closeout = stages.find(({ stage }) => stage === "finish")?.startedAt ?? run3.finishedAt;
+  return closeout !== null && usage.collectedAt < closeout;
+}
+function describeRun({ run: run3, review, stages, usage: stored, estimate }, rates) {
+  const usage = stored && predatesFinish(run3, stored, stages) ? { ...stored, gaps: [...stored.gaps, "Saved usage was collected before closeout."] } : stored ?? null;
+  return {
+    id: run3.id,
+    pr: run3.pr > 0 ? run3.pr : null,
+    target: run3.target,
+    base: run3.base,
+    mergeBase: run3.mergeBase,
+    head: run3.head,
+    level: run3.level,
+    scope: run3.scope ?? null,
+    incremental: run3.incremental,
+    previous: run3.previous,
+    mode: run3.mode,
+    phase: review?.phase ?? (run3.state === "finished" ? "final" : "draft"),
+    version: run3.config?.version ?? review?.verdict.producedBy.version ?? null,
+    config: run3.config ?? null,
+    stages: stages.map(({ stage, state, reason, model }) => ({ stage, state, reason, model })),
+    timing: reviewTiming(stages),
+    usage,
+    estimate: estimate ?? null,
+    ...rates && { cost: estimateCost(usage?.summary ?? null, rates) },
+    findings: review?.findings ?? null
+  };
+}
+function differences(before, after) {
+  const fields = ["pr", "base", "mergeBase", "head", "scope", "incremental", "previous", "level", "mode", "phase", "version"];
+  const warnings = fields.filter((key) => !isDeepStrictEqual4(before[key], after[key])).map((key) => `Different ${key}.`);
+  if (!before.config || !after.config) warnings.push("Run settings or version may be unavailable.");
+  else {
+    const { host, subagents, stages, models, diffBytes, project } = before.config;
+    const next2 = after.config;
+    if (host === null || next2.host === null) warnings.push("Host unavailable for at least one run.");
+    if (host && next2.host && host !== next2.host) warnings.push("Different hosts.");
+    if (diffBytes !== next2.diffBytes) warnings.push("Different diff sizes.");
+    if (subagents !== next2.subagents || !isDeepStrictEqual4(stages, next2.stages) || host && next2.host && !isDeepStrictEqual4(models[host], next2.models[next2.host])) {
+      warnings.push("Different settings or configured models.");
+    }
+    if (!isDeepStrictEqual4(before.config.budget ?? null, next2.budget ?? null)) warnings.push("Different review budgets or investigation limits.");
+    if (!isDeepStrictEqual4(before.config.exclude?.patterns ?? [], next2.exclude?.patterns ?? [])) warnings.push("Different exclude patterns.");
+    if (project && next2.project && !isDeepStrictEqual4(mergeConfig(project), mergeConfig(next2.project))) {
+      warnings.push("Different project settings.");
+    }
+  }
+  if (!isDeepStrictEqual4(before.stages, after.stages)) warnings.push("Different recorded stage outcomes or models.");
+  const loggedModels = (run3) => [...new Set(run3.usage?.summary?.rows.map(({ agent, model }) => `${agent}/${model}`))].sort();
+  if (!isDeepStrictEqual4(loggedModels(before), loggedModels(after))) warnings.push("Different models in collected usage.");
+  return warnings;
+}
+function pairsMain(values2) {
+  let db;
+  const filter = {};
+  if (values2["all-repos"]) db = openDb(dbPath());
+  else {
+    const opened = openRepoDb(repoRoot());
+    db = opened.db;
+    filter.repo = opened.repo;
+  }
+  try {
+    const result = runPairs(statsExport(db, filter).runs);
+    if (values2.json) console.log(JSON.stringify(result, null, 2));
+    else console.log(stripVTControlCharacters(pairsText(result, tokens).join("\n")));
+  } finally {
+    db.close();
+  }
+}
+function main10({ positionals, values: values2 }) {
+  if (values2.pairs) {
+    if (positionals.length || values2.rates !== void 0) usageError(USAGE2);
+    return pairsMain(values2);
+  }
+  if (values2["all-repos"]) usageError(USAGE2);
+  const [left, right] = positionals;
+  if (positionals.length !== 2 || !parseRunId(left) || !parseRunId(right)) {
+    usageError(USAGE2);
+  }
+  const rates = typeof values2.rates === "string" ? ratesFrom(values2.rates) : void 0;
+  const { db, repo } = openRepoDb(repoRoot());
+  try {
+    const load = (id) => {
+      const run3 = getRun(db, repo, id);
+      if (!run3) throw new Error(`no run ${id} in this repository; reviewkit status lists finished runs`);
+      const stages = stagesOf(db, run3.key);
+      if (run3.state !== "finished" && (run3.state !== "active" || run3.headlessLeaseUntil !== void 0 || !stages.some(({ stage, state }) => stage === "report" && state === "done"))) {
+        throw new Error(`run ${id} has no completed review`);
+      }
+      return { run: run3, stages, review: reviewRecordOf(db, run3.key)?.review, usage: usageCollectionOf(db, run3.key), estimate: runEstimateOf(db, run3.key) };
+    };
+    db.exec("BEGIN");
+    const first = load(left);
+    const second = left === right ? first : load(right);
+    db.exec("COMMIT");
+    for (const snapshot4 of /* @__PURE__ */ new Set([first, second])) {
+      const { run: run3, stages, usage } = snapshot4;
+      if (!usage?.summary || predatesFinish(run3, usage, stages)) {
+        snapshot4.usage = recordCollection(db, run3, collectUsage(db, run3, stages), { trainEstimate: run3.state === "finished" });
+      }
+    }
+    const previous = describeRun(first, rates);
+    const current = describeRun(second, rates);
+    const warnings = differences(previous, current);
+    const [before, after] = [previous, current].map((run3) => ({ ...run3, config: publicRunConfig(run3.config) }));
+    const findings = before.findings && after.findings ? compareFindings(before.findings, after.findings) : null;
+    if (values2.json) {
+      console.log(JSON.stringify({ before, after, warnings, findings, rates: rates ?? null }, null, 2));
+      return;
+    }
+    const lines = [...warnings.map((warning) => `Compare with care: ${warning}`)];
+    if (rates) {
+      lines.push(`API-equivalent estimate in ${rates.currency} at rates supplied by ${rates.source} (${rates.asOf}). Subscription charges are outside this estimate.`);
+      lines.push(`Rates per million tokens: ${JSON.stringify(rates.models)}`);
+    }
+    for (const run3 of [before, after]) {
+      lines.push("", `${run3.id} \xB7 ${run3.pr === null ? describeTarget(run3.target) : `PR #${run3.pr}`} \xB7 ${run3.level} ${run3.incremental ? `incremental from ${run3.previous ?? "unknown"}` : "full"} \xB7 ${run3.mode} ${run3.phase} \xB7 ReviewKit ${run3.version ?? "unknown"}`);
+      lines.push(`  base ${run3.base} \xB7 merge base ${run3.mergeBase} \xB7 head ${run3.head}`);
+      lines.push(`  Run settings: ${run3.config ? JSON.stringify(run3.config) : "unavailable"}`);
+      lines.push(`  Expected scope: ${run3.scope ? JSON.stringify(run3.scope.expectedPaths) : "unavailable"}`);
+      lines.push(`  Stages: ${run3.stages.map(({ stage, state, model }) => `${stage} ${state}${model ? ` (${model})` : ""}`).join(", ")}`);
+      const { automatedMs, concurrentMs, handoffMs, beforeFinishMs, finishMs, missing } = run3.timing;
+      lines.push(`  Automated review ${ms(automatedMs)} (concurrent ${ms(concurrentMs)}); handoff stage ${ms(handoffMs)}; gap before finish ${ms(beforeFinishMs)}; finish stage ${ms(finishMs)}`);
+      if (missing.length) lines.push(`  Timing missing for ${missing.join(", ")}`);
+      if (run3.usage?.summary) lines.push(formatTable(run3.usage.summary));
+      else lines.push(`  Recorded usage unavailable. If host logs become available, run reviewkit status ${run3.id} --verbose --record.`);
+      run3.usage?.gaps.forEach((gap) => lines.push(`  ${gap}`));
+      if (run3.estimate && run3.usage?.summary) estimateAgainstActual(run3.estimate, run3.usage.summary).forEach((line) => lines.push(`  ${line}`));
+      else if (run3.estimate) lines.push(`  Estimate at run start: ~${run3.estimate.inputTokens.toLocaleString("en-US")} input tokens; actual usage unavailable.`);
+      else lines.push("  No estimate was stored at run start.");
+      if (run3.cost) {
+        const { amount, missingModels } = run3.cost;
+        lines.push(`  API-equivalent estimate: ${amount === null ? "unavailable" : `${amount.toFixed(6)} ${rates?.currency} for recorded tokens`}`);
+        if (missingModels.length) lines.push(`  Missing rates or attribution: ${missingModels.join(", ")}`);
+      }
+    }
+    if (findings) {
+      lines.push("", "Finding changes (assess usefulness and correctness by hand)");
+      findings.added.forEach((finding) => lines.push(`+ ${findingLabel(finding)}`));
+      findings.removed.forEach((finding) => lines.push(`- ${findingLabel(finding)}`));
+      findings.matched.filter(({ changed }) => changed).forEach(({ before: before2, after: after2 }) => lines.push(`~ ${findingLabel(before2)} \u2192 ${findingLabel(after2)}`, `    Evidence: ${JSON.stringify(before2.evidence)} \u2192 ${JSON.stringify(after2.evidence)}`));
+      lines.push(`  ${findings.matched.filter(({ changed }) => !changed).length} matched without changes`);
+    } else lines.push("", "Finding differences unavailable: at least one run has no stored structured review.");
+    console.log(stripVTControlCharacters(lines.join("\n")));
+  } finally {
+    db.close();
+  }
+}
+var ms, findingLabel, USAGE2;
+var init_compare = __esm({
+  "scripts/review/compare.ts"() {
+    "use strict";
+    init_target();
+    init_args();
+    init_config();
+    init_fingerprint();
+    init_rates();
+    init_run_context();
+    init_runs();
+    init_repo();
+    init_db();
+    init_pairs();
+    init_stats_export();
+    init_run_records();
+    init_history();
+    init_usage_format();
+    init_usage();
+    ms = (value2) => value2 === null ? "unavailable" : `${(value2 / 1e3).toFixed(3)}s`;
+    findingLabel = (finding) => {
+      const location2 = "path" in finding ? `${finding.path}:${finding.startLine} ${JSON.stringify(finding.quote)}` : "";
+      const verification = "verification" in finding ? finding.verification?.outcome : void 0;
+      return `[${finding.category}, ${finding.risk}${verification ? `, ${verification}` : ""}] ${finding.rule} ${location2}`.trimEnd();
+    };
+    USAGE2 = "usage: reviewkit compare <before-run> <after-run> [--rates <file>] [--json] | compare --pairs [--all-repos] [--json]";
   }
 });
 
@@ -18425,7 +18659,7 @@ function statsSummary(doc) {
       modelTotals.set(model, (modelTotals.get(model) ?? 0) + used);
     }
   }
-  const top = (totals) => [...totals].sort(([a2, x2], [b3, y2]) => y2 - x2 || a2.localeCompare(b3)).slice(0, 5).map(([name, n3]) => `${name} ${tokens(n3)}`).join(", ");
+  const top = (totals2) => [...totals2].sort(([a2, x2], [b3, y2]) => y2 - x2 || a2.localeCompare(b3)).slice(0, 5).map(([name, n3]) => `${name} ${tokens(n3)}`).join(", ");
   const withUsage = doc.runs.filter(({ usage }) => usage).length;
   lines.push("");
   if (withUsage) {
@@ -18695,15 +18929,15 @@ function pageViews(doc) {
     gaps: [...gapCounts].map(([text4, n3]) => ({ text: text4, runs: n3 })).sort((a2, b3) => b3.runs - a2.runs || a2.text.localeCompare(b3.text)),
     max: Math.max(0, ...measured.map((run3) => sum2(run3.usage.total.tokens)))
   };
-  const totals = (key) => {
+  const totals2 = (key) => {
     const out = /* @__PURE__ */ new Map();
     for (const run3 of runs) for (const row of run3.usage?.rows ?? []) out.set(key(row), (out.get(key(row)) ?? 0) + sum2(row.tokens));
     return [...out].sort((a2, b3) => b3[1] - a2[1] || a2[0].localeCompare(b3[0])).map(([name]) => name);
   };
   const OTHERS = "all others";
   const fold = (names) => names.length <= 8 ? { series: names, folded: [] } : { series: [...names.slice(0, 7), OTHERS], folded: names.slice(7) };
-  const stageSeries = fold(totals((row) => row.stage));
-  const modelSeries = fold(totals((row) => `${row.agent}/${row.model}`));
+  const stageSeries = fold(totals2((row) => row.stage));
+  const modelSeries = fold(totals2((row) => `${row.agent}/${row.model}`));
   const split = (run3, series, key) => {
     if (!run3.usage) return null;
     const values2 = series.map(() => 0);
@@ -23240,7 +23474,7 @@ function shellLine(input) {
   if (/^(ba|z|da)?sh$/.test(basename3(c3[0])) && /^-\w*c$/.test(c3[1] ?? "")) return c3.slice(2).join(" ");
   return c3.map((a2) => /[\s'"]/.test(a2) ? `'${a2.replace(/'/g, `'\\''`)}'` : a2).join(" ");
 }
-function targetOf(path2, cwd) {
+function targetOf2(path2, cwd) {
   const home = /^(?:\$HOME|\$\{HOME\})(?=\/|$)/.exec(path2);
   if (home) return `~${path2.slice(home[0].length)}`;
   if (path2.startsWith("~")) return path2;
@@ -23257,18 +23491,18 @@ function toolCall(e, stream2, root, cwd) {
   const targets = [];
   const logged = e.cwd ?? stream2.cwd ?? cwd;
   const workdir = input && typeof input === "object" && typeof input.workdir === "string" ? input.workdir : void 0;
-  const at2 = workdir === void 0 ? logged : targetOf(workdir, logged);
+  const at2 = workdir === void 0 ? logged : targetOf2(workdir, logged);
   if (command !== void 0) {
     let dir = at2;
     for (const c3 of shellCommands(command)) {
       reads.push(...readsOf(c3));
       const written = writesOf(c3);
       writes.push(...written);
-      targets.push(...written.map((p3) => targetOf(p3, dir)));
+      targets.push(...written.map((p3) => targetOf2(p3, dir)));
       const { program, args } = programOf(c3.words);
       if (program === "cd") {
         const arg = args.find((a2) => a2 === "-" || !a2.startsWith("-")) ?? "~";
-        const to = arg === "-" ? "" : targetOf(arg, dir);
+        const to = arg === "-" ? "" : targetOf2(arg, dir);
         dir = isAbsolute5(to) || to.startsWith("~") ? to : void 0;
       }
     }
@@ -23283,7 +23517,7 @@ function toolCall(e, stream2, root, cwd) {
     if (typeof input.input === "string") files.push(...patchFiles(input.input));
   }
   writes.push(...files);
-  targets.push(...files.map((p3) => targetOf(p3, at2)));
+  targets.push(...files.map((p3) => targetOf2(p3, at2)));
   const local = (p3) => {
     const path2 = root && p3.startsWith(`${root}/`) ? p3.slice(root.length + 1) : p3;
     return path2.replace(/^(\.\/)+/, "");
@@ -44120,10 +44354,10 @@ var init_cli = __esm({
         subcommands: CHECK_COMMANDS
       },
       compare: {
-        usage: "compare <before-run> <after-run> [--rates <file>] [--json]",
-        summary: "compare the usage, timing, settings and findings of two reviews",
+        usage: "compare <before-run> <after-run> [--rates <file>] [--json] | compare --pairs [--all-repos] [--json]",
+        summary: "compare two reviews, or (--pairs) every head reviewed twice",
         audience: "user",
-        options: { rates: value, json: flag },
+        options: { rates: value, json: flag, pairs: flag, "all-repos": flag },
         load: () => Promise.resolve().then(() => (init_compare(), compare_exports))
       },
       "revert-check": withForms({

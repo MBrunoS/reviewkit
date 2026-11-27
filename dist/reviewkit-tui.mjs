@@ -20516,11 +20516,11 @@ function mergeBudget(budget, partial, strict) {
     if (key === "headless" && HEADLESS_BUDGET_POLICIES.includes(value)) {
       budget.headless = value;
     } else if (key === "tokens" && isObject(value)) {
-      for (const [level, tokens2] of withQuickAsLite(value)) {
+      for (const [level, tokens3] of withQuickAsLite(value)) {
         if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`);
-        } else if (tokens2 === null) clear(budget.tokens, level, defaults.tokens);
-        else if (positive(tokens2)) budget.tokens[level] = tokens2;
+        } else if (tokens3 === null) clear(budget.tokens, level, defaults.tokens);
+        else if (positive(tokens3)) budget.tokens[level] = tokens3;
         else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`);
       }
     } else if (key === "limits" && isObject(value)) {
@@ -20766,12 +20766,12 @@ function estimateCost(summary, rates) {
   if (!summary?.rows.length) return { amount: null, missingModels: [] };
   let amount = 0;
   const missing = /* @__PURE__ */ new Set();
-  for (const { model, tokens: tokens2 } of summary.rows) {
+  for (const { model, tokens: tokens3 } of summary.rows) {
     if (!knownModel(model) || !Object.hasOwn(rates.models, model)) {
       missing.add(model || "unknown");
       continue;
     }
-    for (const kind of tokenKinds) amount += tokens2[kind] / 1e6 * rates.models[model][kind];
+    for (const kind of tokenKinds) amount += tokens3[kind] / 1e6 * rates.models[model][kind];
   }
   return { amount: missing.size || !Number.isFinite(amount) ? null : amount, missingModels: [...missing].sort() };
 }
@@ -20942,9 +20942,9 @@ function budgetRowOf(db, run3) {
 }
 function budgetNote(db, run3) {
   const row = budgetRowOf(db, run3.key);
-  const tokens2 = tokensOf(db, run3);
-  if (!row || tokens2 === null || row.decision === null && (row.used === null || row.used < tokens2)) return "";
-  const used = row.used === null ? "usage unmeasured" : `~${formatTokens(row.used)} of ${formatTokens(tokens2)} input tokens`;
+  const tokens3 = tokensOf(db, run3);
+  if (!row || tokens3 === null || row.decision === null && (row.used === null || row.used < tokens3)) return "";
+  const used = row.used === null ? "usage unmeasured" : `~${formatTokens(row.used)} of ${formatTokens(tokens3)} input tokens`;
   const what = row.decision === "finish" ? "optional work stopped" : row.decision === "continue" ? "continued past it" : "spent";
   return `Review budget: ${used} (soft limit, checked between stages); ${what}`;
 }
@@ -24153,6 +24153,19 @@ var init_page = __esm({
   }
 });
 
+// scripts/review/pairs.ts
+var init_pairs = __esm({
+  "scripts/review/pairs.ts"() {
+    "use strict";
+    init_target();
+    init_fingerprint();
+    init_logs();
+    init_profiles();
+    init_skip_reasons();
+    init_stage_yield();
+  }
+});
+
 // scripts/review/compare.ts
 var init_compare = __esm({
   "scripts/review/compare.ts"() {
@@ -24164,7 +24177,10 @@ var init_compare = __esm({
     init_rates();
     init_run_context();
     init_runs();
+    init_repo();
     init_db();
+    init_pairs();
+    init_stats_export();
     init_run_records();
     init_history();
     init_usage_format();
@@ -27025,21 +27041,21 @@ var getWidth = (string) => {
   return getStringWidth(plainText);
 };
 var getTokens = (string) => {
-  const tokens2 = [];
+  const tokens3 = [];
   forEachSegment(string, (plainText) => {
     if (ASCII_PRINTABLE_REGEX.test(plainText)) {
       for (const character of plainText) {
-        tokens2.push({ value: character, width: 1 });
+        tokens3.push({ value: character, width: 1 });
       }
       return;
     }
     for (const { segment } of segmenter2.segment(plainText)) {
-      tokens2.push({ value: segment, width: getStringWidth(segment) });
+      tokens3.push({ value: segment, width: getStringWidth(segment) });
     }
   }, (escape4) => {
-    tokens2.push({ value: escape4, width: 0 });
+    tokens3.push({ value: escape4, width: 0 });
   });
-  return tokens2;
+  return tokens3;
 };
 var splitWords = (string) => {
   let currentWord = { value: "", plainText: "" };
@@ -27230,17 +27246,17 @@ var applyLeadingSgrResets = (string, startIndex, activeStyles) => {
 var getClosingSgrSequence = (activeStyles) => [...activeStyles].reverse().map((activeStyle) => wrapAnsiCode(activeStyle.close)).join("");
 var getOpeningSgrSequence = (activeStyles) => activeStyles.map((activeStyle) => wrapAnsiCode(activeStyle.open)).join("");
 var wrapWord = (rows, word2, columns, rowWidth) => {
-  const tokens2 = getTokens(word2);
+  const tokens3 = getTokens(word2);
   let visible = rowWidth;
-  for (let index = 0; index < tokens2.length; index++) {
-    const token = tokens2[index];
+  for (let index = 0; index < tokens3.length; index++) {
+    const token = tokens3[index];
     if (token.width > 0 && visible > 0 && visible + token.width > columns) {
       rows.push("");
       visible = 0;
     }
     rows[rows.length - 1] += token.value;
     visible += token.width;
-    if (visible === columns && index < tokens2.length - 1) {
+    if (visible === columns && index < tokens3.length - 1) {
       rows.push("");
       visible = 0;
     }
@@ -28296,7 +28312,7 @@ function parseControlStringCode(string, index) {
 function parseAnsiCode(string, index) {
   return parseControlStringCode(string, index) || parseCsiCode(string, index);
 }
-function appendAnsiTokens(string, index, tokens2) {
+function appendAnsiTokens(string, index, tokens3) {
   while (index < string.length) {
     const nextCodePoint = string.codePointAt(index);
     if (!ESCAPES2.has(nextCodePoint)) {
@@ -28306,7 +28322,7 @@ function appendAnsiTokens(string, index, tokens2) {
     if (!escapeCode) {
       break;
     }
-    tokens2.push(escapeCode.token);
+    tokens3.push(escapeCode.token);
     index = escapeCode.endIndex;
   }
   return index;
@@ -28327,7 +28343,7 @@ function parseCharacterTokenWithRawSegmentation(index, graphemeSegments) {
   };
 }
 function tokenizeAnsiWithVisibleSegmentation(string, { endCharacter = Infinity } = {}) {
-  const tokens2 = [];
+  const tokens3 = [];
   let visibleString = "";
   let index = 0;
   while (index < string.length) {
@@ -28335,22 +28351,22 @@ function tokenizeAnsiWithVisibleSegmentation(string, { endCharacter = Infinity }
     if (ESCAPES2.has(codePoint)) {
       const code = parseAnsiCode(string, index);
       if (code) {
-        tokens2.push(code.token);
+        tokens3.push(code.token);
         index = code.endIndex;
         continue;
       }
     }
     const value = String.fromCodePoint(codePoint);
     visibleString += value;
-    tokens2.push({ type: "text", value, visibleEnd: visibleString.length });
+    tokens3.push({ type: "text", value, visibleEnd: visibleString.length });
     index += value.length;
   }
   const graphemes = [];
   let tokenIndex = 0;
   let visibleCount = 0;
   for (const { segment, index: segmentIndex } of GRAPHEME_SEGMENTER.segment(visibleString)) {
-    while (tokens2[tokenIndex].type !== "text") {
-      graphemes.push(tokens2[tokenIndex]);
+    while (tokens3[tokenIndex].type !== "text") {
+      graphemes.push(tokens3[tokenIndex]);
       tokenIndex++;
     }
     if (segmentIndex > 0 && visibleCount >= endCharacter) {
@@ -28360,18 +28376,18 @@ function tokenizeAnsiWithVisibleSegmentation(string, { endCharacter = Infinity }
     const visibleEnd = segmentIndex + segment.length;
     do {
       tokenIndex++;
-    } while (tokens2[tokenIndex - 1].visibleEnd !== visibleEnd);
+    } while (tokens3[tokenIndex - 1].visibleEnd !== visibleEnd);
     const visibleWidth = stringWidth(segment);
     graphemes.push({
       type: "character",
       value: segment,
       visibleWidth,
-      parts: tokens2.slice(startIndex, tokenIndex)
+      parts: tokens3.slice(startIndex, tokenIndex)
     });
     visibleCount += visibleWidth;
   }
-  while (tokenIndex < tokens2.length) {
-    graphemes.push(tokens2[tokenIndex]);
+  while (tokenIndex < tokens3.length) {
+    graphemes.push(tokens3[tokenIndex]);
     tokenIndex++;
   }
   return graphemes;
@@ -28381,13 +28397,13 @@ function areValuesInSameGrapheme(leftValue, rightValue) {
   return segment.index < leftValue.length;
 }
 function tokenizeAnsi(string, { endCharacter = Infinity } = {}) {
-  const tokens2 = [];
+  const tokens3 = [];
   const graphemeSegments = GRAPHEME_SEGMENTER.segment(string);
   let index = 0;
   let visibleCount = 0;
   let previousCharacter;
   while (index < string.length) {
-    index = appendAnsiTokens(string, index, tokens2);
+    index = appendAnsiTokens(string, index, tokens3);
     if (index === string.length) {
       break;
     }
@@ -28398,12 +28414,12 @@ function tokenizeAnsi(string, { endCharacter = Infinity } = {}) {
     if (previousCharacter && visibleCount >= endCharacter) {
       break;
     }
-    tokens2.push(characterToken.token);
+    tokens3.push(characterToken.token);
     index = characterToken.endIndex;
     visibleCount += characterToken.token.visibleWidth;
     previousCharacter = characterToken;
   }
-  return tokens2;
+  return tokens3;
 }
 
 // node_modules/.pnpm/slice-ansi@10.0.1/node_modules/slice-ansi/index.js
@@ -28870,10 +28886,10 @@ function diffAnsiCodes(from, to) {
 }
 
 // node_modules/.pnpm/@alcalzone+ansi-tokenize@0.3.2/node_modules/@alcalzone/ansi-tokenize/build/styledChars.js
-function styledCharsFromTokens(tokens2) {
+function styledCharsFromTokens(tokens3) {
   let codes = [];
   const ret = [];
-  for (const token of tokens2) {
+  for (const token of tokens3) {
     if (token.type === "ansi") {
       codes = reduceAnsiCodesIncremental(codes, [token]);
     } else if (token.type === "char") {
@@ -29285,18 +29301,18 @@ var hasAnsiControlCharacters = (text2) => {
   }
   return false;
 };
-var malformedFromIndex = (tokens2, text2, textStartIndex, fromIndex) => {
+var malformedFromIndex = (tokens3, text2, textStartIndex, fromIndex) => {
   if (fromIndex > textStartIndex) {
-    tokens2.push({ type: "text", value: text2.slice(textStartIndex, fromIndex) });
+    tokens3.push({ type: "text", value: text2.slice(textStartIndex, fromIndex) });
   }
-  tokens2.push({ type: "invalid", value: text2.slice(fromIndex) });
-  return tokens2;
+  tokens3.push({ type: "invalid", value: text2.slice(fromIndex) });
+  return tokens3;
 };
 var tokenizeAnsi2 = (text2) => {
   if (!hasAnsiControlCharacters(text2)) {
     return [{ type: "text", value: text2 }];
   }
-  const tokens2 = [];
+  const tokens3 = [];
   let textStartIndex = 0;
   for (let index = 0; index < text2.length; ) {
     const character = text2[index];
@@ -29306,17 +29322,17 @@ var tokenizeAnsi2 = (text2) => {
     if (character === escapeCharacter) {
       const followingCharacter = text2[index + 1];
       if (followingCharacter === void 0) {
-        return malformedFromIndex(tokens2, text2, textStartIndex, index);
+        return malformedFromIndex(tokens3, text2, textStartIndex, index);
       }
       if (followingCharacter === "[") {
         const csiSequence = readCsiSequence(text2, index + 2);
         if (csiSequence === void 0) {
-          return malformedFromIndex(tokens2, text2, textStartIndex, index);
+          return malformedFromIndex(tokens3, text2, textStartIndex, index);
         }
         if (index > textStartIndex) {
-          tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
+          tokens3.push({ type: "text", value: text2.slice(textStartIndex, index) });
         }
-        tokens2.push({
+        tokens3.push({
           type: "csi",
           value: text2.slice(index, csiSequence.endIndex),
           parameterString: csiSequence.parameterString,
@@ -29331,12 +29347,12 @@ var tokenizeAnsi2 = (text2) => {
       if (escapeControlString !== void 0) {
         const controlStringTerminatorIndex = findControlStringTerminatorIndex(text2, index + 2, escapeControlString.allowBellTerminator);
         if (controlStringTerminatorIndex === void 0) {
-          return malformedFromIndex(tokens2, text2, textStartIndex, index);
+          return malformedFromIndex(tokens3, text2, textStartIndex, index);
         }
         if (index > textStartIndex) {
-          tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
+          tokens3.push({ type: "text", value: text2.slice(textStartIndex, index) });
         }
-        tokens2.push({
+        tokens3.push({
           type: escapeControlString.type,
           value: text2.slice(index, controlStringTerminatorIndex)
         });
@@ -29347,19 +29363,19 @@ var tokenizeAnsi2 = (text2) => {
       const escapeSequence = readEscapeSequence(text2, index + 1);
       if (escapeSequence === void 0) {
         if (isEscapeIntermediateCharacter(followingCharacter)) {
-          return malformedFromIndex(tokens2, text2, textStartIndex, index);
+          return malformedFromIndex(tokens3, text2, textStartIndex, index);
         }
         if (index > textStartIndex) {
-          tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
+          tokens3.push({ type: "text", value: text2.slice(textStartIndex, index) });
         }
         index++;
         textStartIndex = index;
         continue;
       }
       if (index > textStartIndex) {
-        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens3.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens2.push({
+      tokens3.push({
         type: "esc",
         value: text2.slice(index, escapeSequence.endIndex),
         intermediateString: escapeSequence.intermediateString,
@@ -29372,12 +29388,12 @@ var tokenizeAnsi2 = (text2) => {
     if (character === csiCharacter) {
       const csiSequence = readCsiSequence(text2, index + 1);
       if (csiSequence === void 0) {
-        return malformedFromIndex(tokens2, text2, textStartIndex, index);
+        return malformedFromIndex(tokens3, text2, textStartIndex, index);
       }
       if (index > textStartIndex) {
-        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens3.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens2.push({
+      tokens3.push({
         type: "csi",
         value: text2.slice(index, csiSequence.endIndex),
         parameterString: csiSequence.parameterString,
@@ -29392,12 +29408,12 @@ var tokenizeAnsi2 = (text2) => {
     if (c1ControlString !== void 0) {
       const controlStringTerminatorIndex = findControlStringTerminatorIndex(text2, index + 1, c1ControlString.allowBellTerminator);
       if (controlStringTerminatorIndex === void 0) {
-        return malformedFromIndex(tokens2, text2, textStartIndex, index);
+        return malformedFromIndex(tokens3, text2, textStartIndex, index);
       }
       if (index > textStartIndex) {
-        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens3.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens2.push({
+      tokens3.push({
         type: c1ControlString.type,
         value: text2.slice(index, controlStringTerminatorIndex)
       });
@@ -29407,18 +29423,18 @@ var tokenizeAnsi2 = (text2) => {
     }
     if (character === stringTerminatorCharacter) {
       if (index > textStartIndex) {
-        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens3.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens2.push({ type: "st", value: character });
+      tokens3.push({ type: "st", value: character });
       index++;
       textStartIndex = index;
       continue;
     }
     if (isC1ControlCharacter(character)) {
       if (index > textStartIndex) {
-        tokens2.push({ type: "text", value: text2.slice(textStartIndex, index) });
+        tokens3.push({ type: "text", value: text2.slice(textStartIndex, index) });
       }
-      tokens2.push({ type: "c1", value: character });
+      tokens3.push({ type: "c1", value: character });
       index++;
       textStartIndex = index;
       continue;
@@ -29426,9 +29442,9 @@ var tokenizeAnsi2 = (text2) => {
     index++;
   }
   if (textStartIndex < text2.length) {
-    tokens2.push({ type: "text", value: text2.slice(textStartIndex) });
+    tokens3.push({ type: "text", value: text2.slice(textStartIndex) });
   }
-  return tokens2;
+  return tokens3;
 };
 
 // node_modules/.pnpm/ink@8.0.0_@types+react@19.3.3_react@19.3.1/node_modules/ink/build/sanitize-ansi.js
@@ -34676,9 +34692,9 @@ function countRun(counts, state, disposition) {
   }
 }
 var noCount = () => ({ calls: 0, tokens: noTokens(), inputTokens: 0 });
-function addCount(count3, calls, tokens2) {
+function addCount(count3, calls, tokens3) {
   count3.calls += calls;
-  addTokens(count3.tokens, tokens2);
+  addTokens(count3.tokens, tokens3);
   count3.inputTokens = inputOf(count3.tokens);
 }
 function repoOverview(db, repo) {
@@ -34692,7 +34708,7 @@ function repoOverview(db, repo) {
   const total = noRuns();
   const runLevels = /* @__PURE__ */ new Map();
   let notReviews = 0;
-  const tokens2 = { runs: { measured: 0, unmeasured: 0 }, total: noCount(), stages: [], levels: [] };
+  const tokens3 = { runs: { measured: 0, unmeasured: 0 }, total: noCount(), stages: [], levels: [] };
   const allStages = /* @__PURE__ */ new Map();
   const tokenLevels = /* @__PURE__ */ new Map();
   for (const row of rows) {
@@ -34713,11 +34729,11 @@ function repoOverview(db, repo) {
     tokenLevels.set(row.level, sums);
     if (!summary) {
       sums.runs.unmeasured++;
-      tokens2.runs.unmeasured++;
+      tokens3.runs.unmeasured++;
       continue;
     }
     sums.runs.measured++;
-    tokens2.runs.measured++;
+    tokens3.runs.measured++;
     for (const usage of summary.rows) {
       for (const [stages, stage] of [[sums.stages, usage.stage], [allStages, usage.stage]]) {
         const count3 = stages.get(stage) ?? noCount();
@@ -34725,12 +34741,12 @@ function repoOverview(db, repo) {
         stages.set(stage, count3);
       }
       addCount(sums.total, usage.calls, usage.tokens);
-      addCount(tokens2.total, usage.calls, usage.tokens);
+      addCount(tokens3.total, usage.calls, usage.tokens);
     }
   }
   const stageList = (stages) => [...stages].sort(([a], [b]) => byStage(a, b)).map(([stage, count3]) => ({ stage, ...count3 }));
-  tokens2.stages = stageList(allStages);
-  tokens2.levels = [...tokenLevels].sort(([a], [b]) => a.localeCompare(b)).map(([level, { runs, total: sum2, stages }]) => ({
+  tokens3.stages = stageList(allStages);
+  tokens3.levels = [...tokenLevels].sort(([a], [b]) => a.localeCompare(b)).map(([level, { runs, total: sum2, stages }]) => ({
     level,
     runs,
     total: sum2,
@@ -34757,7 +34773,7 @@ function repoOverview(db, repo) {
   return {
     repository,
     runs: { total, levels: [...runLevels].sort(([a], [b]) => a.localeCompare(b)).map(([level, runs]) => ({ level, runs })), notReviews },
-    tokens: tokens2,
+    tokens: tokens3,
     findings
   };
 }
@@ -34977,11 +34993,11 @@ function progressOf(db, run3, measured, settingOn) {
     ...profileNote(profile, row2.stage) ? { note: profileNote(profile, row2.stage) } : {}
   }));
   const row = budgetRowOf(db, run3.key);
-  const tokens2 = tokensOf(db, run3);
+  const tokens3 = tokensOf(db, run3);
   const fresh = measured ?? null;
-  const used = tokens2 !== null && run3.state === "active" ? fresh : fresh ?? row?.used ?? null;
+  const used = tokens3 !== null && run3.state === "active" ? fresh : fresh ?? row?.used ?? null;
   const { status } = assess({
-    tokens: tokens2,
+    tokens: tokens3,
     used,
     decision: row?.decision ?? null,
     mode: run3.mode,
@@ -36683,11 +36699,11 @@ function resumeLines(id) {
     `  Codex: $review resume run ${id}`
   ];
 }
-var tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1e3))}k`;
+var tokens2 = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1e3))}k`;
 function estimateText(estimate) {
   const basis = estimate.basis === "total" && !estimate.samples ? "a rough guess" : `${estimate.samples} past review${estimate.samples === 1 ? "" : "s"}`;
   const cost = estimate.cost?.amount != null ? ` \xB7 ~${formatAmount(estimate.cost.amount)} ${estimate.cost.currency}` : "";
-  return `~${tokens(estimate.inputTokens)} tokens \xB7 ${basis}${cost}${estimate.confirm ? " \xB7 asks first" : ""}`;
+  return `~${tokens2(estimate.inputTokens)} tokens \xB7 ${basis}${cost}${estimate.confirm ? " \xB7 asks first" : ""}`;
 }
 
 // scripts/tui/run-commands.tsx
@@ -37702,7 +37718,7 @@ function runLine2(progress, now2) {
   }
 }
 function tokensLine(budget, gaps, measuredAgo) {
-  const tokens2 = budget.tokens === null ? "" : formatTokens(budget.tokens);
+  const tokens3 = budget.tokens === null ? "" : formatTokens(budget.tokens);
   const when2 = measuredAgo === void 0 ? "" : ` \xB7 ${budget.measured ? "measured" : "checked"} ${duration2(measuredAgo)} ago`;
   const used = budget.used === null ? void 0 : `~${formatTokens(budget.used)}${budget.measured ? "" : " (last recorded)"}`;
   const unknown = measuredAgo === void 0 ? "not measured yet" : gaps[0]?.replace(/\.$/, "") ?? "no usage in the host logs yet";
@@ -37711,12 +37727,12 @@ function tokensLine(budget, gaps, measuredAgo) {
     case "none":
       return { text: `${used ? `${used} input tokens` : unknown} \xB7 no token budget${used ? "" : recorded}${when2}` };
     case "unmeasured":
-      return { text: `? of ${tokens2} input tokens \xB7 ${unknown}${recorded}${when2}` };
+      return { text: `? of ${tokens3} input tokens \xB7 ${unknown}${recorded}${when2}` };
     case "within":
-      return { text: `${used} of ${tokens2} input tokens \xB7 within the soft budget${when2}`, tone: "good" };
+      return { text: `${used} of ${tokens3} input tokens \xB7 within the soft budget${when2}`, tone: "good" };
     case "spent": {
       const next = budget.decision === "continue" ? "; continued past it" : budget.decision === "finish" ? "; optional work stopped" : budget.checkpoint ? "; the agent asks at its next `next` or `work` call" : "";
-      return { text: `${used} of ${tokens2} input tokens \xB7 budget spent${next}${when2}`, tone: budget.decision ? "warn" : "bad" };
+      return { text: `${used} of ${tokens3} input tokens \xB7 budget spent${next}${when2}`, tone: budget.decision ? "warn" : "bad" };
     }
   }
 }
@@ -37926,9 +37942,9 @@ ${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([lab
   }
   const line = runLine2(progress, now2);
   const lineGlyph = line.tone === "accent" ? STAGE_GLYPH.running : TONE_GLYPH[line.tone];
-  const tokens2 = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now2 - usage.at : void 0);
+  const tokens3 = tokensLine(progress.budget, usage?.gaps ?? [], usage && !done ? now2 - usage.at : void 0);
   const stagesInner = stagesWidth - PANE_X;
-  const tokenLines = twoRows(tokens2.text, stagesInner - 8);
+  const tokenLines = twoRows(tokens3.text, stagesInner - 8);
   const revertLines = twoRows(`${progress.revert.state} \xB7 ${progress.revert.text}`, stagesInner - 8);
   const stageWidth = Math.max(...progress.stages.map((s) => s.stage.length)) + 1;
   const spent = (stage) => {
@@ -38019,7 +38035,7 @@ ${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([lab
                 ] }) }),
                 tokenLines.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { wrap: "truncate-end", children: [
                   /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: true, children: i ? "        " : "Tokens  " }),
-                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: colour(tokens2.tone), children: text2 })
+                  /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: colour(tokens3.tone), children: text2 })
                 ] }) }, `tokens:${i}`)),
                 revertLines.map((text2, i) => {
                   const state2 = progress.revert.state;
@@ -38147,7 +38163,7 @@ function fields() {
     kind: "bool",
     help: STAGE_HELP[key]
   }));
-  const tokens2 = LEVELS.map((level) => ({
+  const tokens3 = LEVELS.map((level) => ({
     path: `budget.tokens.${level}`,
     section: "Budget",
     label: `Tokens \xB7 ${levelName(level)}`,
@@ -38164,7 +38180,7 @@ function fields() {
   })));
   return [
     ...stages,
-    ...tokens2,
+    ...tokens3,
     { path: "budget.headless", section: "Budget", label: "Headless when spent", kind: "enum", options: HEADLESS_BUDGET_POLICIES, help: "What a headless review does once its budget is spent: skip the optional stages, or go on. An interactive review asks you." },
     ...models,
     { path: "subagents", section: "General", label: "Subagents", kind: "bool", help: "Lets explain, nearby and verification run in subagents on their own models." },
@@ -38283,8 +38299,8 @@ function settingsRows(settings, width) {
   for (const [host, roles] of Object.entries(settings.models)) labelled(rows, `model:${host}`, host, pairs(Object.entries(roles)), width);
   gap(rows, "models");
   heading(rows, "budget", "Budget");
-  const tokens2 = Object.entries(settings.budget.tokens);
-  labelled(rows, "tokens", "tokens", tokens2.length ? `${pairs(tokens2)}; other levels have none` : "no token budget at any level", width);
+  const tokens3 = Object.entries(settings.budget.tokens);
+  labelled(rows, "tokens", "tokens", tokens3.length ? `${pairs(tokens3)}; other levels have none` : "no token budget at any level", width);
   labelled(rows, "headless", "headless", `${settings.budget.headless} once a headless review's budget is spent`, width);
   const { limits } = settings.budget;
   const shared = Object.entries(limits).filter(([, value]) => typeof value === "number");
@@ -39343,8 +39359,8 @@ var plural3 = (n, word2) => `${count2(n)} ${word2}${n === 1 ? "" : "s"}`;
 var percent = (share2) => share2 === void 0 ? "" : `${Math.round(share2 * 100)}%`;
 var share = (part, whole) => whole > 0 ? part / whole : 0;
 function tokensTab(overview) {
-  const { tokens: tokens2 } = overview;
-  const { measured, unmeasured } = tokens2.runs;
+  const { tokens: tokens3 } = overview;
+  const { measured, unmeasured } = tokens3.runs;
   const notes = [
     { text: `Input tokens, cache included, of ${plural3(measured, "finished run")}` },
     ...unmeasured ? [{ text: `${plural3(unmeasured, "run")} without a usage record, left out`, color: TONE.warn }] : []
@@ -39362,17 +39378,17 @@ function tokensTab(overview) {
     copy: `${of}: ${count2(used.inputTokens)} input tokens (${formatTokens(used.inputTokens)}, ${percent(share(used.inputTokens, whole))}), ${plural3(used.calls, "call")}, output ${count2(used.tokens.output)}`
   });
   const entries = [
-    tokenLine("Every level", `Tokens, every level (${plural3(measured, "run")})`, tokens2.total, tokens2.total.inputTokens, 0),
-    ...tokens2.stages.map((stage) => tokenLine(stage.stage, `Tokens, every level, ${stage.stage}`, stage, tokens2.total.inputTokens, 1))
+    tokenLine("Every level", `Tokens, every level (${plural3(measured, "run")})`, tokens3.total, tokens3.total.inputTokens, 0),
+    ...tokens3.stages.map((stage) => tokenLine(stage.stage, `Tokens, every level, ${stage.stage}`, stage, tokens3.total.inputTokens, 1))
   ];
-  for (const row of inLevelOrder(tokens2.levels)) {
+  for (const row of inLevelOrder(tokens3.levels)) {
     const runs = row.runs.measured ? `${plural3(row.runs.measured, "run")}${row.runs.unmeasured ? `, ${count2(row.runs.unmeasured)} unmeasured` : ""}` : `${plural3(row.runs.unmeasured, "run")}, unmeasured`;
     entries.push({ kind: "gap" });
     if (!row.runs.measured) {
       entries.push({ kind: "row", label: row.levelLabel, depth: 0, value: "-", extra: runs, copy: `Tokens, ${row.level}: not measured (${runs})` });
       continue;
     }
-    entries.push({ ...tokenLine(row.levelLabel, `Tokens, ${row.level} (${runs})`, row.total, tokens2.total.inputTokens, 0), extra: runs });
+    entries.push({ ...tokenLine(row.levelLabel, `Tokens, ${row.level} (${runs})`, row.total, tokens3.total.inputTokens, 0), extra: runs });
     for (const stage of row.stages) entries.push(tokenLine(stage.stage, `Tokens, ${row.level}, ${stage.stage}`, stage, row.total.inputTokens, 1));
   }
   return { notes, entries };
@@ -39750,10 +39766,10 @@ function estimateInput(level, diffBytes, history) {
 var zero2 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
 var sum = (rows) => {
   const total = zero2();
-  for (const { tokens: tokens2 } of rows) for (const kind of tokenKinds) total[kind] += tokens2[kind];
+  for (const { tokens: tokens3 } of rows) for (const kind of tokenKinds) total[kind] += tokens3[kind];
   return total;
 };
-var scaled = (tokens2, by) => Object.fromEntries(tokenKinds.map((kind) => [kind, Math.round(tokens2[kind] * by)]));
+var scaled = (tokens3, by) => Object.fromEntries(tokenKinds.map((kind) => [kind, Math.round(tokens3[kind] * by)]));
 var runStage = (stage) => STAGES.includes(stage);
 var routed = (stage) => stage === "explain" || stage === "nearby";
 function stagesToEstimate(skip, secondExplain = false, lenses = false) {
@@ -39767,19 +39783,19 @@ function estimateReview(input) {
   const stages = stagesToEstimate(skipped, input.secondExplain, input.lenses).map((stage) => {
     const candidates = comparable.filter((sample) => !runStage(stage) || sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)).filter((sample) => !routed(stage) || sample.explainInline === explainInline).map((sample) => {
       const by = scaleFactor(level, inputOf(sum(sample.rows)), sample.diffBytes, diffBytes);
-      const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens3 }) => ({ agent, model, tokens: scaled(tokens3, by) }));
+      const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens4 }) => ({ agent, model, tokens: scaled(tokens4, by) }));
       return { rows, input: inputOf(sum(rows)) };
     }).sort((a, b) => a.input - b.input);
     const median2 = candidates[Math.floor(candidates.length / 2)];
     return { stage, samples: candidates.length, tokens: median2 ? sum(median2.rows) : null, rows: median2?.rows ?? [] };
   });
-  const missingStages = stages.filter(({ tokens: tokens3 }) => tokens3 === null).map(({ stage }) => stage);
+  const missingStages = stages.filter(({ tokens: tokens4 }) => tokens4 === null).map(({ stage }) => stage);
   const whole = estimateInput(level, diffBytes, history);
-  const known = stages.filter(({ tokens: tokens3 }) => tokens3);
-  const knownInput = Math.ceil(inputOf(sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 })))) / 1e3) * 1e3;
+  const known = stages.filter(({ tokens: tokens4 }) => tokens4);
+  const knownInput = Math.ceil(inputOf(sum(known.map(({ tokens: tokens4 }) => ({ tokens: tokens4 })))) / 1e3) * 1e3;
   const basis = !known.length ? "total" : missingStages.length ? "fallback" : "stages";
   const inputTokens = basis === "stages" ? knownInput : Math.max(whole.inputTokens, basis === "fallback" ? knownInput : 0);
-  const tokens2 = basis === "stages" ? sum(known.map(({ tokens: tokens3 }) => ({ tokens: tokens3 }))) : null;
+  const tokens3 = basis === "stages" ? sum(known.map(({ tokens: tokens4 }) => ({ tokens: tokens4 }))) : null;
   const estimate = {
     schema: 1,
     madeAt: (input.now ?? /* @__PURE__ */ new Date()).toISOString(),
@@ -39791,7 +39807,7 @@ function estimateReview(input) {
     basis,
     inputTokens,
     samples: basis === "stages" ? Math.min(...stages.map(({ samples }) => samples)) : whole.samples,
-    tokens: tokens2,
+    tokens: tokens3,
     stages,
     missingStages,
     wholeReview: { inputTokens: whole.inputTokens, samples: whole.samples },

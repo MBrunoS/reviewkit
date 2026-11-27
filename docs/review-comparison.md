@@ -62,6 +62,20 @@ The text table shows these as UNIQUE, BLOCKER, UNIQUE ACC, TIME (minutes) and SK
 
 **What counts.** Only finished runs with both a usage record and finding statuses are measured; the output counts the others as left out. A finding's level is the level of the run that first raised it. Its outcome is its latest decision and status across the runs in view, so with `--since` a decision recorded by a later run outside the window does not count. Usage attribution to stages is approximate (see above). A resolved finding may have been fixed for another reason, and an open one may still be acted on. Read the rate next to the counts it rests on: a rate over a handful of findings says little. Dismissals have kinds (contradicted, decided, not-worth-it), counted per rule and model in `findingOutcomes` ([finding-lifecycle.md](finding-lifecycle.md#dismissal-kinds)); the stage yield still counts them as one "dismissed".
 
+## Pairs of runs of one head
+
+Stage yield says what each stage found, but not what a review would have missed without it. Reviewing the same head twice, at two levels or with one stage turned off and on, gives that counterfactual, and `compare --pairs` adds it up:
+
+```sh
+reviewkit compare --pairs              # this repository
+reviewkit compare --pairs --all-repos  # every repository in the database
+reviewkit compare --pairs --json
+```
+
+Runs pair when they share the repository, target, head and base, are both full or both incremental, and have the same expected paths. Only measured runs pair: finished, with a usage record and finding statuses. A head reviewed twice where one run isn't measured is counted as left out. Nothing is collected here; run `status <run> --verbose --record` first while host logs are available. QA runs are left out.
+
+Each pair says what it varies: `level standard→deep`, a stage setting such as `nearby off→on`, `other settings`, or `repeat` for the same settings twice. Run A is the one with the lower level or the setting off; for a repeat, the earlier one. Per stage, it shows each run's state (done, or skipped and the kind of reason), input tokens, wall time, findings, and the findings that only that run raised: matched across the two runs by fingerprint, as `compare` matches them, with how many were accepted. Pairs with the same variation are then summed, so "Standard vs Deep" reads over every head reviewed at both. A stage whose "only" column stays near zero across many pairs found nothing the other run missed. Repeats show how much two runs of the same settings differ by chance; read the others against them.
+
 ## Lite misses
 
 Routing sends small changes to Lite: the thresholds are in [How it works](how-it-works.md#review-depth-and-budget) (`chooseDepth` in `scripts/review/depth.ts`). A rename counts as one change (#76), and the run's recorded routing reason then names it with `mechanical rename`. Reasons recorded before #120 counted raw hunks (`N separate diff locations`); later ones name change regions, files and non-trivial lines. These counts say how often that was enough, so the threshold and the routing changes proposed for it can be compared before and after.
