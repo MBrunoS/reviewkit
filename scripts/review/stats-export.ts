@@ -27,7 +27,9 @@ import { levelTraits } from './profiles'
 import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type RouteRecord } from './lite-misses'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
-import { finishedRunsWhere, getRun, publicRunConfig, reviewRecordOf, runEstimateOf, stagesOf, usageCollectionOf, type Db, type Run, type RunConfig, type RunFilter } from './state'
+import type { Db } from './db'
+import { getRun, publicRunConfig, reviewRecordOf, stagesOf, type Run, type RunConfig } from './run-records'
+import { finishedRunsWhere, runEstimateOf, usageCollectionOf, type RunFilter } from './history'
 import { addTokens, inputOf, noTokens, type Tokens, type UsageRow } from './usage'
 
 export const STATS_VERSION = 1

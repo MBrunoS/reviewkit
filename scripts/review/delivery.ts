@@ -7,7 +7,8 @@ import { reviewReportProfile } from './profiles'
 import { renderReview } from './report'
 import { openRun } from './run-context'
 import { parseRunId } from './runs'
-import { reviewRecordOf, type Db, type Run } from './state'
+import type { Db } from './db'
+import { reviewRecordOf, type Run } from './run-records'
 
 export function readReview(target: string): { review: Review; reportPath?: string } {
   if (!parseRunId(target)) {

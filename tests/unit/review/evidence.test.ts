@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import { addEvidence, listEvidence, parseEvidence, recordUnchecked, repoGit, resolveUnchecked, uncheckedOf, type EvidenceInput } from '../../../scripts/review/evidence'
 import { classifyPath } from '../../../scripts/review/paths'
 import type { Stage } from '../../../scripts/review/runs'
-import { ensureRepo, openDb, Refused, stageStep, startRun, type Db, type Run, type StartRun } from '../../../scripts/review/state'
+import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import type { Run } from '../../../scripts/review/run-records'
+import { Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 
 let dir: string
 let db: Db

@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Finding } from './findings'
 import type { VerificationScope } from './profiles'
-import type { Run } from './state'
+import type { Run } from './run-records'
 
 export interface FindingVerification {
   model: string

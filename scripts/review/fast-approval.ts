@@ -1,6 +1,6 @@
 import { filesOf, unionCoverage, type Coverage } from './lite-misses'
 import { isPrTarget } from './target'
-import type { Run } from './state'
+import type { Run } from './run-records'
 import { runReportProfile } from './profiles'
 
 /** Facts from pinned diffs at run start, retained when workspace context is trimmed. */

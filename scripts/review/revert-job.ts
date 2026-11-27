@@ -18,7 +18,7 @@ import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, wri
 import { join } from 'node:path'
 import { mutationStage } from './settings'
 import { kindOf, UNCOMMITTED_REVERT } from './target'
-import type { Run } from './state'
+import type { Run } from './run-records'
 import { profileOf } from './profiles'
 import type { StageRow, StageState } from './runs'
 

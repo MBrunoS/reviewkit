@@ -28,7 +28,7 @@
  *
  * Targets are numbered as the state database keys their runs: a PR by its
  * number, a commit, range or uncommitted review by a negative number
- * (state.ts `targetNumber`). Those never close, so only `--all`, retention or
+ * (db.ts `targetNumber`). Those never close, so only `--all`, retention or
  * naming their key removes them.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -42,7 +42,10 @@ import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
 import { loadSettings, unfinishedDays, type Retention } from './settings'
 import { describeSettled, sweepRuns, type Settled } from './settle'
-import { claimPrCleanup, deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, releasePrCleanup, retentionCandidates, runsOf, targetKeyOf, targetNumber, transaction, type Db } from './state'
+import { openRepoDb, targetKeyOf, targetNumber, transaction, type Db } from './db'
+import { getRun, runsOf } from './run-records'
+import { claimPrCleanup, releasePrCleanup } from './run-lifecycle'
+import { deleteFinishedRun, deletePrs, recordedPrs, retentionCandidates } from './history'
 import { isTargetKey, prKey, prOf } from './target'
 import { noInput } from './spawn'
 

@@ -12,7 +12,7 @@
  * show, from the same sources:
  *
  *   tokens     each finished run's saved usage record (usage_collections), summed by level and stage
- *   runs       every run's state and disposition, read as runOutcome reads them (state.ts)
+ *   runs       every run's state and disposition, read as runOutcome reads them (run-records.ts)
  *   findings   findingTracks (lifecycle.ts), the tracks findingStats counts per rule and model
  *
  * A measurement never recorded is counted apart (unmeasured runs, unknown
@@ -21,7 +21,8 @@
 import { findingTracks, READ_DISMISSAL_KINDS, type ReadDismissalKind } from './lifecycle'
 import { reviewHistorySql } from './profiles'
 import { byStage } from './stage-yield'
-import { allRows, runOutcome, type Db, type Disposition } from './state'
+import { allRows, type Db } from './db'
+import { runOutcome, type Disposition } from './run-records'
 import { addTokens, inputOf, noTokens, type Tokens, type UsageCollection } from './usage'
 
 /** What some calls used. */

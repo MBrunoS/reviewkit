@@ -5,7 +5,9 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HOUSEKEEPING_INTERVAL_MS, housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopPids, trimRun, unfiledDrafts } from '../../../scripts/review/cleanup'
 import { markWorkspaceOwner, workspaceOwner, WORKSPACE_OWNER_FILE } from '../../../scripts/review/repo'
-import { openRepoDb, runsOf, startRun } from '../../../scripts/review/state'
+import { openRepoDb } from '../../../scripts/review/db'
+import { runsOf } from '../../../scripts/review/run-records'
+import { startRun } from '../../../scripts/review/run-lifecycle'
 
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn(), spawnSync: vi.fn() }))
 

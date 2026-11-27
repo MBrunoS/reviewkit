@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { usageError } from './args'
 import { parseRunId } from './runs'
-import { getRun, openRepoDb, type Db, type Run } from './state'
+import { openRepoDb, type Db } from './db'
+import { getRun, type Run } from './run-records'
 import { noInput } from './spawn'
 
 /** The top of the git repository the command runs in, or an error that says to run it inside one. */

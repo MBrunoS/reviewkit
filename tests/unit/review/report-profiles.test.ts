@@ -13,7 +13,9 @@ import { renderReport, renderReview } from '../../../scripts/review/report'
 import { resolveProfile } from '../../../scripts/review/profiles'
 import { reviewPageDoc } from '../../../scripts/review/review-page'
 import { mergeSettings } from '../../../scripts/review/settings'
-import { ensureRepo, getRun, openDb, startRun, type Db, type RunConfig } from '../../../scripts/review/state'
+import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { getRun, type RunConfig } from '../../../scripts/review/run-records'
+import { startRun } from '../../../scripts/review/run-lifecycle'
 import { plannedSkips } from '../../../scripts/review/runs'
 
 const root = resolve(__dirname, '../../..')

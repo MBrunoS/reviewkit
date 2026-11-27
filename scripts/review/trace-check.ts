@@ -34,7 +34,7 @@ import { classifyPath } from './paths'
 import { openRun } from './run-context'
 import { hasParaphrase, OUTPUT } from './runs'
 import { claimedStage, claimedStages, CLI, readStreams, reviewSlices, stemOf, type Stem, type LogEvent, type LogStream, type ReviewSlice } from './usage'
-import { projectConfigOf, stagesOf, type Run } from './state'
+import { projectConfigOf, stagesOf, type Run } from './run-records'
 
 export interface ToolCall {
   ts: string

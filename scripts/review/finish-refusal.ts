@@ -10,7 +10,9 @@ import { unfiledDrafts } from './cleanup'
 import { checklistResults, manualCheckProblems, type ManualCheck } from './manual-checklist'
 import { requireHumanConfirmation } from './report'
 import type { StageAction } from './runs'
-import { leaseExpired, Refused, reportDone, stagesOf, type Db, type Run } from './state'
+import type { Db } from './db'
+import { leaseExpired, reportDone, stagesOf, type Run } from './run-records'
+import { Refused } from './run-lifecycle'
 
 /**
  * Finish belongs to the human reviewer. A headless launch never acts on it,

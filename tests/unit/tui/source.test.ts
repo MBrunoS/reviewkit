@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { runStatus } from '../../../scripts/review/lifecycle'
-import { getRun, openDb, openRepoDb, saveUsageCollection } from '../../../scripts/review/state'
+import { openDb, openRepoDb } from '../../../scripts/review/db'
+import { getRun } from '../../../scripts/review/run-records'
+import { saveUsageCollection } from '../../../scripts/review/history'
 import { keptCommands, waitingMessage } from '../../../scripts/tui/process-group'
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
 import { ACTIONS, countOf } from '../../../scripts/tui/screens/ReportBrowser'
@@ -306,7 +308,8 @@ describe("a run's workspace review.json", () => {
 
 describe('a delivered run, as the source reads it (#153)', () => {
   it('sets deliveredAt only once closeout is all that is left, with the wait and its reason, and reads a stale run as such', async () => {
-    const { abandonRun, ensureRepo, markDeliveredWaiting, openDb, stageStep, startRun } = await import('../../../scripts/review/state')
+    const { ensureRepo, openDb } = await import('../../../scripts/review/db')
+    const { abandonRun, markDeliveredWaiting, stageStep, startRun } = await import('../../../scripts/review/run-lifecycle')
     const { repoKey } = await import('../../../scripts/review/repo')
     const db = openDb(process.env.REVIEWKIT_STATE_DB!)
     let key: number

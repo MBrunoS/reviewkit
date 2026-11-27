@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
-import type { RunConfig } from '../../../scripts/review/state'
+import type { RunConfig } from '../../../scripts/review/run-records'
 import { describe, expect, it, vi } from 'vitest'
 
 // Records what usage.ts reads, to show findLogs reads only the start of each log.

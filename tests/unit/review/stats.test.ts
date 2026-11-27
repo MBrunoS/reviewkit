@@ -7,9 +7,10 @@ import type { FastApproval } from '../../../scripts/review/fast-approval'
 import { addFinding, type Finding, type FindingInput, type FindingStage } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
-import {
-  ensureRepo, openDb, saveReviewRecord, saveUsageCollection, stageStep, startRun, type Db, type Run, type RunConfig, type StartRun,
-} from '../../../scripts/review/state'
+import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { saveReviewRecord, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { saveUsageCollection } from '../../../scripts/review/history'
 import { parseSince } from '../../../scripts/review/stats'
 import {
   CSV_COLUMNS, CSV_KINDS, csvCell, statsCsv, statsExport, statsProblems, statsSummary, STATS_VERSION,

@@ -2,7 +2,7 @@
 // edit to the stage engine. Here a "docs" purpose that no module knows (a run that only reads and
 // reports on documentation) is registered through the same table the built-in purposes use, and a
 // run of it goes through the unchanged engine: its start-time skips (runs.ts), its stage order and
-// steps (runs.ts, state.ts), its stage specs (stage-spec.ts) and its history (state.ts, profiles.ts).
+// steps (runs.ts, run-lifecycle.ts), its stage specs (stage-spec.ts) and its history (history.ts, profiles.ts).
 // A shipped purpose would be an entry in BUILT_IN_PURPOSES instead; docs/architecture.md lists the steps.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -12,7 +12,10 @@ import { CODE_REVIEW_REPORT } from '../../../scripts/review/report'
 import { nextStages, plannedSkips, refusal, STAGES } from '../../../scripts/review/runs'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { stageSpec } from '../../../scripts/review/stage-spec'
-import { ensureRepo, getRun, lastFinished, openDb, reviewOfHead, stagesOf, stageStep, startRun, type Run } from '../../../scripts/review/state'
+import { ensureRepo, openDb } from '../../../scripts/review/db'
+import { getRun, stagesOf, type Run } from '../../../scripts/review/run-records'
+import { reviewOfHead, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
+import { lastFinished } from '../../../scripts/review/history'
 
 const root = resolve(__dirname, '../../..')
 const DOCS_VIEW: ReportView = { ...CODE_REVIEW_REPORT, layout: 'cases', pageLayout: { purposeRow: 'Documentation review', summary: 'What the docs say', checks: 'Check by hand' } }

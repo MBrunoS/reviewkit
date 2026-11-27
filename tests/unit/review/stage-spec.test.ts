@@ -8,7 +8,7 @@ import { limitsFor, mergeSettings, secondExplainStage } from '../../../scripts/r
 import { mergeConfig } from '../../../scripts/review/config'
 import { classifyPath, testPatterns } from '../../../scripts/review/paths'
 import { STANDARD_FREE_SEARCHES, stageSpec } from '../../../scripts/review/stage-spec'
-import type { Run } from '../../../scripts/review/state'
+import type { Run } from '../../../scripts/review/run-records'
 
 const root = resolve(__dirname, '../../..')
 const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo with spaces', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null }

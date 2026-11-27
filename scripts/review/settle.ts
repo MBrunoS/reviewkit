@@ -25,9 +25,9 @@ import { closeoutLeft, finishBlocker, POST_WAIT } from './finish-refusal'
 import { finishRun, type FinishOptions } from './run-finish'
 import { DEFAULT_UNFINISHED_DAYS } from './settings'
 import { short } from './target'
-import {
-  abandonRun, allRows, getRun, lastActivityAt, markDeliveredWaiting, Refused, reportDone, stagesOf, type Db, type Run,
-} from './state'
+import { allRows, type Db } from './db'
+import { getRun, lastActivityAt, reportDone, stagesOf, type Run } from './run-records'
+import { abandonRun, markDeliveredWaiting, Refused } from './run-lifecycle'
 
 /** The reason the finish stage records when the run finished as soon as it was delivered. */
 export const AUTO_FINISH_REASON = 'finished on delivery: nothing needed the reviewer'

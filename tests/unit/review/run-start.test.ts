@@ -22,7 +22,9 @@ import { join, relative } from 'node:path'
 import versionInfo from '../../../package.json'
 import { repoKey } from '../../../scripts/review/repo'
 import { verdictOf } from '../../../scripts/review/check-review'
-import { ensureRepo, getRun, openDb, runEstimateOf, saveReviewRecord, stagesOf } from '../../../scripts/review/state'
+import { ensureRepo, openDb } from '../../../scripts/review/db'
+import { getRun, saveReviewRecord, stagesOf } from '../../../scripts/review/run-records'
+import { runEstimateOf } from '../../../scripts/review/history'
 
 const clone = join(__dirname, '..', '..', '..')
 const bundle = join(clone, 'dist', 'reviewkit.mjs')
