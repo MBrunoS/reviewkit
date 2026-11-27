@@ -28,7 +28,7 @@ import { recordUsage, runEstimateOf, saveUsageCollection, usageCollectionOf, usa
 import { isStoredLevel, type InputEstimate, type StoredLevel } from './depth'
 import { knownModel } from './verification'
 import { addTokens, inputOf, noTokens, readLogs, type Tokens } from './logs'
-import { stemOf, summarize, type Stem, type UsageRow, type UsageSummary } from './attribution'
+import { attribute, stemOf, type Stem, type UsageRow, type UsageSummary } from './attribution'
 import { formatLine, formatTable } from './usage-format'
 
 export interface UsageCollection {
@@ -38,11 +38,20 @@ export interface UsageCollection {
   phase?: 'draft' | 'closeout'
   summary: UsageSummary | null
   gaps: string[]
+  /**
+   * Lines of host logs no accessor recognised (logs.ts): in the review's own
+   * logs, or, when no review was found in them, in every log read.
+   */
+  unrecognisedLines?: number
 }
+
+export const UNRECOGNISED_IN_REVIEW = "Some lines of this review's host logs are in a shape ReviewKit doesn't recognise, so some usage may be missing."
+export const UNRECOGNISED_IN_LOGS = "Some lines of this repository's recent host logs are in a shape ReviewKit doesn't recognise; if they hold this review, its usage is missing."
+
 
 export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): UsageCollection {
   let summary: UsageSummary | null
-  let unrecognised: number
+  let unrecognised: { review: number; all: number }
   const collectedAt = new Date().toISOString()
   const finish = stages.find(({ stage }) => stage === 'finish')
   const phase = run.state === 'finished' || finish?.startedAt ? 'closeout' : 'draft'
@@ -67,9 +76,12 @@ export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): 
       gaps.push('Collection may omit calls after the closeout snapshot.')
     }
   }
-  // A host that changed its log format shows here, not as silent zeros (logs.ts).
-  if (unrecognised) gaps.push(`${unrecognised} host log line${unrecognised === 1 ? ' was' : 's were'} in a shape ReviewKit doesn't recognise, so some usage may be missing.`)
-  return { schema: 1, collectedAt, phase, summary: summary?.rows.length ? summary : null, gaps }
+  // A host that changed its log format shows here, not as silent zeros (logs.ts):
+  // counted in the review's own logs, or in all of them when none held it.
+  const found = !!summary?.rows.length
+  const lines = found ? unrecognised.review : unrecognised.all
+  if (lines) gaps.push(found ? UNRECOGNISED_IN_REVIEW : UNRECOGNISED_IN_LOGS)
+  return { schema: 1, collectedAt, phase, summary: found ? summary : null, gaps, ...(lines ? { unrecognisedLines: lines } : {}) }
 }
 
 export function recordCollection(
@@ -120,9 +132,10 @@ export function preferStored(stored: UsageCollection | undefined, live: UsageCol
   })
 }
 
-function readUsage(root: string, pr: Stem, run?: Run): { summary: UsageSummary | null; unrecognised: number } {
-  const { streams, unrecognised } = readLogs(root, run)
-  return { summary: summarize(streams, pr, run?.createdAt, run), unrecognised }
+function readUsage(root: string, pr: Stem, run?: Run): { summary: UsageSummary | null; unrecognised: { review: number; all: number } } {
+  const logs = readLogs(root, run)
+  const found = attribute(logs.streams, pr, run?.createdAt, run)
+  return { summary: found?.summary ?? null, unrecognised: { review: found ? logs.unrecognisedIn(found.streams) : 0, all: logs.unrecognised } }
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */
@@ -155,7 +168,8 @@ export function main({ positionals, values }: Args): void {
   const estimate = run ? runEstimateOf(db, run.key) : undefined
   if (values.json && collection) {
     console.log(JSON.stringify({
-      ...summary, collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps },
+      ...summary, collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps,
+        ...(collection.unrecognisedLines ? { unrecognisedLines: collection.unrecognisedLines } : {}) },
       ...(estimate && { estimate }),
     }, null, 2))
     if (!summary) process.exitCode = 1

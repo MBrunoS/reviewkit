@@ -328,9 +328,15 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
 
 /** Add up the logs that joined this review (`reviewSlices`), per stage and model. */
 export function summarize(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): UsageSummary | null {
+  return attribute(streams, pr, startedBy, run)?.summary ?? null
+}
+
+/** `summarize`, and the streams it took the review's usage from: the review's own, and the guardian sessions that served it. */
+export function attribute(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): { summary: UsageSummary; streams: Set<LogStream> } | null {
   const guardians = streams.filter((s) => s.guardian)
   const review = reviewSlices(streams.filter((s) => !s.guardian), pr, startedBy, run)
   if (!review) return null
+  const used = new Set(review.slices.map(({ stream }) => stream))
   const { start } = review
   const rows = new Map<string, UsageRow>()
   const sessions: UsageSummary['sessions'] = { claude: 0, codex: 0 }
@@ -417,7 +423,10 @@ export function summarize(streams: LogStream[], pr: Stem, startedBy?: string, ru
       count('codex', at?.[1] ?? 'other', e, 'guardian')
       served = true
     }
-    if (served) sessions.guardian = (sessions.guardian ?? 0) + 1
+    if (served) {
+      sessions.guardian = (sessions.guardian ?? 0) + 1
+      used.add(g)
+    }
   }
 
   const list = [...rows.values()].sort((a, b) => RANK[a.stage] - RANK[b.stage] || (a.role ?? '').localeCompare(b.role ?? '') ||
@@ -427,7 +436,7 @@ export function summarize(streams: LogStream[], pr: Stem, startedBy?: string, ru
     total.calls += r.calls
     addTokens(total.tokens, r.tokens)
   }
-  return { pr, start, sessions, rows: list, total }
+  return { summary: { pr, start, sessions, rows: list, total }, streams: used }
 }
 
 function lastOf<T>(list: T[], keep: (item: T) => boolean): T | undefined {
