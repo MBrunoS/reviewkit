@@ -29,9 +29,9 @@
  */
 import { createHash } from 'node:crypto'
 import {
-  closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync,
+  closeSync, existsSync, fstatSync, lstatSync, mkdirSync, rmdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dbPath } from './repo'
 
@@ -91,7 +91,41 @@ const DAY = 24 * 60 * 60 * 1000
 
 /** Beside the state database: `<data folder>/log-cache/`, or next to `REVIEWKIT_STATE_DB` (headless agents get it absolute). */
 export function logCacheDir(env: NodeJS.ProcessEnv = process.env): string {
-  return join(dirname(dbPath(env)), 'log-cache')
+  return resolve(dirname(dbPath(env)), 'log-cache')
+}
+
+/** The names the cache writes, and the only ones it ever deletes: a cache file, its temporary file, the prune stamp. */
+const CACHE_NAME = /^[0-9a-f]{32}\.json$/
+const TEMP_NAME = /^[0-9a-f]{32}\.json\.\d+\.[0-9a-z]*\.tmp$/
+const STAMP = '.pruned'
+
+/** The files in `dir` the log cache wrote, as absolute paths: regular files with its names only. Anything else in the folder isn't the cache's. */
+export function logCacheFiles(dir: string): string[] {
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return []
+  }
+  return names.filter((name) => CACHE_NAME.test(name) || TEMP_NAME.test(name) || name === STAMP)
+    .map((name) => join(resolve(dir), name))
+    .filter((path) => {
+      try { return lstatSync(path).isFile() } catch { return false }
+    })
+}
+
+/**
+ * Delete the log cache: its own files, then the folder if that left it empty.
+ * Never recursive, so a folder that happens to share the name keeps whatever
+ * else is in it. Returns what it couldn't delete.
+ */
+export function removeLogCache(dir: string): string[] {
+  const failed: string[] = []
+  for (const file of logCacheFiles(dir)) {
+    try { unlinkSync(file) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') failed.push(file) }
+  }
+  try { rmdirSync(dir) } catch { /* gone, or holds files that aren't the cache's */ }
+  return failed
 }
 
 interface CacheFile {
@@ -110,7 +144,7 @@ interface CacheFile {
 }
 
 const cacheFile = (dir: string, host: string, path: string) =>
-  join(dir, `${createHash('sha256').update(`${host}\u0000${path}`).digest('hex').slice(0, 32)}.json`)
+  join(resolve(dir), `${createHash('sha256').update(`${host}\u0000${path}`).digest('hex').slice(0, 32)}.json`)
 
 function hashRange(fd: number, from: number, to: number): string {
   const buf = Buffer.alloc(to - from)
@@ -234,28 +268,23 @@ export function readLog<P extends LineParser>(path: string, format: LogFormat<P>
 
 /** Delete cache files untouched for 31 days, and temporary files left by a crash, at most once a day. */
 export function pruneLogCache(dir: string, now = Date.now()): void {
-  const stamp = join(dir, '.pruned')
+  const stamp = join(dir, STAMP)
   try {
     if (statSync(stamp).mtimeMs > now - DAY) return
   } catch {
     // never pruned, or no cache yet
   }
-  let names: string[]
-  try {
-    names = readdirSync(dir)
-  } catch {
-    return
-  }
-  for (const name of names) {
-    if (!name.endsWith('.json') && !name.endsWith('.tmp')) continue
-    const p = join(dir, name)
+  for (const p of logCacheFiles(dir)) {
+    const temp = TEMP_NAME.test(basename(p))
+    if (basename(p) === STAMP) continue
     try {
       const age = now - statSync(p).mtimeMs
-      if (age > 31 * DAY || (name.endsWith('.tmp') && age > DAY)) unlinkSync(p)
+      if (age > 31 * DAY || (temp && age > DAY)) unlinkSync(p)
     } catch {
       // removed by another process
     }
   }
+  if (!existsSync(dir)) return
   try {
     writeFileSync(stamp, '')
     utimesSync(stamp, new Date(now), new Date(now))
