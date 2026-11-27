@@ -3,6 +3,7 @@
 // $EDITOR and takes it back, and draws no colour with NO_COLOR. Runs dist/, like bin/reviewkit.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { codeReview, hostileReview, INJECTED } from './fixtures'
@@ -155,7 +156,9 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
   })
 
   it('follows an active run as the CLI moves its stages, redrawing only what changed', () => {
-    const run = seedActive(env.REVIEWKIT_STATE_DB!, root, { head: 'h5', revertCheck: false })
+    // An agent session holds it, so the screen shows what comes next rather than "Not started", and the CLI moves its stages as that session.
+    const session = randomUUID()
+    const run = seedActive(env.REVIEWKIT_STATE_DB!, root, { head: 'h5', revertCheck: false, session })
     const cli = (...args: string[]) => ({ exec: [process.execPath, '--disable-warning=ExperimentalWarning', bundle, ...args] })
     const result = drive(['ui', run.id], [
       { wait: 'Next: plan, explain' }, { sleep: 2.2 },
@@ -163,7 +166,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       { wait: 'Running plan' }, { sleep: 1.2 },
       cli('stage', 'skip', run.id, 'nearby', '--reason', 'not needed here'),
       { wait: 'not needed here' }, { sleep: 0.3 }, { send: 'q' },
-    ])
+    ], { REVIEWKIT_SESSION: session })
     leftCleanly(result)
     expect(result.execFailures).toEqual([])
     const first = result.output.indexOf('Next: plan, explain')
@@ -264,7 +267,8 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     cli(['report', finished, '--final'])
     cli(['stage', 'done', finished, 'finish'])
     fresh.put('src/list.ts', edit(LIST, [4]))
-    const going = /→ run ([^\s,]+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'List tasks', '--lite']))![1]
+    // Started by an agent session, as an agent's run start is: its stages show what comes next.
+    const going = /→ run ([^\s,]+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'List tasks', '--lite', '--session', randomUUID()]))![1]
     expect(cli(['status'])).toContain(finished)
 
     const result = drive(['ui'], [
