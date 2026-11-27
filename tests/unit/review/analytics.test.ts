@@ -2,9 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  analyticsHtml, defaultReportPath, openFile, pageViews, platformOpener, renderViews, scriptJson, trackedTreeProblem,
-} from '../../../scripts/review/analytics'
+import { analyticsHtml, defaultReportPath, pageViews, renderViews } from '../../../scripts/review/analytics'
+import { openFile, platformOpener, scriptJson, trackedTreeProblem } from '../../../scripts/review/page'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { liteStats } from '../../../scripts/review/lite-misses'

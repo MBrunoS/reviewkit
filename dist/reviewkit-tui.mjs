@@ -24008,6 +24008,15 @@ var init_revert_job = __esm({
   }
 });
 
+// scripts/review/page.ts
+var init_page = __esm({
+  "scripts/review/page.ts"() {
+    "use strict";
+    init_args();
+    init_repo();
+  }
+});
+
 // scripts/review/compare.ts
 var init_compare = __esm({
   "scripts/review/compare.ts"() {
@@ -24147,6 +24156,7 @@ var init_analytics = __esm({
     init_args();
     init_repo();
     init_run_context();
+    init_page();
     init_db();
     init_stats();
     init_stats_export();

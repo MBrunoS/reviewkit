@@ -5,7 +5,7 @@
  *   runMeta(db, run, repository) the run metadata: routing, usage, stages, finding statuses, revert check
  *   renderReviewPage(doc)        the page body as HTML
  *   wireReviewPage(document)     the filters, expand and collapse, and the checklist's ticks
- *   reviewPageHtml(doc)          the page: analytics.ts's selfContainedPage around the above
+ *   reviewPageHtml(doc)          the page: page.ts's selfContainedPage around the above
  *
  * The page is built from review.json and the run's metadata only, so it says
  * what report.md and the adapters say. Like the analytics page it embeds its
@@ -26,7 +26,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import versionInfo from '../../package.json'
-import { escapeHtml, reviewPagePath, selfContainedPage, writePage, type openFile } from './analytics'
+import { escapeHtml, reviewPagePath, selfContainedPage, writePage, type openFile } from './page'
 import { usageError, type Args } from './args'
 import { subjectLabel, type Review } from './check-review'
 import { reviewOfRun } from './delivery'
