@@ -21003,11 +21003,11 @@ var init_logs = __esm({
         if (!s) this.streams.set(key, s = { id: key, ...key !== this.id || inSubagentFile ? { subagent: true } : {}, events: [] });
         return s;
       }
-      /** The file's streams. Subagent entries carry their parent's sessionId; without one, a subagent file (`<session>/subagents/agent-x.jsonl`) belongs to `<session>.jsonl`. */
       /** The conversation the file belongs to: its first sessionId, else, for a subagent's file, its session's file. */
       session() {
         return this.sessionId ?? this.id.replace(/\/subagents\/[^/]*$/, ".jsonl");
       }
+      /** The file's streams. Subagent entries carry their parent's sessionId; without one, a subagent file (`<session>/subagents/agent-x.jsonl`) belongs to `<session>.jsonl`. */
       output() {
         const session = this.session();
         return [...this.streams.values()].filter((s) => s.events.length).map(({ id, subagent, events }) => ({ id, tool: "claude", session, ...subagent ? { subagent } : {}, events }));
