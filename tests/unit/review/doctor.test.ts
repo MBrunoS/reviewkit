@@ -71,6 +71,21 @@ describe('diagnose', () => {
 })
 
 describe('render', () => {
+  it('lists the runs a cleanup would settle, and says none when there are none (#153)', () => {
+    const quiet = byName(diagnose({ ...probe(), unsettled: () => [] }))
+    expect(quiet.runs).toMatchObject({ status: 'ok', detail: 'no run left unfinished' })
+    const stuck = byName(diagnose({ ...probe({ files: {} }), unsettled: () => ['run 42-1: would finish: nothing needed the reviewer', 'run 85-1: would abandon as stale: its estimate waited 9 days for confirmation'] }))
+    expect(stuck.runs).toMatchObject({
+      status: 'warn',
+      detail: '2 unfinished runs to settle: 42-1: would finish: nothing needed the reviewer; 85-1: would abandon as stale: its estimate waited 9 days for confirmation',
+      fix: expect.stringContaining('reviewkit cleanup'),
+    })
+    const broken = byName(diagnose({ ...probe(), unsettled: () => { throw new Error('database is locked') } }))
+    expect(broken.runs).toMatchObject({ status: 'warn', detail: "unfinished runs can't be checked: database is locked" })
+    // Without the probe (a fake machine), nothing is checked.
+    expect(byName(diagnose(probe())).runs).toBeUndefined()
+  })
+
   it('lists each check with its fix, then a one-line verdict', () => {
     const text = render(diagnose(probe({ programs: { 'gh auth status': { ok: false, out: '' } } })))
     expect(text).toContain('✗ gh')

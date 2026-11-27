@@ -1,14 +1,14 @@
 /**
  * Home: where `reviewkit ui` opens with no run named. The wordmark, the
  * question, and the five things to do, always in the same order: start a new
- * review, follow the one running, open the latest report, the history, and
- * settings. One with nothing to do yet (no run going, no review) is greyed out
+ * review, follow the one running (or, once it is delivered and waits for you,
+ * finish it: #153), open the latest report, the history, and settings. One with nothing to do yet (no run going, no review) is greyed out
  * and says why; the cursor and its number key pass it by. Home changes nothing.
  */
 import { useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { runLevelText } from '../history'
-import { truncate, verdictOf, type Review } from '../model'
+import { truncate, verdictOf, waitsForYou, type Review } from '../model'
 import type { RunSummary } from '../source'
 import { C, GRADIENT, MODE, MUTED, mix, PLAIN, TONE, TONE_GLYPH } from '../theme'
 import { Shell, shellBody, useShell } from '../components/Shell'
@@ -84,14 +84,19 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
 }) {
   const { exit } = useApp()
   const { active } = useShell()
-  const going = runs.find((run) => run.state !== 'finished')
+  // A run that waits for you comes first: the one running goes on without you.
+  const going = runs.find((run) => run.state !== 'finished' && waitsForYou(run)) ?? runs.find((run) => run.state !== 'finished')
+  const waiting = going && waitsForYou(going)
+  const delivered = Boolean(going?.deliveredAt)
   const finished = runs.find((run) => run.state === 'finished')
   const verdict = latest?.review && verdictOf(latest.review)
   const entries: Entry[] = [
     { kind: 'start', label: 'Start a new review', detail: 'a PR, commits or uncommitted work', ...(canStart ? {} : { off: 'no review can start here' }) },
-    going
-      ? { kind: 'follow', label: 'Follow the running review', detail: <Text>{going.subject} · {runLevelText(going)} · since {when(going.createdAt).slice(11)} <Text color={C.info}>●</Text></Text> }
-      : { kind: 'follow', label: 'Follow the running review', detail: '', off: 'nothing running' },
+    going && waiting
+      ? { kind: 'follow', label: delivered && !going.waitingReason ? 'Finish the review waiting for you' : 'Answer the review waiting for you', detail: <Text>{going.subject} · {waiting} <Text color={TONE.warn}>!</Text></Text> }
+      : going
+        ? { kind: 'follow', label: 'Follow the running review', detail: <Text>{going.subject} · {runLevelText(going)} · since {when(going.createdAt).slice(11)} <Text color={C.info}>●</Text></Text> }
+        : { kind: 'follow', label: 'Follow the running review', detail: '', off: 'nothing running' },
     finished
       ? { kind: 'report', label: 'Open latest report', detail: verdict ? <Text color={TONE[verdict.tone]}>{TONE_GLYPH[verdict.tone]} {verdict.text.split(' · ')[0].toLowerCase()}</Text> : `${finished.subject} · ${when(finished.finishedAt)}` }
       : { kind: 'report', label: 'Open latest report', detail: '', off: 'no review yet' },

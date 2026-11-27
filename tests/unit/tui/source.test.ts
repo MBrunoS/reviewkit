@@ -303,3 +303,38 @@ describe("a run's workspace review.json", () => {
     }
   })
 })
+
+describe('a delivered run, as the source reads it (#153)', () => {
+  it('sets deliveredAt only once closeout is all that is left, with the wait and its reason, and reads a stale run as such', async () => {
+    const { abandonRun, ensureRepo, markDeliveredWaiting, openDb, stageStep, startRun } = await import('../../../scripts/review/state')
+    const { repoKey } = await import('../../../scripts/review/repo')
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    let key: number
+    let staleKey: number
+    try {
+      const repo = ensureRepo(db, repoKey(root))
+      const begun = startRun(db, { repo, pr: 7, root, base: 'b', mergeBase: 'b', head: 'h1', level: 'standard', incremental: false, previous: null, skip: { execute: 'off', nearby: 'off' } })
+      if (!('started' in begun)) throw new Error('expected a run')
+      key = begun.started.key
+      for (const stage of ['plan', 'explain', 'audit', 'report'] as const) {
+        stageStep(db, key, 'begin', stage)
+        stageStep(db, key, 'done', stage)
+      }
+      const other = startRun(db, { repo, pr: 8, root, base: 'b', mergeBase: 'b', head: 'h2', level: 'standard', incremental: false, previous: null, skip: {} })
+      if (!('started' in other)) throw new Error('expected a run')
+      staleKey = other.started.key
+      abandonRun(db, staleKey, 'stale', 'PR #8 is closed')
+    } finally { db.close() }
+    const read = () => { const source = openSource(root); try { return { active: source.active(), targets: source.targets() } } finally { source.close() } }
+    // The hand-off is still to run: not delivered yet.
+    expect(read().active[0]).not.toHaveProperty('deliveredAt')
+    const again = openDb(process.env.REVIEWKIT_STATE_DB!)
+    try {
+      stageStep(again, key!, 'skip', 'handoff', 'off')
+      markDeliveredWaiting(again, key!, '2 issue drafts')
+    } finally { again.close() }
+    const { active, targets } = read()
+    expect(active[0]).toMatchObject({ id: '7-1', deliveredAt: expect.any(String), waitingFor: 'reviewer', waitingReason: '2 issue drafts' })
+    expect(targets.find((t) => t.pr === 8)?.runs[0]).toMatchObject({ state: 'abandoned', disposition: 'stale' })
+  })
+})

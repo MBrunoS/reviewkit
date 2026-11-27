@@ -11,7 +11,13 @@ export function dropOwnershipColumns(db: Db): void {
   }
 }
 
-/** Undo schema 22: decisions without a dismissal kind. */
+/** Undo schema 22: decisions without a dismissal kind. Schema 23 goes first. */
 export function dropDismissalKinds(db: Db): void {
+  dropWaitingReasons(db)
   db.exec('ALTER TABLE finding_status DROP COLUMN dismissal_kind')
+}
+
+/** Undo schema 23 (#153): waits without a reason or a start. */
+export function dropWaitingReasons(db: Db): void {
+  db.exec('ALTER TABLE runs DROP COLUMN waiting_reason; ALTER TABLE runs DROP COLUMN waiting_since')
 }

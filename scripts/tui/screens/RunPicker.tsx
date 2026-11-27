@@ -13,7 +13,7 @@ import { useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { copiedMessage } from '../clipboard'
 import { runLevelText, shortRun } from '../history'
-import { matches, runDate, runSeq, runState, safeText, truncate } from '../model'
+import { matches, runDate, runSeq, runState, safeText, truncate, waitsForYou } from '../model'
 import type { ReviewSource, RunSummary, TargetSummary } from '../source'
 import { useRunCommands } from '../run-commands'
 import { ACCENT, C, GLYPH, MUTED, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
@@ -163,7 +163,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
 
   // The sections count the reviews; the title row says the order.
   const summary = 'last active first'
-  const timeline: Row[] = selected ? selected.runs.map((run) => ({ key: run.id, node: <Text color={GOING.includes(run.state) ? C.info : undefined}>{truncate(runLine(run), inner)}</Text> })) : []
+  const timeline: Row[] = selected ? selected.runs.map((run) => ({ key: run.id, node: <Text color={waitsForYou(run) ? TONE.warn : GOING.includes(run.state) ? C.info : undefined}>{truncate(runLine(run), inner)}</Text> })) : []
 
   return (
     <Shell
@@ -215,6 +215,7 @@ function runLine(run: RunSummary): string {
 /** Where the latest run stands, in a word, and its colour: running, interrupted, finished, cancelled. */
 function standOf(target: TargetSummary): { text: string; color?: string } {
   const run = target.runs[0]
+  if (waitsForYou(run)) return { text: `! ${runState(run)}`, color: TONE.warn }
   if (run.state === 'active' || run.state === 'preparing') return { text: `${STAGE_GLYPH.running} running`, color: C.info }
   if (run.state === 'finished') return { text: 'finished', color: MUTED }
   return { text: `! ${runState(run)}`, color: TONE.warn }
@@ -233,7 +234,9 @@ function statusOf(target: TargetSummary): { text: string; color?: string } {
   const counts = target.findings
   if (!counts) {
     if (target.runs.some((run) => run.state === 'finished')) return { text: `${TONE_GLYPH.good} done`, color: TONE.good }
-    return goingRun(target) ? { text: 'no report yet', color: MUTED } : { text: `no report · ${runState(target.runs[0])}`, color: MUTED }
+    const going = goingRun(target)
+    if (going?.deliveredAt) return { text: 'report delivered', color: MUTED }
+    return going ? { text: 'no report yet', color: MUTED } : { text: `no report · ${runState(target.runs[0])}`, color: MUTED }
   }
   const { open, dismissed, resolved } = counts
   if (!open && !dismissed && !resolved) return { text: `${TONE_GLYPH.good} no findings`, color: TONE.good }

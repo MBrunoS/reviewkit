@@ -53,7 +53,7 @@ export interface RunCounts {
   /** Stopped and resumable, by disposition. An active headless run whose lease ran out counts here. */
   interrupted: { total: number; failed: number; interrupted: number; unknown: number }
   /** Stopped for good, by disposition. `unknown`: abandoned before dispositions were recorded. */
-  abandoned: { total: number; cancelled: number; replaced: number; setupFailed: number; unknown: number }
+  abandoned: { total: number; cancelled: number; replaced: number; setupFailed: number; stale: number; unknown: number }
 }
 
 /**
@@ -109,7 +109,7 @@ export interface RepoOverview {
 const noRuns = (): RunCounts => ({
   total: 0, finished: 0, active: 0, preparing: 0,
   interrupted: { total: 0, failed: 0, interrupted: 0, unknown: 0 },
-  abandoned: { total: 0, cancelled: 0, replaced: 0, setupFailed: 0, unknown: 0 },
+  abandoned: { total: 0, cancelled: 0, replaced: 0, setupFailed: 0, stale: 0, unknown: 0 },
 })
 
 function countRun(counts: RunCounts, state: string, disposition: Disposition | undefined): void {
@@ -121,7 +121,7 @@ function countRun(counts: RunCounts, state: string, disposition: Disposition | u
   } else {
     // Abandoned, or a state this version doesn't know: stopped for good.
     counts.abandoned.total++
-    const kind = disposition === 'cancelled' || disposition === 'replaced' ? disposition : disposition === 'setup failed' ? 'setupFailed' : 'unknown'
+    const kind = disposition === 'cancelled' || disposition === 'replaced' || disposition === 'stale' ? disposition : disposition === 'setup failed' ? 'setupFailed' : 'unknown'
     counts.abandoned[kind]++
   }
 }
