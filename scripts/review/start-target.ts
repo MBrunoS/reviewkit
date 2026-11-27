@@ -5,23 +5,24 @@
  *   inferTarget      no target typed: the branch's open PR, else uncommitted
  *                    work, else the branch's commits since the default branch
  *   resolveLocal     `--commit`, `--range` or `--uncommitted` to base and head
- *   snapshot         uncommitted work as a commit, without touching the checkout
+ *   snapshotCommit   uncommitted work as a commit, without touching the checkout:
+ *                    run start's (snapshot) and the start preview's
  *   fetchPr          a PR's head and merge base, fetched from origin
  *   fetchPrContext   a PR's review threads and linked or referenced issues
  *
  * The parsers (parseRange, parseCommitLog, repositoryUrlOf, authorsWords) are
- * pure. The rest run git or gh, through the `sh` they are given where they can.
+ * pure. The rest run git or gh, through the `sh` they are given where they can,
+ * else through proc.ts.
  */
-import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { usageError, type Args } from './args'
 import { referencedIssueNumbers } from './paths'
+import { gh, git as runGit, ProcError, type Sh } from './proc'
 import { normaliseRemote } from './repo'
 import { commentsQueryArgs, parseClosingIssues, parseReviewComments, type ClosingIssue, type ReviewComments } from './settled'
-import { noInput } from './spawn'
 import type { Run } from './run-records'
 import { commitKey, rangeKey, uncommittedKey } from './target'
 
@@ -32,8 +33,7 @@ export class TargetUnresolved extends Error {}
 /** The PR head shares no history with its base branch. */
 export class HeadUnreachable extends Error {}
 
-/** Runs a command and returns its output, trimmed unless `trim` is false. */
-export type Sh = (cmd: string, args: string[], trim?: boolean) => string
+export type { Sh }
 
 /** A local target as typed: `--commit <rev>`, `--range <base>..<head>` or `--uncommitted`. */
 export type LocalRequest = { commit: string } | { range: string } | { uncommitted: true; staged: boolean; intent?: string }
@@ -78,7 +78,7 @@ export const PR_VIEW_FIELDS = 'number,url,title,body,baseRefName,headRefName,hea
 export function inferTarget(args: Args): Args {
   const { positionals, values } = args
   if (positionals.length || values.commit !== undefined || values.range !== undefined || values.uncommitted === true) return args
-  const git = (...cmd: string[]) => execFileSync('git', cmd, { encoding: 'utf8', stdio: noInput() }).trim()
+  const git = (...cmd: string[]) => runGit(cmd)
   const picked = (note: string, target: Args): Args => {
     console.log(`No target given: ${note}`)
     return target
@@ -94,8 +94,13 @@ export function inferTarget(args: Args): Args {
   }
 
   // stderr is read, not shown: "no pull requests found" is an answer here, not an error.
-  const lookup = spawnSync('gh', ['pr', 'view', '--json', 'number,state,headRefOid,headRefName'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-  if (lookup.status === 0) {
+  let lookup: { ok: true; stdout: string } | { ok: false; stderr: string; why: string }
+  try {
+    lookup = { ok: true, stdout: gh(['pr', 'view', '--json', 'number,state,headRefOid,headRefName'], { stderr: 'pipe' }) }
+  } catch (error) {
+    lookup = error instanceof ProcError ? { ok: false, stderr: error.stderr, why: error.reason } : { ok: false, stderr: '', why: (error as Error).message }
+  }
+  if (lookup.ok) {
     const found = JSON.parse(lookup.stdout) as { number: number; state: string; headRefOid: string; headRefName: string }
     if (found.state === 'OPEN') {
       const notes = [`reviewing PR #${found.number}, the open PR for branch ${found.headRefName}.`]
@@ -107,8 +112,8 @@ export function inferTarget(args: Args): Args {
       if (dirty) notes.push('You also have uncommitted changes: --uncommitted reviews those.')
       return picked(notes.join(' '), { positionals: [String(found.number)], values })
     }
-  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr ?? '')) {
-    const why = (lookup.stderr || lookup.error?.message || 'gh failed').trim().split('\n')[0]
+  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr)) {
+    const why = lookup.why
     console.warn(`warning: couldn't look up this branch's PR (${why}); looking for local work instead`)
   }
 
@@ -214,16 +219,20 @@ export function resolveLocal(request: LocalRequest, sh: Sh, pinned?: Pick<Run, '
  * Commit the working tree, or with `staged` the index, on top of `parent`,
  * without touching the checkout, the index or any branch. Everything `git add -A`
  * would take counts, untracked files included, through a private copy of the
- * index. The dates are fixed, so the same changes always make the same commit.
+ * index. The dates are fixed, so the same changes always make the same commit:
+ * run start's snapshot and the start preview's (scripts/tui/start-preview.ts)
+ * share this, so both give the same target key. With `privateIndex`, staged
+ * work is written from the copy too (the preview's: `git write-tree` on the
+ * real index would write its cache back).
  */
-export function snapshot(parent: string, staged: boolean): string {
+export function snapshotCommit(parent: string, staged: boolean, { privateIndex = false }: { privateIndex?: boolean } = {}): string {
   const fixed = 'ReviewKit', at = '@0 +0000'
-  const run = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
-    execFileSync('git', args, { encoding: 'utf8', env, stdio: noInput() }).trim()
+  // From the top of the worktree (proc.ts's default), wherever run start was called.
+  const run = (args: string[], env?: NodeJS.ProcessEnv) => runGit(args, { env })
   let tree: string
-  if (staged) tree = run(['write-tree'])
+  if (staged && !privateIndex) tree = run(['write-tree'])
   else {
-    const dir = mkdtempSync(join(tmpdir(), 'reviewkit-index-'))
+    const dir = mkdtempSync(join(tmpdir(), privateIndex ? 'reviewkit-preview-index-' : 'reviewkit-index-'))
     try {
       const index = run(['rev-parse', '--path-format=absolute', '--git-path', 'index'])
       const copy = join(dir, 'index')
@@ -235,8 +244,7 @@ export function snapshot(parent: string, staged: boolean): string {
         utimesSync(copy, stat.atime, stat.mtime)
       }
       const env = { ...process.env, GIT_INDEX_FILE: copy }
-      // From the top of the worktree, wherever run start was called.
-      run(['add', '-A', '--', ':/'], env)
+      if (!staged) run(['add', '-A', '--', ':/'], env)
       tree = run(['write-tree'], env)
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -250,6 +258,9 @@ export function snapshot(parent: string, staged: boolean): string {
     GIT_COMMITTER_NAME: fixed, GIT_COMMITTER_EMAIL: 'reviewkit@localhost', GIT_COMMITTER_DATE: at,
   })
 }
+
+/** run start's snapshot: in the repository, staged work from the real index. */
+export const snapshot = (parent: string, staged: boolean): string => snapshotCommit(parent, staged)
 
 /** A PR as GitHub describes it. */
 export function viewPr(pr: string, sh: Sh): PrView {
@@ -324,7 +335,7 @@ export function fetchPrContext(view: PrView | undefined, sh: Sh, env: NodeJS.Pro
   if (view) {
     try {
       // stderr is read for the note, not shown: a missing scope or an outage isn't this run's failure.
-      const reply = execFileSync('gh', commentsQueryArgs(view.url), { env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 60_000, stdio: noInput('pipe') })
+      const reply = gh(commentsQueryArgs(view.url), { env, trim: false, maxBuffer: 64 * 1024 * 1024, timeout: 60_000, stderr: 'pipe' })
       closingIssues = parseClosingIssues(reply)
       reviewComments = parseReviewComments(reply)
     } catch (error) {

@@ -1,8 +1,12 @@
 /**
  * Child processes that take everything they start with them when stopped:
- * the doctor (setup.ts), the start preview and the wizard's run start
- * (start-preview.ts), and run progress's token measurement (source.ts). Each
- * waits in execFileSync on gh or git, and killing only the child would leave
+ * the TUI's doctor (scripts/tui/setup.ts), the start preview and the wizard's
+ * run start (start-preview.ts), and run progress's token measurement
+ * (source.ts). It lives in scripts/review/, not scripts/tui/, so CLI code can
+ * import it without pulling Ink into dist/reviewkit.mjs (#148); the mutation
+ * check's timedRunner (mutation-check.ts) keeps a string copy of its group
+ * kill for `node -e`, with this file as the reference. Each child
+ * waits on gh or git (proc.ts), and killing only the child would leave
  * that program running, reparented to init. So the child runs in its own
  * process group, and a stop signals the whole group: SIGTERM, then SIGKILL
  * after a grace period. The TUI's exit kills every group still running,

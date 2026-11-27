@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 import { usageError } from './args'
+import { gitOk } from './proc'
 import { dataDir } from './repo'
 
 /**
@@ -162,8 +163,7 @@ export function trackedTreeProblem(path: string, root: string | undefined): stri
   const target = realTarget(path)
   const inside = relative(realpathSync(root), target)
   if (inside.startsWith('..') || isAbsolute(inside)) return undefined
-  const ignored = spawnSync('git', ['check-ignore', '--quiet', '--no-index', '--', inside], { cwd: root, stdio: 'ignore' })
-  if (ignored.status === 0) return undefined
+  if (gitOk(['check-ignore', '--quiet', '--no-index', '--', inside], { cwd: root })) return undefined
   return `${path} is inside this repository and git does not ignore it. Write the page outside the checkout (the default is the data folder), or to an ignored path`
 }
 

@@ -6,7 +6,7 @@
  * A missing `gh`, or no GitHub origin, leaves the PR list empty with why: a
  * PR can still be named by number.
  */
-import { execFile } from 'node:child_process'
+import { runAsync } from '../review/proc'
 
 export interface PullRequestSummary {
   number: number
@@ -44,12 +44,11 @@ export interface Targets {
 
 type Run = (command: string, args: string[], signal?: AbortSignal) => Promise<string>
 
-const run: Run = (command, args, signal) => new Promise((resolve, reject) => {
-  execFile(command, args, { encoding: 'utf8', timeout: 20_000, maxBuffer: 4 * 1024 * 1024, signal, env: { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' } }, (error, stdout) => {
-    if (error) reject(error)
-    else resolve(stdout)
-  })
-})
+/** git or gh through proc.ts, off the UI thread: never prompting, and stopped after 20 s. */
+const run: Run = (command, args, signal) => {
+  if (command !== 'git' && command !== 'gh') return Promise.reject(new Error(`the target lists run git and gh, not ${command}`))
+  return runAsync(command, args, { cwd: process.cwd(), signal, timeout: 20_000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+}
 
 /** "now", "5m", "3h", "2d", "4w", from an ISO time or seconds since the epoch. */
 export function age(when: string | number, now = Date.now()): string {
@@ -88,8 +87,8 @@ export function parseStatus(out: string): { uncommitted: number; staged: number 
   return { uncommitted: lines.length, staged: lines.filter((line) => line[0] !== ' ' && line[0] !== '?').length }
 }
 
-export async function readTargets(root: string, signal?: AbortSignal, exec: Run = run): Promise<Targets> {
-  const git = (...args: string[]) => exec('git', ['-C', root, ...args], signal)
+export async function readTargets(root: string, signal?: AbortSignal, sh: Run = run): Promise<Targets> {
+  const git = (...args: string[]) => sh('git', ['-C', root, ...args], signal)
   const branch = (await git('rev-parse', '--abbrev-ref', 'HEAD').catch(() => 'HEAD')).trim()
   const base = (await git('rev-parse', '--abbrev-ref', 'origin/HEAD').catch(() => '')).trim()
     || ((await git('rev-parse', '--verify', '--quiet', 'origin/main').then(() => 'origin/main', () => '')) || 'main')
@@ -98,7 +97,7 @@ export async function readTargets(root: string, signal?: AbortSignal, exec: Run 
     git('log', format, '-n', '50', `${base}..HEAD`, '--').catch(() => ''),
     git('log', format, '-n', '8', base, '--').catch(() => ''),
     git('status', '--porcelain', '--untracked-files=all').catch(() => ''),
-    exec('gh', ['pr', 'list', '--state', 'open', '--limit', '30', '--json', 'number,title,author,updatedAt,additions,deletions,isDraft,headRefName'], signal)
+    sh('gh', ['pr', 'list', '--state', 'open', '--limit', '30', '--json', 'number,title,author,updatedAt,additions,deletions,isDraft,headRefName'], signal)
       .then((out): { list: PullRequestSummary[]; problem?: string } => ({ list: parsePrs(out, branch) }), (error: Error & { code?: string }) => ({ list: [] as PullRequestSummary[], problem: error.code === 'ENOENT' ? 'gh is not installed: name a PR by its number' : 'gh could not list the PRs here: name one by its number' })),
   ])
   const aheadCommits = parseLog(ahead, true)

@@ -22,7 +22,7 @@ import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
 import { LEVELS, type ReviewLevel } from './depth'
 import { levelTraits, profileOf } from './profiles'
-import { repoRoot } from './run-context'
+import { tryRepoRoot } from './run-context'
 import type { Run } from './run-records'
 import { kindOf } from './target'
 import { independent, knownModel } from './verification'
@@ -532,10 +532,6 @@ export type SettingsInForce = ReturnType<typeof settingsInForce>
 
 /** The repository a command runs in, or null outside one. */
 function currentRoot(): string | null {
-  try {
-    return repoRoot()
-  } catch {
-    return null
-  }
+  return tryRepoRoot() ?? null
 }
 

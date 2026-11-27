@@ -51,20 +51,21 @@
  * Your checkout, its .env and the shared git stash are never touched.
  */
 import { isPrTarget, kindOf, UNCOMMITTED_REVERT } from './target'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { REVERT_WORKTREE_PREFIX } from './cleanup'
 import type { Args } from './args'
 import { loadConfig } from './config'
+import { gitOk, git as runGit } from './proc'
+import { detectPackageManager, LOCKFILES, lockedInstall } from './package-manager'
 import { parseRunId } from './runs'
 import { openRun, repoRoot } from './run-context'
 import { classifyPath, isExcluded } from './paths'
 import { mutationStage } from './settings'
 import { profileOf } from './profiles'
 import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMutations, writeMutationReport, type MutationOutcome } from './mutation-check'
-import { noInput } from './spawn'
 import { projectConfigOf } from './run-records'
 import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
@@ -72,6 +73,19 @@ import {
   detectRunner, E2E, groupKey, invocation, isRunnableTest, JS_FILE, parseReport, RUNNER_LABEL,
   type Assignment, type CaseStatus, type FileResult, type Group,
 } from './runners'
+
+/**
+ * The revert check's install: the package manager and lockfile flags that
+ * hand-off preparation uses too (package-manager.ts's detectPackageManager and
+ * lockedInstall), but with the repository's install scripts run, since its
+ * tests may need what they build, and a cached download preferred.
+ */
+export function revertInstall(manifest: { packageManager?: unknown }, files: string[]): [string, string[]] {
+  const choice = detectPackageManager(manifest, files)
+  const extra = choice.manager === 'npm' ? [...(choice.locked ? ['--prefer-offline'] : []), '--no-audit', '--no-fund']
+    : choice.manager === 'pnpm' ? ['--prefer-offline'] : []
+  return [choice.manager, [...lockedInstall(choice), ...extra]]
+}
 
 /** The command, run by cli.ts with its arguments already parsed. */
 /** What a finished check printed, from the result it saved: a reused or joined check ends the same way. */
@@ -97,8 +111,7 @@ export function main({ positionals, values }: Args): void {
 
   const root = repoRoot()
   // From the top of the repository unless told otherwise: pathspecs are relative to the current directory.
-  const gitRaw = (args: string[], cwd = root) =>
-    execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
+  const gitRaw = (args: string[], cwd = root) => runGit(args, { cwd, trim: false })
   const git = (args: string[], cwd?: string) => gitRaw(args, cwd).trim()
   let cfg: ReturnType<typeof loadConfig>
 
@@ -183,8 +196,11 @@ export function main({ positionals, values }: Args): void {
   const headText = new Map<string, string | undefined>()
   const readAtHead = (p: string) => {
     if (!headText.has(p)) {
-      const r = spawnSync('git', ['show', `${head}:${p}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: noInput('pipe') })
-      headText.set(p, r.status === 0 ? r.stdout : undefined)
+      let text: string | undefined
+      try {
+        text = runGit(['show', `${head}:${p}`], { cwd: root, trim: false, maxBuffer: 64 * 1024 * 1024, stderr: 'pipe' })
+      } catch { /* not a file at the head, or too large to read */ }
+      headText.set(p, text)
     }
     return headText.get(p)
   }
@@ -217,30 +233,37 @@ export function main({ positionals, values }: Args): void {
   const schemaChanged = changed.some((p) => /schema|migrations?\//i.test(p) && classifyPath(p, cfg) !== 'test')
 
   function existsAt(rev: string, path: string): boolean {
-    return spawnSync('git', ['cat-file', '-e', `${rev}:${path}`], { cwd: root, stdio: 'ignore' }).status === 0
+    return gitOk(['cat-file', '-e', `${rev}:${path}`], { cwd: root })
   }
 
   /** The remote's default branch, for --head without --base. */
   function defaultBaseRef(): string {
-    const r = spawnSync('git', ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd: root, encoding: 'utf8', stdio: noInput('pipe') })
-    if (r.status === 0 && r.stdout.trim()) return r.stdout.trim().replace(/^refs\/remotes\//, '')
+    let ref = ''
+    try {
+      ref = runGit(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], { cwd: root, stderr: 'pipe' })
+    } catch { /* origin has no default branch set */ }
+    if (ref) return ref.replace(/^refs\/remotes\//, '')
     for (const b of ['origin/main', 'origin/master']) {
-      if (spawnSync('git', ['rev-parse', '--verify', '--quiet', b], { cwd: root, stdio: 'ignore' }).status === 0) return b
+      if (gitOk(['rev-parse', '--verify', '--quiet', b], { cwd: root })) return b
     }
     throw new Error('cannot tell the default branch: pass --base <rev>')
   }
 
-  /** Install command from the lockfile at the PR head. */
-  function installCommand(): [string, string[]] {
-    if (existsAt(head, 'pnpm-lock.yaml')) return ['pnpm', ['install', '--frozen-lockfile', '--prefer-offline']]
-    if (existsAt(head, 'bun.lockb') || existsAt(head, 'bun.lock')) return ['bun', ['install', '--frozen-lockfile']]
-    if (existsAt(head, 'yarn.lock')) return ['yarn', ['install', '--frozen-lockfile']]
-    if (existsAt(head, 'package-lock.json')) return ['npm', ['ci', '--prefer-offline', '--no-audit', '--no-fund']]
-    return ['npm', ['install', '--no-audit', '--no-fund']]
+  /** The install at the PR head: its package.json and lockfiles, read once it is needed (revertInstall). */
+  let install: [string, string[]] | undefined
+  const installCommand = (): [string, string[]] => {
+    if (install) return install
+    let manifest: { packageManager?: unknown } = {}
+    try {
+      const parsed: unknown = JSON.parse(readAtHead('package.json') ?? '{}')
+      if (parsed && typeof parsed === 'object') manifest = parsed
+    } catch { /* an unreadable package.json: the lockfiles decide */ }
+    return install = revertInstall(manifest, Object.values(LOCKFILES).flat().filter((file) => existsAt(head, file)))
   }
-  const [installCmd, installArgs] = installCommand()
-  const exec = (bin: string): [string, string[]] =>
-    installCmd === 'npm' ? ['npx', ['--no-install', bin]] : installCmd === 'bun' ? ['bunx', [bin]] : [installCmd, ['exec', bin]]
+  const exec = (bin: string): [string, string[]] => {
+    const [installCmd] = installCommand()
+    return installCmd === 'npm' ? ['npx', ['--no-install', bin]] : installCmd === 'bun' ? ['bunx', [bin]] : [installCmd, ['exec', bin]]
+  }
 
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why =
@@ -302,8 +325,7 @@ export function main({ positionals, values }: Args): void {
   const wt = mkdtempSync(join(tmpdir(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`))
   const wtRoot = realpathSync(wt)
   function removeWorktree() {
-    const removed = spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' })
-    if (removed.status !== 0) rmSync(wt, { recursive: true, force: true })
+    if (!gitOk(['worktree', 'remove', '--force', wt], { cwd: root })) rmSync(wt, { recursive: true, force: true })
   }
   const interrupt = () => {
     if (!keep) removeWorktree()
@@ -329,7 +351,7 @@ export function main({ positionals, values }: Args): void {
     const ids: Record<string, string | null> = {}
     const files: string[] = []
     const hashObject = (args: string[], input?: Buffer) =>
-      execFileSync('git', ['hash-object', ...args], { cwd: wt, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+      runGit(['hash-object', ...args], { cwd: wt, input, stderr: 'pipe' })
     for (const p of paths) {
       const full = join(wt, p)
       let stat
@@ -559,7 +581,10 @@ export function main({ positionals, values }: Args): void {
   try {
     console.log(`worktree: ${wt}`)
     git(['worktree', 'add', '--detach', wt, head], root)
-    if (existsAt(head, 'package.json')) step(`${installCmd} install`, installCmd, installArgs)
+    if (existsAt(head, 'package.json')) {
+      const [installCmd, installArgs] = installCommand()
+      step(`${installCmd} install`, installCmd, installArgs)
+    }
     else console.log('→ no package.json at the root: nothing to install')
     // Each pass's inputs are captured before it runs: the source is switched
     // between passes, and the worktree is removed afterwards.

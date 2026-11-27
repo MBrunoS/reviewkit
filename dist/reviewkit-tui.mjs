@@ -10548,6 +10548,113 @@ var init_args = __esm({
   }
 });
 
+// scripts/review/spawn.ts
+var noInput;
+var init_spawn = __esm({
+  "scripts/review/spawn.ts"() {
+    "use strict";
+    noInput = (stderr = "inherit") => ["ignore", "pipe", stderr];
+  }
+});
+
+// scripts/review/proc.ts
+import { execFile, spawnSync } from "node:child_process";
+function described(cmd, args) {
+  const text2 = [cmd, ...args.map((arg) => arg.length > 80 ? `${arg.slice(0, 77)}...` : arg)].join(" ").replace(/\s+/g, " ");
+  return text2.length > 300 ? `${text2.slice(0, 297)}...` : text2;
+}
+function topOf(dir) {
+  const known = tops.get(dir);
+  if (known !== void 0) return known;
+  const result = spawnSync("git", ["rev-parse", "--show-toplevel"], { cwd: dir, encoding: "utf8", stdio: noInput("ignore") });
+  const top = result.status === 0 ? result.stdout.trim() : "";
+  if (!top) return dir;
+  tops.set(dir, top);
+  return top;
+}
+function run(cmd, args, { cwd: cwd2, trim = true, stderr = "inherit", maxBuffer = MAX_BUFFER, env: env3, input, timeout }) {
+  const result = spawnSync(cmd, args, {
+    cwd: cwd2 ?? topOf(process.cwd()),
+    env: env3,
+    encoding: "utf8",
+    maxBuffer,
+    timeout,
+    ...input === void 0 ? { stdio: noInput("pipe") } : { input, stdio: ["pipe", "pipe", "pipe"] }
+  });
+  const out = result.stdout ?? "";
+  const err = result.stderr ?? "";
+  if (stderr === "inherit" && err) process.stderr.write(err);
+  if (result.error || result.status !== 0) {
+    const code = result.error?.code;
+    const why = code === "ETIMEDOUT" ? `timed out after ${duration(timeout ?? 0)}` : firstLine(err) ?? result.error?.message ?? (result.signal ? `killed by ${result.signal}` : `exit code ${result.status}`);
+    throw new ProcError(described(cmd, args), why, result.status, out, err, code);
+  }
+  return trim ? out.trim() : out;
+}
+function git(args, options = {}) {
+  return run("git", args, options);
+}
+function gitOk(args, { cwd: cwd2, env: env3, input, timeout } = {}) {
+  const result = spawnSync("git", args, {
+    cwd: cwd2 ?? topOf(process.cwd()),
+    env: env3,
+    timeout,
+    // Nothing read back, so a command that prints a lot can't fill a buffer (ENOBUFS) and read as a false.
+    ...input === void 0 ? { stdio: ["ignore", "ignore", "ignore"] } : { input, stdio: ["pipe", "ignore", "ignore"] }
+  });
+  return !result.error && result.status === 0;
+}
+function gh(args, options = {}) {
+  return run("gh", args, { ...options, env: { ...options.env ?? process.env, GH_PROMPT_DISABLED: "1" }, timeout: options.timeout ?? GH_TIMEOUT_MS });
+}
+function runner(root, env3) {
+  return (cmd, args, trim = true) => {
+    if (cmd === "git") return git(args, { cwd: root, env: env3, trim });
+    if (cmd === "gh") return gh(args, { cwd: root, env: env3, trim });
+    throw new Error(`the runner runs git and gh, not ${cmd}`);
+  };
+}
+function runAsync(cmd, args, { cwd: cwd2, env: env3 = process.env, signal, timeout = GH_TIMEOUT_MS, maxBuffer = MAX_BUFFER } = {}) {
+  const childEnv = cmd === "gh" ? { ...env3, GH_PROMPT_DISABLED: "1" } : env3;
+  return new Promise((resolve3, reject) => {
+    execFile(cmd, args, { cwd: cwd2 ?? topOf(process.cwd()), encoding: "utf8", timeout, maxBuffer, signal, env: childEnv }, (error, stdout, stderr) => {
+      if (!error) return resolve3(stdout);
+      const code = typeof error.code === "string" ? error.code : void 0;
+      const status = typeof error.code === "number" ? error.code : null;
+      const why = error.killed && !signal?.aborted ? `timed out after ${duration(timeout)}` : firstLine(stderr) ?? error.message;
+      reject(new ProcError(described(cmd, args), why, status, stdout, stderr, code));
+    });
+  });
+}
+var GH_TIMEOUT_MS, MAX_BUFFER, ProcError, firstLine, duration, tops;
+var init_proc = __esm({
+  "scripts/review/proc.ts"() {
+    "use strict";
+    init_spawn();
+    GH_TIMEOUT_MS = 6e4;
+    MAX_BUFFER = 256 * 1024 * 1024;
+    ProcError = class extends Error {
+      constructor(command, reason, status, stdout, stderr, code) {
+        super(`${command} failed: ${reason}`);
+        this.reason = reason;
+        this.status = status;
+        this.stdout = stdout;
+        this.stderr = stderr;
+        this.code = code;
+        this.name = "ProcError";
+      }
+      reason;
+      status;
+      stdout;
+      stderr;
+      code;
+    };
+    firstLine = (text2) => text2.split("\n").map((line) => line.trim()).find(Boolean);
+    duration = (ms) => ms < 1e3 ? `${ms} ms` : `${Math.round(ms / 1e3)} s`;
+    tops = /* @__PURE__ */ new Map();
+  }
+});
+
 // scripts/review/markdown.ts
 function markdownLines(lines) {
   let fence;
@@ -10585,7 +10692,7 @@ function escapeInline(text2, { collapse = false, trim = false, pipes = false } =
   return value.replace(/[&<>]/g, (c) => ENTITIES[c]).replace(pipes ? /[\\`*_\[\]|]/g : /[\\`*_\[\]]/g, "\\$&");
 }
 function codeSpan(text2) {
-  const fence = "`".repeat(Math.max(0, ...Array.from(text2.matchAll(/`+/g), ([run2]) => run2.length)) + 1);
+  const fence = "`".repeat(Math.max(0, ...Array.from(text2.matchAll(/`+/g), ([run3]) => run3.length)) + 1);
   return text2.includes("`") ? `${fence} ${text2} ${fence}` : `${fence}${text2}${fence}`;
 }
 var ENTITIES;
@@ -10794,15 +10901,6 @@ var init_depth = __esm({
   }
 });
 
-// scripts/review/spawn.ts
-var noInput;
-var init_spawn = __esm({
-  "scripts/review/spawn.ts"() {
-    "use strict";
-    noInput = (stderr = "inherit") => ["ignore", "pipe", stderr];
-  }
-});
-
 // scripts/review/config.ts
 import { appendFileSync, existsSync, mkdirSync, readFileSync as readFileSync2 } from "node:fs";
 import { isAbsolute, join as join2 } from "node:path";
@@ -10831,7 +10929,7 @@ var DEFAULT_CONFIG, CONFIG_PATH, PROJECT_NOTES_PATH, ORG_RULES_PATH, ORG_MISSES_
 var init_config = __esm({
   "scripts/review/config.ts"() {
     "use strict";
-    init_spawn();
+    init_proc();
     DEFAULT_CONFIG = {
       paths: { test: [], generated: [], docs: [], config: [] },
       exclude: [],
@@ -10944,11 +11042,11 @@ var init_target = __esm({
 });
 
 // scripts/review/runs.ts
-function refusal(run2, stages, action, stage) {
-  if (run2 === "finished") return "this run is finished. Start a new run to review again";
-  if (run2 === "abandoned") return "this run was abandoned";
-  if (run2 === "preparing") return "this run is still preparing its workspace";
-  if (run2 === "interrupted") return "this run was interrupted; resume it before continuing";
+function refusal(run3, stages, action, stage) {
+  if (run3 === "finished") return "this run is finished. Start a new run to review again";
+  if (run3 === "abandoned") return "this run was abandoned";
+  if (run3 === "preparing") return "this run is still preparing its workspace";
+  if (run3 === "interrupted") return "this run was interrupted; resume it before continuing";
   const state = (s) => stages.find((row) => row.stage === s)?.state ?? defaultState(s);
   const current = state(stage);
   switch (action) {
@@ -10967,12 +11065,12 @@ function refusal(run2, stages, action, stage) {
       return current === "pending" || current === "failed" || current === "skipped" ? null : `${stage} is ${current}; only a pending or failed stage can be skipped`;
   }
 }
-function nextStages(run2, stages) {
+function nextStages(run3, stages) {
   const state = (s) => stages.find((row) => row.stage === s)?.state ?? defaultState(s);
   const done = STAGES.every((s) => satisfied(state(s)));
-  if (run2 !== "active") return { ready: [], running: [], done };
+  if (run3 !== "active") return { ready: [], running: [], done };
   return {
-    ready: STAGES.filter((s) => refusal(run2, stages, "begin", s) === null),
+    ready: STAGES.filter((s) => refusal(run3, stages, "begin", s) === null),
     running: STAGES.filter((s) => state(s) === "running"),
     done
   };
@@ -19470,8 +19568,8 @@ var init_paths = __esm({
 import { createHash as createHash3 } from "node:crypto";
 import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
 import { join as join3 } from "node:path";
-function projectConfigOf(run2) {
-  return run2.config?.project ? mergeConfig(run2.config.project) : loadConfig(run2.root);
+function projectConfigOf(run3) {
+  return run3.config?.project ? mergeConfig(run3.config.project) : loadConfig(run3.root);
 }
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
@@ -19487,8 +19585,8 @@ function getRun(db, repo, id) {
 function runsOf(db, repo, pr) {
   return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC"), repo, pr).map(toRun);
 }
-function stagesOf(db, run2) {
-  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run2);
+function stagesOf(db, run3) {
+  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run3);
   return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
     const r = rows.find((row) => row.stage === stage);
     return {
@@ -19511,8 +19609,8 @@ function reportDone(db, key) {
 function reportDoneAt(db, key) {
   return db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key)?.ended_at ?? void 0;
 }
-function recordArtifacts(db, run2, files) {
-  recordArtifactHashes(db, run2, hashArtifacts(join3(run2.root, run2.workspace), files));
+function recordArtifacts(db, run3, files) {
+  recordArtifactHashes(db, run3, hashArtifacts(join3(run3.root, run3.workspace), files));
 }
 function hashArtifacts(directory, files) {
   return files.flatMap((path) => {
@@ -19520,36 +19618,36 @@ function hashArtifacts(directory, files) {
     return existsSync2(file) ? [{ path, sha256: sha256(file) }] : [];
   });
 }
-function recordArtifactHashes(db, run2, artifacts) {
+function recordArtifactHashes(db, run3, artifacts) {
   const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
-  for (const artifact of artifacts) save2.run(run2.key, artifact.path, artifact.sha256);
+  for (const artifact of artifacts) save2.run(run3.key, artifact.path, artifact.sha256);
 }
-function artifactsOf(db, run2) {
-  return allRows(db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path"), run2);
+function artifactsOf(db, run3) {
+  return allRows(db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path"), run3);
 }
-function runOutcome(run2) {
-  const expired = run2.state === "active" && leaseExpired(run2);
-  const state = expired ? "interrupted" : run2.state;
+function runOutcome(run3) {
+  const expired = run3.state === "active" && leaseExpired(run3);
+  const state = expired ? "interrupted" : run3.state;
   const stopped = state === "abandoned" || state === "interrupted";
-  return { state, expired, disposition: expired ? "interrupted" : stopped ? run2.disposition : void 0 };
+  return { state, expired, disposition: expired ? "interrupted" : stopped ? run3.disposition : void 0 };
 }
-function runDetails(db, run2, stages) {
-  const { state, expired, disposition } = runOutcome(run2);
-  const draft = run2.mode === "headless" && run2.headlessLeaseUntil === void 0 && !run2.coordinatorSession && reportDone(db, run2.key);
+function runDetails(db, run3, stages) {
+  const { state, expired, disposition } = runOutcome(run3);
+  const draft = run3.mode === "headless" && run3.headlessLeaseUntil === void 0 && !run3.coordinatorSession && reportDone(db, run3.key);
   const stopped = state === "abandoned" || state === "interrupted";
-  const activity = state !== "active" ? void 0 : draft ? "draft" : run2.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
+  const activity = state !== "active" ? void 0 : draft ? "draft" : run3.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
   return {
     state,
     activity,
-    coordinatorSession: run2.coordinatorSession,
-    waitingFor: state === "active" ? run2.waitingFor : void 0,
-    ...state === "active" && run2.waitingFor && run2.waitingReason ? { waitingReason: run2.waitingReason } : {},
-    ...state === "active" && run2.waitingFor && run2.waitingSince ? { waitingSince: run2.waitingSince } : {},
+    coordinatorSession: run3.coordinatorSession,
+    waitingFor: state === "active" ? run3.waitingFor : void 0,
+    ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
+    ...state === "active" && run3.waitingFor && run3.waitingSince ? { waitingSince: run3.waitingSince } : {},
     disposition,
-    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run2.dispositionDetail : void 0,
-    dispositionAt: expired ? new Date(run2.headlessLeaseUntil).toISOString() : stopped ? run2.dispositionAt : void 0,
-    replacedBy: run2.replacedBy,
-    finishedAt: run2.finishedAt
+    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run3.dispositionDetail : void 0,
+    dispositionAt: expired ? new Date(run3.headlessLeaseUntil).toISOString() : stopped ? run3.dispositionAt : void 0,
+    replacedBy: run3.replacedBy,
+    finishedAt: run3.finishedAt
   };
 }
 function activeRuns(db, repo) {
@@ -19594,15 +19692,15 @@ var init_run_records = __esm({
       finishedAt: r.finished_at,
       workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
     });
-    leaseExpired = (run2) => run2.headlessLeaseUntil !== void 0 && run2.headlessLeaseUntil <= Date.now();
+    leaseExpired = (run3) => run3.headlessLeaseUntil !== void 0 && run3.headlessLeaseUntil <= Date.now();
     sha256 = (path) => createHash3("sha256").update(readFileSync3(path)).digest("hex");
   }
 });
 
 // scripts/review/ultra-lenses.ts
-function enabledLenses(run2) {
-  const settings = run2.config?.stages;
-  return profileOf(run2).additions ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
+function enabledLenses(run3) {
+  const settings = run3.config?.stages;
+  return profileOf(run3).additions ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
 }
 var ULTRA_LENSES;
 var init_ultra_lenses = __esm({
@@ -19634,20 +19732,21 @@ var init_run_lifecycle = __esm({
 });
 
 // scripts/review/evidence.ts
-function evidenceOf(db, run2) {
+function evidenceOf(db, run3) {
   const rows = allRows(db.prepare(
     `SELECT e.evidence_id, r.id AS run_id, e.stage, e.test, e.record FROM evidence e JOIN runs r ON r.key = e.run
      WHERE e.run = ? ORDER BY e.rowid`
-  ), run2);
+  ), run3);
   return rows.map((row) => ({ evidenceId: row.evidence_id, run: row.run_id, stage: row.stage, test: row.test === 1, record: JSON.parse(row.record) }));
 }
-function uncheckedOf(db, run2) {
-  return evidenceOf(db, run2).flatMap(({ stage, record: record3 }) => record3.kind === "unchecked" && !record3.resolved ? [{ stage, what: record3.what, reason: record3.reason, required: record3.required }] : []);
+function uncheckedOf(db, run3) {
+  return evidenceOf(db, run3).flatMap(({ stage, record: record3 }) => record3.kind === "unchecked" && !record3.resolved ? [{ stage, what: record3.what, reason: record3.reason, required: record3.required }] : []);
 }
 var init_evidence = __esm({
   "scripts/review/evidence.ts"() {
     "use strict";
     init_args();
+    init_proc();
     init_check_report();
     init_json();
     init_paths();
@@ -19660,7 +19759,6 @@ var init_evidence = __esm({
 });
 
 // scripts/review/reading-guide.ts
-import { execFileSync as execFileSync2 } from "node:child_process";
 function guideLocation(subject, local) {
   return (file) => {
     const label = `${file.path}:${file.line}`;
@@ -19676,14 +19774,14 @@ function removesLines(hunk) {
   return substantive(hunk.removed) > substantive(hunk.added);
 }
 function readingFiles(root, base, head, config, notes, excluded = []) {
-  const git = (args) => execFileSync2("git", ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--no-renames", ...args, base, head], {
+  const git2 = (args) => git(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--no-renames", ...args, base, head], {
     cwd: root,
-    encoding: "utf8",
+    trim: false,
     maxBuffer: 256 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"]
+    stderr: "pipe"
   });
-  const changes = filesOf(git(["--unified=0"]));
-  return git(["--numstat", "-z"]).split("\0").filter(Boolean).map((stat) => {
+  const changes = filesOf(git2(["--unified=0"]));
+  return git2(["--numstat", "-z"]).split("\0").filter(Boolean).map((stat) => {
     const [, added, removed, path] = /^(\S+)\t(\S+)\t([\s\S]+)$/.exec(stat);
     const change = changes.find((f) => (f.to ?? f.from) === path);
     const at2 = change?.to === null ? "base" : "head";
@@ -19823,6 +19921,7 @@ var init_reading_guide = __esm({
   "scripts/review/reading-guide.ts"() {
     "use strict";
     init_depth();
+    init_proc();
     init_paths();
     init_lite_misses();
     init_markdown();
@@ -20138,7 +20237,6 @@ var init_review_content = __esm({
 });
 
 // scripts/review/repo.ts
-import { execFileSync as execFileSync3 } from "node:child_process";
 import { homedir } from "node:os";
 import { join as join4, resolve } from "node:path";
 function dataDir(env3 = process.env) {
@@ -20170,21 +20268,22 @@ function normaliseRemote(url) {
   return path ? `${host}/${path}` : host;
 }
 function repoKey(root) {
-  const git = (args) => {
+  const git2 = (args) => {
     try {
-      return execFileSync3("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      return git(args, { cwd: root, stderr: "ignore" });
     } catch {
       return "";
     }
   };
-  const remote = git(["remote", "get-url", "origin"]);
+  const remote = git2(["remote", "get-url", "origin"]);
   if (remote) return normaliseRemote(remote);
-  const rootCommit = git(["rev-list", "--max-parents=0", "HEAD"]).split("\n").filter(Boolean).sort()[0];
-  return rootCommit ?? `gitdir:${git(["rev-parse", "--path-format=absolute", "--git-common-dir"])}`;
+  const rootCommit = git2(["rev-list", "--max-parents=0", "HEAD"]).split("\n").filter(Boolean).sort()[0];
+  return rootCommit ?? `gitdir:${git2(["rev-parse", "--path-format=absolute", "--git-common-dir"])}`;
 }
 var init_repo = __esm({
   "scripts/review/repo.ts"() {
     "use strict";
+    init_proc();
   }
 });
 
@@ -20210,6 +20309,7 @@ var init_adapters = __esm({
   "scripts/review/adapters.ts"() {
     "use strict";
     init_args();
+    init_proc();
     init_delivery();
     init_reading_guide();
     init_review_content();
@@ -20232,11 +20332,11 @@ function modelName(model) {
 function knownSourceModels(models) {
   return Array.isArray(models) && models.length > 0 && models.every(knownModel);
 }
-function verificationCandidate(run2, finding, details, allFindings = false) {
+function verificationCandidate(run3, finding, details, allFindings = false) {
   const { sourceModels, what, evidenceKind } = details ?? {};
   if (!allFindings && finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
   const kind = evidenceKind ?? (finding.category === "Blocker" ? "proof" : "claim");
-  const fingerprint2 = createHash4("sha256").update(JSON.stringify([run2.id, run2.base, run2.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
+  const fingerprint2 = createHash4("sha256").update(JSON.stringify([run3.id, run3.base, run3.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
   return { ...finding, what, sourceModels, fingerprint: fingerprint2, ...allFindings ? { evidenceKind: kind } : {} };
 }
 function independent(model, candidate) {
@@ -20319,12 +20419,12 @@ function verificationModels(settings, host) {
   const { verify, nearby, explain, explainDeep } = settings.models[host];
   return [.../* @__PURE__ */ new Set([verify, nearby, explain, explainDeep])].filter(knownModel);
 }
-function runVerifyStage(run2, current = loadSettings) {
-  const pinned = run2.config ?? current();
+function runVerifyStage(run3, current = loadSettings) {
+  const pinned = run3.config ?? current();
   return verifySetting(pinned.stages.verifyFindings, pinned.subagents);
 }
-function runVerificationModels(run2, host, current = loadSettings) {
-  return verificationModels(run2.config ?? current(), host);
+function runVerificationModels(run3, host, current = loadSettings) {
+  return verificationModels(run3.config ?? current(), host);
 }
 function verifySetting(on, subagents) {
   return !on ? { run: false, reason: SETTINGS_OFF } : subagents ? { run: true } : { run: false, reason: "subagents are off" };
@@ -20475,17 +20575,17 @@ function mutationSetting(stages) {
   if (!stages.revertCheck) return { run: false, reason: "requires the revert check" };
   return { run: true };
 }
-function mutationStage(run2) {
-  if (!profileOf(run2).additions) return { run: false, reason: "only Ultra runs mutation checks" };
-  if (run2.mode === "headless") return { run: false, reason: "headless review does not run PR code" };
-  if (kindOf(run2.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
-  return mutationSetting(run2.config?.stages);
+function mutationStage(run3) {
+  if (!profileOf(run3).additions) return { run: false, reason: "only Ultra runs mutation checks" };
+  if (run3.mode === "headless") return { run: false, reason: "headless review does not run PR code" };
+  if (kindOf(run3.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
+  return mutationSetting(run3.config?.stages);
 }
-function secondExplainStage(run2, host = run2.config?.host) {
-  const config = run2.config;
-  if (!profileOf(run2).additions || !config?.stages.secondExplain) return { run: false };
+function secondExplainStage(run3, host = run3.config?.host) {
+  const config = run3.config;
+  if (!profileOf(run3).additions || !config?.stages.secondExplain) return { run: false };
   if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
-  if (run2.mode === "headless" && host === "codex") return { run: false, reason: "headless Codex cannot dispatch a distinct explainer model" };
+  if (run3.mode === "headless" && host === "codex") return { run: false, reason: "headless Codex cannot dispatch a distinct explainer model" };
   if (host) {
     const { explain, explainDeep } = config.models[host];
     if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
@@ -20494,9 +20594,9 @@ function secondExplainStage(run2, host = run2.config?.host) {
   }
   return { run: true };
 }
-function ultraVerification(run2, host) {
-  const config = run2.config;
-  if (!profileOf(run2).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run2.mode === "headless" && host === "codex") return void 0;
+function ultraVerification(run3, host) {
+  const config = run3.config;
+  if (!profileOf(run3).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run3.mode === "headless" && host === "codex") return void 0;
   const model = config.models[host]?.verifyUltra;
   return knownModel(model) ? { model } : void 0;
 }
@@ -20559,11 +20659,7 @@ function settingsInForce(env3 = process.env, root = currentRoot()) {
   return { settingsFile: settingsPath(env3), ...settings.rates && { rates: settings.rates }, models: settings.models, retention: settings.retention, budget: settings.budget, ...effectiveStages(settings, root ? projectRunsApp(root) : false) };
 }
 function currentRoot() {
-  try {
-    return repoRoot();
-  } catch {
-    return null;
-  }
+  return tryRepoRoot() ?? null;
 }
 var DEFAULT_UNFINISHED_DAYS, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount, SETTINGS_OFF;
 var init_settings = __esm({
@@ -20817,12 +20913,12 @@ function assess(input) {
     action
   };
 }
-function budgetRowOf(db, run2) {
-  return db.prepare("SELECT tokens, decision, used FROM run_budgets WHERE run = ?").get(run2);
+function budgetRowOf(db, run3) {
+  return db.prepare("SELECT tokens, decision, used FROM run_budgets WHERE run = ?").get(run3);
 }
-function budgetNote(db, run2) {
-  const row = budgetRowOf(db, run2.key);
-  const tokens2 = tokensOf(db, run2);
+function budgetNote(db, run3) {
+  const row = budgetRowOf(db, run3.key);
+  const tokens2 = tokensOf(db, run3);
   if (!row || tokens2 === null || row.decision === null && (row.used === null || row.used < tokens2)) return "";
   const used = row.used === null ? "usage unmeasured" : `~${formatTokens(row.used)} of ${formatTokens(tokens2)} input tokens`;
   const what = row.decision === "finish" ? "optional work stopped" : row.decision === "continue" ? "continued past it" : "spent";
@@ -20843,17 +20939,17 @@ var init_budget = __esm({
     init_usage();
     OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
     ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
-    tokensOf = (db, run2) => {
-      const row = budgetRowOf(db, run2.key);
-      return row ? row.tokens : run2.config?.budget?.tokens ?? null;
+    tokensOf = (db, run3) => {
+      const row = budgetRowOf(db, run3.key);
+      return row ? row.tokens : run3.config?.budget?.tokens ?? null;
     };
   }
 });
 
 // scripts/review/fast-approval.ts
-function fastApprovalInput(run2) {
-  if (!runReportProfile(run2).fastApproval || !isPrTarget(run2.target) || run2.config?.routing?.source !== "automatic" || run2.config.routing.automatic !== run2.level) return void 0;
-  return run2.config.fastApproval;
+function fastApprovalInput(run3) {
+  if (!runReportProfile(run3).fastApproval || !isPrTarget(run3.target) || run3.config?.routing?.source !== "automatic" || run3.config.routing.automatic !== run3.level) return void 0;
+  return run3.config.fastApproval;
 }
 function fastApprovalChecks(value) {
   if (!isRecord(value) || value.claims !== "checked" && value.claims !== "unchecked" || value.risk !== "clear" && value.risk !== "found" || value.removedBehaviour !== "clear" && value.removedBehaviour !== "found" || !Array.isArray(value.testCoverage)) return void 0;
@@ -20891,8 +20987,8 @@ function fastApprovalOf(input, rawChecks, findings, unchecked) {
   if (!allChangesCovered(input, checks2)) reasons.push("uncovered-change");
   return { outcome: reasons.length ? "closer-look" : "ready", reasons };
 }
-function fastApprovalForRun(run2, prose, findings, unchecked) {
-  const input = fastApprovalInput(run2);
+function fastApprovalForRun(run3, prose, findings, unchecked) {
+  const input = fastApprovalInput(run3);
   if (input === void 0) return void 0;
   return fastApprovalOf({ ...input, riskySignal: input.riskySignal || Boolean(prose?.header) }, prose?.liteChecks, findings, unchecked);
 }
@@ -21159,7 +21255,6 @@ var init_settled = __esm({
 });
 
 // scripts/review/report.ts
-import { execFileSync as execFileSync4 } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync as existsSync6, readFileSync as readFileSync8, renameSync as renameSync2, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { join as join8 } from "node:path";
@@ -21197,13 +21292,13 @@ function inlineNote(stages) {
   const inline = stages.filter((row) => row.inlineReason);
   return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain3(row.inlineReason)})`).join(", ")}` : "";
 }
-function mutationNote(run2, ws, profile) {
+function mutationNote(run3, ws, profile) {
   if (!profile.ultraNotes) return "";
-  const stage = mutationStage(run2);
+  const stage = mutationStage(run3);
   if (!stage.run) return `Mutation check: skipped (${stage.reason ?? "disabled"})`;
   try {
     const result = JSON.parse(readFileSync8(join8(ws, "mutation-check.json"), "utf8"));
-    if (result.base === run2.base && result.head === run2.head && !result.failed) {
+    if (result.base === run3.base && result.head === run3.head && !result.failed) {
       if (result.applicable === false) return "Mutation check: no eligible test or mutation ran";
       const { ran, skippedByCap, skippedByTime, verdicts } = result;
       const isCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -21254,7 +21349,7 @@ function checkCitations(root, head, findings) {
     const location2 = `${path}:${startLine}-${endLine}`;
     if (!files.has(path)) {
       try {
-        const blob = execFileSync4("git", ["cat-file", "blob", `${head}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+        const blob = git(["cat-file", "blob", `${head}:${path}`], { cwd: root, trim: false, maxBuffer: 16 * 1024 * 1024, stderr: "pipe" });
         files.set(path, blob.replace(/\n$/, "").split("\n"));
       } catch {
         throw new Error(`${location2}: cannot read the file at ${head}`);
@@ -21453,11 +21548,11 @@ function publish(ws, report, review, checklist) {
     for (const [file] of files) rmSync2(join8(ws, file + suffix), { force: true });
   }
 }
-function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, final, verificationInput: host }) {
+function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, final, verificationInput: host }) {
   const values = { final, "verification-input": host !== void 0 };
-  const profile = runReportProfile(run2);
+  const profile = runReportProfile(run3);
   const { origin, repository } = subject;
-  const findings = findingsOf(db, run2.key);
+  const findings = findingsOf(db, run3.key);
   const explainFile = join8(ws, "explain.md");
   const explain = existsSync6(explainFile) ? readFileSync8(explainFile, "utf8") : void 0;
   const removals = removedBehaviourVerdicts(explain ?? "");
@@ -21482,19 +21577,19 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
       throw new Error(`report-prose.json: details.${finding.findingId}.raisedAs may only be "Blocker", on a Should fix demoted for want of proof`);
     }
   }
-  const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run2.target, subject));
+  const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run3.target, subject));
   if (settledIssues.length) throw new Error(settledIssues.join("\n"));
-  const selectedHost = run2.config?.host ?? host;
+  const selectedHost = run3.config?.host ?? host;
   const hosts = selectedHost ? [selectedHost] : ["claude", "codex"];
-  const strongModels = hosts.flatMap((selectedHost2) => ultraVerification(run2, selectedHost2)?.model ?? []);
+  const strongModels = hosts.flatMap((selectedHost2) => ultraVerification(run3, selectedHost2)?.model ?? []);
   const allFindings = strongModels.length > 0;
   const claims = allFindings ? findings : findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(profile.verificationScope, prose.details?.[finding.findingId]));
-  const candidates = claims.flatMap((finding) => verificationCandidate(run2, finding, prose.details?.[finding.findingId], allFindings) ?? []);
-  const verifyStage = prose.trivial ? void 0 : profile.verifierOff !== void 0 ? { run: false, reason: profile.verifierOff } : allFindings ? { run: true } : runVerifyStage(run2);
+  const candidates = claims.flatMap((finding) => verificationCandidate(run3, finding, prose.details?.[finding.findingId], allFindings) ?? []);
+  const verifyStage = prose.trivial ? void 0 : profile.verifierOff !== void 0 ? { run: false, reason: profile.verifierOff } : allFindings ? { run: true } : runVerifyStage(run3);
   if (values["verification-input"]) {
     if (!verifyStage?.run || allFindings && selectedHost !== host) return JSON.stringify({ model: null, candidates: [] });
-    const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run2, host), candidates);
-    const citations2 = checkCitations(run2.root, run2.head, batch.candidates);
+    const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run3, host), candidates);
+    const citations2 = checkCitations(run3.root, run3.head, batch.candidates);
     const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join8(ws, file)).filter((file) => existsSync6(file));
     return JSON.stringify({
       model: batch.model,
@@ -21515,10 +21610,10 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
   const notRun = hasModelResult || !claims.length ? void 0 : verifyStage && !verifyStage.run ? verifyStage.reason ?? "off" : "no verifier result was recorded";
   const excluded = hasModelResult || notRun && verifyStage?.run ? verificationExclusions(claims.length, candidates, verifierModel) : void 0;
   const hasExclusions = excluded !== void 0 && (excluded.unknownAttribution > 0 || (excluded.modelOverlap ?? 0) > 0);
-  const citations = citationsOf(run2);
-  const saved = reviewRecordOf(db, run2.key);
-  const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run2.head ? { localHead: run2.head } : {};
-  const drift = scopeFinding(run2.scope, repository, run2.pr, origin);
+  const citations = citationsOf(run3);
+  const saved = reviewRecordOf(db, run3.key);
+  const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run3.head ? { localHead: run3.head } : {};
+  const drift = scopeFinding(run3.scope, repository, run3.pr, origin);
   const exportedFindings = findings.map(({ evidence, ...f }) => {
     const details = prose.details?.[f.findingId];
     const kind = details?.evidenceKind ?? (f.category === "Blocker" ? "proof" : "claim");
@@ -21530,33 +21625,33 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
       ...details?.sourceStages !== void 0 ? { sourceStages: details.sourceStages } : {},
       // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
       ...details?.removedBehaviour !== void 0 ? { removedBehaviour: details.removedBehaviour } : {},
-      evidence: kind === "red-green" ? { kind, text: evidence, base: run2.base, head: run2.head } : { kind, text: evidence }
+      evidence: kind === "red-green" ? { kind, text: evidence, base: run3.base, head: run3.head } : { kind, text: evidence }
     };
   });
   if (drift) exportedFindings.unshift(drift);
-  const unchecked = uncheckedOf(db, run2.key);
-  const fastApproval = fastApprovalForRun(run2, prose, exportedFindings, unchecked.length > 0);
-  const stages = stagesOf(db, run2.key);
+  const unchecked = uncheckedOf(db, run3.key);
+  const fastApproval = fastApprovalForRun(run3, prose, exportedFindings, unchecked.length > 0);
+  const stages = stagesOf(db, run3.key);
   const secondExplain = stages.find((row) => row.stage === "second-explain" && row.state === "done");
   if (prose.explainerDisagreements !== void 0 !== Boolean(secondExplain)) {
     throw new Error("report-prose.json: supply explainerDisagreements (an empty array if the explanations agree) only when the second explainer completed");
   }
   const skippedStages = stages.filter((row) => row.state === "skipped");
-  const budgetRow = budgetRowOf(db, run2.key);
-  const budgetTokens = tokensOf(db, run2);
+  const budgetRow = budgetRowOf(db, run3.key);
+  const budgetTokens = tokensOf(db, run3);
   const review = {
     specVersion: "0.6",
-    reviewId: run2.id,
-    ...run2.incremental && run2.previous ? { supersedes: run2.previous } : {},
+    reviewId: run3.id,
+    ...run3.incremental && run3.previous ? { supersedes: run3.previous } : {},
     phase: values.final ? "final" : "draft",
-    mode: values.final ? "interactive" : run2.mode,
-    confirmedBy: run2.mode === "headless" && !values.final ? void 0 : prose.confirmedBy,
+    mode: values.final ? "interactive" : run3.mode,
+    confirmedBy: run3.mode === "headless" && !values.final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
-      kind: SUBJECT_KINDS[kindOf(run2.target)],
-      ...isPrTarget(run2.target) ? { pullRequest: run2.pr } : {},
-      base: run2.base,
-      head: run2.head,
+      kind: SUBJECT_KINDS[kindOf(run3.target)],
+      ...isPrTarget(run3.target) ? { pullRequest: run3.pr } : {},
+      base: run3.base,
+      head: run3.head,
       ...origin === GITHUB_ORIGIN ? {} : { origin }
     },
     verdict: { ...verdictOf(exportedFindings), ...fastApproval ? { fastApproval } : {}, producedBy: { tool: "reviewkit", version: package_default.version, models: prose.models } },
@@ -21570,8 +21665,8 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
       ...hasExclusions ? { excluded } : {}
     },
     provenance: prose.provenance ?? {},
-    ...run2.scope ? { scope: run2.scope } : {},
-    ...isStoredLevel(run2.level) ? { level: run2.level } : {},
+    ...run3.scope ? { scope: run3.scope } : {},
+    ...isStoredLevel(run3.level) ? { level: run3.level } : {},
     coverage: {
       complete: !unchecked.some((item) => item.required),
       unchecked,
@@ -21579,17 +21674,17 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
       ...budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}
     }
   };
-  checkCitations(run2.root, run2.head, findings);
+  checkCitations(run3.root, run3.head, findings);
   const skipped = skippedStages;
   const stageNotes = [
-    local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run2.target)], run2.head) : "",
-    run2.scope === null ? SCOPE_UNKNOWN : run2.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
-    mutationNote(run2, ws, profile),
-    profile.ultraNotes && run2.config?.stages.higherLimits && stages.some((row) => row.stage === "plan" && row.state === "done") ? "Ultra: higher investigation limits enabled" : "",
-    profile.ultraNotes && run2.config?.stages.fullCallChains && stages.some((row) => row.stage === "explain" && row.state === "done") ? "Ultra: full call-chain analysis" : "",
-    profile.ultraNotes && run2.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === "audit" && row.state === "done") ? "Ultra: medium-risk condition variants considered" : "",
+    local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run3.target)], run3.head) : "",
+    run3.scope === null ? SCOPE_UNKNOWN : run3.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
+    mutationNote(run3, ws, profile),
+    profile.ultraNotes && run3.config?.stages.higherLimits && stages.some((row) => row.stage === "plan" && row.state === "done") ? "Ultra: higher investigation limits enabled" : "",
+    profile.ultraNotes && run3.config?.stages.fullCallChains && stages.some((row) => row.stage === "explain" && row.state === "done") ? "Ultra: full call-chain analysis" : "",
+    profile.ultraNotes && run3.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === "audit" && row.state === "done") ? "Ultra: medium-risk condition variants considered" : "",
     secondExplain ? `Second explainer: ran on ${plain3(secondExplain.model ?? "unknown model")}` : "",
-    stages.some(({ stage, state }) => stage === "lenses" && state === "done") ? `Ultra lenses: ${enabledLenses(run2).join(", ")}` : "",
+    stages.some(({ stage, state }) => stage === "lenses" && state === "done") ? `Ultra lenses: ${enabledLenses(run3).join(", ")}` : "",
     removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
     profile.leftOut ? profile.leftOut : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain3(s.reason ?? "")})`).join(", ")}` : "",
     profile.scopeNote && !prose.trivial ? profile.scopeNote : "",
@@ -21599,7 +21694,7 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
       audit: readIfThere(join8(ws, "audit.md"))
     })) ?? "" : "",
     inlineNote(stages),
-    budgetNote(db, run2),
+    budgetNote(db, run3),
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain3(item.what)).join("; ")})` : "",
     unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain3(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
     allFindings && verifierModel === null ? "Stronger verification: skipped (no finding had an independent stronger model)" : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain3(verifierModel)}, ${refuted} refuted` : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `${allFindings ? "Stronger" : "Independent"} verification: not run (${plain3(notRun)})` : "",
@@ -21608,12 +21703,12 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
       ...excluded.modelOverlap === void 0 ? [] : [`${excluded.modelOverlap} with model overlap`]
     ].join(", ")}` : ""
   ];
-  const exclusions = exclusionNote(run2.config?.exclude);
+  const exclusions = exclusionNote(run3.config?.exclude);
   const meta = readMeta(ws);
   const mechanical = mechanicalSection(meta?.mechanical);
   const files = meta?.readingFiles ?? (saved && "prose" in saved && !meta ? saved.readingGuide : void 0) ?? (() => {
     try {
-      return readingFiles(run2.root, run2.base, run2.head, projectConfigOf(run2), readIfThere(join8(ws, "project.md")) ?? "", run2.config?.exclude?.files);
+      return readingFiles(run3.root, run3.base, run3.head, projectConfigOf(run3), readIfThere(join8(ws, "project.md")) ?? "", run3.config?.exclude?.files);
     } catch {
       return void 0;
     }
@@ -21622,7 +21717,7 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
     mechanical: meta?.mechanical,
     findings: exportedFindings,
     concerns: [
-      ...(run2.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
+      ...(run3.scope?.outsidePaths ?? []).map((path) => `Outside the stated scope: ${path}`),
       ...guideConcerns(explain ?? "", ["Not explained by the intent", "Open questions", "Needs Deep"]),
       ...guideConcerns(readIfThere(join8(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
     ],
@@ -21634,7 +21729,7 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
     if (dropped.length) console.warn(`warning: dropped focusReasons for ${dropped.map((path) => JSON.stringify(path)).join(", ")}: no longer under Read closely`);
     prose.focusReasons = reasons;
   }
-  const record3 = { review, title: title3, prose, stageNotes, scopeUnknown: run2.scope === null, readingGuide, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
+  const record3 = { review, title: title3, prose, stageNotes, scopeUnknown: run3.scope === null, readingGuide, ...exclusions ? { exclusions } : {}, ...mechanical ? { mechanical } : {}, ...local };
   const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title3}`);
   validateRenderInputs(record3);
   const viewOptions = {
@@ -21655,8 +21750,8 @@ function renderCodeReviewRun(db, run2, ws, { subject, title: title3, prose, fina
   const issues = prose.trivial ? [] : markdownProblems(ws, report, viewOptions);
   if (issues.length) throw new Error(issues.join("\n"));
   publish(ws, report, review, checklist);
-  recordArtifacts(db, run2, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
-  saveReviewRecord(db, run2.key, record3);
+  recordArtifacts(db, run3, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
+  saveReviewRecord(db, run3.key, record3);
   return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
 }
 function checklistFor(ws, prose, saved, label) {
@@ -21681,6 +21776,7 @@ var init_report = __esm({
     "use strict";
     init_package();
     init_args();
+    init_proc();
     init_check_report();
     init_check_review();
     init_check_report();
@@ -21736,7 +21832,6 @@ var init_report = __esm({
 });
 
 // scripts/review/check-report.ts
-import { execFileSync as execFileSync5 } from "node:child_process";
 import { existsSync as existsSync7, readFileSync as readFileSync9 } from "node:fs";
 import { join as join9 } from "node:path";
 function copiedTextProblem(text2) {
@@ -21926,28 +22021,25 @@ function markdownProblems(ws, report, opts) {
 }
 function isPublished(root, commit) {
   try {
-    return execFileSync5("git", ["for-each-ref", "--count=1", "--contains", commit, "--format=%(refname)", "refs/remotes/", "refs/review/pr-*"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"]
-    }).trim() !== "";
+    return git(["for-each-ref", "--count=1", "--contains", commit, "--format=%(refname)", "refs/remotes/", "refs/review/pr-*"], { cwd: root, stderr: "pipe" }) !== "";
   } catch {
     return false;
   }
 }
-function citationsOf(run2) {
-  const kind = kindOf(run2.target);
+function citationsOf(run3) {
+  const kind = kindOf(run3.target);
   if (kind === "pr") return {};
-  return { localHead: run2.head, refuseLinks: kind === "uncommitted" || !isPublished(run2.root, run2.head) };
+  return { localHead: run3.head, refuseLinks: kind === "uncommitted" || !isPublished(run3.root, run3.head) };
 }
-function codeReportProblems({ report, exported, ws, values, run: run2, ...opts }) {
+function codeReportProblems({ report, exported, ws, values, run: run3, ...opts }) {
   const problems = exported && exported.specVersion === "0.7" && report !== renderReview(exported) ? ["report.md differs from the rendered view of review.json"] : [];
-  return problems.concat(values.trivial ? report.trim() ? fastApprovalMarkdownProblems(report, opts.fastApproval) : ["report.md is empty"] : markdownProblems(ws, report, { final: values.final === true, ...opts, ...citationsOf(run2) }));
+  return problems.concat(values.trivial ? report.trim() ? fastApprovalMarkdownProblems(report, opts.fastApproval) : ["report.md is empty"] : markdownProblems(ws, report, { final: values.final === true, ...opts, ...citationsOf(run3) }));
 }
 var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, LOCAL_LOCATION, atCommit, REMOVED_VERDICTS, isGap, isTrivialReport;
 var init_check_report = __esm({
   "scripts/review/check-report.ts"() {
     "use strict";
+    init_proc();
     init_run_context();
     init_target();
     init_markdown();
@@ -22116,9 +22208,9 @@ function codeReviewProblems(input) {
   }));
   return problems;
 }
-function hasStructuredReview(db, run2) {
-  const ws = join10(run2.root, run2.workspace);
-  return ["report-prose.json", "review.json"].some((file) => existsSync8(join10(ws, file))) || artifactsOf(db, run2.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
+function hasStructuredReview(db, run3) {
+  const ws = join10(run3.root, run3.workspace);
+  return ["report-prose.json", "review.json"].some((file) => existsSync8(join10(ws, file))) || artifactsOf(db, run3.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
 }
 var import_ajv, SUBJECT_KINDS, currentSpec, completeSpec, validate2;
 var init_check_review = __esm({
@@ -22158,28 +22250,28 @@ function reviewRecords(db) {
     CREATE INDEX run_baselines ON runs (repo, previous) WHERE previous IS NOT NULL;
   `);
   for (const row of db.prepare("SELECT * FROM runs WHERE state = 'finished'").iterate()) {
-    const run2 = toRun(row);
-    const record3 = readLegacyReview(run2);
-    if (record3.review || record3.markdown !== void 0) saveReviewRecord(db, run2.key, record3);
+    const run3 = toRun(row);
+    const record3 = readLegacyReview(run3);
+    if (record3.review || record3.markdown !== void 0) saveReviewRecord(db, run3.key, record3);
   }
 }
-function readLegacyReview(run2) {
-  const ws = join11(run2.root, run2.workspace);
+function readLegacyReview(run3) {
+  const ws = join11(run3.root, run3.workspace);
   let review;
   let markdown;
   try {
     const parsed = JSON.parse(readFileSync11(join11(ws, "review.json"), "utf8"));
-    if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run2.pr && parsed.subject.head === run2.head && parsed.subject.base === run2.base) review = parsed;
+    if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run3.pr && parsed.subject.head === run3.head && parsed.subject.base === run3.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
-      console.warn(`reviewkit: could not import review.json for run ${run2.id}: ${error.message}`);
+      console.warn(`reviewkit: could not import review.json for run ${run3.id}: ${error.message}`);
     }
   }
   try {
     markdown = readFileSync11(join11(ws, "report.md"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") {
-      console.warn(`reviewkit: could not import report.md for run ${run2.id}: ${error.message}`);
+      console.warn(`reviewkit: could not import report.md for run ${run3.id}: ${error.message}`);
     }
   }
   return { review, markdown };
@@ -22474,22 +22566,28 @@ CREATE TABLE run_sequences (
 });
 
 // scripts/review/run-context.ts
-import { execFileSync as execFileSync6 } from "node:child_process";
 function repoRoot() {
   try {
-    return execFileSync6("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: noInput("pipe") }).trim();
+    return git(["rev-parse", "--show-toplevel"], { cwd: process.cwd(), stderr: "pipe" });
   } catch {
     throw new Error(`${process.cwd()} is not inside a git repository. Run reviewkit from the repository under review`);
+  }
+}
+function tryRepoRoot() {
+  try {
+    return repoRoot();
+  } catch {
+    return void 0;
   }
 }
 var init_run_context = __esm({
   "scripts/review/run-context.ts"() {
     "use strict";
     init_args();
+    init_proc();
     init_runs();
     init_db();
     init_run_records();
-    init_spawn();
   }
 });
 
@@ -22538,9 +22636,9 @@ function snapshot(finding) {
   const models = "sourceModels" in finding && Array.isArray(finding.sourceModels) ? [...finding.sourceModels] : [];
   return "path" in finding && finding.path ? { findingId: finding.findingId, rule: finding.rule, path: finding.path, startLine: finding.startLine, endLine: finding.endLine, quote: finding.quote, models } : { findingId: finding.findingId, rule: finding.rule, evidence, models };
 }
-function runFindings(db, run2) {
-  const review = reviewRecordOf(db, run2)?.review;
-  return review ? review.findings.map(snapshot) : findingsOf(db, run2).map(snapshot);
+function runFindings(db, run3) {
+  const review = reviewRecordOf(db, run3)?.review;
+  return review ? review.findings.map(snapshot) : findingsOf(db, run3).map(snapshot);
 }
 function statusRows(db, where, ...params) {
   return allRows(db.prepare(`
@@ -22549,10 +22647,10 @@ function statusRows(db, where, ...params) {
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
   `), ...params);
 }
-function earlierRuns(db, run2) {
+function earlierRuns(db, run3) {
   return allRows(db.prepare(
     `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} ORDER BY seq DESC`
-  ), run2.repo, run2.pr, run2.seq);
+  ), run3.repo, run3.pr, run3.seq);
 }
 function tracksOf(rows) {
   const tracks = /* @__PURE__ */ new Map();
@@ -22565,8 +22663,8 @@ function tracksOf(rows) {
   }
   return tracks;
 }
-function ledger(db, run2) {
-  const earlier = earlierRuns(db, run2);
+function ledger(db, run3) {
+  const earlier = earlierRuns(db, run3);
   if (!earlier.length) return [];
   if (!earlier.some(({ tracked }) => tracked)) {
     const last = earlier[0];
@@ -22580,7 +22678,7 @@ function ledger(db, run2) {
     }));
   }
   const heads = new Map(earlier.map(({ id, head }) => [id, head]));
-  const tracks = tracksOf(statusRows(db, "r.repo = ? AND r.pr = ? AND r.seq < ?", run2.repo, run2.pr, run2.seq));
+  const tracks = tracksOf(statusRows(db, "r.repo = ? AND r.pr = ? AND r.seq < ?", run3.repo, run3.pr, run3.seq));
   return [...tracks].map(([track, { latest: row }]) => ({
     ...fromRow(row),
     track,
@@ -22592,17 +22690,17 @@ function ledger(db, run2) {
     head: heads.get(row.run_id)
   }));
 }
-function baselineFindings(db, run2) {
+function baselineFindings(db, run3) {
   const strip = ({ head: _head, track: _track, fingerprint: _print, ...finding }) => finding;
-  const entries = ledger(db, run2);
+  const entries = ledger(db, run3);
   return {
     open: entries.filter(({ status }) => OPEN.includes(status)).map(strip),
     dismissed: entries.filter(({ status }) => status === "dismissed").map(strip)
   };
 }
-function save(db, run2, kind, status, finding, track, reason, dismissalKind) {
+function save(db, run3, kind, status, finding, track, reason, dismissalKind) {
   insert(db).run(
-    run2.key,
+    run3.key,
     finding.findingId,
     kind,
     status,
@@ -22620,40 +22718,40 @@ function save(db, run2, kind, status, finding, track, reason, dismissalKind) {
     (/* @__PURE__ */ new Date()).toISOString()
   );
 }
-function decisionsOf(db, run2) {
-  return allRows(db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id"), run2.id, run2.pr, run2.repo, run2.key);
+function decisionsOf(db, run3) {
+  return allRows(db.prepare("SELECT s.*, ? AS run_id, ? AS pr, ? AS repo FROM finding_status s WHERE run = ? AND kind = 'decision' ORDER BY id"), run3.id, run3.pr, run3.repo, run3.key);
 }
-function lifecycleOutcome(db, run2) {
-  const final = runFindings(db, run2.key);
-  const decided = decisionsOf(db, run2);
+function lifecycleOutcome(db, run3) {
+  const final = runFindings(db, run3.key);
+  const decided = decisionsOf(db, run3);
   const ids = new Set(final.map(({ findingId }) => findingId));
   const raised = [...final, ...decided.filter((row) => !ids.has(row.finding_id)).map(fromRow)];
-  const candidates = ledger(db, run2).filter(({ status }) => status !== "resolved");
+  const candidates = ledger(db, run3).filter(({ status }) => status !== "resolved");
   const { matched, added, removed } = matchFindings(candidates, raised);
-  const resolved = removed.filter((entry) => entry.status !== "dismissed" && entry.head !== run2.head);
+  const resolved = removed.filter((entry) => entry.status !== "dismissed" && entry.head !== run3.head);
   return { final, decided, matched, added, resolved };
 }
-function recordLifecycle(db, run2) {
-  if (!countsAsReview(run2)) return;
+function recordLifecycle(db, run3) {
+  if (!countsAsReview(run3)) return;
   transaction(db, () => {
-    const { final, decided, matched, added, resolved } = lifecycleOutcome(db, run2);
-    db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'lifecycle'").run(run2.key);
+    const { final, decided, matched, added, resolved } = lifecycleOutcome(db, run3);
+    db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'lifecycle'").run(run3.key);
     const tracks = /* @__PURE__ */ new Map();
     for (const { before, after } of matched) {
-      save(db, run2, "lifecycle", "still there", after, before.track);
+      save(db, run3, "lifecycle", "still there", after, before.track);
       tracks.set(after.findingId, before.track);
     }
     for (const finding of added) {
-      save(db, run2, "lifecycle", "new", finding, finding.findingId);
+      save(db, run3, "lifecycle", "new", finding, finding.findingId);
       tracks.set(finding.findingId, finding.findingId);
     }
-    for (const entry of resolved) save(db, run2, "lifecycle", "resolved", entry, entry.track);
+    for (const entry of resolved) save(db, run3, "lifecycle", "resolved", entry, entry.track);
     const current = new Map(final.map((f) => [f.findingId, f]));
     for (const row of decided) {
-      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = ? AND finding_id = ?").run(run2.key, "decision", row.finding_id);
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = ? AND finding_id = ?").run(run3.key, "decision", row.finding_id);
       save(
         db,
-        run2,
+        run3,
         "decision",
         row.status,
         current.get(row.finding_id) ?? fromRow(row),
@@ -22662,38 +22760,38 @@ function recordLifecycle(db, run2) {
         row.dismissal_kind
       );
     }
-    db.prepare("UPDATE runs SET findings_tracked_at = ? WHERE key = ?").run((/* @__PURE__ */ new Date()).toISOString(), run2.key);
+    db.prepare("UPDATE runs SET findings_tracked_at = ? WHERE key = ?").run((/* @__PURE__ */ new Date()).toISOString(), run3.key);
   });
 }
-function recordDecision(db, run2, findingIds, status, reason, kind) {
+function recordDecision(db, run3, findingIds, status, reason, kind) {
   if (status === "filed" && kind !== void 0) throw new Refused("--kind is only for finding dismiss");
   const problem = status === "dismissed" ? dismissalProblem(kind, reason) : void 0;
   if (problem) throw new Refused(problem);
   const dismissalKind = status === "dismissed" ? kind : null;
   transaction(db, () => {
-    const current = db.prepare("SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?").get(run2.key);
-    if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run2.id} is ${current?.state ?? "missing"}`);
+    const current = db.prepare("SELECT state, headless_lease_until, findings_tracked_at FROM runs WHERE key = ?").get(run3.key);
+    if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run3.id} is ${current?.state ?? "missing"}`);
     if (current.state === "active" && current.headless_lease_until !== null) throw new Refused("headless Phase A cannot file or dismiss findings; the reviewer does at finish");
-    if (current.state === "active" && !reportDone(db, run2.key)) {
-      throw new Refused(`run ${run2.id} has no completed report yet; file or dismiss findings at finish`);
+    if (current.state === "active" && !reportDone(db, run3.key)) {
+      throw new Refused(`run ${run3.id} has no completed report yet; file or dismiss findings at finish`);
     }
-    const known = new Map([...findingsOf(db, run2.key).map(snapshot), ...runFindings(db, run2.key)].map((f) => [f.findingId, f]));
+    const known = new Map([...findingsOf(db, run3.key).map(snapshot), ...runFindings(db, run3.key)].map((f) => [f.findingId, f]));
     const missing = findingIds.find((id) => !known.has(id));
-    if (missing) throw new Refused(`no finding ${missing} in run ${run2.id}`);
+    if (missing) throw new Refused(`no finding ${missing} in run ${run3.id}`);
     const lifecycleTrack = db.prepare("SELECT track FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND finding_id = ? AND status <> 'resolved'");
     for (const id of new Set(findingIds)) {
-      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run2.key, id);
-      const track = current.findings_tracked_at ? lifecycleTrack.get(run2.key, id)?.track ?? id : null;
-      save(db, run2, "decision", status, known.get(id), track, reason, dismissalKind);
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run3.key, id);
+      const track = current.findings_tracked_at ? lifecycleTrack.get(run3.key, id)?.track ?? id : null;
+      save(db, run3, "decision", status, known.get(id), track, reason, dismissalKind);
     }
   });
 }
-function runStatus(db, run2) {
-  const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run2.key).findings_tracked_at !== null;
-  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? ORDER BY id"), run2.key);
+function runStatus(db, run3) {
+  const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run3.key).findings_tracked_at !== null;
+  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? ORDER BY id"), run3.key);
   const lifecycle = new Map(rows.filter((r) => r.kind === "lifecycle" && r.status !== "resolved").map((r) => [r.finding_id, r.status]));
   const decision = new Map(rows.filter((r) => r.kind === "decision").map((r) => [r.finding_id, r]));
-  const findings = runFindings(db, run2.key).map((f) => ({
+  const findings = runFindings(db, run3.key).map((f) => ({
     ...f,
     status: tracked ? lifecycle.get(f.findingId) ?? "unknown" : "unknown",
     decision: decision.get(f.findingId)?.status ?? null,
@@ -22701,11 +22799,11 @@ function runStatus(db, run2) {
     ...decision.has(f.findingId) && kindOf2(decision.get(f.findingId)) ? { dismissalKind: kindOf2(decision.get(f.findingId)) } : {}
   }));
   const resolved = rows.filter((r) => r.kind === "lifecycle" && r.status === "resolved").map(fromRow);
-  return { run: run2.id, tracked, findings, resolved };
+  return { run: run3.id, tracked, findings, resolved };
 }
-function withdrawnFindings(db, run2) {
-  const final = new Set(runFindings(db, run2.key).map(({ findingId }) => findingId));
-  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id"), run2.key);
+function withdrawnFindings(db, run3) {
+  const final = new Set(runFindings(db, run3.key).map(({ findingId }) => findingId));
+  const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? AND track IS NOT NULL ORDER BY id"), run3.key);
   const decisions = new Map(rows.filter((r) => r.kind === "decision").map((r) => [r.finding_id, r]));
   return rows.filter((r) => r.kind === "lifecycle" && r.status !== "resolved" && !final.has(r.finding_id)).map((r) => {
     const decision = decisions.get(r.finding_id);
@@ -22719,8 +22817,8 @@ function withdrawnFindings(db, run2) {
     };
   });
 }
-function runTracks(db, run2) {
-  const rows = allRows(db.prepare("SELECT finding_id, status, track, rule FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND track IS NOT NULL ORDER BY id"), run2.key);
+function runTracks(db, run3) {
+  const rows = allRows(db.prepare("SELECT finding_id, status, track, rule FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND track IS NOT NULL ORDER BY id"), run3.key);
   const tracks = /* @__PURE__ */ new Map();
   const resolved = [];
   for (const row of rows) {
@@ -22729,16 +22827,16 @@ function runTracks(db, run2) {
   }
   return { tracks, resolved };
 }
-function resolvedFindings(db, run2) {
-  const earlier = earlierRuns(db, run2);
+function resolvedFindings(db, run3) {
+  const earlier = earlierRuns(db, run3);
   const since = earlier.length ? { id: earlier[0].id, head: earlier[0].head } : null;
-  if (!countsAsReview(run2) || !since) return { since, findings: [] };
-  const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run2.key).findings_tracked_at !== null;
+  if (!countsAsReview(run3) || !since) return { since, findings: [] };
+  const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run3.key).findings_tracked_at !== null;
   let entries;
   if (tracked) {
-    const recorded = new Set(runTracks(db, run2).resolved.map(({ track }) => track));
-    entries = ledger(db, run2).filter(({ track }) => recorded.has(track));
-  } else entries = lifecycleOutcome(db, run2).resolved;
+    const recorded = new Set(runTracks(db, run3).resolved.map(({ track }) => track));
+    entries = ledger(db, run3).filter(({ track }) => recorded.has(track));
+  } else entries = lifecycleOutcome(db, run3).resolved;
   const titles = /* @__PURE__ */ new Map();
   const titleOf3 = (runId2, findingId) => {
     if (!titles.has(runId2)) {
@@ -22756,8 +22854,8 @@ function resolvedFindings(db, run2) {
     })
   };
 }
-function resolvedSection(db, run2) {
-  const { since, findings } = resolvedFindings(db, run2);
+function resolvedSection(db, run3) {
+  const { since, findings } = resolvedFindings(db, run3);
   if (!since || !findings.length) return "";
   const plain5 = (text2) => escapeInline(text2, { collapse: true, trim: true });
   const line = (f) => {
@@ -22779,24 +22877,24 @@ function targetFindings(db, repo, pr) {
   const all = runsOf(db, repo, pr).reverse();
   const reviews = all.filter(countsAsReview);
   const trackedKeys = new Set(allRows(db.prepare("SELECT key FROM runs WHERE repo = ? AND pr = ? AND findings_tracked_at IS NOT NULL"), repo, pr).map(({ key }) => key));
-  const ref = (run2) => ({ id: run2.id, head: run2.head });
-  const runs = reviews.map((run2) => ({
-    ...ref(run2),
-    seq: run2.seq,
-    level: run2.level,
-    state: run2.state,
-    incremental: run2.incremental,
-    finishedAt: run2.finishedAt,
-    findings: runFindings(db, run2.key).length,
-    tracked: trackedKeys.has(run2.key)
+  const ref = (run3) => ({ id: run3.id, head: run3.head });
+  const runs = reviews.map((run3) => ({
+    ...ref(run3),
+    seq: run3.seq,
+    level: run3.level,
+    state: run3.state,
+    incremental: run3.incremental,
+    finishedAt: run3.finishedAt,
+    findings: runFindings(db, run3.key).length,
+    tracked: trackedKeys.has(run3.key)
   }));
   const view = { target: targetKeyOf(db, repo, pr) ?? all[0]?.target ?? "", pr, runs };
   const finished = reviews.filter(({ state }) => state === "finished");
-  const byId = new Map(finished.map((run2) => [run2.id, run2]));
+  const byId = new Map(finished.map((run3) => [run3.id, run3]));
   const recordable = /* @__PURE__ */ new Map();
-  const canDecide = (run2, findingId) => {
-    if (!recordable.has(run2.id)) recordable.set(run2.id, new Set([...findingsOf(db, run2.key), ...runFindings(db, run2.key)].map((f) => f.findingId)));
-    return recordable.get(run2.id).has(findingId);
+  const canDecide = (run3, findingId) => {
+    if (!recordable.has(run3.id)) recordable.set(run3.id, new Set([...findingsOf(db, run3.key), ...runFindings(db, run3.key)].map((f) => f.findingId)));
+    return recordable.get(run3.id).has(findingId);
   };
   if (!finished.some(({ key }) => trackedKeys.has(key))) {
     const last = finished.at(-1);
@@ -22815,7 +22913,7 @@ function targetFindings(db, repo, pr) {
       })) : []
     };
   }
-  const untrackedBefore = (seq) => finished.filter((run2) => run2.seq < seq && !trackedKeys.has(run2.key)).at(-1);
+  const untrackedBefore = (seq) => finished.filter((run3) => run3.seq < seq && !trackedKeys.has(run3.key)).at(-1);
   const findings = [];
   for (const [track, rows] of tracksOf(statusRows(db, "r.repo = ? AND r.pr = ?", repo, pr))) {
     const firstRun = byId.get(rows.first.run_id);
@@ -22825,7 +22923,7 @@ function targetFindings(db, repo, pr) {
     if (!raising.length) continue;
     const last = rows.raised.at(-1) ?? rows.first;
     const { latest, decision } = rows;
-    const target = [...raising].reverse().find(({ run: run2, findingId }) => trackedKeys.has(run2.key) && canDecide(run2, findingId));
+    const target = [...raising].reverse().find(({ run: run3, findingId }) => trackedKeys.has(run3.key) && canDecide(run3, findingId));
     findings.push({
       ...fromRow(last),
       track,
@@ -23024,20 +23122,20 @@ var init_lifecycle = __esm({
 });
 
 // scripts/review/findings.ts
-function findingsOf(db, run2) {
+function findingsOf(db, run3) {
   return allRows(db.prepare(
     `SELECT finding_id AS findingId, category, risk, path, start_line AS startLine, end_line AS endLine, quote, rule, evidence
      FROM findings WHERE run = ? ORDER BY rowid`
-  ), run2);
+  ), run3);
 }
-async function decideFindings(db, { run: run2, repo, root }, ids, action, reason, kind) {
+async function decideFindings(db, { run: run3, repo, root }, ids, action, reason, kind) {
   const { nonFindingSuggestions: nonFindingSuggestions2, recordDecision: recordDecision2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
   const decision = DECIDE[action];
-  recordDecision2(db, run2, ids, decision, reason, kind);
-  const recorded = `run ${run2.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${decision}${kind ? ` (${kind})` : ""}`;
+  recordDecision2(db, run3, ids, decision, reason, kind);
+  const recorded = `run ${run3.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${decision}${kind ? ` (${kind})` : ""}`;
   if (decision !== "dismissed") return { recorded, suggestions: [] };
   const { nonFindingHeadings: nonFindingHeadings2 } = await Promise.resolve().then(() => (init_settled(), settled_exports));
-  const suggestions = nonFindingSuggestions2(db, repo, { headings: nonFindingHeadings2(root), pending: run2 }).filter(({ dismissals }) => dismissals.some((d) => d.run === run2.id && ids.includes(d.findingId))).map(({ entry }) => entry);
+  const suggestions = nonFindingSuggestions2(db, repo, { headings: nonFindingHeadings2(root), pending: run3 }).filter(({ dismissals }) => dismissals.some((d) => d.run === run3.id && ids.includes(d.findingId))).map(({ entry }) => entry);
   return { recorded, suggestions };
 }
 var CATEGORIES, RISKS, FINDING_STAGES, DECIDE;
@@ -23504,11 +23602,11 @@ function testingReportProblems(report, review) {
   if (report !== renderTestingReview(review)) problems.push("report.md differs from the rendered view of review.json");
   return problems;
 }
-function renderTestingRun(db, run2, ws, { subject, title: title3, prose, final, verificationInput }) {
+function renderTestingRun(db, run3, ws, { subject, title: title3, prose, final, verificationInput }) {
   if (verificationInput !== void 0) return JSON.stringify({ model: null, candidates: [] });
   const extra2 = TESTING_ONLY_FIELDS.filter((field) => prose[field] !== void 0);
   if (extra2.length) throw new Error(`report-prose.json: a testing report has no ${extra2.join(", ")}; write summary, cases and manualChecks`);
-  if (findingsOf(db, run2.key).length) throw new Error("a testing run records no findings; remove them");
+  if (findingsOf(db, run3.key).length) throw new Error("a testing run records no findings; remove them");
   const summary = [...(prose.summary ?? "").matchAll(/^- (.+)$/gm)].map((match) => match[1].trim());
   if (!summary.length || (prose.summary ?? "").split(/\r?\n/).some((line) => line.trim() && !/^- /.test(line))) {
     throw new Error('report-prose.json: summary must be "- " bullets saying what the change should do, in plain words');
@@ -23528,33 +23626,33 @@ function renderTestingRun(db, run2, ws, { subject, title: title3, prose, final, 
     }
   }
   const { origin, repository } = subject;
-  const saved = reviewRecordOf(db, run2.key);
-  const citations = citationsOf(run2);
-  const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run2.head ? { localHead: run2.head } : {};
-  const unchecked = uncheckedOf(db, run2.key);
-  const stages = stagesOf(db, run2.key);
-  const budgetRow = budgetRowOf(db, run2.key);
-  const budgetTokens = tokensOf(db, run2);
+  const saved = reviewRecordOf(db, run3.key);
+  const citations = citationsOf(run3);
+  const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run3.head ? { localHead: run3.head } : {};
+  const unchecked = uncheckedOf(db, run3.key);
+  const stages = stagesOf(db, run3.key);
+  const budgetRow = budgetRowOf(db, run3.key);
+  const budgetTokens = tokensOf(db, run3);
   const review = {
     specVersion: "0.8",
     purpose: "testing",
-    reviewId: run2.id,
+    reviewId: run3.id,
     phase: final ? "final" : "draft",
-    mode: final ? "interactive" : run2.mode,
-    confirmedBy: run2.mode === "headless" && !final ? void 0 : prose.confirmedBy,
+    mode: final ? "interactive" : run3.mode,
+    confirmedBy: run3.mode === "headless" && !final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
-      kind: SUBJECT_KINDS[kindOf(run2.target)],
-      ...isPrTarget(run2.target) ? { pullRequest: run2.pr } : {},
-      base: run2.base,
-      head: run2.head,
+      kind: SUBJECT_KINDS[kindOf(run3.target)],
+      ...isPrTarget(run3.target) ? { pullRequest: run3.pr } : {},
+      base: run3.base,
+      head: run3.head,
       ...origin === GITHUB_ORIGIN ? {} : { origin }
     },
     verdict: { ...verdictOf([]), producedBy: { tool: "reviewkit", version: package_default.version, models: prose.models } },
     findings: [],
     verification: { checked: 0, refuted: 0 },
     provenance: prose.provenance ?? {},
-    ...isStoredLevel(run2.level) ? { level: run2.level } : {},
+    ...isStoredLevel(run3.level) ? { level: run3.level } : {},
     coverage: {
       complete: !unchecked.some((item) => item.required),
       unchecked,
@@ -23563,9 +23661,9 @@ function renderTestingRun(db, run2, ws, { subject, title: title3, prose, final, 
     }
   };
   const stageNotes = [
-    local.localHead ? `Tested at ${short(run2.head)}, which was not on GitHub when this report was first rendered.` : "",
+    local.localHead ? `Tested at ${short(run3.head)}, which was not on GitHub when this report was first rendered.` : "",
     inlineNote(stages),
-    budgetNote(db, run2),
+    budgetNote(db, run3),
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain3(item.what)).join("; ")})` : "",
     unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain3(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : ""
   ].filter(Boolean);
@@ -23592,8 +23690,8 @@ function renderTestingRun(db, run2, ws, { subject, title: title3, prose, final, 
   const issues = testingReportProblems(report, review);
   if (issues.length) throw new Error(issues.join("\n"));
   publish(ws, report, review, checklist);
-  recordArtifacts(db, run2, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
-  saveReviewRecord(db, run2.key, { review, title: title3, prose, stageNotes, scopeUnknown: false, ...local });
+  recordArtifacts(db, run3, ["report.md", "review.json", ...checklist !== void 0 ? ["checklist.md"] : []]);
+  saveReviewRecord(db, run3.key, { review, title: title3, prose, stageNotes, scopeUnknown: false, ...local });
   return "rendered report.md and review.json";
 }
 var OUTCOME_WORDS, RISKS2, plain4, singleLine2, cases, checks, byRisk, TESTING_ONLY_FIELDS, TESTING_REPORT;
@@ -23923,11 +24021,11 @@ var init_profiles = __esm({
       return profile;
     };
     purposeNamed = (name) => name && purposes.has(name) ? name : DEFAULT_PURPOSE;
-    purposeOf = (run2) => purposeNamed(run2.config?.purpose);
-    profileOf = (run2) => cached(purposeOf(run2), isStoredLevel(run2.level) ? run2.level : void 0);
-    countsAsReview = (run2) => definition(purposeOf(run2)).history.countsAsReview;
+    purposeOf = (run3) => purposeNamed(run3.config?.purpose);
+    profileOf = (run3) => cached(purposeOf(run3), isStoredLevel(run3.level) ? run3.level : void 0);
+    countsAsReview = (run3) => definition(purposeOf(run3)).history.countsAsReview;
     reportProfile = (purpose, level) => cached(purpose, level !== void 0 && isStoredLevel(level) ? level : void 0).report;
-    runReportProfile = (run2) => reportProfile(purposeOf(run2), run2.level);
+    runReportProfile = (run3) => reportProfile(purposeOf(run3), run3.level);
     reviewReportProfile = (review) => reportProfile(purposeNamed(review.purpose), review.level);
   }
 });
@@ -23954,12 +24052,12 @@ var init_stage_yield = __esm({
 // scripts/review/revert-job.ts
 import { existsSync as existsSync9, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync12, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join12 } from "node:path";
-function revertOff(run2, settingOn) {
-  const off = profileOf(run2).noRevertCheck;
+function revertOff(run3, settingOn) {
+  const off = profileOf(run3).noRevertCheck;
   if (off) return off;
-  if (run2.mode === "headless") return "headless review does not run PR code";
-  if (kindOf(run2.target) === "uncommitted") return UNCOMMITTED_REVERT;
-  if (!(run2.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
+  if (run3.mode === "headless") return "headless review does not run PR code";
+  if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
+  if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
 }
 function pidAlive(pid) {
@@ -24013,6 +24111,7 @@ var init_page = __esm({
   "scripts/review/page.ts"() {
     "use strict";
     init_args();
+    init_proc();
     init_repo();
   }
 });
@@ -24285,6 +24384,7 @@ var init_cleanup = __esm({
   "scripts/review/cleanup.ts"() {
     "use strict";
     init_args();
+    init_proc();
     init_repo();
     init_run_context();
     init_runs();
@@ -24295,7 +24395,6 @@ var init_cleanup = __esm({
     init_run_lifecycle();
     init_history();
     init_target();
-    init_spawn();
     HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
   }
 });
@@ -24303,72 +24402,72 @@ var init_cleanup = __esm({
 // scripts/review/finish-refusal.ts
 import { existsSync as existsSync10, readdirSync as readdirSync2, readFileSync as readFileSync13 } from "node:fs";
 import { join as join13 } from "node:path";
-function guardFinish(run2, action) {
-  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run2.id) {
+function guardFinish(run3, action) {
+  if (run3.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run3.id) {
     throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
   }
-  if (action === "begin" && run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
+  if (action === "begin" && run3.mode === "headless" && run3.headlessLeaseUntil === void 0) {
     try {
-      requireHumanConfirmation(join13(run2.root, run2.workspace));
+      requireHumanConfirmation(join13(run3.root, run3.workspace));
     } catch (error) {
       throw new Refused(error.message);
     }
   }
 }
-function finishRefusal(db, run2) {
-  return finishBlocker(db, run2)?.message;
+function finishRefusal(db, run3) {
+  return finishBlocker(db, run3)?.message;
 }
-function finishBlocker(db, run2) {
-  const state = deliveryBlocker(db, run2);
+function finishBlocker(db, run3) {
+  const state = deliveryBlocker(db, run3);
   if (state) return state;
-  const stages = stagesOf(db, run2.key);
+  const stages = stagesOf(db, run3.key);
   const handoff2 = stages.find(({ stage }) => stage === "handoff");
   if (handoff2 && handoff2.state !== "done" && handoff2.state !== "skipped") {
-    return { message: `run ${run2.id}'s hand-off is ${handoff2.state}; it needs the reviewer, so finish it in your agent`, waiting: `hand-off ${handoff2.state}` };
+    return { message: `run ${run3.id}'s hand-off is ${handoff2.state}; it needs the reviewer, so finish it in your agent`, waiting: `hand-off ${handoff2.state}` };
   }
   const finish = stages.find(({ stage }) => stage === "finish");
-  if (finish && finish.state !== "pending") return { message: `run ${run2.id}'s finish stage is ${finish.state}; finish it in your agent`, waiting: `closeout ${finish.state}` };
+  if (finish && finish.state !== "pending") return { message: `run ${run3.id}'s finish stage is ${finish.state}; finish it in your agent`, waiting: `closeout ${finish.state}` };
   try {
-    guardFinish(run2, "begin");
+    guardFinish(run3, "begin");
   } catch (error) {
     return { message: error.message, waiting: "your results on the headless draft" };
   }
-  const person = personNeeded(db, run2);
+  const person = personNeeded(db, run3);
   if (person) return person;
-  if (run2.config?.post) return { message: `run ${run2.id} was started with --post: closeout shows the comment and asks before posting, so finish it in your agent`, waiting: POST_WAIT };
+  if (run3.config?.post) return { message: `run ${run3.id} was started with --post: closeout shows the comment and asks before posting, so finish it in your agent`, waiting: POST_WAIT };
   return void 0;
 }
-function deliveryBlocker(db, run2) {
-  if (run2.state === "finished") return { message: `run ${run2.id} is already finished` };
-  if (run2.state !== "active") return { message: `run ${run2.id} is ${run2.disposition ? `${run2.state} (${run2.disposition})` : run2.state}; only an active run can be finished` };
-  if (leaseExpired(run2)) return { message: `run ${run2.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it` };
-  if (run2.headlessLeaseUntil !== void 0) return { message: `the headless launcher still holds run ${run2.id}; wait for it to publish its draft, or cancel the run` };
-  if (run2.waitingFor === "confirmation") return { message: `run ${run2.id} is waiting for its estimate to be confirmed; it has no report to finish` };
-  if (!reportDone(db, run2.key)) return { message: `run ${run2.id} has no finished report yet; resume it in your agent, or cancel it` };
-  const running2 = stagesOf(db, run2.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
-  if (running2.length) return { message: `${running2.join(", ")} ${running2.length === 1 ? "is" : "are"} still running in run ${run2.id}; let the session finish it, or cancel the run` };
+function deliveryBlocker(db, run3) {
+  if (run3.state === "finished") return { message: `run ${run3.id} is already finished` };
+  if (run3.state !== "active") return { message: `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished` };
+  if (leaseExpired(run3)) return { message: `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it` };
+  if (run3.headlessLeaseUntil !== void 0) return { message: `the headless launcher still holds run ${run3.id}; wait for it to publish its draft, or cancel the run` };
+  if (run3.waitingFor === "confirmation") return { message: `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish` };
+  if (!reportDone(db, run3.key)) return { message: `run ${run3.id} has no finished report yet; resume it in your agent, or cancel it` };
+  const running2 = stagesOf(db, run3.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
+  if (running2.length) return { message: `${running2.join(", ")} ${running2.length === 1 ? "is" : "are"} still running in run ${run3.id}; let the session finish it, or cancel the run` };
   return void 0;
 }
-function closeoutLeft(db, run2) {
-  if (run2.mode !== "interactive" || deliveryBlocker(db, run2)) return false;
-  const stages = stagesOf(db, run2.key);
+function closeoutLeft(db, run3) {
+  if (run3.mode !== "interactive" || deliveryBlocker(db, run3)) return false;
+  const stages = stagesOf(db, run3.key);
   const state = (name) => stages.find(({ stage }) => stage === name)?.state;
   const handoff2 = state("handoff");
   return (handoff2 === void 0 || handoff2 === "done" || handoff2 === "skipped") && state("finish") === "pending";
 }
-function personNeeded(db, run2) {
-  const ws = join13(run2.root, run2.workspace);
-  if (!hasStructuredReview(db, run2)) return { message: `run ${run2.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (an older report)" };
+function personNeeded(db, run3) {
+  const ws = join13(run3.root, run3.workspace);
+  if (!hasStructuredReview(db, run3)) return { message: `run ${run3.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (an older report)" };
   let prose;
   try {
     prose = JSON.parse(readFileSync13(join13(ws, "report-prose.json"), "utf8"));
     if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("not an object");
   } catch {
-    return { message: `run ${run2.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (report-prose.json unreadable)" };
+    return { message: `run ${run3.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (report-prose.json unreadable)" };
   }
-  if (typeof prose.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return { message: `run ${run2.id}'s hand-off is pending; give your agent the checklist results`, waiting: "hand-off pending" };
+  if (typeof prose.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return { message: `run ${run3.id}'s hand-off is pending; give your agent the checklist results`, waiting: "hand-off pending" };
   if (prose.manualChecks !== void 0) {
-    if (manualCheckProblems(prose.manualChecks).length) return { message: `run ${run2.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: "closeout in your agent (manual checks unreadable)" };
+    if (manualCheckProblems(prose.manualChecks).length) return { message: `run ${run3.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: "closeout in your agent (manual checks unreadable)" };
     const checklist = join13(ws, "checklist.md");
     const checks2 = existsSync10(checklist) ? checklistResults(prose.manualChecks, readFileSync13(checklist, "utf8")) : prose.manualChecks;
     const open = checks2.filter((check2) => check2.result?.status !== "pass" && check2.result?.status !== "skip");
@@ -24381,7 +24480,7 @@ function personNeeded(db, run2) {
   if (existsSync10(issues)) {
     const drafts = Object.fromEntries(readdirSync2(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync13(join13(issues, name), "utf8")]));
     const unfiled = unfiledDrafts(drafts);
-    if (unfiled.length) return { message: `run ${run2.id} has ${unfiled.length} unfiled issue draft${unfiled.length === 1 ? "" : "s"} (${unfiled.join(", ")}); your agent offers to file them`, waiting: plural2(unfiled.length, "issue draft") };
+    if (unfiled.length) return { message: `run ${run3.id} has ${unfiled.length} unfiled issue draft${unfiled.length === 1 ? "" : "s"} (${unfiled.join(", ")}); your agent offers to file them`, waiting: plural2(unfiled.length, "issue draft") };
   }
   return void 0;
 }
@@ -24443,7 +24542,6 @@ var require_jsx_runtime = __commonJS({
 });
 
 // scripts/tui/index.tsx
-import { spawnSync as spawnSync5 } from "node:child_process";
 import { basename as basename2 } from "node:path";
 
 // node_modules/.pnpm/ink@8.0.0_@types+react@19.3.3_react@19.3.1/node_modules/ink/build/render.js
@@ -34276,12 +34374,13 @@ var import_react35 = __toESM(require_react(), 1);
 
 // scripts/tui/index.tsx
 init_args();
+init_proc();
 
 // scripts/tui/app.tsx
 var import_react48 = __toESM(require_react(), 1);
 
 // scripts/tui/clipboard.ts
-import { spawnSync } from "node:child_process";
+import { spawnSync as spawnSync2 } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34306,7 +34405,7 @@ var realDeps = () => ({
     process.stdout.write(sequence);
   },
   run: (command, args, input) => {
-    const result = spawnSync(command, args, { input, stdio: ["pipe", "ignore", "ignore"], timeout: 2e3 });
+    const result = spawnSync2(command, args, { input, stdio: ["pipe", "ignore", "ignore"], timeout: 2e3 });
     return !result.error && result.status === 0;
   },
   save: saveCopy,
@@ -34458,18 +34557,18 @@ function findingCounts(findings) {
   return counts;
 }
 var resolvedText = (finding) => finding.resolvedBy ? `resolved in ${runRef(finding.resolvedBy)}` : "resolved";
-function waitsForYou(run2) {
-  if (run2.state !== "active") return void 0;
-  if (run2.waitingFor === "confirmation") return run2.waitingReason ?? "confirm the estimate";
-  if (run2.deliveredAt) return run2.waitingReason ?? "closeout";
-  if (run2.waitingFor) return run2.waitingReason ?? "your answer, in the agent session";
+function waitsForYou(run3) {
+  if (run3.state !== "active") return void 0;
+  if (run3.waitingFor === "confirmation") return run3.waitingReason ?? "confirm the estimate";
+  if (run3.deliveredAt) return run3.waitingReason ?? "closeout";
+  if (run3.waitingFor) return run3.waitingReason ?? "your answer, in the agent session";
   return void 0;
 }
-function runState(run2) {
-  if (run2.state === "active" && waitsForYou(run2)) return "waiting for you";
-  if (run2.state === "active" || run2.state === "preparing") return "running";
-  if (run2.state === "abandoned") return run2.disposition === "stale" ? "expired" : "cancelled";
-  return run2.state;
+function runState(run3) {
+  if (run3.state === "active" && waitsForYou(run3)) return "waiting for you";
+  if (run3.state === "active" || run3.state === "preparing") return "running";
+  if (run3.state === "abandoned") return run3.disposition === "stale" ? "expired" : "cancelled";
+  return run3.state;
 }
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function runDate(iso) {
@@ -34637,7 +34736,7 @@ init_history();
 init_target();
 init_logs();
 
-// scripts/tui/process-group.ts
+// scripts/review/process-group.ts
 import { spawn } from "node:child_process";
 import { constants as constants2 } from "node:os";
 var KILL_GRACE_MS = 2e3;
@@ -34753,48 +34852,48 @@ function withoutSession(env3) {
 }
 
 // scripts/tui/source.ts
-function labelOf2(run2) {
-  const { label, codeFindings } = profileOf(run2);
+function labelOf2(run3) {
+  const { label, codeFindings } = profileOf(run3);
   return { ...label ? { label } : {}, codeFindings };
 }
-function summaryOf(run2, db) {
-  const state = run2.state === "active" && leaseExpired(run2) ? "interrupted" : run2.state;
-  const deliveredAt2 = db && state === "active" && closeoutLeft(db, run2) ? deliveryOf(db, run2) : void 0;
+function summaryOf(run3, db) {
+  const state = run3.state === "active" && leaseExpired(run3) ? "interrupted" : run3.state;
+  const deliveredAt2 = db && state === "active" && closeoutLeft(db, run3) ? deliveryOf(db, run3) : void 0;
   return {
-    id: run2.id,
-    head: run2.head,
+    id: run3.id,
+    head: run3.head,
     state,
-    pr: run2.pr,
-    target: run2.target,
-    subject: run2.pr > 0 ? `PR #${run2.pr}` : run2.target,
-    level: run2.level,
-    ...labelOf2(run2),
-    createdAt: run2.createdAt,
-    finishedAt: run2.finishedAt,
-    findings: run2.findingCount ?? 0,
-    ...state === "active" && run2.waitingFor ? { waitingFor: run2.waitingFor } : {},
-    ...state === "active" && run2.waitingFor && run2.waitingReason ? { waitingReason: run2.waitingReason } : {},
+    pr: run3.pr,
+    target: run3.target,
+    subject: run3.pr > 0 ? `PR #${run3.pr}` : run3.target,
+    level: run3.level,
+    ...labelOf2(run3),
+    createdAt: run3.createdAt,
+    finishedAt: run3.finishedAt,
+    findings: run3.findingCount ?? 0,
+    ...state === "active" && run3.waitingFor ? { waitingFor: run3.waitingFor } : {},
+    ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
     ...deliveredAt2 ? { deliveredAt: deliveredAt2 } : {},
-    ...state === "abandoned" && run2.disposition ? { disposition: run2.disposition } : {}
+    ...state === "abandoned" && run3.disposition ? { disposition: run3.disposition } : {}
   };
 }
-function deliveryOf(db, run2) {
-  const handoff2 = stagesOf(db, run2.key).find(({ stage }) => stage === "handoff");
-  return (handoff2?.state === "done" ? handoff2.endedAt ?? void 0 : void 0) ?? reportDoneAt(db, run2.key);
+function deliveryOf(db, run3) {
+  const handoff2 = stagesOf(db, run3.key).find(({ stage }) => stage === "handoff");
+  return (handoff2?.state === "done" ? handoff2.endedAt ?? void 0 : void 0) ?? reportDoneAt(db, run3.key);
 }
-var activeAt = (run2) => run2.finishedAt && run2.finishedAt > run2.createdAt ? run2.finishedAt : run2.createdAt;
-function cancelRefusal(run2) {
-  return ["active", "preparing", "interrupted"].includes(run2.state) ? void 0 : `run ${run2.id} is ${run2.state}: only an active, preparing or interrupted run can be cancelled`;
+var activeAt = (run3) => run3.finishedAt && run3.finishedAt > run3.createdAt ? run3.finishedAt : run3.createdAt;
+function cancelRefusal(run3) {
+  return ["active", "preparing", "interrupted"].includes(run3.state) ? void 0 : `run ${run3.id} is ${run3.state}: only an active, preparing or interrupted run can be cancelled`;
 }
 function profileNote(profile, stage) {
   if (profile.singlePass === stage) return "the whole review, in one pass";
   if (profile.executeOnDemand && stage === "execute") return "only for an untested high-risk case";
   return void 0;
 }
-function revertOf(run2, stages, settingOn) {
-  const off = revertOff(run2, settingOn);
+function revertOf(run3, stages, settingOn) {
+  const off = revertOff(run3, settingOn);
   if (off) return { state: "off", text: off };
-  const ws = join14(run2.root, run2.workspace);
+  const ws = join14(run3.root, run3.workspace);
   try {
     if (liveJob(ws)) return { state: "running", text: "the PR's tests, with its source reverted" };
     const file = join14(ws, "revert-check.json");
@@ -34806,7 +34905,7 @@ function revertOf(run2, stages, settingOn) {
     }
   } catch {
   }
-  if (run2.state !== "active" && run2.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
+  if (run3.state !== "active" && run3.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
   const audit = stages.find((s) => s.stage === "audit")?.state;
   if (audit === "pending" || audit === "failed") return { state: "waiting", text: "starts before the audit" };
   return { state: "not run", text: audit === "skipped" ? "no audit in this run" : `the audit is ${audit ?? "absent"}` };
@@ -34818,13 +34917,13 @@ function revertSetting() {
     return DEFAULT_SETTINGS.stages.revertCheck;
   }
 }
-function progressOf(db, run2, measured, settingOn) {
-  const stages = stagesOf(db, run2.key);
-  const details = runDetails(db, run2, stages);
+function progressOf(db, run3, measured, settingOn) {
+  const stages = stagesOf(db, run3.key);
+  const details = runDetails(db, run3, stages);
   const next = nextStages(details.state, stages);
   const going = details.state === "active" || details.state === "preparing";
   const satisfied2 = (stage) => ["done", "skipped"].includes(stages.find((s) => s.stage === stage)?.state ?? (stage === "second-explain" || stage === "lenses" ? "skipped" : "pending"));
-  const profile = profileOf(run2);
+  const profile = profileOf(run3);
   const views = stages.map((row2) => ({
     stage: row2.stage,
     state: row2.state,
@@ -34837,30 +34936,30 @@ function progressOf(db, run2, measured, settingOn) {
     ready: (row2.state === "pending" || row2.state === "failed") && next.ready.includes(row2.stage),
     ...profileNote(profile, row2.stage) ? { note: profileNote(profile, row2.stage) } : {}
   }));
-  const row = budgetRowOf(db, run2.key);
-  const tokens2 = tokensOf(db, run2);
+  const row = budgetRowOf(db, run3.key);
+  const tokens2 = tokensOf(db, run3);
   const fresh = measured ?? null;
-  const used = tokens2 !== null && run2.state === "active" ? fresh : fresh ?? row?.used ?? null;
+  const used = tokens2 !== null && run3.state === "active" ? fresh : fresh ?? row?.used ?? null;
   const { status } = assess({
     tokens: tokens2,
     used,
     decision: row?.decision ?? null,
-    mode: run2.mode,
-    policy: run2.config?.budget?.headless ?? "skip-optional",
+    mode: run3.mode,
+    policy: run3.config?.budget?.headless ?? "skip-optional",
     stages
   });
   return {
-    run: summaryOf(run2, db),
+    run: summaryOf(run3, db),
     state: details.state,
-    mode: run2.mode,
+    mode: run3.mode,
     ...details.activity ? { activity: details.activity } : {},
     ...details.waitingFor ? { waitingFor: details.waitingFor } : {},
     ...details.waitingReason ? { waitingReason: details.waitingReason } : {},
     ...details.disposition ? { disposition: details.disposition } : {},
     ...details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {},
     ...details.dispositionAt ? { dispositionAt: details.dispositionAt } : {},
-    createdAt: run2.createdAt,
-    finishedAt: run2.finishedAt,
+    createdAt: run3.createdAt,
+    finishedAt: run3.finishedAt,
     stages: views,
     budget: {
       tokens: status.tokens,
@@ -34872,22 +34971,22 @@ function progressOf(db, run2, measured, settingOn) {
       checkpoint: status.decisionRequired,
       optionalPending: status.optionalPending
     },
-    revert: revertOf(run2, stages, settingOn)
+    revert: revertOf(run3, stages, settingOn)
   };
 }
-function reviewOfRun(db, run2) {
-  const stored = reviewRecordOf(db, run2.key)?.review;
+function reviewOfRun(db, run3) {
+  const stored = reviewRecordOf(db, run3.key)?.review;
   if (stored?.findings) return stored;
-  const file = join14(run2.root, run2.workspace, "review.json");
+  const file = join14(run3.root, run3.workspace, "review.json");
   if (!existsSync11(file)) return void 0;
   let review;
   try {
     review = JSON.parse(readFileSync14(file, "utf8"));
   } catch (error) {
-    throw new Error(`reviewkit ui: run ${run2.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run2.id} --show\` prints its report`);
+    throw new Error(`reviewkit ui: run ${run3.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run3.id} --show\` prints its report`);
   }
   const problems = reviewProblems(review);
-  if (problems.length) throw new Error(`reviewkit ui: run ${run2.id}'s review.json isn't a valid review: ${problems[0]}`);
+  if (problems.length) throw new Error(`reviewkit ui: run ${run3.id}'s review.json isn't a valid review: ${problems[0]}`);
   return review;
 }
 function cliBundle(from = dirname3(fileURLToPath2(import.meta.url))) {
@@ -34943,26 +35042,26 @@ function openSource(root = repoRoot()) {
   const { db, repo } = openRepoDb(root);
   const settingOn = revertSetting();
   const known = (id) => {
-    const run2 = getRun(db, repo, id);
-    if (!run2) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
-    return run2;
+    const run3 = getRun(db, repo, id);
+    if (!run3) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
+    return run3;
   };
   const finished = (id) => {
-    const run2 = getRun(db, repo, id);
-    if (!run2) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
-    if (run2.state !== "finished") {
-      throw new Error(`reviewkit ui: run ${id} is ${run2.state}; the report browser opens finished reviews (\`reviewkit status ${id}\` shows where it is)`);
+    const run3 = getRun(db, repo, id);
+    if (!run3) throw new Error(`reviewkit ui: no run ${id} in this repository; \`reviewkit status\` lists the finished reviews`);
+    if (run3.state !== "finished") {
+      throw new Error(`reviewkit ui: run ${id} is ${run3.state}; the report browser opens finished reviews (\`reviewkit status ${id}\` shows where it is)`);
     }
-    return run2;
+    return run3;
   };
   const open = (id) => {
-    const run2 = finished(id);
-    const review = reviewOfRun(db, run2);
+    const run3 = finished(id);
+    const review = reviewOfRun(db, run3);
     const marks = /* @__PURE__ */ new Map();
-    for (const f of runStatus(db, run2).findings) {
+    for (const f of runStatus(db, run3).findings) {
       if (f.decision === "filed" || f.decision === "dismissed") marks.set(f.findingId, { decision: f.decision, ...f.dismissalKind ? { kind: f.dismissalKind } : {}, ...f.reason ? { reason: f.reason } : {} });
     }
-    return { run: summaryOf(run2, db), review, marks };
+    return { run: summaryOf(run3, db), review, marks };
   };
   const mergedOf = (pr, { details = true } = {}) => {
     const view = targetFindings(db, repo, pr);
@@ -34978,7 +35077,7 @@ function openSource(root = repoRoot()) {
       return reviews.get(id);
     };
     if (!view.findings.length) {
-      const last = view.runs.filter((run2) => run2.state === "finished").at(-1);
+      const last = view.runs.filter((run3) => run3.state === "finished").at(-1);
       const review = last && reviewOf(last.id);
       if (last && review?.findings.length) {
         const ref = { id: last.id, head: last.head };
@@ -35015,12 +35114,12 @@ function openSource(root = repoRoot()) {
   };
   return {
     root,
-    recent: () => finishedRuns(db, repo).map((run2) => summaryOf(run2, db)),
-    active: () => activeRuns(db, repo).map((run2) => summaryOf(run2, db)),
+    recent: () => finishedRuns(db, repo).map((run3) => summaryOf(run3, db)),
+    active: () => activeRuns(db, repo).map((run3) => summaryOf(run3, db)),
     progress: (id, used) => progressOf(db, known(id), used, settingOn),
     measure: async (id, signal) => {
-      const run2 = known(id);
-      return measureInChild(root, id, run2.state === "active", signal);
+      const run3 = known(id);
+      return measureInChild(root, id, run3.state === "active", signal);
     },
     open,
     async decide(id, findingIds, decision, reason, kind) {
@@ -35028,12 +35127,12 @@ function openSource(root = repoRoot()) {
       return [recorded, ...suggestions.length ? ["Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry"] : []];
     },
     targets() {
-      const counts = new Map(finishedRuns(db, repo).map((run2) => [run2.id, run2.findingCount]));
+      const counts = new Map(finishedRuns(db, repo).map((run3) => [run3.id, run3.findingCount]));
       const prs = db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ?").all(repo).map((row) => row.pr);
       return prs.map((pr) => {
-        const runs = runsOf(db, repo, pr).map((run2) => summaryOf({ ...run2, findingCount: counts.get(run2.id) ?? 0 }, db));
+        const runs = runsOf(db, repo, pr).map((run3) => summaryOf({ ...run3, findingCount: counts.get(run3.id) ?? 0 }, db));
         const { view, findings } = mergedOf(pr, { details: false });
-        const reviewed = view.runs.some((run2) => run2.state === "finished");
+        const reviewed = view.runs.some((run3) => run3.state === "finished");
         return {
           pr,
           target: runs[0].target,
@@ -35048,9 +35147,9 @@ function openSource(root = repoRoot()) {
       const all = runsOf(db, repo, pr).reverse();
       if (!all.length) throw new Error(`reviewkit ui: no review of ${pr > 0 ? `PR #${pr}` : "that target"} here; \`reviewkit status\` lists the reviews`);
       const { view, findings } = mergedOf(pr);
-      const counted = new Map([...view.runs.map((run2) => [run2.id, run2.findings]), ...finishedRuns(db, repo).filter((run2) => run2.pr === pr).map((run2) => [run2.id, run2.findingCount])]);
-      const runs = all.map((run2) => ({ ...summaryOf({ ...run2, findingCount: counted.get(run2.id) ?? 0 }, db), incremental: run2.incremental }));
-      const newest = all.filter((run2) => run2.state === "finished").at(-1);
+      const counted = new Map([...view.runs.map((run3) => [run3.id, run3.findings]), ...finishedRuns(db, repo).filter((run3) => run3.pr === pr).map((run3) => [run3.id, run3.findingCount])]);
+      const runs = all.map((run3) => ({ ...summaryOf({ ...run3, findingCount: counted.get(run3.id) ?? 0 }, db), incremental: run3.incremental }));
+      const newest = all.filter((run3) => run3.state === "finished").at(-1);
       let latest;
       if (newest) {
         try {
@@ -35065,7 +35164,7 @@ function openSource(root = repoRoot()) {
         subject: runs[0].subject,
         runs,
         findings,
-        codeReview: all.some((run2) => profileOf(run2).codeFindings),
+        codeReview: all.some((run3) => profileOf(run3).codeFindings),
         ...latest ? { latest } : {}
       };
     },
@@ -35080,12 +35179,12 @@ function initialRun(recent, arg, active = []) {
   if (parseRunId(arg)) return arg;
   const newest = (keep2) => [...active, ...recent].filter(keep2).sort((a, b) => (parseRunId(b.id)?.seq ?? 0) - (parseRunId(a.id)?.seq ?? 0))[0]?.id;
   if (/^[1-9]\d*$/.test(arg)) {
-    const found = newest((run2) => run2.pr === Number(arg));
+    const found = newest((run3) => run3.pr === Number(arg));
     if (!found) throw new Error(`reviewkit ui: PR #${arg} has no review here; \`reviewkit status ${arg}\` lists its runs`);
     return found;
   }
   if (isTargetKey(arg)) {
-    const found = newest((run2) => run2.target === arg);
+    const found = newest((run3) => run3.target === arg);
     if (!found) throw new Error(`reviewkit ui: ${arg} has no review here; \`reviewkit status ${arg}\` lists its runs`);
     return found;
   }
@@ -35151,7 +35250,7 @@ function safeSource(source) {
 var import_react40 = __toESM(require_react(), 1);
 
 // scripts/tui/history.ts
-var runLevelText = (run2) => [run2.level, run2.label].filter(Boolean).join(" ");
+var runLevelText = (run3) => [run3.level, run3.label].filter(Boolean).join(" ");
 var shortRun = (text2) => text2.replace(/^range-([0-9a-f]{7})[0-9a-f]*-([0-9a-f]{7})[0-9a-f]*/, "$1..$2");
 
 // scripts/tui/theme.ts
@@ -35852,10 +35951,10 @@ function Wordmark({ width }) {
 function Home({ runs, latest, canStart, canSettings, width, height, onStart, onFollow, onReport, onHistory, onSettings }) {
   const { exit } = useApp();
   const { active } = useShell();
-  const going = runs.find((run2) => run2.state !== "finished" && waitsForYou(run2)) ?? runs.find((run2) => run2.state !== "finished");
+  const going = runs.find((run3) => run3.state !== "finished" && waitsForYou(run3)) ?? runs.find((run3) => run3.state !== "finished");
   const waiting = going && waitsForYou(going);
   const delivered = Boolean(going?.deliveredAt);
-  const finished = runs.find((run2) => run2.state === "finished");
+  const finished = runs.find((run3) => run3.state === "finished");
   const verdict = latest?.review && verdictOf2(latest.review);
   const entries = [
     { kind: "start", label: "Start a new review", detail: "a PR, commits or uncommitted work", ...canStart ? {} : { off: "no review can start here" } },
@@ -35954,7 +36053,7 @@ function commands(entries, open) {
 var import_react42 = __toESM(require_react(), 1);
 
 // scripts/tui/editor.ts
-import { spawnSync as spawnSync2 } from "node:child_process";
+import { spawnSync as spawnSync3 } from "node:child_process";
 import { existsSync as existsSync12, realpathSync as realpathSync2 } from "node:fs";
 import { basename, isAbsolute as isAbsolute3, relative as relative2, resolve as resolve2 } from "node:path";
 function editorCommand(env3, file, at2) {
@@ -35978,7 +36077,7 @@ function checkoutFile(root, path) {
 }
 function openInEditor(file, line, env3 = process.env) {
   const { command, args } = editorCommand(env3, file, line);
-  const result = spawnSync2(command, args, { stdio: "inherit", env: env3 });
+  const result = spawnSync3(command, args, { stdio: "inherit", env: env3 });
   if (result.error) return `could not run ${command}: ${result.error.message}`;
   if (result.status) return `${command} exited with ${result.status}`;
   return void 0;
@@ -35994,12 +36093,11 @@ init_runs();
 init_rates();
 
 // scripts/review/start-target.ts
-import { execFileSync as execFileSync7, spawnSync as spawnSync3 } from "node:child_process";
 init_args();
 init_paths();
+init_proc();
 init_repo();
 init_settled();
-init_spawn();
 init_target();
 import { copyFileSync, existsSync as existsSync13, mkdtempSync as mkdtempSync3, rmSync as rmSync4, statSync as statSync2, utimesSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
@@ -36010,7 +36108,7 @@ var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,i
 function inferTarget(args) {
   const { positionals, values } = args;
   if (positionals.length || values.commit !== void 0 || values.range !== void 0 || values.uncommitted === true) return args;
-  const git = (...cmd) => execFileSync7("git", cmd, { encoding: "utf8", stdio: noInput() }).trim();
+  const git2 = (...cmd) => git(cmd);
   const picked = (note, target) => {
     console.log(`No target given: ${note}`);
     return target;
@@ -36020,26 +36118,31 @@ function inferTarget(args) {
   }
   let dirty;
   try {
-    dirty = git("status", "--porcelain", "--untracked-files=normal") !== "";
+    dirty = git2("status", "--porcelain", "--untracked-files=normal") !== "";
   } catch {
     usageError("reviewkit run start: run it inside the repository to review, or name a target");
   }
-  const lookup = spawnSync3("gh", ["pr", "view", "--json", "number,state,headRefOid,headRefName"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-  if (lookup.status === 0) {
+  let lookup;
+  try {
+    lookup = { ok: true, stdout: gh(["pr", "view", "--json", "number,state,headRefOid,headRefName"], { stderr: "pipe" }) };
+  } catch (error) {
+    lookup = error instanceof ProcError ? { ok: false, stderr: error.stderr, why: error.reason } : { ok: false, stderr: "", why: error.message };
+  }
+  if (lookup.ok) {
     const found = JSON.parse(lookup.stdout);
     if (found.state === "OPEN") {
       const notes = [`reviewing PR #${found.number}, the open PR for branch ${found.headRefName}.`];
       let unpushed = 0;
       try {
-        unpushed = Number(git("rev-list", "--count", `${found.headRefOid}..HEAD`));
+        unpushed = Number(git2("rev-list", "--count", `${found.headRefOid}..HEAD`));
       } catch {
       }
       if (unpushed) notes.push(`This branch has ${unpushed} commit${unpushed === 1 ? "" : "s"} the PR doesn't: push to include ${unpushed === 1 ? "it" : "them"}.`);
       if (dirty) notes.push("You also have uncommitted changes: --uncommitted reviews those.");
       return picked(notes.join(" "), { positionals: [String(found.number)], values });
     }
-  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr ?? "")) {
-    const why = (lookup.stderr || lookup.error?.message || "gh failed").trim().split("\n")[0];
+  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr)) {
+    const why = lookup.why;
     console.warn(`warning: couldn't look up this branch's PR (${why}); looking for local work instead`);
   }
   if (dirty) {
@@ -36050,13 +36153,13 @@ function inferTarget(args) {
   }
   let upstream;
   try {
-    upstream = git("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
+    upstream = git2("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
   } catch {
     usageError("reviewkit run start: no open PR for this branch, no uncommitted changes, and origin has no default branch set (`git remote set-head origin --auto`). Name a target: <pr>, --commit, --range or --uncommitted");
   }
   let ahead = 0;
   try {
-    ahead = Number(git("rev-list", "--count", `${upstream}..HEAD`));
+    ahead = Number(git2("rev-list", "--count", `${upstream}..HEAD`));
   } catch {
   }
   if (!ahead) usageError(`reviewkit run start: nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond ${upstream}`);
@@ -36126,15 +36229,15 @@ function resolveLocal(request, sh, pinned, take = snapshot2) {
   }
   return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {} };
 }
-function snapshot2(parent, staged) {
+function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
   const fixed = "ReviewKit", at2 = "@0 +0000";
-  const run2 = (args, env3 = process.env) => execFileSync7("git", args, { encoding: "utf8", env: env3, stdio: noInput() }).trim();
+  const run3 = (args, env3) => git(args, { env: env3 });
   let tree;
-  if (staged) tree = run2(["write-tree"]);
+  if (staged && !privateIndex) tree = run3(["write-tree"]);
   else {
-    const dir = mkdtempSync3(join15(tmpdir2(), "reviewkit-index-"));
+    const dir = mkdtempSync3(join15(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
     try {
-      const index = run2(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+      const index = run3(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
       const copy = join15(dir, "index");
       if (existsSync13(index)) {
         const stat = statSync2(index);
@@ -36142,16 +36245,16 @@ function snapshot2(parent, staged) {
         utimesSync(copy, stat.atime, stat.mtime);
       }
       const env3 = { ...process.env, GIT_INDEX_FILE: copy };
-      run2(["add", "-A", "--", ":/"], env3);
-      tree = run2(["write-tree"], env3);
+      if (!staged) run3(["add", "-A", "--", ":/"], env3);
+      tree = run3(["write-tree"], env3);
     } finally {
       rmSync4(dir, { recursive: true, force: true });
     }
   }
-  if (tree === run2(["rev-parse", `${parent}^{tree}`])) {
+  if (tree === run3(["rev-parse", `${parent}^{tree}`])) {
     throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
   }
-  return run2(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
+  return run3(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
     ...process.env,
     GIT_AUTHOR_NAME: fixed,
     GIT_AUTHOR_EMAIL: "reviewkit@localhost",
@@ -36161,6 +36264,7 @@ function snapshot2(parent, staged) {
     GIT_COMMITTER_DATE: at2
   });
 }
+var snapshot2 = (parent, staged) => snapshotCommit(parent, staged);
 function viewPr(pr, sh) {
   return JSON.parse(sh("gh", ["pr", "view", pr, "--json", PR_VIEW_FIELDS]));
 }
@@ -36178,9 +36282,8 @@ init_runs();
 init_path_rules();
 
 // scripts/review/workspaces.ts
+init_proc();
 init_scope();
-init_spawn();
-import { execFileSync as execFileSync8 } from "node:child_process";
 import { lstatSync as lstatSync2, readFileSync as readFileSync15 } from "node:fs";
 import { join as join16, posix as posix2 } from "node:path";
 var ROOT_UNIT = ".";
@@ -36188,21 +36291,11 @@ var MANIFEST = "package.json";
 var PNPM_WORKSPACE = "pnpm-workspace.yaml";
 function workspaceFiles(root, revision) {
   const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
-  return execFileSync8("git", args, {
-    cwd: root,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: noInput()
-  }).split("\0").filter(Boolean);
+  return git(args, { cwd: root, trim: false, maxBuffer: 256 * 1024 * 1024 }).split("\0").filter(Boolean);
 }
 function readManifest(root, file, revision) {
   try {
-    if (revision) return execFileSync8("git", ["show", `${revision}:${file}`], {
-      cwd: root,
-      encoding: "utf8",
-      maxBuffer: 1024 * 1024,
-      stdio: noInput()
-    });
+    if (revision) return git(["show", `${revision}:${file}`], { cwd: root, trim: false, maxBuffer: 1024 * 1024 });
     const path = join16(root, file);
     if (lstatSync2(path).isFile()) return readFileSync15(path, "utf8");
   } catch {
@@ -36558,29 +36651,29 @@ function estimateText(estimate) {
 // scripts/tui/run-commands.tsx
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
 var RESUMABLE = ["active", "preparing", "interrupted"];
-function resumeRefusal(run2) {
-  return RESUMABLE.includes(run2.state) ? void 0 : `run ${run2.id} is ${runState(run2)}: there is nothing to resume`;
+function resumeRefusal(run3) {
+  return RESUMABLE.includes(run3.state) ? void 0 : `run ${run3.id} is ${runState(run3)}: there is nothing to resume`;
 }
-function useRunCommands({ source, run: run2, setToast, copy, onChanged }) {
+function useRunCommands({ source, run: run3, setToast, copy, onChanged }) {
   const [asking, setAsking] = (0, import_react41.useState)();
   const [busy, setBusy] = (0, import_react41.useState)(false);
   const finishWhy = () => {
-    if (!run2) return "no run";
+    if (!run3) return "no run";
     try {
-      return source.finishRefusal(run2.id);
+      return source.finishRefusal(run3.id);
     } catch (error) {
       return error.message;
     }
   };
   const { active } = useShell();
-  const finishReason = (0, import_react41.useMemo)(finishWhy, [run2?.id, run2?.state, active]);
-  const why = (command) => !run2 ? "no run" : command === "cancel" ? cancelRefusal(run2) : finishReason;
+  const finishReason = (0, import_react41.useMemo)(finishWhy, [run3?.id, run3?.state, active]);
+  const why = (command) => !run3 ? "no run" : command === "cancel" ? cancelRefusal(run3) : finishReason;
   const ask = (command) => {
-    if (!run2) return;
+    if (!run3) return;
     if (busy) return setToast({ text: "still running the last command" });
-    const refused = command === "cancel" ? cancelRefusal(run2) : finishWhy();
+    const refused = command === "cancel" ? cancelRefusal(run3) : finishWhy();
     if (refused) return setToast({ text: `can't ${command}: ${refused}`, tone: "warn" });
-    setAsking({ id: run2.id, command });
+    setAsking({ id: run3.id, command });
   };
   const act = (id, command) => {
     setBusy(true);
@@ -36591,14 +36684,14 @@ function useRunCommands({ source, run: run2, setToast, copy, onChanged }) {
     }).catch((error) => setToast({ text: `refused: ${error.message}`, tone: "bad" })).finally(() => setBusy(false));
   };
   const resume = () => {
-    if (!run2) return;
-    const refused = resumeRefusal(run2);
+    if (!run3) return;
+    const refused = resumeRefusal(run3);
     if (refused) return setToast({ text: `can't resume: ${refused}`, tone: "warn" });
-    const lines = resumeLines(run2.id).map((line) => line.trim());
+    const lines = resumeLines(run3.id).map((line) => line.trim());
     const copied = copy(`Ask your agent, in this repository:
 ${lines.join("\n")}
-`, `reviewkit-${run2.id}-resume.txt`);
-    setToast({ text: `${copiedMessage(`how to resume run ${run2.id}`, copied)}: /reviewkit:review resume run ${run2.id} (Claude Code) \xB7 $review resume run ${run2.id} (Codex)`, tone: "good" });
+`, `reviewkit-${run3.id}-resume.txt`);
+    setToast({ text: `${copiedMessage(`how to resume run ${run3.id}`, copied)}: /reviewkit:review resume run ${run3.id} (Claude Code) \xB7 $review resume run ${run3.id} (Codex)`, tone: "good" });
   };
   const handle = (input, key) => {
     if (asking) {
@@ -36607,7 +36700,7 @@ ${lines.join("\n")}
       else setToast({ text: `run ${asking.id} left as it is` });
       return true;
     }
-    if (!run2 || key.ctrl || key.meta) return false;
+    if (!run3 || key.ctrl || key.meta) return false;
     if (input === "x") {
       ask("cancel");
       return true;
@@ -36622,10 +36715,10 @@ ${lines.join("\n")}
     }
     return false;
   };
-  const commands2 = run2 ? [
-    { id: "run-cancel", label: `Cancel run ${run2.id}`, key: "x", reason: why("cancel"), run: () => ask("cancel") },
-    { id: "run-finish", label: `Finish run ${run2.id}`, key: "F", reason: why("finish"), run: () => ask("finish") },
-    { id: "run-resume", label: `Copy how to resume run ${run2.id} in your agent`, key: "R", reason: resumeRefusal(run2), run: resume }
+  const commands2 = run3 ? [
+    { id: "run-cancel", label: `Cancel run ${run3.id}`, key: "x", reason: why("cancel"), run: () => ask("cancel") },
+    { id: "run-finish", label: `Finish run ${run3.id}`, key: "F", reason: why("finish"), run: () => ask("finish") },
+    { id: "run-resume", label: `Copy how to resume run ${run3.id} in your agent`, key: "R", reason: resumeRefusal(run3), run: resume }
   ] : [];
   const prompt = asking ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: asking.command === "cancel" ? `Cancel run ${asking.id}? Its work is kept.` : `Finish run ${asking.id}?` }),
@@ -36901,32 +36994,32 @@ function mergedSections(findings, width, { sources = true } = {}) {
 function runSections(runs, stagesOf2) {
   return [{
     heading: "Runs",
-    items: [...runs].reverse().map((run2) => {
-      const state = runState(run2);
-      const findings = run2.codeFindings && run2.state === "finished" ? `${run2.findings} finding${run2.findings === 1 ? "" : "s"}` : "";
+    items: [...runs].reverse().map((run3) => {
+      const state = runState(run3);
+      const findings = run3.codeFindings && run3.state === "finished" ? `${run3.findings} finding${run3.findings === 1 ? "" : "s"}` : "";
       return {
-        id: run2.id,
-        title: `run ${run2.id} \xB7 ${runLevelText(run2)} \xB7 ${state} \xB7 ${run2.head.slice(0, 7)}`,
-        search: [run2.id, runLevelText(run2), state, run2.head],
+        id: run3.id,
+        title: `run ${run3.id} \xB7 ${runLevelText(run3)} \xB7 ${state} \xB7 ${run3.head.slice(0, 7)}`,
+        search: [run3.id, runLevelText(run3), state, run3.head],
         head: (selected) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: selected, children: `run ${runSeq(run2.id)}`.padEnd(8) }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? void 0 : MUTED, children: runLevelText(run2).padEnd(13) }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? void 0 : run2.state === "finished" ? void 0 : (run2.state === "active" || run2.state === "preparing") && !waitsForYou(run2) ? C.info : TONE.warn, children: `${(run2.state === "active" || run2.state === "preparing") && !waitsForYou(run2) ? `${STAGE_GLYPH.running} ` : ""}${state}`.padEnd(17) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: selected, children: `run ${runSeq(run3.id)}`.padEnd(8) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? void 0 : MUTED, children: runLevelText(run3).padEnd(13) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? void 0 : run3.state === "finished" ? void 0 : (run3.state === "active" || run3.state === "preparing") && !waitsForYou(run3) ? C.info : TONE.warn, children: `${(run3.state === "active" || run3.state === "preparing") && !waitsForYou(run3) ? `${STAGE_GLYPH.running} ` : ""}${state}`.padEnd(17) }),
           /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { color: selected ? void 0 : MUTED, children: [
-            run2.head.slice(0, 7).padEnd(9),
+            run3.head.slice(0, 7).padEnd(9),
             findings.padEnd(12),
-            runDate(run2.finishedAt ?? run2.createdAt)
+            runDate(run3.finishedAt ?? run3.createdAt)
           ] }),
-          run2.id === stagesOf2 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? void 0 : C.accent, children: "  \xB7 stages" }) : null
+          run3.id === stagesOf2 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? void 0 : C.accent, children: "  \xB7 stages" }) : null
         ] }),
         details: () => [
-          { label: "Run", text: run2.id },
-          { label: "Level", text: runLevelText(run2) },
+          { label: "Run", text: run3.id },
+          { label: "Level", text: runLevelText(run3) },
           { label: "State", text: state },
-          { label: "Head", text: run2.head },
-          ..."incremental" in run2 ? [{ label: "Reviewed", text: run2.incremental ? "the commits since the last review" : "the whole change" }] : [],
-          { label: "Started", text: runDate(run2.createdAt) },
-          ...run2.finishedAt ? [{ label: "Finished", text: runDate(run2.finishedAt) }] : [],
+          { label: "Head", text: run3.head },
+          ..."incremental" in run3 ? [{ label: "Reviewed", text: run3.incremental ? "the commits since the last review" : "the whole change" }] : [],
+          { label: "Started", text: runDate(run3.createdAt) },
+          ...run3.finishedAt ? [{ label: "Finished", text: runDate(run3.finishedAt) }] : [],
           ...findings ? [{ label: "Findings", text: findings }] : [],
           { label: "", text: "enter shows its stages" }
         ]
@@ -36951,7 +37044,7 @@ function tabsOf(review) {
 var RUNS = "Runs";
 var STAGES3 = "Stages";
 function targetTabs(target) {
-  const reviewed = target.runs.some((run2) => run2.codeFindings && run2.state === "finished");
+  const reviewed = target.runs.some((run3) => run3.codeFindings && run3.state === "finished");
   const report = target.latest ? tabsOf(target.latest.review).filter((tab) => tab !== "Findings") : [];
   return [...reviewed ? ["Findings"] : [], ...report, RUNS, STAGES3];
 }
@@ -36988,7 +37081,7 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
   const tabName = strip[tab]?.label ?? strip[0].label;
   const [cursors, setShownCursors] = (0, import_react42.useState)(() => ({
     // The Runs tab starts on the run whose stages are open, else the newest.
-    [RUNS]: Math.max(0, [...target.runs].reverse().findIndex((run2) => run2.id === stagesRun)),
+    [RUNS]: Math.max(0, [...target.runs].reverse().findIndex((run3) => run3.id === stagesRun)),
     ...memory?.cursors
   }));
   const setCursors = (next) => setShownCursors((all2) => {
@@ -37027,7 +37120,7 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
     onTab((next + strip.length) % strip.length);
   };
   const finding = tabName === "Findings" ? target.findings.find((f, i) => mergedId(f, i) === selected?.id) : void 0;
-  const runOf = tabName === RUNS ? target.runs.find((run2) => run2.id === selected?.id) : commandRun;
+  const runOf = tabName === RUNS ? target.runs.find((run3) => run3.id === selected?.id) : commandRun;
   const runCommands = useRunCommands({ source, run: runOf, setToast: setMessage, copy, onChanged: onReload });
   const decide = (on, action, reason, kind) => {
     setBusy(true);
@@ -37286,7 +37379,7 @@ function hidden({ back, start, settings, going }) {
   return [...back ? [] : ["esc"], ...start ? [] : ["n"], ...settings ? [] : ["s"], ...going ? [] : ["x", "F", "R"]];
 }
 var GOING = ["active", "preparing", "interrupted"];
-var goingRun = (target) => target.runs.find((run2) => GOING.includes(run2.state));
+var goingRun = (target) => target.runs.find((run3) => GOING.includes(run3.state));
 function RunPicker({ targets, source, current, width, height, onOpen, onBack, onNew, onSettings, onChanged }) {
   const { exit } = useApp();
   const { active, focusNav, hasNav, copy } = useShell();
@@ -37297,7 +37390,7 @@ function RunPicker({ targets, source, current, width, height, onOpen, onBack, on
   const [help, setHelp] = (0, import_react43.useState)(false);
   const going = (target) => Boolean(goingRun(target));
   const ordered = [...targets.filter(going), ...targets.filter((target) => !going(target))];
-  const listed = (by) => ordered.filter((target) => matches(by, target.subject, target.target, statusOf(target).text, ...target.runs.flatMap((run2) => [run2.id, runLevelText(run2), run2.head, runState(run2)])));
+  const listed = (by) => ordered.filter((target) => matches(by, target.subject, target.target, statusOf(target).text, ...target.runs.flatMap((run3) => [run3.id, runLevelText(run3), run3.head, runState(run3)])));
   const shown2 = listed(filter);
   const [cursor, setCursorAt] = (0, import_react43.useState)(() => {
     const index = Math.max(0, shown2.findIndex((target) => target.pr === current));
@@ -37402,7 +37495,7 @@ ${selected.runs.map(runLine).join("\n")}
   }
   if (!rows.length) rows.push({ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: targets.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? "n starts one here, or " : "Start one with "}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.` }) });
   const summary = "last active first";
-  const timeline = selected ? selected.runs.map((run2) => ({ key: run2.id, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: waitsForYou(run2) ? TONE.warn : GOING.includes(run2.state) ? C.info : void 0, children: truncate(runLine(run2), inner) }) })) : [];
+  const timeline = selected ? selected.runs.map((run3) => ({ key: run3.id, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: waitsForYou(run3) ? TONE.warn : GOING.includes(run3.state) ? C.info : void 0, children: truncate(runLine(run3), inner) }) })) : [];
   return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
     Shell,
     {
@@ -37436,28 +37529,28 @@ ${selected.runs.map(runLine).join("\n")}
   );
 }
 var runsText = (target) => `${target.runs.length} run${target.runs.length === 1 ? "" : "s"}`;
-function runLine(run2) {
+function runLine(run3) {
   return [
-    `run ${runSeq(run2.id)}`,
-    runLevelText(run2),
-    runState(run2),
-    run2.head.slice(0, 7),
-    ...run2.codeFindings && run2.state === "finished" ? [`${run2.findings} finding${run2.findings === 1 ? "" : "s"}`] : [],
-    runDate(run2.finishedAt ?? run2.createdAt)
+    `run ${runSeq(run3.id)}`,
+    runLevelText(run3),
+    runState(run3),
+    run3.head.slice(0, 7),
+    ...run3.codeFindings && run3.state === "finished" ? [`${run3.findings} finding${run3.findings === 1 ? "" : "s"}`] : [],
+    runDate(run3.finishedAt ?? run3.createdAt)
   ].join(" \xB7 ");
 }
 function standOf(target) {
-  const run2 = target.runs[0];
-  if (waitsForYou(run2)) return { text: `! ${runState(run2)}`, color: TONE.warn };
-  if (run2.state === "active" || run2.state === "preparing") return { text: `${STAGE_GLYPH.running} running`, color: C.info };
-  if (run2.state === "finished") return { text: "finished", color: MUTED };
-  return { text: `! ${runState(run2)}`, color: TONE.warn };
+  const run3 = target.runs[0];
+  if (waitsForYou(run3)) return { text: `! ${runState(run3)}`, color: TONE.warn };
+  if (run3.state === "active" || run3.state === "preparing") return { text: `${STAGE_GLYPH.running} running`, color: C.info };
+  if (run3.state === "finished") return { text: "finished", color: MUTED };
+  return { text: `! ${runState(run3)}`, color: TONE.warn };
 }
 var DETAIL_FROM2 = 22;
 function statusOf(target) {
   const counts = target.findings;
   if (!counts) {
-    if (target.runs.some((run2) => run2.state === "finished")) return { text: `${TONE_GLYPH.good} done`, color: TONE.good };
+    if (target.runs.some((run3) => run3.state === "finished")) return { text: `${TONE_GLYPH.good} done`, color: TONE.good };
     const going = goingRun(target);
     if (going?.deliveredAt) return { text: "report delivered", color: MUTED };
     return going ? { text: "no report yet", color: MUTED } : { text: `no report \xB7 ${runState(target.runs[0])}`, color: MUTED };
@@ -37475,7 +37568,7 @@ var import_react44 = __toESM(require_react(), 1);
 // scripts/tui/progress.ts
 init_usage_format();
 var settled = (progress) => progress.state === "finished" || progress.state === "abandoned";
-function duration(ms) {
+function duration2(ms) {
   const s = Math.max(0, Math.floor(ms / 1e3));
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
@@ -37502,17 +37595,17 @@ function runElapsed(progress, now2) {
   const finish = progress.stages.find((s) => s.stage === "finish");
   const delivered = deliveredAt(progress);
   if (going && finish?.state === "running" && delivered !== void 0 && at(finish.startedAt) !== void 0) {
-    return duration(delivered - start + Math.max(0, now2 - at(finish.startedAt)));
+    return duration2(delivered - start + Math.max(0, now2 - at(finish.startedAt)));
   }
   const end = progress.state === "finished" ? deliveredAt(progress) ?? at(progress.finishedAt) ?? now2 : going ? progress.run.deliveredAt ? deliveredAt(progress) ?? now2 : now2 : at(progress.finishedAt) ?? at(progress.dispositionAt) ?? now2;
-  return duration(end - start);
+  return duration2(end - start);
 }
 function stageElapsed(stage, now2) {
   const start = at(stage.startedAt);
   if (start === void 0) return "";
-  if (stage.state === "running") return duration(now2 - start);
+  if (stage.state === "running") return duration2(now2 - start);
   const end = at(stage.endedAt);
-  return end === void 0 ? "" : duration(end - start);
+  return end === void 0 ? "" : duration2(end - start);
 }
 var STAGE_TONE = {
   pending: void 0,
@@ -37567,7 +37660,7 @@ function runLine2(progress, now2) {
 }
 function tokensLine(budget, gaps, measuredAgo) {
   const tokens2 = budget.tokens === null ? "" : formatTokens(budget.tokens);
-  const when2 = measuredAgo === void 0 ? "" : ` \xB7 ${budget.measured ? "measured" : "checked"} ${duration(measuredAgo)} ago`;
+  const when2 = measuredAgo === void 0 ? "" : ` \xB7 ${budget.measured ? "measured" : "checked"} ${duration2(measuredAgo)} ago`;
   const used = budget.used === null ? void 0 : `~${formatTokens(budget.used)}${budget.measured ? "" : " (last recorded)"}`;
   const unknown = measuredAgo === void 0 ? "not measured yet" : gaps[0]?.replace(/\.$/, "") ?? "no usage in the host logs yet";
   const recorded = budget.used === null && budget.recorded !== null ? ` \xB7 last recorded ~${formatTokens(budget.recorded)}` : "";
@@ -37596,12 +37689,12 @@ function deliveredLines(progress) {
   return [progress.waitingReason ? `Closeout needs you for ${progress.waitingReason}: answer in your agent (R copies how to resume it), or say "--finish" there later.` : "Only closeout is left: F finishes it if nothing needs you; R copies how to resume it in your agent."];
 }
 function checkpointLines(progress) {
-  const { budget, run: run2 } = progress;
+  const { budget, run: run3 } = progress;
   if (!budget.checkpoint) return [];
   return [
     `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(", ")}); the agent asks at its next \`next\` or \`work\` call.`,
     "Answer the Claude Code or Codex session running this review: continue with a higher budget, or finish now.",
-    `It records the answer with \`reviewkit budget ${run2.id} --continue <tokens>\` or \`--finish\`.`
+    `It records the answer with \`reviewkit budget ${run3.id} --continue <tokens>\` or \`--finish\`.`
   ];
 }
 
@@ -37922,7 +38015,7 @@ var title2 = (name) => name.charAt(0).toUpperCase() + name.slice(1);
 function stalledFor(progress, now2) {
   if (progress.state !== "active" || progress.stages.some((s) => s.state === "running") || waitsForYou({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor, waitingReason: progress.waitingReason })) return void 0;
   const last = Math.max(Date.parse(progress.createdAt), ...progress.stages.map((s) => Date.parse(s.endedAt ?? s.startedAt ?? "") || 0));
-  return now2 - last >= STALLED_AFTER_MS ? duration(now2 - last) : void 0;
+  return now2 - last >= STALLED_AFTER_MS ? duration2(now2 - last) : void 0;
 }
 var STALLED_AFTER_MS = 2 * 60 * 60 * 1e3;
 
@@ -38204,7 +38297,7 @@ function Settings({ setup, width, height, onBack, onPick }) {
   const tabs = editable ? SETTINGS_TABS : READ_ONLY_TABS;
   const [tab, setTab] = (0, import_react45.useState)(0);
   const [help, setHelp] = (0, import_react45.useState)(false);
-  const [tops, setTops] = (0, import_react45.useState)(() => tabs.map(() => 0));
+  const [tops2, setTops] = (0, import_react45.useState)(() => tabs.map(() => 0));
   const [cursors, setCursors] = (0, import_react45.useState)(() => tabs.map(() => 0));
   const readInForce = () => {
     try {
@@ -38303,7 +38396,7 @@ function Settings({ setup, width, height, onBack, onPick }) {
     return doctor.state === "done" ? doctorRows(doctor.result, inner) : doctor.state === "failed" ? wrap(doctor.error, inner - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: TONE.bad, children: line }) })) : wrap("Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs, your settings and this repository's setup. `gh auth status` asks GitHub, so it can take a few seconds.", inner - 2).map((line, i) => ({ key: `run:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: ACCENT, children: line }) }));
   })();
   const last = Math.max(0, rows.length - bodyHeight);
-  const top = Math.min(tops[tab], last);
+  const top = Math.min(tops2[tab], last);
   const scrollTo = (next) => setTops((all) => all.map((t, i) => i === tab ? Math.max(0, Math.min(next, last)) : t));
   const moveTo = (next) => setCursors((all) => all.map((c, i) => i === tab ? Math.max(0, Math.min(next, formFields.length - 1)) : c));
   const switchTo = (next) => {
@@ -39457,13 +39550,11 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
 }
 
 // scripts/tui/targets.ts
-import { execFile } from "node:child_process";
-var run = (command, args, signal) => new Promise((resolve3, reject) => {
-  execFile(command, args, { encoding: "utf8", timeout: 2e4, maxBuffer: 4 * 1024 * 1024, signal, env: { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" } }, (error, stdout) => {
-    if (error) reject(error);
-    else resolve3(stdout);
-  });
-});
+init_proc();
+var run2 = (command, args, signal) => {
+  if (command !== "git" && command !== "gh") return Promise.reject(new Error(`the target lists run git and gh, not ${command}`));
+  return runAsync(command, args, { cwd: process.cwd(), signal, timeout: 2e4, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } });
+};
 function age(when2, now2 = Date.now()) {
   const at2 = typeof when2 === "number" ? when2 * 1e3 : Date.parse(when2);
   if (!Number.isFinite(at2)) return "";
@@ -39498,16 +39589,16 @@ function parseStatus(out) {
   const lines = out.split("\n").filter(Boolean);
   return { uncommitted: lines.length, staged: lines.filter((line) => line[0] !== " " && line[0] !== "?").length };
 }
-async function readTargets(root, signal, exec3 = run) {
-  const git = (...args) => exec3("git", ["-C", root, ...args], signal);
-  const branch = (await git("rev-parse", "--abbrev-ref", "HEAD").catch(() => "HEAD")).trim();
-  const base = (await git("rev-parse", "--abbrev-ref", "origin/HEAD").catch(() => "")).trim() || (await git("rev-parse", "--verify", "--quiet", "origin/main").then(() => "origin/main", () => "") || "main");
+async function readTargets(root, signal, sh = run2) {
+  const git2 = (...args) => sh("git", ["-C", root, ...args], signal);
+  const branch = (await git2("rev-parse", "--abbrev-ref", "HEAD").catch(() => "HEAD")).trim();
+  const base = (await git2("rev-parse", "--abbrev-ref", "origin/HEAD").catch(() => "")).trim() || (await git2("rev-parse", "--verify", "--quiet", "origin/main").then(() => "origin/main", () => "") || "main");
   const format = `--format=%h${SEP2}%s${SEP2}%ct`;
   const [ahead, older, status, prs] = await Promise.all([
-    git("log", format, "-n", "50", `${base}..HEAD`, "--").catch(() => ""),
-    git("log", format, "-n", "8", base, "--").catch(() => ""),
-    git("status", "--porcelain", "--untracked-files=all").catch(() => ""),
-    exec3("gh", ["pr", "list", "--state", "open", "--limit", "30", "--json", "number,title,author,updatedAt,additions,deletions,isDraft,headRefName"], signal).then((out) => ({ list: parsePrs(out, branch) }), (error) => ({ list: [], problem: error.code === "ENOENT" ? "gh is not installed: name a PR by its number" : "gh could not list the PRs here: name one by its number" }))
+    git2("log", format, "-n", "50", `${base}..HEAD`, "--").catch(() => ""),
+    git2("log", format, "-n", "8", base, "--").catch(() => ""),
+    git2("status", "--porcelain", "--untracked-files=all").catch(() => ""),
+    sh("gh", ["pr", "list", "--state", "open", "--limit", "30", "--json", "number,title,author,updatedAt,additions,deletions,isDraft,headRefName"], signal).then((out) => ({ list: parsePrs(out, branch) }), (error) => ({ list: [], problem: error.code === "ENOENT" ? "gh is not installed: name a PR by its number" : "gh could not list the PRs here: name one by its number" }))
   ]);
   const aheadCommits = parseLog(ahead, true);
   const seen = new Set(aheadCommits.map((c) => c.sha));
@@ -39525,11 +39616,10 @@ async function readTargets(root, signal, exec3 = run) {
 init_config();
 init_depth();
 init_paths();
+init_proc();
 init_repo();
 init_run_context();
-init_spawn();
-import { execFileSync as execFileSync9 } from "node:child_process";
-import { copyFileSync as copyFileSync2, existsSync as existsSync15, mkdtempSync as mkdtempSync4, rmSync as rmSync5, statSync as statSync3, utimesSync as utimesSync2 } from "node:fs";
+import { existsSync as existsSync15, mkdtempSync as mkdtempSync4, rmSync as rmSync5 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { dirname as dirname4, join as join18 } from "node:path";
 import { fileURLToPath as fileURLToPath3, pathToFileURL } from "node:url";
@@ -39576,7 +39666,6 @@ function chooseBaseline(input) {
 init_package();
 init_config();
 init_depth();
-import { spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync14, readFileSync as readFileSync16 } from "node:fs";
 import { join as join17 } from "node:path";
 
@@ -39675,6 +39764,7 @@ function estimateReview(input) {
 // scripts/review/start-plan.ts
 init_mechanical();
 init_paths();
+init_proc();
 init_profiles();
 init_rates();
 init_report();
@@ -39684,7 +39774,7 @@ init_run_records();
 init_history();
 init_target();
 init_ultra_lenses();
-var isAncestor = (root) => (ancestor, head) => spawnSync4("git", ["merge-base", "--is-ancestor", ancestor, head], { cwd: root, stdio: "ignore" }).status === 0;
+var isAncestor = (root) => (ancestor, head) => gitOk(["merge-base", "--is-ancestor", ancestor, head], { cwd: root });
 function planReview(request, sides) {
   const { subject, headless } = request;
   const { root, sh, log, warn } = sides;
@@ -39911,37 +40001,7 @@ function readOnlyDb(root) {
   db.close();
   return void 0;
 }
-function previewSnapshot(parent, staged) {
-  const fixed = "ReviewKit", at2 = "@0 +0000";
-  const dir = mkdtempSync4(join18(tmpdir3(), "reviewkit-preview-index-"));
-  try {
-    const run2 = (args, env4 = process.env) => execFileSync9("git", args, { encoding: "utf8", env: env4, stdio: noInput() }).trim();
-    const index = run2(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-    const copy = join18(dir, "index");
-    if (existsSync15(index)) {
-      const stat = statSync3(index);
-      copyFileSync2(index, copy);
-      utimesSync2(copy, stat.atime, stat.mtime);
-    }
-    const env3 = { ...process.env, GIT_INDEX_FILE: copy };
-    if (!staged) run2(["add", "-A", "--", ":/"], env3);
-    const tree = run2(["write-tree"], env3);
-    if (tree === run2(["rev-parse", `${parent}^{tree}`])) {
-      throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
-    }
-    return run2(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
-      ...process.env,
-      GIT_AUTHOR_NAME: fixed,
-      GIT_AUTHOR_EMAIL: "reviewkit@localhost",
-      GIT_AUTHOR_DATE: at2,
-      GIT_COMMITTER_NAME: fixed,
-      GIT_COMMITTER_EMAIL: "reviewkit@localhost",
-      GIT_COMMITTER_DATE: at2
-    });
-  } finally {
-    rmSync5(dir, { recursive: true, force: true });
-  }
-}
+var previewSnapshot = (parent, staged) => snapshotCommit(parent, staged, { privateIndex: true });
 function detectTarget() {
   const { positionals, values } = inferTarget({ positionals: [], values: {} });
   if (positionals[0]) return { kind: "pr", pr: Number(positionals[0]) };
@@ -39962,10 +40022,7 @@ function previewStart(input) {
   };
   const target = input.target ?? detectTarget();
   const root = repoRoot();
-  const sh = (cmd, args, trim = true) => {
-    const output = execFileSync9(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: noInput() });
-    return trim ? output.trim() : output;
-  };
+  const sh = runner(root);
   const qa = input.purpose === TESTING_PURPOSE;
   const subject = target.kind === "commit" ? { commit: target.rev } : target.kind === "range" ? { range: target.range } : target.kind === "uncommitted" ? { uncommitted: true, staged: target.staged } : String(target.pr);
   const fallbackLabel = target.kind === "pr" ? `PR #${target.pr}` : target.kind === "commit" ? `commit ${target.rev}` : target.kind === "range" ? `range ${target.range}` : `${target.staged ? "staged" : "uncommitted"} changes`;
@@ -40069,9 +40126,9 @@ function tuiBundle(from = dirname4(fileURLToPath3(import.meta.url))) {
   if (!file) throw new Error("reviewkit ui: dist/reviewkit-tui.mjs not found, so the start can't be previewed");
   return file;
 }
-var firstLine = (text2, fallback) => text2.split("\n").map((line) => line.trim()).find(Boolean)?.replace(/^reviewkit run start: /, "") ?? fallback;
+var firstLine2 = (text2, fallback) => text2.split("\n").map((line) => line.trim()).find(Boolean)?.replace(/^reviewkit run start: /, "") ?? fallback;
 function previewEnv(root, objects) {
-  const own = execFileSync9("git", ["rev-parse", "--path-format=absolute", "--git-path", "objects"], { cwd: root, encoding: "utf8", stdio: noInput("pipe") }).trim();
+  const own = git(["rev-parse", "--path-format=absolute", "--git-path", "objects"], { cwd: root, stderr: "pipe" });
   const alternates = [own, process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(":");
   return { ...withoutSession(process.env), GIT_OPTIONAL_LOCKS: "0", GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" };
 }
@@ -40095,7 +40152,7 @@ function previewInChild(root, input, signal, bundle = tuiBundle(), timeoutMs = P
   ).then(({ code, stdout, stderr, error, stopped }) => {
     rmSync5(objects, { recursive: true, force: true });
     if (stopped) throw new Error(`the preview ${stopped}`);
-    if (error || code !== 0) throw new Error(firstLine(stderr, error?.message ?? `the preview exited with ${code}`));
+    if (error || code !== 0) throw new Error(firstLine2(stderr, error?.message ?? `the preview exited with ${code}`));
     try {
       return JSON.parse(stdout);
     } catch {
@@ -40168,9 +40225,9 @@ function TooSmall({ width }) {
   return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { wrap: "wrap", children: `Terminal too small for the review browser: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least. Enlarge it, or q to quit.`.slice(0, width * 4) });
 }
 var NAV_OF = { home: "home", picker: "history", run: "run", start: "start", settings: "settings", usage: "usage" };
-var going_ = (run2) => run2.state !== "finished" && run2.state !== "abandoned";
-function defaultTab(target, run2) {
-  const named = run2 && target.runs.find((one) => one.id === run2);
+var going_ = (run3) => run3.state !== "finished" && run3.state !== "abandoned";
+function defaultTab(target, run3) {
+  const named = run3 && target.runs.find((one) => one.id === run3);
   if (named) return going_(named) ? STAGES3 : RUNS;
   const newest = target.runs.at(-1);
   return newest && going_(newest) ? STAGES3 : targetTabs(target)[0];
@@ -40249,7 +40306,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     setError(void 0);
     push({ name: "usage" });
   };
-  const review = (pr, { run: run2, tab, report: report2 } = {}) => {
+  const review = (pr, { run: run3, tab, report: report2 } = {}) => {
     setError(void 0);
     const target = load(pr);
     if (!target) {
@@ -40257,9 +40314,9 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
       return push({ name: "picker" });
     }
     lastReview.current = pr;
-    push({ name: "run", pr, tab: tab ?? (report2 ? targetTabs(target)[0] : defaultTab(target, run2)), ...run2 ? { run: run2 } : {} });
+    push({ name: "run", pr, tab: tab ?? (report2 ? targetTabs(target)[0] : defaultTab(target, run3)), ...run3 ? { run: run3 } : {} });
   };
-  const prOf2 = (id) => runs.find((run2) => run2.id === id)?.pr;
+  const prOf2 = (id) => runs.find((run3) => run3.id === id)?.pr;
   const report = (id) => {
     const pr = prOf2(id);
     if (pr !== void 0) review(pr, { report: true });
@@ -40280,8 +40337,8 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
       return at2 >= 0 ? all.slice(0, at2 + 1) : [{ name: "home" }];
     });
   };
-  const going = runs.filter((run2) => run2.state !== "finished");
-  const finished = runs.filter((run2) => run2.state === "finished");
+  const going = runs.filter((run3) => run3.state !== "finished");
+  const finished = runs.filter((run3) => run3.state === "finished");
   const latest = (0, import_react48.useMemo)(() => {
     if (!finished[0]) return void 0;
     if (opened?.latest?.run.id === finished[0].id) return opened.latest;
@@ -40294,7 +40351,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   const nav = [
     { id: "home", label: "Home" },
     // Live while a run works; one that only waits for you isn't running (#153).
-    { id: "run", label: "Review", live: going.some((run2) => !waitsForYou(run2)), ...runs.length || screen.name === "run" ? {} : { reason: "no review yet" } },
+    { id: "run", label: "Review", live: going.some((run3) => !waitsForYou(run3)), ...runs.length || screen.name === "run" ? {} : { reason: "no review yet" } },
     { id: "history", label: "History" },
     { id: "usage", label: "Usage" },
     { id: "settings", label: "Settings", ...setup ? {} : { reason: "settings can\u2019t be read here" } }
@@ -40352,7 +40409,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     const setAt = (change) => setStack((all) => all.map((s) => s === at2 ? { ...at2, ...change } : s));
     const onTab = (i) => setAt({ tab: strip[i].label });
     const onBack = back(pick);
-    const stagesRun = target.runs.find((run2) => run2.id === at2.run) ?? target.runs.at(-1);
+    const stagesRun = target.runs.find((run3) => run3.id === at2.run) ?? target.runs.at(-1);
     const commandRun = [...target.runs].reverse().find(going_) ?? stagesRun;
     if (strip[index].label !== STAGES3) {
       return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
@@ -40490,8 +40547,11 @@ init_runs();
 var import_jsx_runtime17 = __toESM(require_jsx_runtime(), 1);
 function repoName(root) {
   const name = basename2(root);
-  const branch = spawnSync5("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, encoding: "utf8", timeout: 2e3 });
-  const head = branch.status === 0 ? branch.stdout.trim() : "";
+  let head = "";
+  try {
+    head = git(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, stderr: "ignore", timeout: 2e3 });
+  } catch {
+  }
   return head && head !== "HEAD" ? `${name} \xB7 ${head}` : name;
 }
 async function main3({ positionals }) {
@@ -40503,9 +40563,9 @@ async function main3({ positionals }) {
     let initial;
     if (id !== void 0) {
       const safe = safeSource(source);
-      const { run: run2 } = safe.progress(id);
-      safe.openTarget(run2.pr);
-      initial = { pr: run2.pr, ...named !== void 0 && parseRunId(named) ? { run: id } : {} };
+      const { run: run3 } = safe.progress(id);
+      safe.openTarget(run3.pr);
+      initial = { pr: run3.pr, ...named !== void 0 && parseRunId(named) ? { run: id } : {} };
     }
     const recolor = MODE === "truecolor" && !PLAIN && process.stdout.isTTY;
     const restore = () => {

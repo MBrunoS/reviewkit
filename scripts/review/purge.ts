@@ -21,22 +21,21 @@
  *   findings, as history, unless `--history` is given: then they go too.
  *   The database itself is shared by every repo, so it stays.
  */
-import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Args } from './args'
+import { gitOk, git as runGit } from './proc'
 import { repoRoot } from './run-context'
 import { openRepoDb } from './db'
 import { purgeable, purgeRepo } from './history'
 import { APP_WORKTREE_PREFIX, olderThan, REVERT_WORKTREE_PREFIX, stopPids, unfiledDrafts, worktreeOwner } from './cleanup'
-import { noInput } from './spawn'
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main({ values }: Args): void {
   const dryRun = values['dry-run'] === true
   const history = values.history === true
-  const git = (args: string[], cwd?: string) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: noInput() }).trim()
+  const git = (args: string[], cwd?: string) => runGit(args, { cwd })
   const root = repoRoot()
 
   const isOurs = (name: string) => name.startsWith(REVERT_WORKTREE_PREFIX) || name.startsWith(APP_WORKTREE_PREFIX)
@@ -115,7 +114,7 @@ export function main({ values }: Args): void {
   }
 
   for (const p of appPids) attempt(p, () => stopPids(p, () => {}))
-  for (const wt of tempWorktrees) attempt(`worktree ${wt}`, () => spawnSync('git', ['worktree', 'remove', '--force', wt], { cwd: root, stdio: 'ignore' }))
+  for (const wt of tempWorktrees) attempt(`worktree ${wt}`, () => gitOk(['worktree', 'remove', '--force', wt], { cwd: root }))
   attempt('git worktree prune', () => git(['worktree', 'prune'], root))
   for (const p of tempEntries) attempt(p, () => rmSync(p, { recursive: true, force: true }))
   for (const r of refs) attempt(`ref ${r}`, () => git(['update-ref', '-d', r], root))

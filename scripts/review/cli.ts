@@ -4,12 +4,12 @@
 // Every command is a row in COMMANDS: its usage line, its options, and a lazy
 // import of the module whose main() runs it. Each command loads only when it
 // runs, and its flags are checked here, the same way for all of them.
-import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs, type ParseArgsConfig } from 'node:util'
 import type { Args } from './args'
+import { gitOk } from './proc'
 import { TESTING_FLAG } from './testing'
 
 /**
@@ -391,7 +391,7 @@ async function openTui(args: Args): Promise<void> {
  */
 function opensTui(): boolean {
   if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.TERM === 'dumb' || process.env.CI) return false
-  return spawnSync('git', ['rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' }).status === 0
+  return gitOk(['rev-parse', '--is-inside-work-tree'], { cwd: process.cwd() })
 }
 
 /** One thing to type: a command, a group's subcommand (`run start`) or a form (`finding file`). */

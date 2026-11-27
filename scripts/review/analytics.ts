@@ -20,7 +20,7 @@ import { existsSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { usageError, type Args } from './args'
 import { dataDir, dbPath } from './repo'
-import { repoRoot } from './run-context'
+import { tryRepoRoot } from './run-context'
 import { escapeHtml, fileName, openFile, reviewPagePath, scriptJson, selfContainedPage, writePage } from './page'
 import { openDb, openRepoDb, type Db } from './db'
 import type { RunFilter } from './history'
@@ -562,14 +562,6 @@ export function reviewPageLinks(runs: { repository: string; id: string }[], out:
     if (existsSync(page)) links[`${repository} ${id}`] = relative(dirname(out), page).split(sep).map(encodeURIComponent).join('/')
   }
   return links
-}
-
-export const tryRepoRoot = () => {
-  try {
-    return repoRoot()
-  } catch {
-    return undefined
-  }
 }
 
 /** `reviewkit status --html`: write the page, and with --open show it. */

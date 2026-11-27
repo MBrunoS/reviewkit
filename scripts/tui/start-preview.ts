@@ -28,8 +28,7 @@
  *   it and the gh or git it waits on, which would otherwise run to the end.
  */
 import { readTargets, type Targets } from './targets'
-import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -37,17 +36,17 @@ import { loadConfig, projectRunsApp } from '../review/config'
 import { LEVELS, type ReviewLevel } from '../review/depth'
 import type { ReviewEstimate } from '../review/estimate'
 import { excludeProblem } from '../review/paths'
+import { git, runner } from '../review/proc'
 import { dbPath, repoKey } from '../review/repo'
 import { repoRoot } from '../review/run-context'
-import { noInput } from '../review/spawn'
 import { changedLines } from '../review/start-diff'
 import { planReview, type PrHead } from '../review/start-plan'
-import { inferTarget, TargetUnresolved, viewPr, type LocalRequest, type Sh } from '../review/start-target'
+import { inferTarget, snapshotCommit, TargetUnresolved, viewPr, type LocalRequest, type Sh } from '../review/start-target'
 import type { Db } from '../review/db'
 import { describeTarget, prKey, short } from '../review/target'
 import { TESTING_PURPOSE } from '../review/testing'
 import { safeText, sanitize } from './model'
-import { runGroup, waitingMessage, withoutSession } from './process-group'
+import { runGroup, waitingMessage, withoutSession } from '../review/process-group'
 import { cliBundle } from './source'
 import type { Purpose, TargetChoice } from './start'
 
@@ -111,38 +110,11 @@ function readOnlyDb(root: string): { db: Db; repo: number } | undefined {
 }
 
 /**
- * Uncommitted work as a commit, as start-target.ts's snapshot makes it (same
- * tree, parent, message and dates, so the same SHA and target key), but from
- * a private copy of the index even for staged work: `git write-tree` on the
- * real index would write its cache back.
+ * Uncommitted work as a commit, as run start makes it (start-target.ts's
+ * snapshotCommit: same tree, parent, message and dates, so the same SHA and
+ * target key), but from a private copy of the index even for staged work.
  */
-export function previewSnapshot(parent: string, staged: boolean): string {
-  const fixed = 'ReviewKit', at = '@0 +0000'
-  const dir = mkdtempSync(join(tmpdir(), 'reviewkit-preview-index-'))
-  try {
-    const run = (args: string[], env: NodeJS.ProcessEnv = process.env) =>
-      execFileSync('git', args, { encoding: 'utf8', env, stdio: noInput() }).trim()
-    const index = run(['rev-parse', '--path-format=absolute', '--git-path', 'index'])
-    const copy = join(dir, 'index')
-    if (existsSync(index)) {
-      const stat = statSync(index)
-      copyFileSync(index, copy)
-      utimesSync(copy, stat.atime, stat.mtime)
-    }
-    const env = { ...process.env, GIT_INDEX_FILE: copy }
-    if (!staged) run(['add', '-A', '--', ':/'], env)
-    const tree = run(['write-tree'], env)
-    if (tree === run(['rev-parse', `${parent}^{tree}`])) {
-      throw new TargetUnresolved(staged ? 'nothing is staged' : 'there are no uncommitted changes')
-    }
-    return run(['commit-tree', tree, '-p', parent, '-m', `ReviewKit snapshot of ${staged ? 'staged' : 'uncommitted'} changes`], {
-      ...process.env, GIT_AUTHOR_NAME: fixed, GIT_AUTHOR_EMAIL: 'reviewkit@localhost', GIT_AUTHOR_DATE: at,
-      GIT_COMMITTER_NAME: fixed, GIT_COMMITTER_EMAIL: 'reviewkit@localhost', GIT_COMMITTER_DATE: at,
-    })
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-}
+export const previewSnapshot = (parent: string, staged: boolean): string => snapshotCommit(parent, staged, { privateIndex: true })
 
 /** The target `run start` with no target picks (start-target.ts's inferTarget), as a choice. It prints what it picked, as run start does. */
 export function detectTarget(): TargetChoice {
@@ -169,11 +141,8 @@ export function previewStart(input: PreviewInput): StartPreview {
   const note = (line: string) => { notes.push(line) }
   const target = input.target ?? detectTarget()
   const root = repoRoot()
-  // From the top of the repository, as run start's runner: pathspecs and `git grep` are relative to the current directory.
-  const sh: Sh = (cmd, args, trim = true) => {
-    const output = execFileSync(cmd, args, { cwd: root, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: noInput() })
-    return trim ? output.trim() : output
-  }
+  // run start's runner (proc.ts), from the top of the repository: pathspecs and `git grep` are relative to the current directory.
+  const sh: Sh = runner(root)
   // A QA run builds on no review and always covers the whole change, as run start's.
   const qa = input.purpose === TESTING_PURPOSE
   const subject: string | LocalRequest = target.kind === 'commit' ? { commit: target.rev }
@@ -291,7 +260,7 @@ const firstLine = (text: string, fallback: string) =>
 
 /** The environment the preview child runs in: optional locks off, and git objects written to `objects` only. */
 export function previewEnv(root: string, objects: string): NodeJS.ProcessEnv {
-  const own = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: root, encoding: 'utf8', stdio: noInput('pipe') }).trim()
+  const own = git(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: root, stderr: 'pipe' })
   const alternates = [own, process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(':')
   return { ...withoutSession(process.env), GIT_OPTIONAL_LOCKS: '0', GIT_OBJECT_DIRECTORY: objects, GIT_ALTERNATE_OBJECT_DIRECTORIES: alternates, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' }
 }
@@ -332,7 +301,7 @@ export function previewInChild(root: string, input: PreviewInput, signal?: Abort
 }
 
 // SESSION_ENV and withoutSession live in process-group.ts, which the review screen's run commands share.
-export { SESSION_ENV, withoutSession } from './process-group'
+export { SESSION_ENV, withoutSession } from '../review/process-group'
 
 /** What `reviewkit run start` did: its exit code and what it printed. */
 export interface StartOutcome { code: number; stdout: string; stderr: string }
