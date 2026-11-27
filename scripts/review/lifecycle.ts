@@ -28,7 +28,10 @@ import { findingsOf, type Finding } from './findings'
 import { SCOPE_RULE } from './scope'
 import { countsAsReview, reviewHistorySql } from './profiles'
 import { codeSpan, escapeInline } from './markdown'
-import { allRows, Refused, reviewRecordOf, runFilterSql, runsOf, reportDone, targetKeyOf, transaction, type Db, type Run, type RunFilter } from './state'
+import { allRows, targetKeyOf, transaction, type Db } from './db'
+import { reviewRecordOf, runsOf, reportDone, type Run } from './run-records'
+import { Refused } from './run-lifecycle'
+import { runFilterSql, type RunFilter } from './history'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
 export const DECISIONS = ['filed', 'dismissed'] as const
@@ -650,7 +653,7 @@ export function findingTracks(db: Db, filter: number | RunFilter) {
  * latest decision and latest lifecycle status. Findings of runs that predate statuses
  * count as unknown. Counts, not a quality score.
  *
- * `filter` is a repository, or which finished runs to read (state.ts). With a
+ * `filter` is a repository, or which finished runs to read (history.ts). With a
  * `since`, only statuses set by runs finished in that window count.
  */
 export function findingStats(db: Db, filter: number | RunFilter) {

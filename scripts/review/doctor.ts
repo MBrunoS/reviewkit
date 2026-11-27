@@ -20,7 +20,7 @@ import { dbPath, normaliseRemote } from './repo'
 import { runnerInScript, RUNNER_LABEL } from './runners'
 import { loadSettings, settingsPath, unfinishedDays } from './settings'
 import { describeSettled, sweepRuns } from './settle'
-import { openRepoDb } from './state'
+import { openRepoDb } from './db'
 
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'note'
 

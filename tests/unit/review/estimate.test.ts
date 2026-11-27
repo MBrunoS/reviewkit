@@ -1,6 +1,7 @@
 import { describeEstimate, estimateInput, estimateReview, type EstimateInput, type StageSample } from '../../../scripts/review/estimate'
 import type { Rates } from '../../../scripts/review/rates'
-import { estimateAgainstActual, type Stage, type UsageRow } from '../../../scripts/review/usage'
+import type { Stage, UsageRow } from '../../../scripts/review/attribution'
+import { estimateAgainstActual } from '../../../scripts/review/usage-format'
 
 const row = (stage: Stage, input: number, model = 'claude-test'): UsageRow =>
   ({ stage, agent: 'claude', model, calls: 1, tokens: { input, cacheWrite: input, cacheRead: 10 * input, output: input / 10 } })

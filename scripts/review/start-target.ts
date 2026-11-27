@@ -22,7 +22,7 @@ import { referencedIssueNumbers } from './paths'
 import { normaliseRemote } from './repo'
 import { commentsQueryArgs, parseClosingIssues, parseReviewComments, type ClosingIssue, type ReviewComments } from './settled'
 import { noInput } from './spawn'
-import type { Run } from './state'
+import type { Run } from './run-records'
 import { commitKey, rangeKey, uncommittedKey } from './target'
 
 /** The PR head moved between the lookup and the fetch, or from the head a caller expected. */

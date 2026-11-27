@@ -16,7 +16,7 @@
  * - `.review/` in every worktree of the repo: reports, and issue drafts that
  *   were never filed (named in the output);
  * - every `refs/review/*` ref;
- * - this repo's unfinished runs in the state database (state.ts), with their
+ * - this repo's unfinished runs in the state database (history.ts), with their
  *   stages, findings and files. Finished runs keep their stages, usage and
  *   findings, as history, unless `--history` is given: then they go too.
  *   The database itself is shared by every repo, so it stays.
@@ -27,7 +27,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Args } from './args'
 import { repoRoot } from './run-context'
-import { openRepoDb, purgeable, purgeRepo } from './state'
+import { openRepoDb } from './db'
+import { purgeable, purgeRepo } from './history'
 import { APP_WORKTREE_PREFIX, olderThan, REVERT_WORKTREE_PREFIX, stopPids, unfiledDrafts, worktreeOwner } from './cleanup'
 import { noInput } from './spawn'
 

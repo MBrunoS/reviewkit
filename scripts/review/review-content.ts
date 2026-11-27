@@ -1,6 +1,6 @@
 /** Complete interchange content. Markdown prose is an authoring input, never the delivery source. */
 import type { Review } from './check-review'
-import type { RenderableReview } from './state'
+import type { RenderableReview } from './run-records'
 import type { ReadingEntry } from './reading-guide'
 import type { ManualCheck } from './manual-checklist'
 import type { SettledNote, SettledRef } from './settled'

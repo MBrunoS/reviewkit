@@ -65,7 +65,7 @@ import { mutationStage } from './settings'
 import { profileOf } from './profiles'
 import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMutations, writeMutationReport, type MutationOutcome } from './mutation-check'
 import { noInput } from './spawn'
-import { projectConfigOf } from './state'
+import { projectConfigOf } from './run-records'
 import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
 import {

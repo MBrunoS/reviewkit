@@ -16,7 +16,10 @@ import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecyc
 import { repoKey } from '../../../scripts/review/repo'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
-import { cancelRun, ensureRepo, getRun, openDb, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stageStep, startRun, usageOf, type Db, type StartRun } from '../../../scripts/review/state'
+import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { getRun, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord } from '../../../scripts/review/run-records'
+import { cancelRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { usageOf } from '../../../scripts/review/history'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.

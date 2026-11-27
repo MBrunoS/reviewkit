@@ -1,7 +1,7 @@
 /**
  * The review run model: which stages a run has, what each one needs before it
  * may begin, and which steps between stage states are allowed. Pure: data in,
- * data out. state.ts stores the result, and stage.ts turns it into commands.
+ * data out. run-lifecycle.ts stores the result, and stage.ts turns it into commands.
  *
  * A stage is `pending`, `running`, `done`, `failed` or `skipped`. Done and
  * skipped both satisfy a later stage's prerequisite; failed does not.

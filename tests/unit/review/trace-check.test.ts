@@ -24,7 +24,7 @@ import {
   type ToolCall,
   type Trace,
 } from '../../../scripts/review/trace-check'
-import { parseClaudeLog, parseCodexLog } from '../../../scripts/review/usage'
+import { parseClaudeLog, parseCodexLog } from '../../../scripts/review/logs'
 
 // Review logs of PR 7, run 7-1, in /repo, written in each host's format: one that keeps every rule, and one that breaks each.
 const FIXTURES = join(__dirname, '../../fixtures/traces')

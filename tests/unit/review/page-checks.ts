@@ -1,4 +1,4 @@
-/** The checks every self-contained page (analytics.ts, review-page.ts) must pass. */
+/** The checks every self-contained page (page.ts's shell, in analytics.ts and review-page.ts) must pass. */
 /** Whatever in the page could make the browser fetch something. */
 export function externalReferences(html: string): string[] {
   const patterns = [

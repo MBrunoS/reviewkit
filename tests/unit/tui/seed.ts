@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { repoKey } from '../../../scripts/review/repo'
 import type { Stage, StageAction } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
-import { ensureRepo, openDb, saveReviewRecord, stageStep, startRun, type Run, type RunConfig } from '../../../scripts/review/state'
+import { ensureRepo, openDb } from '../../../scripts/review/db'
+import { saveReviewRecord, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 import type { Review } from '../../../scripts/tui/model'
 
 /** A git repository with an origin, so repoKey finds the same key the CLI will. */
