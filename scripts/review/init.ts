@@ -79,20 +79,27 @@ export function sessionCommand(agent: Pick<Agent, 'host' | 'install'>, update = 
 
 /**
  * The agent's command line and working directory: everything the launch needs
- * but the process, so a test can check it without starting an agent. The
- * prompt passes the skill what review/references/utilities.md passes it: the
- * absolute `<cli>` and `<root>`, and the entry command. It names the skill by
- * path, so it works even where ReviewKit's skills aren't installed.
+ * but the process, so a test can check it without starting an agent.
+ *
+ * With ReviewKit installed for the agent, the session opens with what you'd
+ * type in it, `/review init` or `$review init`, and the skill finds its own
+ * files, wherever the installation put them. Without, the prompt names the
+ * review-init skill by its path in this installation, and passes it what
+ * review/references/utilities.md passes it: the absolute `<cli>` and `<root>`.
  */
 export function initLaunch({ agent, update, repo, root = toolRoot() }: { agent: Pick<Agent, 'host' | 'install'>; update: boolean; repo: string; root?: string }): { cmd: Host; args: string[]; cwd: string } {
+  return { cmd: agent.host, args: [agent.install ? sessionCommand(agent, update) : skillPrompt(agent, update, repo, root)], cwd: repo }
+}
+
+/** The prompt for an agent without ReviewKit installed: the skill by its path, and the paths it would be given. */
+function skillPrompt(agent: Pick<Agent, 'host' | 'install'>, update: boolean, repo: string, root: string): string {
   const skill = join(root, 'skills', 'review-init', 'SKILL.md')
   const cli = join(root, 'bin', 'reviewkit')
   const entry = sessionCommand(agent).replace(/ init$/, '')
-  const prompt = [
+  return [
     `Set up ReviewKit for the repository at ${JSON.stringify(repo)}: read and follow the review-init skill at ${JSON.stringify(skill)}${update ? ' with --update' : ''}.`,
     `Use ${JSON.stringify(cli)} as <cli> and ${JSON.stringify(root)} as <root>; <entry> is ${entry}.`,
   ].join('\n')
-  return { cmd: agent.host, args: [prompt], cwd: repo }
 }
 
 /** One answer to "how do you want to run it?". */
@@ -112,7 +119,7 @@ export function initChoices(agents: Agent[], { update, repo, root }: { update: b
   const installed = ordered.filter((agent) => agent.install)
   const start: Choice[] = ordered.filter((agent) => agent.runnable).map((agent) => ({
     kind: 'start', agent, label: `Start ${AGENT_NAME[agent.host]} here`,
-    hint: agent.install ? undefined : "ReviewKit's skills aren't installed for it; it reads them from the clone",
+    hint: agent.install ? `opens with ${sessionCommand(agent, update)}` : "ReviewKit's skills aren't installed for it; it's pointed at the skill's file",
   }))
   const copy: Choice[] = installed.length
     ? installed.map((agent) => {
@@ -120,7 +127,7 @@ export function initChoices(agents: Agent[], { update, repo, root }: { update: b
       return { kind: 'copy', agent, text, label: `I'll run it myself: copy ${text}`, hint: `in ${AGENT_NAME[agent.host]}, in this repository` }
     })
     : ordered.slice(0, 1).map((agent) => ({
-      kind: 'copy', agent, text: initLaunch({ agent, update, repo, root }).args[0],
+      kind: 'copy', agent, text: skillPrompt(agent, update, repo, root ?? toolRoot()),
       label: "I'll run it myself: copy the prompt", hint: 'paste it into an agent session in this repository',
     }))
   return [...start, ...copy, { kind: 'cancel', label: 'Cancel' }]

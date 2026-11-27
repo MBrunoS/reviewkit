@@ -43003,14 +43003,16 @@ function sessionCommand(agent, update = false) {
   return `${entry} init${update ? " --update" : ""}`;
 }
 function initLaunch({ agent, update, repo, root = toolRoot() }) {
+  return { cmd: agent.host, args: [agent.install ? sessionCommand(agent, update) : skillPrompt(agent, update, repo, root)], cwd: repo };
+}
+function skillPrompt(agent, update, repo, root) {
   const skill = join41(root, "skills", "review-init", "SKILL.md");
   const cli = join41(root, "bin", "reviewkit");
   const entry = sessionCommand(agent).replace(/ init$/, "");
-  const prompt = [
+  return [
     `Set up ReviewKit for the repository at ${JSON.stringify(repo)}: read and follow the review-init skill at ${JSON.stringify(skill)}${update ? " with --update" : ""}.`,
     `Use ${JSON.stringify(cli)} as <cli> and ${JSON.stringify(root)} as <root>; <entry> is ${entry}.`
   ].join("\n");
-  return { cmd: agent.host, args: [prompt], cwd: repo };
 }
 function initChoices(agents, { update, repo, root }) {
   const ordered = [...agents].sort((a2, b3) => Number(Boolean(b3.install)) - Number(Boolean(a2.install)));
@@ -43019,7 +43021,7 @@ function initChoices(agents, { update, repo, root }) {
     kind: "start",
     agent,
     label: `Start ${AGENT_NAME[agent.host]} here`,
-    hint: agent.install ? void 0 : "ReviewKit's skills aren't installed for it; it reads them from the clone"
+    hint: agent.install ? `opens with ${sessionCommand(agent, update)}` : "ReviewKit's skills aren't installed for it; it's pointed at the skill's file"
   }));
   const copy = installed2.length ? installed2.map((agent) => {
     const text4 = sessionCommand(agent, update);
@@ -43027,7 +43029,7 @@ function initChoices(agents, { update, repo, root }) {
   }) : ordered.slice(0, 1).map((agent) => ({
     kind: "copy",
     agent,
-    text: initLaunch({ agent, update, repo, root }).args[0],
+    text: skillPrompt(agent, update, repo, root ?? toolRoot()),
     label: "I'll run it myself: copy the prompt",
     hint: "paste it into an agent session in this repository"
   }));

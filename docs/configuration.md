@@ -276,7 +276,7 @@ Drafts both project files for the repository it runs in:
 Run it again with `--update` to revise existing files; it proposes changes as a diff.
 
 From a terminal, run `reviewkit init`. The setup needs an agent, so it says why, then asks how to run it:
-- **Start Claude Code or Codex here.** It offers each agent on your PATH, the ones with ReviewKit installed first, and starts an interactive session in the repository told to follow this skill.
+- **Start Claude Code or Codex here.** It offers each agent on your PATH, the ones with ReviewKit installed first, and starts an interactive session in the repository that opens with the in-session command below. For an agent without ReviewKit installed, the session is pointed at this skill's file instead.
 - **Run it yourself.** It copies the in-session command (`/review init`, `/reviewkit:review init` or `$review init`, for how ReviewKit is installed) for you to run in your agent.
 
 `--host claude|codex` skips the question and starts that agent. `--update` is passed on. It creates your personal settings first if they're missing. It needs a terminal; inside a session, use `review init`.
