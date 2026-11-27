@@ -69,13 +69,13 @@ From inside the repository the PR belongs to:
 | --- | --- | --- |
 | `/reviewkit:review <N>` | `$review <N>` | Every stage, then a draft report. It may offer a hand-off, which is checks only a person can do |
 | `/reviewkit:review <N> --finish` | `$review <N> --finish` | After the hand-off: merges your results into the final report, from any session |
-| `/reviewkit:review <N> --post` | `$review <N> --post` | Same, and at the end offers to post the report as a PR comment |
+| `/reviewkit:review <N> --post` | `$review <N> --post` | Same, and at the end offers to post the report as a PR comment. Saying "post it" later works too, even once the review has finished |
 
 Which target, level and purpose fits a change, and what routing picks on its own: [Choosing a review](choosing-a-review.md).
 
 You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch", "I fixed it, check again" or "here's what I found in the manual checks", and it runs the matching command. With no PR number, it reviews the branch's open PR, or else your uncommitted changes, or else the branch's commits since the default branch, and says which it picked.
 
-**A review you walked away from.** When you read the draft report and never came back to finish, the run stays active. If it left you nothing to do (no hand-off pending, no manual check without a result, no issue drafts), `reviewkit run finish <run>` closes it from the command line: it records the finding statuses and the usage, renders the final report and marks the run finished, so the next review builds on it. It never posts or files anything; otherwise it says what still needs you. `reviewkit run cancel <run>` instead abandons an unfinished run and keeps its work.
+**A review you walked away from.** Once the report is delivered, a review that leaves you nothing to do (no hand-off pending, no manual check without a result, no issue drafts, no `--post`) finishes on its own: it records the finding statuses and the usage, renders the final report and marks the run finished, so the next review builds on it. One that does need you waits for you, and says what for ("2 issue drafts"): `reviewkit status <N>` and `reviewkit ui` show it, and `--finish` in your agent closes it. `reviewkit run finish <run>` closes a delivered run from the command line once nothing needs you; it never posts or files anything, and otherwise says what still needs you. A run left waiting or idle for a week (`retention.unfinishedDays`), or whose PR closed or moved on, is settled at the next start or `reviewkit cleanup`: finished with what it left undone if its report was delivered, else abandoned as stale. `reviewkit run cancel <run>` abandons an unfinished run and keeps its work.
 
 **Reviewing again** covers only the commits since the last finished review, unless you ask for `--full` ([Choosing a review](choosing-a-review.md#reviewing-again)).
 

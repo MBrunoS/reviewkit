@@ -258,6 +258,54 @@ describe('removeClosedPrs', () => {
   })
 })
 
+describe('settling runs at start (#153)', () => {
+  it('reads the open PRs with their heads, and settles a closed PR\'s run before cleaning it', () => {
+    const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
+    try {
+      const { db, repo } = openRepoDb(root)
+      const start = (pr: number) => {
+        const result = startRun(db, { repo, pr, root, base: 'b', mergeBase: 'b', head: 'a'.repeat(40), level: 'standard', incremental: false, previous: null, skip: {}, coordinatorSession: '11111111-2222-3333-4444-555555555555', waitingFor: 'confirmation' })
+        if (!('started' in result)) throw new Error('expected a new run')
+        return result.started
+      }
+      const closed = start(999997)
+      const open = start(999998)
+      db.close()
+      vi.mocked(spawnSync).mockImplementation((command) => ({
+        status: 0, stdout: command === 'gh' ? `999998 ${'a'.repeat(40)}\n` : '', stderr: '',
+      } as ReturnType<typeof spawnSync>))
+      const log: string[] = []
+
+      expect(removeClosedPrs(root, undefined, (m) => log.push(m))).toBe(true)
+
+      const gh = vi.mocked(spawnSync).mock.calls.find(([command]) => command === 'gh')!
+      expect(gh[1]).toEqual(expect.arrayContaining(['--json', 'number,headRefOid']))
+      expect(log).toContain(`run ${closed.id}: abandoned as stale: PR #999997 is closed`)
+      const after = openRepoDb(root)
+      try {
+        expect(runsOf(after.db, after.repo, 999997)).toEqual([])
+        expect(runsOf(after.db, after.repo, 999998)).toMatchObject([{ id: open.id, state: 'active', waitingFor: 'confirmation' }])
+      } finally { after.db.close() }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses an open-PR list it cannot read whole', () => {
+    const root = mkdtempSync(join(tmpdir(), 'review-cleanup-'))
+    try {
+      mkdirSync(join(root, '.review', 'pr-999997'), { recursive: true })
+      vi.mocked(spawnSync).mockImplementation((command) => ({ status: 0, stdout: command === 'gh' ? '999998 not-a-sha\n' : '', stderr: '' } as ReturnType<typeof spawnSync>))
+      const log: string[] = []
+      expect(removeClosedPrs(root, undefined, (m) => log.push(m))).toBe(false)
+      expect(log).toContain('cleanup skipped: could not get a complete list of open PRs')
+      expect(existsSync(join(root, '.review', 'pr-999997'))).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('workspaces another state database owns', () => {
   const closedEverywhere = () => {
     vi.mocked(execFileSync).mockImplementation((_, args) => args?.[0] === 'for-each-ref' ? 'refs/review/pr-999997\nrefs/review/pr-999998\n' : '')

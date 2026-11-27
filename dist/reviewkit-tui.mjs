@@ -21740,9 +21740,9 @@ function mergeSettings(partial, strict = true) {
   else if (strict && partial.rates !== void 0 && partial.rates !== null) throw new Error("rates must be an absolute path to a rates file, or null");
   if (isObject(partial.retention)) {
     for (const [key, value] of Object.entries(partial.retention)) {
-      if (key === "perPr" || key === "days") {
+      if (key === "perPr" || key === "days" || key === "unfinishedDays") {
         if (value === null) continue;
-        if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+        if (typeof value === "number" && Number.isSafeInteger(value) && value >= (key === "unfinishedDays" ? 1 : 0)) {
           settings.retention[key] = value;
           continue;
         }
@@ -21961,7 +21961,7 @@ function currentRoot() {
     return null;
   }
 }
-var DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount, SETTINGS_OFF;
+var DEFAULT_UNFINISHED_DAYS, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount, SETTINGS_OFF;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
@@ -21972,6 +21972,7 @@ var init_settings = __esm({
     init_run_context();
     init_target();
     init_verification();
+    DEFAULT_UNFINISHED_DAYS = 7;
     DEFAULT_CONTEXT_LIMITS = {
       intentChars: 12e3,
       signalsChars: 16e3,
@@ -23344,6 +23345,10 @@ function openDb(path) {
         if (version < DISMISSAL_KINDS_SCHEMA_VERSION) {
           db.exec("ALTER TABLE finding_status ADD COLUMN dismissal_kind TEXT CHECK (dismissal_kind IN ('contradicted', 'decided', 'not-worth-it'))");
         }
+        if (version < WAITING_REASON_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN waiting_reason TEXT;
+          ALTER TABLE runs ADD COLUMN waiting_since TEXT;
+        `);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -23439,6 +23444,9 @@ function stagesOf(db, run2) {
 function reportDone(db, key) {
   return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
 }
+function reportDoneAt(db, key) {
+  return db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key)?.ended_at ?? void 0;
+}
 function recordArtifacts(db, run2, files) {
   recordArtifactHashes(db, run2, hashArtifacts(join10(run2.root, run2.workspace), files));
 }
@@ -23522,6 +23530,8 @@ function runDetails(db, run2, stages) {
     activity,
     coordinatorSession: run2.coordinatorSession,
     waitingFor: state === "active" ? run2.waitingFor : void 0,
+    ...state === "active" && run2.waitingFor && run2.waitingReason ? { waitingReason: run2.waitingReason } : {},
+    ...state === "active" && run2.waitingFor && run2.waitingSince ? { waitingSince: run2.waitingSince } : {},
     disposition,
     dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run2.dispositionDetail : void 0,
     dispositionAt: expired ? new Date(run2.headlessLeaseUntil).toISOString() : stopped ? run2.dispositionAt : void 0,
@@ -23546,7 +23556,7 @@ function runFilterSql({ repo, pr, since }, alias = "r") {
   }
   return { where: clauses.join(" AND "), params };
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now, toRun, Refused, leaseExpired, sha256;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now, toRun, Refused, leaseExpired, sha256;
 var init_state = __esm({
   "scripts/review/state.ts"() {
     "use strict";
@@ -23651,7 +23661,8 @@ CREATE TABLE run_sequences (
     INLINE_REASON_SCHEMA_VERSION = 20;
     TARGETS_SCHEMA_VERSION = 21;
     DISMISSAL_KINDS_SCHEMA_VERSION = 22;
-    SCHEMA_VERSION = DISMISSAL_KINDS_SCHEMA_VERSION;
+    WAITING_REASON_SCHEMA_VERSION = 23;
+    SCHEMA_VERSION = WAITING_REASON_SCHEMA_VERSION;
     allRows = (statement, ...params) => statement.all(...params);
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -23672,6 +23683,8 @@ CREATE TABLE run_sequences (
       ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
       coordinatorSession: r.coordinator_session ?? void 0,
       waitingFor: r.waiting_for ?? void 0,
+      ...r.waiting_for && r.waiting_reason ? { waitingReason: r.waiting_reason } : {},
+      ...r.waiting_for && r.waiting_since ? { waitingSince: r.waiting_since } : {},
       disposition: r.disposition ?? void 0,
       dispositionAt: r.disposition_at ?? void 0,
       dispositionDetail: r.disposition_detail ?? void 0,
@@ -23853,6 +23866,306 @@ var init_stage_yield = __esm({
   }
 });
 
+// scripts/review/revert-job.ts
+import { existsSync as existsSync9, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync11, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { join as join11 } from "node:path";
+function revertOff(run2, settingOn) {
+  const off = profileOf(run2).noRevertCheck;
+  if (off) return off;
+  if (run2.mode === "headless") return "headless review does not run PR code";
+  if (kindOf(run2.target) === "uncommitted") return UNCOMMITTED_REVERT;
+  if (!(run2.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
+  return void 0;
+}
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+  try {
+    const stat = readFileSync11(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
+  } catch {
+    return true;
+  }
+}
+function newestOwner(dir) {
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return void 0;
+  }
+  const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number));
+  if (generation === 0) return void 0;
+  let pid = 0;
+  try {
+    pid = JSON.parse(readFileSync11(join11(dir, String(generation)), "utf8")).pid;
+  } catch {
+  }
+  return { generation, pid, released: names.includes(`${generation}.released`) };
+}
+function liveJob(ws) {
+  const owner = newestOwner(join11(ws, REVERT_LOCK));
+  return owner && live(owner) ? { pid: owner.pid } : void 0;
+}
+var REVERT_LOCK, live;
+var init_revert_job = __esm({
+  "scripts/review/revert-job.ts"() {
+    "use strict";
+    init_settings();
+    init_target();
+    init_profiles();
+    REVERT_LOCK = "revert-check.lock";
+    live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
+  }
+});
+
+// scripts/review/compare.ts
+var init_compare = __esm({
+  "scripts/review/compare.ts"() {
+    "use strict";
+    init_target();
+    init_args();
+    init_config();
+    init_fingerprint();
+    init_rates();
+    init_run_context();
+    init_runs();
+    init_state();
+    init_usage();
+  }
+});
+
+// scripts/review/stats-export.ts
+var TOKEN_COLUMNS, CSV_COLUMNS, CSV_KINDS;
+var init_stats_export = __esm({
+  "scripts/review/stats-export.ts"() {
+    "use strict";
+    init_compare();
+    init_config();
+    init_fast_approval();
+    init_findings();
+    init_lifecycle();
+    init_depth();
+    init_profiles();
+    init_lite_misses();
+    init_scope();
+    init_stage_yield();
+    init_state();
+    init_usage();
+    TOKEN_COLUMNS = ["calls", "input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens", "total_tokens"];
+    CSV_COLUMNS = {
+      runs: [
+        "repository",
+        "run",
+        "pr",
+        "base",
+        "merge_base",
+        "head",
+        "level",
+        "mode",
+        "incremental",
+        "previous",
+        "version",
+        "host",
+        "subagents",
+        "diff_bytes",
+        "budget_tokens",
+        "expected_paths",
+        "outside_paths",
+        "started_at",
+        "finished_at",
+        "automated_ms",
+        "concurrent_ms",
+        "handoff_ms",
+        "before_finish_ms",
+        "finish_ms",
+        "usage_collected_at",
+        ...TOKEN_COLUMNS,
+        "usage_gaps",
+        "findings",
+        "blocker",
+        "should_fix",
+        "test_improvement",
+        "follow_up",
+        "new",
+        "still_there",
+        "resolved",
+        "filed",
+        "dismissed",
+        "estimate_basis",
+        "estimated_input_tokens",
+        "routing",
+        "automatic_level",
+        "lite_suggested",
+        "escalates",
+        "lite_misses",
+        "fast_approval",
+        "fast_approval_ready_misses"
+      ],
+      stages: [
+        "repository",
+        "run",
+        "pr",
+        "level",
+        "incremental",
+        "stage",
+        "state",
+        "reason",
+        "model",
+        "started_at",
+        "ended_at",
+        "elapsed_ms",
+        ...TOKEN_COLUMNS,
+        "usage_models"
+      ],
+      findings: [
+        "repository",
+        "run",
+        "pr",
+        "head",
+        "level",
+        "incremental",
+        "finding_id",
+        "category",
+        "risk",
+        "rule",
+        "path",
+        "start_line",
+        "end_line",
+        "quote",
+        "verification",
+        "models",
+        "status",
+        "decision",
+        "reason",
+        "stages",
+        "dismissal_kind"
+      ]
+    };
+    CSV_KINDS = Object.keys(CSV_COLUMNS);
+  }
+});
+
+// scripts/review/analytics.ts
+var init_analytics = __esm({
+  "scripts/review/analytics.ts"() {
+    "use strict";
+    init_target();
+    init_args();
+    init_repo();
+    init_run_context();
+    init_state();
+    init_stats();
+    init_stats_export();
+  }
+});
+
+// scripts/review/stats.ts
+var STATS_USAGE;
+var init_stats = __esm({
+  "scripts/review/stats.ts"() {
+    "use strict";
+    init_args();
+    init_repo();
+    init_run_context();
+    init_settled();
+    init_state();
+    init_analytics();
+    init_stats_export();
+    STATS_USAGE = `usage: reviewkit status [--verbose | --json | --csv ${CSV_KINDS.join("|")} | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]`;
+  }
+});
+
+// scripts/review/tool-root.ts
+var init_tool_root = __esm({
+  "scripts/review/tool-root.ts"() {
+    "use strict";
+  }
+});
+
+// scripts/review/stage-spec.ts
+var init_stage_spec = __esm({
+  "scripts/review/stage-spec.ts"() {
+    "use strict";
+    init_target();
+    init_args();
+    init_tool_root();
+    init_depth();
+    init_run_context();
+    init_runs();
+    init_budget();
+    init_evidence();
+    init_settings();
+    init_lifecycle();
+    init_paths();
+    init_state();
+    init_settled();
+    init_fast_approval();
+    init_verification();
+    init_ultra_lenses();
+    init_revert_job();
+    init_profiles();
+    init_profiles();
+  }
+});
+
+// scripts/review/stage.ts
+var init_stage = __esm({
+  "scripts/review/stage.ts"() {
+    "use strict";
+    init_profiles();
+    init_target();
+    init_stats();
+    init_usage();
+    init_stage_spec();
+    init_budget();
+    init_fast_approval();
+    init_check_review();
+    init_args();
+    init_lifecycle();
+    init_run_context();
+    init_report();
+    init_finish_refusal();
+    init_check_report();
+    init_runs();
+    init_state();
+    init_verification();
+    init_settings();
+    init_ultra_lenses();
+  }
+});
+
+// scripts/review/run-finish.ts
+var init_run_finish = __esm({
+  "scripts/review/run-finish.ts"() {
+    "use strict";
+    init_args();
+    init_finish_refusal();
+    init_report();
+    init_run_context();
+    init_runs();
+    init_stage();
+    init_state();
+    init_usage();
+  }
+});
+
+// scripts/review/settle.ts
+var init_settle = __esm({
+  "scripts/review/settle.ts"() {
+    "use strict";
+    init_finish_refusal();
+    init_run_finish();
+    init_settings();
+    init_target();
+    init_state();
+  }
+});
+
 // scripts/review/cleanup.ts
 function unfiledDrafts(drafts) {
   return Object.entries(drafts).filter(([, body]) => !/^Filed: https?:\/\/\S+/m.test(body)).map(([name]) => name).sort();
@@ -23866,10 +24179,99 @@ var init_cleanup = __esm({
     init_run_context();
     init_runs();
     init_settings();
+    init_settle();
     init_state();
     init_target();
     init_spawn();
     HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
+  }
+});
+
+// scripts/review/finish-refusal.ts
+import { existsSync as existsSync10, readdirSync as readdirSync2, readFileSync as readFileSync12 } from "node:fs";
+import { join as join12 } from "node:path";
+function guardFinish(run2, action) {
+  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run2.id) {
+    throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
+  }
+  if (action === "begin" && run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
+    try {
+      requireHumanConfirmation(join12(run2.root, run2.workspace));
+    } catch (error) {
+      throw new Refused(error.message);
+    }
+  }
+}
+function finishRefusal(db, run2) {
+  return finishBlocker(db, run2)?.message;
+}
+function finishBlocker(db, run2) {
+  const state = deliveryBlocker(db, run2);
+  if (state) return state;
+  const stages = stagesOf(db, run2.key);
+  const handoff2 = stages.find(({ stage }) => stage === "handoff");
+  if (handoff2 && handoff2.state !== "done" && handoff2.state !== "skipped") {
+    return { message: `run ${run2.id}'s hand-off is ${handoff2.state}; it needs the reviewer, so finish it in your agent`, waiting: `hand-off ${handoff2.state}` };
+  }
+  const finish = stages.find(({ stage }) => stage === "finish");
+  if (finish && finish.state !== "pending") return { message: `run ${run2.id}'s finish stage is ${finish.state}; finish it in your agent`, waiting: `closeout ${finish.state}` };
+  try {
+    guardFinish(run2, "begin");
+  } catch (error) {
+    return { message: error.message, waiting: "your results on the headless draft" };
+  }
+  return personNeeded(db, run2);
+}
+function deliveryBlocker(db, run2) {
+  if (run2.state === "finished") return { message: `run ${run2.id} is already finished` };
+  if (run2.state !== "active") return { message: `run ${run2.id} is ${run2.disposition ? `${run2.state} (${run2.disposition})` : run2.state}; only an active run can be finished` };
+  if (leaseExpired(run2)) return { message: `run ${run2.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it` };
+  if (run2.headlessLeaseUntil !== void 0) return { message: `the headless launcher still holds run ${run2.id}; wait for it to publish its draft, or cancel the run` };
+  if (run2.waitingFor === "confirmation") return { message: `run ${run2.id} is waiting for its estimate to be confirmed; it has no report to finish` };
+  if (!reportDone(db, run2.key)) return { message: `run ${run2.id} has no finished report yet; resume it in your agent, or cancel it` };
+  const running2 = stagesOf(db, run2.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
+  if (running2.length) return { message: `${running2.join(", ")} ${running2.length === 1 ? "is" : "are"} still running in run ${run2.id}; let the session finish it, or cancel the run` };
+  return void 0;
+}
+function personNeeded(db, run2) {
+  const ws = join12(run2.root, run2.workspace);
+  if (!hasStructuredReview(db, run2)) return { message: `run ${run2.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (an older report)" };
+  let prose;
+  try {
+    prose = JSON.parse(readFileSync12(join12(ws, "report-prose.json"), "utf8"));
+    if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("not an object");
+  } catch {
+    return { message: `run ${run2.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (report-prose.json unreadable)" };
+  }
+  if (typeof prose.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return { message: `run ${run2.id}'s hand-off is pending; give your agent the checklist results`, waiting: "hand-off pending" };
+  if (prose.manualChecks !== void 0) {
+    if (manualCheckProblems(prose.manualChecks).length) return { message: `run ${run2.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: "closeout in your agent (manual checks unreadable)" };
+    const checklist = join12(ws, "checklist.md");
+    const checks2 = existsSync10(checklist) ? checklistResults(prose.manualChecks, readFileSync12(checklist, "utf8")) : prose.manualChecks;
+    const open = checks2.filter((check2) => check2.result?.status !== "pass" && check2.result?.status !== "skip");
+    if (open.length) {
+      const failed = open.filter((check2) => check2.result?.status === "fail");
+      return failed.length ? { message: `manual check${failed.length === 1 ? "" : "s"} ${failed.map((check2) => check2.id).join(", ")} failed; your agent turns a failure into a finding, so finish it there`, waiting: `${plural2(failed.length, "failed manual check")} to record` } : { message: `manual check${open.length === 1 ? "" : "s"} ${open.map((check2) => check2.id).join(", ")} ${open.length === 1 ? "has" : "have"} no result; record pass or skip in checklist.md, or finish it in your agent`, waiting: `${plural2(open.length, "manual check")} without a result` };
+    }
+  }
+  const issues = join12(ws, "issues");
+  if (existsSync10(issues)) {
+    const drafts = Object.fromEntries(readdirSync2(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync12(join12(issues, name), "utf8")]));
+    const unfiled = unfiledDrafts(drafts);
+    if (unfiled.length) return { message: `run ${run2.id} has ${unfiled.length} unfiled issue draft${unfiled.length === 1 ? "" : "s"} (${unfiled.join(", ")}); your agent offers to file them`, waiting: plural2(unfiled.length, "issue draft") };
+  }
+  return void 0;
+}
+var plural2;
+var init_finish_refusal = __esm({
+  "scripts/review/finish-refusal.ts"() {
+    "use strict";
+    init_check_review();
+    init_cleanup();
+    init_manual_checklist();
+    init_report();
+    init_state();
+    plural2 = (n, word2) => `${n} ${word2}${n === 1 ? "" : "s"}`;
   }
 });
 
@@ -33818,7 +34220,7 @@ var noRuns = () => ({
   active: 0,
   preparing: 0,
   interrupted: { total: 0, failed: 0, interrupted: 0, unknown: 0 },
-  abandoned: { total: 0, cancelled: 0, replaced: 0, setupFailed: 0, unknown: 0 }
+  abandoned: { total: 0, cancelled: 0, replaced: 0, setupFailed: 0, stale: 0, unknown: 0 }
 });
 function countRun(counts, state, disposition) {
   counts.total++;
@@ -33828,7 +34230,7 @@ function countRun(counts, state, disposition) {
     counts.interrupted[disposition === "failed" || disposition === "interrupted" ? disposition : "unknown"]++;
   } else {
     counts.abandoned.total++;
-    const kind = disposition === "cancelled" || disposition === "replaced" ? disposition : disposition === "setup failed" ? "setupFailed" : "unknown";
+    const kind = disposition === "cancelled" || disposition === "replaced" || disposition === "stale" ? disposition : disposition === "setup failed" ? "setupFailed" : "unknown";
     counts.abandoned[kind]++;
   }
 }
@@ -33921,135 +34323,11 @@ function repoOverview(db, repo) {
 
 // scripts/tui/source.ts
 init_profiles();
-
-// scripts/review/revert-job.ts
-init_settings();
-init_target();
-init_profiles();
-import { existsSync as existsSync9, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync11, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join11 } from "node:path";
-var REVERT_LOCK = "revert-check.lock";
-function revertOff(run2, settingOn) {
-  const off = profileOf(run2).noRevertCheck;
-  if (off) return off;
-  if (run2.mode === "headless") return "headless review does not run PR code";
-  if (kindOf(run2.target) === "uncommitted") return UNCOMMITTED_REVERT;
-  if (!(run2.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
-  return void 0;
-}
-function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-  try {
-    const stat = readFileSync11(`/proc/${pid}/stat`, "utf8");
-    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
-  } catch {
-    return true;
-  }
-}
-function newestOwner(dir) {
-  let names;
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return void 0;
-  }
-  const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number));
-  if (generation === 0) return void 0;
-  let pid = 0;
-  try {
-    pid = JSON.parse(readFileSync11(join11(dir, String(generation)), "utf8")).pid;
-  } catch {
-  }
-  return { generation, pid, released: names.includes(`${generation}.released`) };
-}
-var live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
-function liveJob(ws) {
-  const owner = newestOwner(join11(ws, REVERT_LOCK));
-  return owner && live(owner) ? { pid: owner.pid } : void 0;
-}
-
-// scripts/tui/source.ts
+init_revert_job();
 init_run_context();
 init_runs();
 init_settings();
-
-// scripts/review/finish-refusal.ts
-init_check_review();
-init_cleanup();
-init_manual_checklist();
-init_report();
-init_state();
-import { existsSync as existsSync10, readdirSync as readdirSync2, readFileSync as readFileSync12 } from "node:fs";
-import { join as join12 } from "node:path";
-function guardFinish(run2, action) {
-  if (run2.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run2.id) {
-    throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
-  }
-  if (action === "begin" && run2.mode === "headless" && run2.headlessLeaseUntil === void 0) {
-    try {
-      requireHumanConfirmation(join12(run2.root, run2.workspace));
-    } catch (error) {
-      throw new Refused(error.message);
-    }
-  }
-}
-function finishRefusal(db, run2) {
-  if (run2.state === "finished") return `run ${run2.id} is already finished`;
-  if (run2.state !== "active") return `run ${run2.id} is ${run2.disposition ? `${run2.state} (${run2.disposition})` : run2.state}; only an active run can be finished`;
-  if (leaseExpired(run2)) return `run ${run2.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it`;
-  if (run2.headlessLeaseUntil !== void 0) return `the headless launcher still holds run ${run2.id}; wait for it to publish its draft, or cancel the run`;
-  if (run2.waitingFor === "confirmation") return `run ${run2.id} is waiting for its estimate to be confirmed; it has no report to finish`;
-  if (!reportDone(db, run2.key)) return `run ${run2.id} has no finished report yet; resume it in your agent, or cancel it`;
-  const stages = stagesOf(db, run2.key);
-  const running2 = stages.filter(({ state }) => state === "running").map(({ stage }) => stage);
-  if (running2.length) return `${running2.join(", ")} ${running2.length === 1 ? "is" : "are"} still running in run ${run2.id}; let the session finish it, or cancel the run`;
-  const handoff2 = stages.find(({ stage }) => stage === "handoff");
-  if (handoff2 && handoff2.state !== "done" && handoff2.state !== "skipped") return `run ${run2.id}'s hand-off is ${handoff2.state}; it needs the reviewer, so finish it in your agent`;
-  const finish = stages.find(({ stage }) => stage === "finish");
-  if (finish && finish.state !== "pending") return `run ${run2.id}'s finish stage is ${finish.state}; finish it in your agent`;
-  try {
-    guardFinish(run2, "begin");
-  } catch (error) {
-    return error.message;
-  }
-  return personNeeded(db, run2);
-}
-function personNeeded(db, run2) {
-  const ws = join12(run2.root, run2.workspace);
-  if (!hasStructuredReview(db, run2)) return `run ${run2.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`;
-  let prose;
-  try {
-    prose = JSON.parse(readFileSync12(join12(ws, "report-prose.json"), "utf8"));
-    if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("not an object");
-  } catch {
-    return `run ${run2.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`;
-  }
-  if (typeof prose.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return `run ${run2.id}'s hand-off is pending; give your agent the checklist results`;
-  if (prose.manualChecks !== void 0) {
-    if (manualCheckProblems(prose.manualChecks).length) return `run ${run2.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`;
-    const checklist = join12(ws, "checklist.md");
-    const checks2 = existsSync10(checklist) ? checklistResults(prose.manualChecks, readFileSync12(checklist, "utf8")) : prose.manualChecks;
-    const open = checks2.filter((check2) => check2.result?.status !== "pass" && check2.result?.status !== "skip");
-    if (open.length) {
-      const failed = open.filter((check2) => check2.result?.status === "fail");
-      return failed.length ? `manual check${failed.length === 1 ? "" : "s"} ${failed.map((check2) => check2.id).join(", ")} failed; your agent turns a failure into a finding, so finish it there` : `manual check${open.length === 1 ? "" : "s"} ${open.map((check2) => check2.id).join(", ")} ${open.length === 1 ? "has" : "have"} no result; record pass or skip in checklist.md, or finish it in your agent`;
-    }
-  }
-  const issues = join12(ws, "issues");
-  if (existsSync10(issues)) {
-    const drafts = Object.fromEntries(readdirSync2(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync12(join12(issues, name), "utf8")]));
-    const unfiled = unfiledDrafts(drafts);
-    if (unfiled.length) return `run ${run2.id} has ${unfiled.length} unfiled issue draft${unfiled.length === 1 ? "" : "s"} (${unfiled.join(", ")}); your agent offers to file them`;
-  }
-  return void 0;
-}
-
-// scripts/tui/source.ts
+init_finish_refusal();
 init_state();
 init_target();
 init_usage();
@@ -34188,9 +34466,16 @@ function findingCounts(findings) {
   return counts;
 }
 var resolvedText = (finding) => finding.resolvedBy ? `resolved in ${runRef(finding.resolvedBy)}` : "resolved";
+function waitsForYou(run2) {
+  if (run2.state !== "active") return void 0;
+  if (run2.waitingFor === "confirmation") return run2.waitingReason ?? "confirm the estimate";
+  if (run2.waitingFor || run2.deliveredAt) return run2.waitingReason ?? "closeout";
+  return void 0;
+}
 function runState(run2) {
+  if (run2.state === "active" && waitsForYou(run2)) return "waiting for you";
   if (run2.state === "active" || run2.state === "preparing") return "running";
-  if (run2.state === "abandoned") return "cancelled";
+  if (run2.state === "abandoned") return run2.disposition === "stale" ? "expired" : "cancelled";
   return run2.state;
 }
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -34343,11 +34628,13 @@ function labelOf2(run2) {
   const { label, codeFindings } = profileOf(run2);
   return { ...label ? { label } : {}, codeFindings };
 }
-function summaryOf(run2) {
+function summaryOf(run2, db) {
+  const state = run2.state === "active" && leaseExpired(run2) ? "interrupted" : run2.state;
+  const deliveredAt2 = db && state === "active" ? reportDoneAt(db, run2.key) : void 0;
   return {
     id: run2.id,
     head: run2.head,
-    state: run2.state === "active" && leaseExpired(run2) ? "interrupted" : run2.state,
+    state,
     pr: run2.pr,
     target: run2.target,
     subject: run2.pr > 0 ? `PR #${run2.pr}` : run2.target,
@@ -34355,7 +34642,11 @@ function summaryOf(run2) {
     ...labelOf2(run2),
     createdAt: run2.createdAt,
     finishedAt: run2.finishedAt,
-    findings: run2.findingCount ?? 0
+    findings: run2.findingCount ?? 0,
+    ...state === "active" && run2.waitingFor ? { waitingFor: run2.waitingFor } : {},
+    ...state === "active" && run2.waitingFor && run2.waitingReason ? { waitingReason: run2.waitingReason } : {},
+    ...deliveredAt2 ? { deliveredAt: deliveredAt2 } : {},
+    ...state === "abandoned" && run2.disposition ? { disposition: run2.disposition } : {}
   };
 }
 var activeAt = (run2) => run2.finishedAt && run2.finishedAt > run2.createdAt ? run2.finishedAt : run2.createdAt;
@@ -34426,11 +34717,12 @@ function progressOf(db, run2, measured, settingOn) {
     stages
   });
   return {
-    run: summaryOf(run2),
+    run: summaryOf(run2, db),
     state: details.state,
     mode: run2.mode,
     ...details.activity ? { activity: details.activity } : {},
     ...details.waitingFor ? { waitingFor: details.waitingFor } : {},
+    ...details.waitingReason ? { waitingReason: details.waitingReason } : {},
     ...details.disposition ? { disposition: details.disposition } : {},
     ...details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {},
     ...details.dispositionAt ? { dispositionAt: details.dispositionAt } : {},
@@ -34537,7 +34829,7 @@ function openSource(root = repoRoot()) {
     for (const f of runStatus(db, run2).findings) {
       if (f.decision === "filed" || f.decision === "dismissed") marks.set(f.findingId, { decision: f.decision, ...f.dismissalKind ? { kind: f.dismissalKind } : {}, ...f.reason ? { reason: f.reason } : {} });
     }
-    return { run: summaryOf(run2), review, marks };
+    return { run: summaryOf(run2, db), review, marks };
   };
   const mergedOf = (pr, { details = true } = {}) => {
     const view = targetFindings(db, repo, pr);
@@ -34590,8 +34882,8 @@ function openSource(root = repoRoot()) {
   };
   return {
     root,
-    recent: () => finishedRuns(db, repo).map(summaryOf),
-    active: () => activeRuns(db, repo).map(summaryOf),
+    recent: () => finishedRuns(db, repo).map((run2) => summaryOf(run2, db)),
+    active: () => activeRuns(db, repo).map((run2) => summaryOf(run2, db)),
     progress: (id, used) => progressOf(db, known(id), used, settingOn),
     measure: async (id, signal) => {
       const run2 = known(id);
@@ -34606,7 +34898,7 @@ function openSource(root = repoRoot()) {
       const counts = new Map(finishedRuns(db, repo).map((run2) => [run2.id, run2.findingCount]));
       const prs = db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ?").all(repo).map((row) => row.pr);
       return prs.map((pr) => {
-        const runs = runsOf(db, repo, pr).map((run2) => summaryOf({ ...run2, findingCount: counts.get(run2.id) ?? 0 }));
+        const runs = runsOf(db, repo, pr).map((run2) => summaryOf({ ...run2, findingCount: counts.get(run2.id) ?? 0 }, db));
         const { view, findings } = mergedOf(pr, { details: false });
         const reviewed = view.runs.some((run2) => run2.state === "finished");
         return {
@@ -34624,14 +34916,14 @@ function openSource(root = repoRoot()) {
       if (!all.length) throw new Error(`reviewkit ui: no review of ${pr > 0 ? `PR #${pr}` : "that target"} here; \`reviewkit status\` lists the reviews`);
       const { view, findings } = mergedOf(pr);
       const counted = new Map([...view.runs.map((run2) => [run2.id, run2.findings]), ...finishedRuns(db, repo).filter((run2) => run2.pr === pr).map((run2) => [run2.id, run2.findingCount])]);
-      const runs = all.map((run2) => ({ ...summaryOf({ ...run2, findingCount: counted.get(run2.id) ?? 0 }), incremental: run2.incremental }));
+      const runs = all.map((run2) => ({ ...summaryOf({ ...run2, findingCount: counted.get(run2.id) ?? 0 }, db), incremental: run2.incremental }));
       const newest = all.filter((run2) => run2.state === "finished").at(-1);
       let latest;
       if (newest) {
         try {
           latest = open(newest.id);
         } catch {
-          latest = { run: summaryOf(newest), marks: /* @__PURE__ */ new Map() };
+          latest = { run: summaryOf(newest, db), marks: /* @__PURE__ */ new Map() };
         }
       }
       return {
@@ -35428,11 +35720,19 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
   const { exit } = useApp();
   const { active } = useShell();
   const going = runs.find((run2) => run2.state !== "finished");
+  const waiting = going && waitsForYou(going);
+  const delivered = going && going.waitingFor !== "confirmation" && waiting !== void 0;
   const finished = runs.find((run2) => run2.state === "finished");
   const verdict = latest?.review && verdictOf2(latest.review);
   const entries = [
     { kind: "start", label: "Start a new review", detail: "a PR, commits or uncommitted work", ...canStart ? {} : { off: "no review can start here" } },
-    going ? { kind: "follow", label: "Follow the running review", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
+    going && waiting ? { kind: "follow", label: delivered ? "Finish the review waiting for you" : "Answer the review waiting for you", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
+      going.subject,
+      " \xB7 ",
+      waiting,
+      " ",
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TONE.warn, children: "!" })
+    ] }) } : going ? { kind: "follow", label: "Follow the running review", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
       going.subject,
       " \xB7 ",
       runLevelText(going),
@@ -36478,7 +36778,7 @@ function runSections(runs, stagesOf2) {
         head: (selected) => /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: selected, children: `run ${runSeq(run2.id)}`.padEnd(8) }),
           /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? void 0 : MUTED, children: runLevelText(run2).padEnd(13) }),
-          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? void 0 : run2.state === "finished" ? void 0 : run2.state === "active" || run2.state === "preparing" ? C.info : TONE.warn, children: `${run2.state === "active" || run2.state === "preparing" ? `${STAGE_GLYPH.running} ` : ""}${state}`.padEnd(13) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? void 0 : run2.state === "finished" ? void 0 : (run2.state === "active" || run2.state === "preparing") && !waitsForYou(run2) ? C.info : TONE.warn, children: `${(run2.state === "active" || run2.state === "preparing") && !waitsForYou(run2) ? `${STAGE_GLYPH.running} ` : ""}${state}`.padEnd(13) }),
           /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { color: selected ? void 0 : MUTED, children: [
             run2.head.slice(0, 7).padEnd(9),
             findings.padEnd(12),
@@ -37015,6 +37315,7 @@ function runLine(run2) {
 }
 function standOf(target) {
   const run2 = target.runs[0];
+  if (waitsForYou(run2)) return { text: `! ${runState(run2)}`, color: TONE.warn };
   if (run2.state === "active" || run2.state === "preparing") return { text: `${STAGE_GLYPH.running} running`, color: C.info };
   if (run2.state === "finished") return { text: "finished", color: MUTED };
   return { text: `! ${runState(run2)}`, color: TONE.warn };
@@ -37050,10 +37351,19 @@ var at = (iso) => {
   const t = iso ? Date.parse(iso) : NaN;
   return Number.isNaN(t) ? void 0 : t;
 };
+function deliveredAt(progress) {
+  const stage = (name) => progress.stages.find((s) => s.stage === name);
+  const report = stage("report");
+  const end = report?.state === "done" ? at(report.endedAt) : void 0;
+  if (end === void 0) return void 0;
+  const finish = stage("finish");
+  const [began, ended] = [at(finish?.startedAt), at(finish?.endedAt)];
+  return finish?.state === "done" && began !== void 0 && ended !== void 0 ? end + Math.max(0, ended - began) : end;
+}
 function runElapsed(progress, now2) {
   const start = at(progress.createdAt);
   if (start === void 0) return "-";
-  const end = at(progress.finishedAt) ?? (progress.state === "active" || progress.state === "preparing" ? now2 : at(progress.dispositionAt) ?? now2);
+  const end = deliveredAt(progress) ?? at(progress.finishedAt) ?? (progress.state === "active" || progress.state === "preparing" ? now2 : at(progress.dispositionAt) ?? now2);
   return duration(end - start);
 }
 function stageElapsed(stage, now2) {
@@ -37098,14 +37408,19 @@ function runLine2(progress, now2) {
     case "finished":
       return { text: `Finished in ${elapsed}`, tone: "good" };
     case "abandoned":
+      if (progress.disposition === "stale") return { text: `Expired: ${progress.dispositionDetail ?? "left waiting or idle too long"}`, tone: "warn" };
       return { text: `Stopped after ${elapsed}: ${progress.disposition ?? "abandoned"}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ""}`, tone: "bad" };
     case "interrupted":
       return { text: `Interrupted after ${elapsed}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ""}`, tone: "warn" };
     case "preparing":
       return { text: `Preparing the workspace \xB7 ${elapsed}`, tone: "accent" };
     case "active":
-      if (progress.activity === "waiting") return { text: `Waiting for the ${progress.waitingFor ?? "reviewer"}: answer in the agent session \xB7 ${elapsed}`, tone: "warn" };
       if (progress.activity === "draft") return { text: `Headless draft ready; finish it from an agent session \xB7 ${elapsed}`, tone: "accent" };
+      if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}, in the agent session \xB7 ${elapsed}`, tone: "warn" };
+      if (deliveredAt(progress) !== void 0 && !running2.length) {
+        return { text: `Delivered in ${elapsed} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}. ${progress.waitingReason ? "Answer in your agent (R copies how to resume it)" : "F finishes it if nothing needs you; R copies how to resume it in your agent"}`, tone: "warn" };
+      }
+      if (progress.activity === "waiting") return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ""}: answer in the agent session \xB7 ${elapsed}`, tone: "warn" };
       if (running2.length) return { text: `Running ${running2.join(", ")} \xB7 ${elapsed}`, tone: "accent" };
       if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work \xB7 ${elapsed}`, tone: "warn" };
       return { text: `${ready.length ? `Next: ${ready.join(", ")}` : "Between stages"} \xB7 ${elapsed}`, tone: "accent" };
@@ -37247,14 +37562,14 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
   const body = shellBody(width, height, hasNav);
   const stagesWidth = body.width;
   const quiet = progress ? stalledFor(progress, now2) : void 0;
-  const checkpoint = progress ? [
+  const checkpoint2 = progress ? [
     ...checkpointLines(progress),
     ...quiet ? [`Nothing has happened for ${quiet}: the session running it may have stopped. R copies how to resume it in your agent; F finishes it once its report is done and nothing needs you; x cancels it, keeping its work.`] : []
   ].flatMap((text2) => wrap(text2, stagesWidth - PANE_X - 2)) : [];
   const split = body.height >= STAGE_PANE_FROM;
   const stageHeight = split ? Math.max(6, Math.min(9, Math.floor(body.height * 0.3))) : 0;
   const listHeight = body.height - stageHeight;
-  const above = 6 + checkpoint.length;
+  const above = 6 + checkpoint2.length;
   const bodyHeight = Math.max(1, listHeight - PANE_Y - above);
   const stages = progress?.stages ?? [];
   const stageCount = stages.length;
@@ -37425,7 +37740,7 @@ ${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([lab
                     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: head ? text2.slice(state2.length) : text2 })
                   ] }) }, `revert:${i}`);
                 }),
-                checkpoint.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.warn, bold: i === 0, wrap: "truncate-end", children: `${i === 0 ? TONE_GLYPH.warn : " "} ${text2}` }) }, `checkpoint:${i}`)),
+                checkpoint2.map((text2, i) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Box_default, { height: 1, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.warn, bold: i === 0, wrap: "truncate-end", children: `${i === 0 ? TONE_GLYPH.warn : " "} ${text2}` }) }, `checkpoint:${i}`)),
                 /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " })
               ] }),
               /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Viewport, { rows, focus: [focusRow, focusRow], height: bodyHeight, width: stagesInner })
@@ -37490,6 +37805,8 @@ init_config();
 init_repo();
 init_runners();
 init_settings();
+init_settle();
+init_state();
 var GLYPH2 = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
 var COLOUR = { ok: 32, warn: 33, fail: 31, note: 2 };
 function render3(checks2, colour2 = false) {
@@ -37563,7 +37880,8 @@ function fields() {
     { path: "subagents", section: "General", label: "Subagents", kind: "bool", help: "Lets explain, nearby and verification run in subagents on their own models." },
     { path: "liteFastApproval", section: "General", label: "Lite fast approval", kind: "bool", help: "Shows the opt-in verdict on a PR routed to Lite automatically." },
     { path: "retention.perPr", section: "General", label: "Keep runs per PR", kind: "number", nullable: true, help: "How many finished runs of a PR are kept. Empty: all of them." },
-    { path: "retention.days", section: "General", label: "Keep runs for days", kind: "number", nullable: true, help: "How many days a finished run is kept. Empty: no limit." }
+    { path: "retention.days", section: "General", label: "Keep runs for days", kind: "number", nullable: true, help: "How many days a finished run is kept. Empty: no limit." },
+    { path: "retention.unfinishedDays", section: "General", label: "Settle idle runs after days", kind: "number", nullable: true, help: `How many days an unfinished run may wait for you or sit idle before it is settled: finished if its report was delivered, else abandoned as stale. Empty: ${DEFAULT_UNFINISHED_DAYS}.` }
   ];
 }
 function valueAt(settings, path) {
@@ -38731,15 +39049,15 @@ var USAGE_TABS = ["Tokens", "Runs", "Findings"];
 var USAGE_MORE = "More: reviewkit status --verbose \xB7 analytics page: reviewkit status --open";
 var USAGE_MORE_SHORT = "More: reviewkit status --verbose";
 var count2 = (n) => n.toLocaleString("en-US");
-var plural2 = (n, word2) => `${count2(n)} ${word2}${n === 1 ? "" : "s"}`;
+var plural3 = (n, word2) => `${count2(n)} ${word2}${n === 1 ? "" : "s"}`;
 var percent = (share2) => share2 === void 0 ? "" : `${Math.round(share2 * 100)}%`;
 var share = (part, whole) => whole > 0 ? part / whole : 0;
 function tokensTab(overview) {
   const { tokens: tokens2 } = overview;
   const { measured, unmeasured } = tokens2.runs;
   const notes = [
-    { text: `Input tokens, cache included, of ${plural2(measured, "finished run")}` },
-    ...unmeasured ? [{ text: `${plural2(unmeasured, "run")} without a usage record, left out`, color: TONE.warn }] : []
+    { text: `Input tokens, cache included, of ${plural3(measured, "finished run")}` },
+    ...unmeasured ? [{ text: `${plural3(unmeasured, "run")} without a usage record, left out`, color: TONE.warn }] : []
   ];
   if (!measured) {
     return { notes, entries: [{ kind: "row", label: "No usage recorded yet", depth: 0, value: "", copy: "Tokens: no finished run has a usage record yet" }] };
@@ -38750,15 +39068,15 @@ function tokensTab(overview) {
     depth,
     value: formatTokens(used.inputTokens),
     share: share(used.inputTokens, whole),
-    extra: plural2(used.calls, "call"),
-    copy: `${of}: ${count2(used.inputTokens)} input tokens (${formatTokens(used.inputTokens)}, ${percent(share(used.inputTokens, whole))}), ${plural2(used.calls, "call")}, output ${count2(used.tokens.output)}`
+    extra: plural3(used.calls, "call"),
+    copy: `${of}: ${count2(used.inputTokens)} input tokens (${formatTokens(used.inputTokens)}, ${percent(share(used.inputTokens, whole))}), ${plural3(used.calls, "call")}, output ${count2(used.tokens.output)}`
   });
   const entries = [
-    tokenLine("Every level", `Tokens, every level (${plural2(measured, "run")})`, tokens2.total, tokens2.total.inputTokens, 0),
+    tokenLine("Every level", `Tokens, every level (${plural3(measured, "run")})`, tokens2.total, tokens2.total.inputTokens, 0),
     ...tokens2.stages.map((stage) => tokenLine(stage.stage, `Tokens, every level, ${stage.stage}`, stage, tokens2.total.inputTokens, 1))
   ];
   for (const row of inLevelOrder(tokens2.levels)) {
-    const runs = row.runs.measured ? `${plural2(row.runs.measured, "run")}${row.runs.unmeasured ? `, ${count2(row.runs.unmeasured)} unmeasured` : ""}` : `${plural2(row.runs.unmeasured, "run")}, unmeasured`;
+    const runs = row.runs.measured ? `${plural3(row.runs.measured, "run")}${row.runs.unmeasured ? `, ${count2(row.runs.unmeasured)} unmeasured` : ""}` : `${plural3(row.runs.unmeasured, "run")}, unmeasured`;
     entries.push({ kind: "gap" });
     if (!row.runs.measured) {
       entries.push({ kind: "row", label: row.levelLabel, depth: 0, value: "-", extra: runs, copy: `Tokens, ${row.level}: not measured (${runs})` });
@@ -38792,15 +39110,16 @@ function runLines(runs, of) {
     ...abandoned.cancelled ? [line("cancelled", abandoned.cancelled, true)] : [],
     ...abandoned.replaced ? [line("replaced", abandoned.replaced, true)] : [],
     ...abandoned.setupFailed ? [line("setup failed", abandoned.setupFailed, true)] : [],
+    ...abandoned.stale ? [line("expired", abandoned.stale, true)] : [],
     ...abandoned.unknown ? [line("why not recorded", abandoned.unknown, true)] : []
   ];
 }
 function runsTab(overview) {
   const { total, levels, notReviews } = overview.runs;
-  const notes = [{ text: `Every run in this repository, by how it stands now${notReviews ? ` \xB7 ${plural2(notReviews, "QA run")} among them` : ""}` }];
+  const notes = [{ text: `Every run in this repository, by how it stands now${notReviews ? ` \xB7 ${plural3(notReviews, "QA run")} among them` : ""}` }];
   if (!total.total) return { notes, entries: [{ kind: "row", label: "No runs yet", depth: 0, value: "", copy: "Runs: none yet" }] };
   const entries = [
-    { kind: "row", label: "Every run", depth: 0, value: count2(total.total), share: 1, copy: `Runs: ${count2(total.total)}${notReviews ? `, ${plural2(notReviews, "QA run")} among them` : ""}` },
+    { kind: "row", label: "Every run", depth: 0, value: count2(total.total), share: 1, copy: `Runs: ${count2(total.total)}${notReviews ? `, ${plural3(notReviews, "QA run")} among them` : ""}` },
     ...runLines(total, "Runs"),
     { kind: "gap" },
     { kind: "heading", text: "By level" }
@@ -38824,7 +39143,7 @@ function runsTab(overview) {
 function findingsTab(overview) {
   const f = overview.findings;
   const notes = [
-    { text: `Each finding once per PR, over ${plural2(f.runs.tracked, "code review")}${f.runs.untracked ? ` \xB7 ${plural2(f.runs.untracked, "older one")} without statuses` : ""}` }
+    { text: `Each finding once per PR, over ${plural3(f.runs.tracked, "code review")}${f.runs.untracked ? ` \xB7 ${plural3(f.runs.untracked, "older one")} without statuses` : ""}` }
   ];
   if (!f.total) return { notes, entries: [{ kind: "row", label: "No findings yet", depth: 0, value: "", copy: "Findings: none yet" }] };
   const line = (label, n, { depth = 1, color, about } = {}) => ({
@@ -40027,7 +40346,7 @@ function repoName(root) {
   const head = branch.status === 0 ? branch.stdout.trim() : "";
   return head && head !== "HEAD" ? `${name} \xB7 ${head}` : name;
 }
-async function main({ positionals }) {
+async function main3({ positionals }) {
   if (positionals.length > 1) usageError("usage: reviewkit ui [<run|pr>]");
   const source = openSource();
   try {
@@ -40070,7 +40389,7 @@ async function main({ positionals }) {
   }
 }
 export {
-  main,
+  main3 as main,
   previewChild,
   repoName
 };

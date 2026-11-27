@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
 import { baselineFindings, citesLocation, findingStats, nonFindingSuggestions, recordDecision, recordLifecycle, resolvedFindings, resolvedSection, runStatus, targetFindings, withdrawnFindings } from '../../../scripts/review/lifecycle'
 import { nonFindingEntries } from '../../../scripts/review/settled'
-import { ensureRepo, getRun, openDb, Refused, saveReviewRecord, stageStep, startRun, targetNumber, type Db, type Run, type RunConfig, type StartRun } from '../../../scripts/review/state'
+import { ensureRepo, getRun, openDb, Refused, saveReviewRecord, SCHEMA_VERSION, stageStep, startRun, targetNumber, type Db, type Run, type RunConfig, type StartRun } from '../../../scripts/review/state'
 
 let dir: string
 let path: string
@@ -218,7 +218,7 @@ describe('typed dismissals', () => {
     db.exec('PRAGMA user_version = 21;')
     db.close()
     db = openDb(path)
-    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: 22 })
+    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
     expect(db.prepare('SELECT dismissal_kind FROM finding_status WHERE kind = ?').get('decision')).toEqual({ dismissal_kind: null })
     const old = getRun(db, repo, first.id)!
     expect(runStatus(db, old).findings).toMatchObject([{ decision: 'dismissed', reason: 'Intended.', dismissalKind: 'unknown' }])

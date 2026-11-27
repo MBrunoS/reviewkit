@@ -7,3 +7,18 @@ An unpublished headless run with an expired lease or failed attempt can be resum
 Before beginning `finish` on a headless run, collect the human reviewer's results and identity. If either is missing, show the draft path and leave the run available for later. Once the reviewer supplies both, add `confirmedBy` (their identity) and `humanResults` (their observations as text) to `report-prose.json` before claiming finish with `reviewkit work R --host <host> --stage finish`. Preserve the existing fields.
 
 If human results are missing after you claimed the draft, mark the run waiting with `reviewkit run wait R --reason reviewer`. Once the results are ready, resume the run and claim finish; `work` refuses it while the results are missing.
+
+## Post a finished review
+
+A review that needed nothing more from the reviewer finishes when its report is delivered, so "post it" can come after its run finished. Posting needs no open run. For the PR's newest finished code review R (from `reviewkit status N --json`; a QA run posts the same way), with the reviewer's explicit yes after they see exactly what will be sent:
+
+1. Show the body: `reviewkit report R --show`, then `reviewkit finding resolved R`, which prints a `## Resolved since run …` section or nothing. Ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer and isn't posted.
+2. On yes:
+
+   ```bash
+   body=$(mktemp) && { reviewkit report R --show && reviewkit finding resolved R; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment N --body-file -
+   ```
+
+3. For a code review, record the findings the comment shows as filed: `reviewkit finding file R ID… --reason "PR comment"` (`reviewkit finding status R` lists their IDs). Filing works on a finished run.
+
+Unfiled issue drafts of a finished run are offered the same way as in closeout: one at a time, with `gh issue create` only after a yes, then `reviewkit finding file R ID --reason <url>`.

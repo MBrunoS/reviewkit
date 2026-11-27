@@ -67,6 +67,8 @@ export interface RunProgress {
   /** Active only: analyzing (a stage running), ready (one may begin), waiting (for a person), draft (a headless draft). */
   activity?: 'analyzing' | 'ready' | 'waiting' | 'draft'
   waitingFor?: string
+  /** What it waits for, in words ("2 issue drafts"), when the CLI recorded it (#153). */
+  waitingReason?: string
   disposition?: string
   dispositionDetail?: string
   dispositionAt?: string
@@ -104,11 +106,26 @@ const at = (iso: string | null | undefined): number | undefined => {
   return Number.isNaN(t) ? undefined : t
 }
 
-/** How long the run has taken: to now while it goes on, to its end once it stopped. */
+/**
+ * When the review was delivered: its report's end, and once closeout ran, that
+ * much later. Undefined before the report is done. A run left waiting for you
+ * stops counting here, however long it waits (#153).
+ */
+export function deliveredAt(progress: Pick<RunProgress, 'stages'>): number | undefined {
+  const stage = (name: string) => progress.stages.find((s) => s.stage === name)
+  const report = stage('report')
+  const end = report?.state === 'done' ? at(report.endedAt) : undefined
+  if (end === undefined) return undefined
+  const finish = stage('finish')
+  const [began, ended] = [at(finish?.startedAt), at(finish?.endedAt)]
+  return finish?.state === 'done' && began !== undefined && ended !== undefined ? end + Math.max(0, ended - began) : end
+}
+
+/** How long the run has taken: to now while it goes on, to its delivery once its report is done, to its end once it stopped. */
 export function runElapsed(progress: RunProgress, now: number): string {
   const start = at(progress.createdAt)
   if (start === undefined) return '-'
-  const end = at(progress.finishedAt) ?? (progress.state === 'active' || progress.state === 'preparing' ? now : at(progress.dispositionAt) ?? now)
+  const end = deliveredAt(progress) ?? at(progress.finishedAt) ?? (progress.state === 'active' || progress.state === 'preparing' ? now : at(progress.dispositionAt) ?? now)
   return duration(end - start)
 }
 
@@ -156,14 +173,20 @@ export function runLine(progress: RunProgress, now: number): { text: string; ton
     case 'finished':
       return { text: `Finished in ${elapsed}`, tone: 'good' }
     case 'abandoned':
+      if (progress.disposition === 'stale') return { text: `Expired: ${progress.dispositionDetail ?? 'left waiting or idle too long'}`, tone: 'warn' }
       return { text: `Stopped after ${elapsed}: ${progress.disposition ?? 'abandoned'}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ''}`, tone: 'bad' }
     case 'interrupted':
       return { text: `Interrupted after ${elapsed}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ''}`, tone: 'warn' }
     case 'preparing':
       return { text: `Preparing the workspace · ${elapsed}`, tone: 'accent' }
     case 'active':
-      if (progress.activity === 'waiting') return { text: `Waiting for the ${progress.waitingFor ?? 'reviewer'}: answer in the agent session · ${elapsed}`, tone: 'warn' }
       if (progress.activity === 'draft') return { text: `Headless draft ready; finish it from an agent session · ${elapsed}`, tone: 'accent' }
+      if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}, in the agent session · ${elapsed}`, tone: 'warn' }
+      // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
+      if (deliveredAt(progress) !== undefined && !running.length) {
+        return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}. ${progress.waitingReason ? 'Answer in your agent (R copies how to resume it)' : 'F finishes it if nothing needs you; R copies how to resume it in your agent'}`, tone: 'warn' }
+      }
+      if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}: answer in the agent session · ${elapsed}`, tone: 'warn' }
       if (running.length) return { text: `Running ${running.join(', ')} · ${elapsed}`, tone: 'accent' }
       if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work · ${elapsed}`, tone: 'warn' }
       return { text: `${ready.length ? `Next: ${ready.join(', ')}` : 'Between stages'} · ${elapsed}`, tone: 'accent' }

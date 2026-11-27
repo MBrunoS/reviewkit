@@ -236,10 +236,23 @@ export function findingCounts(findings: Pick<MergedLike, 'status' | 'decision'>[
 
 export const resolvedText = (finding: MergedLike): string => (finding.resolvedBy ? `resolved in ${runRef(finding.resolvedBy)}` : 'resolved')
 
-/** Where a run stands, in a word: running, interrupted, finished, cancelled. */
-export function runState(run: { state: string }): string {
+/**
+ * What a run still going waits for you for, in words, or undefined while it
+ * works (#153): its estimate's confirmation, or closeout once its report is
+ * delivered ("2 issue drafts"; "closeout" when the CLI recorded no reason).
+ */
+export function waitsForYou(run: { state: string; waitingFor?: string; waitingReason?: string; deliveredAt?: string }): string | undefined {
+  if (run.state !== 'active') return undefined
+  if (run.waitingFor === 'confirmation') return run.waitingReason ?? 'confirm the estimate'
+  if (run.waitingFor || run.deliveredAt) return run.waitingReason ?? 'closeout'
+  return undefined
+}
+
+/** Where a run stands, in a word: running, waiting for you, interrupted, finished, cancelled, expired. */
+export function runState(run: { state: string; waitingFor?: string; deliveredAt?: string; disposition?: string }): string {
+  if (run.state === 'active' && waitsForYou(run)) return 'waiting for you'
   if (run.state === 'active' || run.state === 'preparing') return 'running'
-  if (run.state === 'abandoned') return 'cancelled'
+  if (run.state === 'abandoned') return run.disposition === 'stale' ? 'expired' : 'cancelled'
   return run.state
 }
 

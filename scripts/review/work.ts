@@ -25,6 +25,11 @@
  * reason. Submitting a completed attempt again begins nothing new: it returns
  * the claim the first submission made, if that stage is still running.
  *
+ * Once a submission of report or hand-off leaves only closeout (#153), the
+ * delivery is settled (settle.ts) instead of claiming: a run that needs
+ * nobody finishes (`status: finished`, `finishedOnDelivery`), and one that
+ * does waits for the reviewer (`status: waiting`, with `waitingReason`).
+ *
  * Output is one line of JSON. `reviewkit usage` reads `"began"` near its start
  * to split a review's tokens by stage, so it comes before the spec.
  */
@@ -46,7 +51,8 @@ import { adoptStage, assertCoordinator, coordinatorWait, checkAdopt, checkStep, 
 import type { Host } from './settings'
 import { knownModel } from './verification'
 import { revertLaunchFor } from './revert-job'
-import { toolRoot } from './cli'
+import { toolRoot } from './tool-root'
+import { settleDelivery, type Settled } from './settle'
 
 /**
  * Why a reply claimed nothing, or `claimed`:
@@ -79,6 +85,10 @@ export interface WorkResult {
   /** Ready stages that could not be claimed, and why. */
   unavailable?: { stage: Stage; reason: string }[]
   waitingFor?: string
+  /** What the run waits for, in words, when the CLI recorded it ("2 issue drafts"). */
+  waitingReason?: string
+  /** The submission finished the run: delivered, and nothing needed the reviewer (#153). */
+  finishedOnDelivery?: true
   disposition?: string
   dispositionDetail?: string
   dispositionAt?: string
@@ -166,7 +176,7 @@ function closed(db: Db, run: Run, session: string | undefined): WorkResult | und
     if (!(error instanceof Refused)) throw error
     const waitingFor = coordinatorWait(run)
     return waitingFor && (run.coordinatorSession === undefined || run.coordinatorSession === session)
-      ? { ...base, status: 'waiting', waitingFor, message: error.message }
+      ? { ...base, status: 'waiting', waitingFor, ...(run.waitingReason ? { waitingReason: run.waitingReason } : {}), message: run.waitingReason ? `${error.message} (waiting for: ${run.waitingReason})` : error.message }
       : { ...base, status: 'blocked', message: error.message }
   }
   return undefined
@@ -442,6 +452,20 @@ export function inlineReasonArg(value: unknown, stage: Stage): string | undefine
   return reason
 }
 
+/** A submission's reply once its delivery was settled: finished, or waiting for the reviewer with what for. */
+export function delivery({ run, outcome, reason }: Settled, host?: Host): Omit<WorkResult, 'run'> {
+  if (outcome === 'finished') {
+    return {
+      status: 'finished', finishedOnDelivery: true, ready: [], running: [],
+      message: `run ${run.id} is delivered and needed nothing more from the reviewer, so it is finished: final report, usage and finding statuses recorded. ${afterFinish(run.target)}`,
+    }
+  }
+  return {
+    status: 'waiting', waitingFor: 'reviewer', waitingReason: reason, ready: [], running: [],
+    message: `run ${run.id}'s report is delivered; closeout waits for the reviewer: ${reason}. When they answer, run \`run resume ${run.id}\`, then claim finish with \`work ${run.id} --host ${host ?? '<host>'} --stage finish\``,
+  }
+}
+
 function print(result: object): void {
   console.log(JSON.stringify(result))
 }
@@ -569,6 +593,12 @@ export function submit({ positionals, values }: Args): void {
         const again = noClaim || !current ? undefined : resend(db, repo, current, attempt, host!, session)
         const { run: _, ...result } = again ?? { run: run.id, ...status() }
         print(withRevertCheck(db, repo, id, { run: run.id, ...done, ...result }))
+        return
+      }
+      // Delivered, with only closeout left: finish it when nobody is needed, else wait for the reviewer (#153).
+      const settled = (stage === 'report' || stage === 'handoff') && run.mode === 'interactive' ? settleDelivery(db, repo, id) : undefined
+      if (settled) {
+        print({ run: run.id, ...done, ...delivery(settled, host) })
         return
       }
       // Headless Phase A ends at the report; the launcher validates the draft.

@@ -62,7 +62,7 @@ const levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick:
 
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
-    usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…`,
+    usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…`,
     summary: 'start a review of a PR, a commit, a range or uncommitted work',
     audience: 'user',
     details: [
@@ -88,10 +88,13 @@ export const RUN_COMMANDS: Record<string, Command> = {
       '  --replace                     replace the active run, once you know its worker has stopped',
       '  --replace-run <run>           replace that run; for uncommitted work, reuse its snapshot',
       '',
+      'Once the report is delivered (with none, a run that needs nothing more from you finishes then):',
+      '  --post                        you asked to post it on the PR: the run waits for closeout to show the comment and ask',
+      '',
       'Set by the review skills:',
       '  --host claude|codex, --session <uuid>',
     ],
-    options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, host: value, exclude: values, session: value },
+    options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, post: flag, host: value, exclude: values, session: value },
     load: () => import('./run-start'),
   },
   cancel: {
@@ -415,13 +418,8 @@ export const COMMAND_REGISTRY: readonly CommandEntry[] = Object.entries(COMMANDS
     ? Object.entries(command.subcommands).flatMap(([sub, entry]) => entriesOf(`${name} ${sub}`, entry))
     : entriesOf(name, command))
 
-/** The clone: the folder above this file (dist/ or scripts/review/) that holds skills/. */
-export function toolRoot(from = dirname(fileURLToPath(import.meta.url))): string {
-  for (let dir = from; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, 'skills'))) return dir
-    if (dirname(dir) === dir) return from
-  }
-}
+import { toolRoot } from './tool-root'
+export { toolRoot }
 
 /**
  * `reviewkit help`: the commands a person types, by name, to fit one screen.

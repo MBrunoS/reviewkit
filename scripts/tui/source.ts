@@ -18,7 +18,7 @@ import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings } from '../review/settings'
 import { finishRefusal } from '../review/finish-refusal'
-import { activeRuns, finishedRuns, getRun, leaseExpired, openRepoDb, reviewRecordOf, runDetails, runsOf, stagesOf, type Db, type Run } from '../review/state'
+import { activeRuns, finishedRuns, getRun, leaseExpired, openRepoDb, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Db, type Run } from '../review/state'
 import { isTargetKey } from '../review/target'
 import { inputOf, type UsageSummary } from '../review/usage'
 import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
@@ -44,6 +44,14 @@ export interface RunSummary {
   findings: number
   /** The commit reviewed, as `status` lists it. */
   head: string
+  /** A run still going that waits for a person: for its estimate's confirmation, or for you at closeout (#153). */
+  waitingFor?: 'confirmation' | 'reviewer'
+  /** What it waits for, in words ("2 issue drafts"), when the CLI recorded it. */
+  waitingReason?: string
+  /** When its report was done: the review was delivered. Absent before. */
+  deliveredAt?: string
+  /** How a stopped run stopped (cancelled, replaced, stale…). */
+  disposition?: string
 }
 
 export interface OpenedRun {
@@ -142,11 +150,17 @@ function labelOf(run: Run): Pick<RunSummary, 'label' | 'codeFindings'> {
   return { ...(label ? { label } : {}), codeFindings }
 }
 
-function summaryOf(run: Run & { findingCount?: number }): RunSummary {
+function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
+  const state = run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state
+  const deliveredAt = db && state === 'active' ? reportDoneAt(db, run.key) : undefined
   return {
-    id: run.id, head: run.head, state: run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state, pr: run.pr, target: run.target,
+    id: run.id, head: run.head, state, pr: run.pr, target: run.target,
     subject: run.pr > 0 ? `PR #${run.pr}` : run.target, level: run.level,
     ...labelOf(run), createdAt: run.createdAt, finishedAt: run.finishedAt, findings: run.findingCount ?? 0,
+    ...(state === 'active' && run.waitingFor ? { waitingFor: run.waitingFor } : {}),
+    ...(state === 'active' && run.waitingFor && run.waitingReason ? { waitingReason: run.waitingReason } : {}),
+    ...(deliveredAt ? { deliveredAt } : {}),
+    ...(state === 'abandoned' && run.disposition ? { disposition: run.disposition } : {}),
   }
 }
 
@@ -227,10 +241,11 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
     policy: run.config?.budget?.headless ?? 'skip-optional', stages,
   })
   return {
-    run: summaryOf(run),
+    run: summaryOf(run, db),
     state: details.state, mode: run.mode,
     ...(details.activity ? { activity: details.activity as RunProgress['activity'] } : {}),
     ...(details.waitingFor ? { waitingFor: details.waitingFor } : {}),
+    ...(details.waitingReason ? { waitingReason: details.waitingReason } : {}),
     ...(details.disposition ? { disposition: details.disposition } : {}),
     ...(details.dispositionDetail ? { dispositionDetail: details.dispositionDetail } : {}),
     ...(details.dispositionAt ? { dispositionAt: details.dispositionAt } : {}),
@@ -354,7 +369,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     for (const f of runStatus(db, run).findings) {
       if (f.decision === 'filed' || f.decision === 'dismissed') marks.set(f.findingId, { decision: f.decision, ...(f.dismissalKind ? { kind: f.dismissalKind } : {}), ...(f.reason ? { reason: f.reason } : {}) })
     }
-    return { run: summaryOf(run), review, marks }
+    return { run: summaryOf(run, db), review, marks }
   }
   /**
    * A target's findings, merged (targetFindings), each with its details from
@@ -401,8 +416,8 @@ export function openSource(root = repoRoot()): ReviewSource {
   }
   return {
     root,
-    recent: () => finishedRuns(db, repo).map(summaryOf),
-    active: () => activeRuns(db, repo).map(summaryOf),
+    recent: () => finishedRuns(db, repo).map((run) => summaryOf(run, db)),
+    active: () => activeRuns(db, repo).map((run) => summaryOf(run, db)),
     progress: (id, used) => progressOf(db, known(id), used, settingOn),
     measure: async (id, signal) => {
       const run = known(id)
@@ -419,7 +434,7 @@ export function openSource(root = repoRoot()): ReviewSource {
       const counts = new Map(finishedRuns(db, repo).map((run) => [run.id, run.findingCount]))
       const prs = (db.prepare('SELECT DISTINCT pr FROM runs WHERE repo = ?').all(repo) as { pr: number }[]).map((row) => row.pr)
       return prs.map((pr): TargetSummary => {
-        const runs = runsOf(db, repo, pr).map((run) => summaryOf({ ...run, findingCount: counts.get(run.id) ?? 0 }))
+        const runs = runsOf(db, repo, pr).map((run) => summaryOf({ ...run, findingCount: counts.get(run.id) ?? 0 }, db))
         // Counting needs no finding's details: they aren't joined here.
         const { view, findings } = mergedOf(pr, { details: false })
         const reviewed = view.runs.some((run) => run.state === 'finished')
@@ -436,11 +451,11 @@ export function openSource(root = repoRoot()): ReviewSource {
       const { view, findings } = mergedOf(pr)
       // A finished run's count is its review's, as history lists it; one still going, what it recorded so far.
       const counted = new Map([...view.runs.map((run) => [run.id, run.findings] as const), ...finishedRuns(db, repo).filter((run) => run.pr === pr).map((run) => [run.id, run.findingCount] as const)])
-      const runs = all.map((run) => ({ ...summaryOf({ ...run, findingCount: counted.get(run.id) ?? 0 }), incremental: run.incremental }))
+      const runs = all.map((run) => ({ ...summaryOf({ ...run, findingCount: counted.get(run.id) ?? 0 }, db), incremental: run.incremental }))
       const newest = all.filter((run) => run.state === 'finished').at(-1)
       let latest: OpenedRun | undefined
       if (newest) {
-        try { latest = open(newest.id) } catch { latest = { run: summaryOf(newest), marks: new Map() } }
+        try { latest = open(newest.id) } catch { latest = { run: summaryOf(newest, db), marks: new Map() } }
       }
       return {
         pr, target: runs[0].target, subject: runs[0].subject, runs, findings,

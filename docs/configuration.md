@@ -85,6 +85,7 @@ Both settings are optional nonnegative integers. With both unset, ReviewKit keep
 
 - `retention.perPr` keeps the newest N finished reviews per PR.
 - `retention.days` expires finished reviews older than X days, based on their finish time.
+- `retention.unfinishedDays` (7 when unset; at least 1) is how long an unfinished run may wait for you (its estimate's confirmation, or closeout after its report) or sit idle before a start or `reviewkit cleanup` settles it: a delivered review is finished with what it left undone, anything else is abandoned as stale. A run whose PR closed or moved to a new head is settled sooner, once the open PRs are listed ([architecture](architecture.md#delivered-runs-finish-wait-or-expire)).
 - A review can expire under either limit. Retention protects the newest finished review of an open PR and the baseline of each active run. When starting an incremental review, it also protects the current PR's newest finished review, even if the PR is closed. Set a limit to `null` in a settings patch to clear it.
 
 ```bash

@@ -41,7 +41,7 @@ import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
 import { ensureReviewDirExcluded, projectRunsApp } from './config'
 import { excludeProblem, type PathKind } from './paths'
-import { housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs } from './cleanup'
+import { housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs, settleRuns } from './cleanup'
 import { markWorkspaceOwner, workspaceOwner } from './repo'
 import { describeTarget, short } from './target'
 import { fastApprovalInput } from './fast-approval'
@@ -54,7 +54,7 @@ import { openRun, repoRoot } from './run-context'
 import { RUN_COMMANDS } from './cli'
 import { assessScope, scopeFromIntent } from './scope'
 import { recordUnchecked } from './evidence'
-import { DEFAULT_CONTEXT_LIMITS, limitsFor, mutationStage, type Host } from './settings'
+import { DEFAULT_CONTEXT_LIMITS, limitsFor, mutationStage, unfinishedDays, type Host } from './settings'
 import { targetNumber, cancelRun, getRun, hashArtifacts, openRepoDb, recordArtifactHashes, recordArtifacts, reviewOfHead, reviewRecordOf, resumeRun, runsOf, saveRunEstimate, stagesOf, startRun, waitForReviewer, type Db, type Run, type StartResult, type StartRun } from './state'
 import { noInput } from './spawn'
 import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from './testing'
@@ -113,6 +113,8 @@ export function main(args: Args): void {
   if ((!local && (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr))) ||
       (replaceRun !== undefined && (typeof replaceRun !== 'string' || !parseRunId(replaceRun))) ||
       [joinExisting, replace, replaceRun !== undefined].filter(Boolean).length > 1) usageError(usage)
+  const post = values.post === true
+  if (post && local) usageError('reviewkit run start: --post is for PRs; a commit, range or uncommitted review has no PR to post on')
   const exclude = Array.isArray(values.exclude) ? values.exclude : []
   for (const glob of exclude) {
     const problem = excludeProblem(glob)
@@ -121,7 +123,7 @@ export function main(args: Args): void {
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, ...(testing ? { testing } : {}) })
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, ...(testing ? { testing } : {}), ...(post ? { post } : {}) })
     if (!('active' in result)) return
     const { active } = result
     const label = describeTarget(active.target)
@@ -244,6 +246,8 @@ interface StartOptions {
   beforeNewRun?: () => void
   /** A testing run (testing.ts): plan, execute and hand-off, with no code review. */
   testing?: boolean
+  /** `--post`: the reviewer asked to post the review, so it waits for closeout once delivered (#153). */
+  post?: boolean
 }
 
 /**
@@ -297,7 +301,10 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       // for PRs that have closed since they were reviewed.
       // The closed-PR look lists open PRs on GitHub, so it runs at most every few hours (`reviewkit cleanup` any time).
       pruneRevertWorktrees(log)
-      if (housekeepingDue(root) && removeClosedPrs(root, number, log, settings.retention, env, !local && options.sinceLast)) markHousekeeping(root)
+      // Every start settles runs left waiting or idle (#153); closed and moved PRs only when it lists them.
+      const days = unfinishedDays(settings)
+      if (housekeepingDue(root) && removeClosedPrs(root, number, log, settings.retention, env, !local && options.sinceLast, days)) markHousekeeping(root)
+      else settleRuns(root, { log, days })
     },
     pullRequest(pr) {
       const view = viewPr(pr, sh)
@@ -369,6 +376,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     ...(coverage ? { coverage } : {}),
     ...(escalates ? { escalates } : {}),
     ...(testing ? { purpose: TESTING_PURPOSE } : {}),
+    ...(options.post && !headless ? { post: true as const } : {}),
   }
   const liteEstimate = depth.level === 'lite' ? estimate
     : planned.estimateFor('lite', { ...plannedSkips(resolveProfile('review', 'lite'), effective), ...skip })

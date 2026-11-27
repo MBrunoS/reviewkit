@@ -4,8 +4,9 @@
  * Checks what a first review trips over, in the order it would trip: Node,
  * git and the repository, the GitHub origin, gh and its login, an agent CLI
  * for headless reviews, the user's settings, the repository's `.reviewkit/`
- * files, and a test runner the revert check can run. Each problem says what to
- * do next. Exit 1 when anything fails; warnings and notes exit 0.
+ * files, a test runner the revert check can run, and runs left unfinished
+ * that `reviewkit cleanup` would settle (#153). Each problem says what to do
+ * next. Exit 1 when anything fails; warnings and notes exit 0.
  *
  * The checks are pure over a Probe, so tests give them a fake machine.
  */
@@ -15,9 +16,11 @@ import { join } from 'node:path'
 import type { Args } from './args'
 import { validateShape } from './check-config'
 import { CONFIG_PATH, PROJECT_NOTES_PATH } from './config'
-import { normaliseRemote } from './repo'
+import { dbPath, normaliseRemote } from './repo'
 import { runnerInScript, RUNNER_LABEL } from './runners'
-import { loadSettings, settingsPath } from './settings'
+import { loadSettings, settingsPath, unfinishedDays } from './settings'
+import { describeSettled, sweepRuns } from './settle'
+import { openRepoDb } from './state'
 
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'note'
 
@@ -38,6 +41,12 @@ export interface Probe {
   exists(path: string): boolean
   read(path: string): string
   settings(): { path: string; exists: boolean; error?: string }
+  /**
+   * The repository's runs a cleanup would settle (settle.ts), one line each,
+   * as `cleanup --dry-run` prints them. Absent: not checked. Throws when the
+   * state database can't be read.
+   */
+  unsettled?(root: string): string[]
 }
 
 const MIN_NODE: [number, number] = [22, 13]
@@ -65,6 +74,7 @@ export function diagnose(p: Probe): Check[] {
         ? { name: 'origin', status: 'ok', detail: normaliseRemote(origin.out) }
         : { name: 'origin', status: 'warn', detail: 'no origin remote', fix: 'add the GitHub repository as origin; PR, commit and range reviews link to it. Uncommitted reviews still work' })
       repoChecks(p, top.out, add)
+      runsCheck(p, top.out, add)
     }
   }
 
@@ -131,6 +141,21 @@ function repoChecks(p: Probe, root: string, add: (c: Check) => void): void {
     : { name: 'tests', status: 'note', detail: typeof script === 'string' ? 'the test script names no runner ReviewKit knows' : 'no test script in package.json', fix: 'the revert check falls back to runner configs and dependencies; set config.json `revert.runners` if it picks wrong' })
 }
 
+/** Runs that would stay active for good: delivered and never finished, or waiting or idle past the cutoff. */
+function runsCheck(p: Probe, root: string, add: (c: Check) => void): void {
+  if (!p.unsettled) return
+  let lines: string[]
+  try {
+    lines = p.unsettled(root)
+  } catch (e) {
+    add({ name: 'runs', status: 'warn', detail: `unfinished runs can't be checked: ${(e as Error).message.split('\n')[0]}`, fix: 'run `reviewkit status` for the full error' })
+    return
+  }
+  add(lines.length
+    ? { name: 'runs', status: 'warn', detail: `${lines.length} unfinished run${lines.length === 1 ? '' : 's'} to settle: ${lines.map((line) => line.replace(/^run /, '')).join('; ')}`, fix: 'run `reviewkit cleanup` to settle them (`--dry-run` lists them)' }
+    : { name: 'runs', status: 'ok', detail: 'no run left unfinished' })
+}
+
 const GLYPH: Record<CheckStatus, string> = { ok: '✓', warn: '!', fail: '✗', note: '·' }
 const COLOUR: Record<CheckStatus, number> = { ok: 32, warn: 33, fail: 31, note: 2 }
 
@@ -165,6 +190,16 @@ export function systemProbe(env: NodeJS.ProcessEnv = process.env): Probe {
     },
     exists: existsSync,
     read: (path) => readFileSync(path, 'utf8'),
+    unsettled(root) {
+      // Doctor creates nothing: without a state database there is no run to settle.
+      if (!existsSync(dbPath(env))) return []
+      const { db, repo } = openRepoDb(root)
+      try {
+        let days: number | undefined
+        try { days = unfinishedDays(loadSettings(env)) } catch { /* the settings check reports it */ }
+        return sweepRuns(db, repo, { dryRun: true, days }).map((item) => describeSettled(item, true))
+      } finally { db.close() }
+    },
     settings() {
       const path = settingsPath(env)
       if (!existsSync(path)) return { path, exists: false }

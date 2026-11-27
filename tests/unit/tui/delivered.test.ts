@@ -1,0 +1,68 @@
+// How the TUI reads a delivered run that never finished (#153): waiting for you, never running, its clock stopped at the report.
+import { runState, waitsForYou } from '../../../scripts/tui/model'
+import { deliveredAt, runElapsed, runLine, type RunProgress, type StageProgress } from '../../../scripts/tui/progress'
+
+const T = (minutes: number) => new Date(Date.parse('2026-11-25T10:00:00.000Z') + minutes * 60_000).toISOString()
+const stage = (name: StageProgress['stage'], state: StageProgress['state'], startedAt?: number, endedAt?: number): StageProgress => ({
+  stage: name, state, waitingOn: [], ready: false,
+  ...(startedAt === undefined ? {} : { startedAt: T(startedAt) }), ...(endedAt === undefined ? {} : { endedAt: T(endedAt) }),
+})
+
+function progress(over: Partial<RunProgress> = {}): RunProgress {
+  return {
+    run: { id: '7-1', state: 'active', subject: 'PR #7', pr: 7, target: 'pr-7', level: 'standard', codeFindings: true, createdAt: T(0), finishedAt: null, findings: 0, head: 'abc' },
+    state: 'active', mode: 'interactive', activity: 'ready', createdAt: T(0), finishedAt: null,
+    stages: [stage('plan', 'done', 0, 5), stage('report', 'done', 10, 20), stage('handoff', 'skipped'), { ...stage('finish', 'pending'), ready: true }],
+    budget: { tokens: null, used: null, measured: false, recorded: null, state: 'none', decision: null, checkpoint: false, optionalPending: [] },
+    revert: { state: 'off', text: 'off' },
+    ...over,
+  }
+}
+
+const DAYS = 3 * 86_400_000
+
+describe('a delivered run in the TUI', () => {
+  it('stops its clock at the report, however long it then waits', () => {
+    const now = Date.parse(T(20)) + DAYS
+    expect(deliveredAt(progress())).toBe(Date.parse(T(20)))
+    expect(runElapsed(progress(), now)).toBe('20m 00s')
+    // Still going before the report: the clock runs.
+    const going = progress({ stages: [stage('plan', 'done', 0, 5), stage('report', 'running', 10)] })
+    expect(runElapsed(going, Date.parse(T(30)))).toBe('30m 00s')
+  })
+
+  it('adds closeout’s own time once it ran, not the days the run waited for it', () => {
+    const finished = progress({
+      state: 'finished', finishedAt: new Date(Date.parse(T(20)) + DAYS).toISOString(),
+      stages: [stage('plan', 'done', 0, 5), stage('report', 'done', 10, 20), stage('finish', 'done', 60 * 24 * 3, 60 * 24 * 3 + 2)],
+    })
+    expect(runElapsed(finished, Date.now())).toBe('22m 00s')
+    expect(runLine(finished, Date.now())).toEqual({ text: 'Finished in 22m 00s', tone: 'good' })
+  })
+
+  it('says it waits for you, and for what, never that it runs', () => {
+    const waiting = progress({ activity: 'waiting', waitingFor: 'reviewer', waitingReason: '2 issue drafts' })
+    expect(runLine(waiting, Date.now())).toEqual({ text: 'Delivered in 20m 00s · waiting for you: 2 issue drafts. Answer in your agent (R copies how to resume it)', tone: 'warn' })
+    // Delivered before the CLI settled it: closeout is left, and F may finish it.
+    expect(runLine(progress(), Date.now()).text).toBe('Delivered in 20m 00s · waiting for you: closeout. F finishes it if nothing needs you; R copies how to resume it in your agent')
+    const confirm = progress({ activity: 'waiting', waitingFor: 'confirmation', waitingReason: 'confirm the estimate', stages: [stage('plan', 'pending')] })
+    expect(runLine(confirm, Date.parse(T(5))).text).toBe('Waiting for you: confirm the estimate, in the agent session · 5m 00s')
+  })
+
+  it('reads a stale run as expired', () => {
+    const stale = progress({ state: 'abandoned', disposition: 'stale', dispositionDetail: 'PR #7 is closed', dispositionAt: T(30), stages: [stage('plan', 'done', 0, 5)] })
+    expect(runLine(stale, Date.now())).toEqual({ text: 'Expired: PR #7 is closed', tone: 'warn' })
+  })
+
+  it('names where a run stands in a word: waiting for you, running, expired, cancelled', () => {
+    expect(waitsForYou({ state: 'active', waitingFor: 'reviewer', waitingReason: '1 issue draft' })).toBe('1 issue draft')
+    expect(waitsForYou({ state: 'active', deliveredAt: T(20) })).toBe('closeout')
+    expect(waitsForYou({ state: 'active' })).toBeUndefined()
+    expect(waitsForYou({ state: 'finished', deliveredAt: T(20) })).toBeUndefined()
+    expect(runState({ state: 'active', deliveredAt: T(20) })).toBe('waiting for you')
+    expect(runState({ state: 'active', waitingFor: 'confirmation' })).toBe('waiting for you')
+    expect(runState({ state: 'active' })).toBe('running')
+    expect(runState({ state: 'abandoned', disposition: 'stale' })).toBe('expired')
+    expect(runState({ state: 'abandoned', disposition: 'cancelled' })).toBe('cancelled')
+  })
+})

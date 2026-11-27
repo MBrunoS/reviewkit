@@ -4,7 +4,7 @@ import {
   disputed, guideEntries, lineOf, handoff, howTested, locationOf, locationText, SECTIONS, titleOf, GROUPS,
   type Mark, type Review, type ReviewFinding,
 } from '../model'
-import { mergedTitle, raisedText, resolvedText, runDate, runSeq, runState, type MergedLike } from '../model'
+import { mergedTitle, raisedText, resolvedText, runDate, runSeq, runState, waitsForYou, type MergedLike } from '../model'
 import { C, CHECK_GLYPH, GLYPH, MUTED, OUTCOME_GLYPH, riskTone, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { runLevelText } from '../history'
 import type { RunSummary } from '../source'
@@ -235,7 +235,7 @@ export function runSections(runs: RunSummary[], stagesOf: string | undefined): S
           <Text>
             <Text bold={selected}>{`run ${runSeq(run.id)}`.padEnd(8)}</Text>
             <Text color={selected ? undefined : MUTED}>{runLevelText(run).padEnd(13)}</Text>
-            <Text color={selected ? undefined : run.state === 'finished' ? undefined : run.state === 'active' || run.state === 'preparing' ? C.info : TONE.warn}>{`${run.state === 'active' || run.state === 'preparing' ? `${STAGE_GLYPH.running} ` : ''}${state}`.padEnd(13)}</Text>
+            <Text color={selected ? undefined : run.state === 'finished' ? undefined : (run.state === 'active' || run.state === 'preparing') && !waitsForYou(run) ? C.info : TONE.warn}>{`${(run.state === 'active' || run.state === 'preparing') && !waitsForYou(run) ? `${STAGE_GLYPH.running} ` : ''}${state}`.padEnd(13)}</Text>
             <Text color={selected ? undefined : MUTED}>{run.head.slice(0, 7).padEnd(9)}{findings.padEnd(12)}{runDate(run.finishedAt ?? run.createdAt)}</Text>
             {run.id === stagesOf ? <Text color={selected ? undefined : C.accent}>  · stages</Text> : null}
           </Text>

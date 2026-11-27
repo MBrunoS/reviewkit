@@ -1063,7 +1063,8 @@ ${commands}
 
   it('recognizes an interactive draft and a finished interactive review at the same head', () => {
     const { head } = prepare('codex')
-    step('run', 'start', '7', '--standard')
+    // --post keeps the delivered draft open for closeout (#153): the headless start's sweep leaves it waiting.
+    step('run', 'start', '7', '--standard', '--post')
     for (const stage of ['plan', 'explain', 'audit']) {
       step('stage', 'begin', '7-1', stage)
       write('7-1', stage + '.md', stage === 'explain' ? '## What the diff does\nSaves a task.\n' : 'x')
@@ -3954,10 +3955,8 @@ describe('commit and range targets, through the bundle (#57)', () => {
     expect(review).toMatchObject({ specVersion: '0.7', reviewId: id, subject: { repository: 'example/tasks', kind: 'commit', base: parent, head } })
     expect(review.subject).not.toHaveProperty('pullRequest')
     expect(readFileSync(join(at(id), 'report.md'), 'utf8')).toMatch(new RegExp(`^# Review: commit ${head.slice(0, 12)}, Save task`))
-    expect(json(run('submit', id, 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report' })
-    step('stage', 'begin', id, 'finish')
-    step('report', id, '--final')
-    step('stage', 'done', id, 'finish')
+    // Nothing needs the reviewer: the submission finishes the run, final report and all (#153).
+    expect(json(run('submit', id, 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true })
     expect(json(run('status', key, '--json'))).toMatchObject({ target: key, runs: [{ run: id, state: 'finished' }] })
     const final = readFileSync(join(at(id), 'report.md'), 'utf8')
     expect(final).toContain('**Evidence:** `src/task.ts:12`')
@@ -4296,12 +4295,9 @@ describe('a Lite review, through the bundle', () => {
     expect(report).toContain('Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.')
     expect(report).not.toContain('Skipped:')
     expect(review.verdict).not.toHaveProperty('fastApproval')
-    expect(json(run('submit', '7-1', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report' })
-
-    step('stage', 'begin', '7-1', 'finish')
-    step('report', '7-1', '--final')
-    step('stage', 'done', '7-1', 'finish')
-    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0].state).toBe('finished')
+    // Delivered, and nothing needs the reviewer: the submission finishes the run (#153).
+    expect(json(run('submit', '7-1', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true })
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({ state: 'finished', stages: expect.arrayContaining([{ stage: 'finish', state: 'done', reason: 'finished on delivery: nothing needed the reviewer' }]) })
   })
 
   it('renders fast approval from pinned source and test lines only for an opted-in automatic Lite PR', () => {
@@ -4336,7 +4332,8 @@ describe('a Lite review, through the bundle', () => {
       },
     }
     write('7-1', 'report-prose.json', JSON.stringify(prose))
-    step('submit', '7-1', 'report', '--attempt', claim.attempt, '--no-claim')
+    // Nothing needs the reviewer: the submission finishes the run, and its final report keeps the verdict (#153).
+    expect(json(run('submit', '7-1', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ status: 'finished', finishedOnDelivery: true })
     expect(JSON.parse(artifact('7-1', 'review.json')).verdict.fastApproval).toEqual({ outcome: 'ready', reasons: [] })
     const report = artifact('7-1', 'report.md')
     expect(report).toContain('**Looks ready for a quick approval**')
@@ -4344,9 +4341,6 @@ describe('a Lite review, through the bundle', () => {
     expect(run('check', 'report', '7-1').status).not.toBe(0)
     write('7-1', 'report.md', report)
     step('check', 'report', '7-1')
-    step('stage', 'begin', '7-1', 'finish')
-    step('report', '7-1', '--final')
-    step('stage', 'done', '7-1', 'finish')
 
     step('run', 'start', '7', '--lite', '--host', 'claude')
     const override = json(run('work', '7-2', '--host', 'claude'))
@@ -4451,10 +4445,8 @@ describe('a Lite review, through the bundle', () => {
     write('7-2', 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(next, 12), 12), details: { [carried.findingId]: details } }))
     step('report', '7-2')
     expect(JSON.parse(artifact('7-2', 'review.json'))).toMatchObject({ level: 'lite', supersedes: '7-1', findings: [{ findingId: earlier.findingId }] })
-    expect(json(run('submit', '7-2', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report' })
-    step('stage', 'begin', '7-2', 'finish')
-    step('report', '7-2', '--final')
-    step('stage', 'done', '7-2', 'finish')
+    // Delivered, nothing needs the reviewer: the submission is the closeout, finding statuses included (#153).
+    expect(json(run('submit', '7-2', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true })
     expect(json(run('finding', 'status', '7-2', '--json'))).toMatchObject({ findings: [{ findingId: earlier.findingId, status: 'still there' }], resolved: [] })
   })
 
@@ -4784,10 +4776,18 @@ describe('work and submit, through the bundle', () => {
     expect(report).toMatchObject({ submitted: 'plan', status: 'claimed', began: 'report' })
     expect(report.spec.verification).toBeDefined()
     write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
+    // An issue draft to offer: closeout needs the reviewer, so the delivered run waits instead of finishing (#153).
+    mkdirSync(join(repo, r.workspace, 'issues'))
+    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\n')
     step('report', r.id)
-    const held = json(submit(r.id, 'report', report.attempt, '--host', 'claude'))
-    expect(held).toMatchObject({ submitted: 'report', status: 'held', ready: ['finish'], running: [], held: [{ stage: 'finish', reason: expect.stringContaining('waits for the reviewer') }] })
+    const waiting = json(submit(r.id, 'report', report.attempt, '--host', 'claude'))
+    expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: '1 issue draft', message: expect.stringContaining(`run resume ${r.id}`) })
+    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0]).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: '1 issue draft', waitingSince: expect.any(String) })
     expect(stageOf(r.id, 'finish').state).toBe('pending')
+    // Unowned, the wait only says what closeout needs: work goes on without a resume.
+    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\nFiled: https://github.com/example/tasks/issues/1\n')
+    const held = json(work(r.id))
+    expect(held).toMatchObject({ status: 'held', ready: ['finish'], running: [], held: [{ stage: 'finish', reason: expect.stringContaining('waits for the reviewer') }] })
     // A plain claim leaves finish to the reviewer; only a claim by name begins it.
     expect(json(work(r.id))).toMatchObject({ status: 'held', ready: ['finish'] })
     expect(stageOf(r.id, 'finish').state).toBe('pending')

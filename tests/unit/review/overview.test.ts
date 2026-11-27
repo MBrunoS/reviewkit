@@ -79,7 +79,7 @@ describe('repoOverview', () => {
         total: {
           total: 0, finished: 0, active: 0, preparing: 0,
           interrupted: { total: 0, failed: 0, interrupted: 0, unknown: 0 },
-          abandoned: { total: 0, cancelled: 0, replaced: 0, setupFailed: 0, unknown: 0 },
+          abandoned: { total: 0, cancelled: 0, replaced: 0, setupFailed: 0, stale: 0, unknown: 0 },
         },
         levels: [], notReviews: 0,
       },
@@ -113,7 +113,7 @@ describe('repoOverview', () => {
     expect(runs.total).toEqual({
       total: 11, finished: 3, active: 1, preparing: 1,
       interrupted: { total: 2, failed: 1, interrupted: 1, unknown: 0 },
-      abandoned: { total: 4, cancelled: 1, replaced: 1, setupFailed: 1, unknown: 1 },
+      abandoned: { total: 4, cancelled: 1, replaced: 1, setupFailed: 1, stale: 0, unknown: 1 },
     })
     expect(runs.notReviews).toBe(1)
     expect(runs.levels.map(({ level, runs: { total } }) => [level, total])).toEqual([['deep', 2], ['lite', 1], ['standard', 8]])

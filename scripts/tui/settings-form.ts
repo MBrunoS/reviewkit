@@ -7,7 +7,7 @@
  */
 import { labelOf } from './model'
 import { LEVELS, levelName } from '../review/depth'
-import { HEADLESS_BUDGET_POLICIES, type Host, type ModelRole, type SettingsPatch, type UserSettings } from '../review/settings'
+import { DEFAULT_UNFINISHED_DAYS, HEADLESS_BUDGET_POLICIES, type Host, type ModelRole, type SettingsPatch, type UserSettings } from '../review/settings'
 
 export const SECTIONS = ['Stages', 'Budget', 'Models', 'General'] as const
 export type Section = (typeof SECTIONS)[number]
@@ -72,6 +72,7 @@ export function fields(): Field[] {
     { path: 'liteFastApproval', section: 'General', label: 'Lite fast approval', kind: 'bool', help: 'Shows the opt-in verdict on a PR routed to Lite automatically.' },
     { path: 'retention.perPr', section: 'General', label: 'Keep runs per PR', kind: 'number', nullable: true, help: 'How many finished runs of a PR are kept. Empty: all of them.' },
     { path: 'retention.days', section: 'General', label: 'Keep runs for days', kind: 'number', nullable: true, help: 'How many days a finished run is kept. Empty: no limit.' },
+    { path: 'retention.unfinishedDays', section: 'General', label: 'Settle idle runs after days', kind: 'number', nullable: true, help: `How many days an unfinished run may wait for you or sit idle before it is settled: finished if its report was delivered, else abandoned as stale. Empty: ${DEFAULT_UNFINISHED_DAYS}.` },
   ]
 }
 

@@ -216,7 +216,7 @@ export function next({ positionals, values }: Args): void {
       return
     }
     if (state !== 'active') console.log(`run ${run.id} is ${state}${dispositionText(details)}`)
-    else if (details.waitingFor) console.log(`run ${run.id} is waiting for ${details.waitingFor}`)
+    else if (details.waitingFor) console.log(`run ${run.id} is waiting for ${details.waitingFor}${details.waitingReason ? ` (${details.waitingReason})` : ''}`)
     else if (!owns) console.log(`run ${run.id} is owned by another coordinator`)
     else if (budget?.decisionRequired) console.log(describeBudget(budget, run.id))
     else if (result.done) console.log('done')
@@ -312,7 +312,7 @@ function runsOfPr({ positionals, values }: Args): void {
   for (const [i, r] of rows.entries()) {
     const label = profileOf(runs[i]).label
     const next = r.activity === 'draft' ? ' · headless draft'
-      : r.waitingFor ? ` · waiting for ${r.waitingFor}`
+      : r.waitingFor ? ` · waiting for ${r.waitingFor}${r.waitingReason ? ` (${r.waitingReason})` : ''}`
       : r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
     console.log(`run ${r.run}  ${r.state}  ${r.level}${label ? ` ${label}` : ''}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)

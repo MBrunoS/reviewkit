@@ -5,7 +5,13 @@
  * prune stale revert-check worktrees. Finished runs stay in the database
  * unless retention expires them or you explicitly remove their history.
  *
- *   reviewkit cleanup                 # closed PRs, and uncommitted snapshots no active run uses
+ * A plain cleanup, and every start, first settles the runs that would stay
+ * active for good (settle.ts, #153): a delivered review that needs nobody is
+ * finished, one that does is marked waiting for you, and one left waiting or
+ * idle past `retention.unfinishedDays` (or whose PR closed or moved on) is
+ * finished with what it left undone, or abandoned as stale.
+ *
+ *   reviewkit cleanup                 # settle stuck runs; closed PRs, and uncommitted snapshots no active run uses
  *   reviewkit cleanup 3355 3368        # these PRs, open or closed
  *   reviewkit cleanup 3355 --history   # include this PR's finished runs
  *   reviewkit cleanup commit-0123456789ab   # a commit, range or uncommitted review
@@ -34,7 +40,8 @@ import { usageError, type Args } from './args'
 import { workspaceOwner } from './repo'
 import { repoRoot } from './run-context'
 import { parseRunId } from './runs'
-import { loadSettings, type Retention } from './settings'
+import { loadSettings, unfinishedDays, type Retention } from './settings'
+import { describeSettled, sweepRuns, type Settled } from './settle'
 import { claimPrCleanup, deleteFinishedRun, deletePrs, getRun, openRepoDb, recordedPrs, releasePrCleanup, retentionCandidates, runsOf, targetKeyOf, targetNumber, transaction, type Db } from './state'
 import { isTargetKey, prKey, prOf } from './target'
 import { noInput } from './spawn'
@@ -310,8 +317,9 @@ export function trimRun(
   log(`trimmed run ${id} to ${kept.filter((file) => existsSync(join(ws, file))).join(' + ')}${existsSync(join(ws, 'issues')) ? ' + unfiled issue drafts' : ''}`)
 }
 
-function openPrs(root: string, log: (message: string) => void, env = process.env): Set<number> | null {
-  const r = spawnSync('gh', ['pr', 'list', '--state', 'open', '--limit', '1000', '--json', 'number', '--jq', '.[].number'], {
+/** The open PRs and their heads ('' where gh gave none), or null when they couldn't be listed. */
+function openPrs(root: string, log: (message: string) => void, env = process.env): Map<number, string> | null {
+  const r = spawnSync('gh', ['pr', 'list', '--state', 'open', '--limit', '1000', '--json', 'number,headRefOid', '--jq', '.[] | "\\(.number) \\(.headRefOid)"'], {
     cwd: root,
     stdio: noInput('pipe'),
     encoding: 'utf8',
@@ -323,18 +331,36 @@ function openPrs(root: string, log: (message: string) => void, env = process.env
     log(`cleanup skipped: could not list open PRs; no reviews were removed. ${reason}`)
     return null
   }
-  const numbers = r.stdout.trim().split(/\s+/).filter(Boolean)
-  if (numbers.length >= 1000 || numbers.some((n) => !/^[1-9]\d*$/.test(n))) {
+  const rows = r.stdout.trim().split('\n').map((line) => line.trim().split(/\s+/)).filter((row) => row[0])
+  if (rows.length >= 1000 || rows.some(([n, head, ...rest]) => !/^[1-9]\d*$/.test(n) || rest.length || (head !== undefined && !/^[0-9a-f]{40,64}$/.test(head)))) {
     log('cleanup skipped: could not get a complete list of open PRs')
     return null
   }
-  return new Set(numbers.map(Number))
+  return new Map(rows.map(([n, head]) => [Number(n), head ?? '']))
 }
 
-function applyRetention(root: string, open: Set<number>, policy: Retention, dryRun: boolean, log: (message: string) => void, except?: number): number {
+/**
+ * Settle this repository's runs that would otherwise stay active for good
+ * (settle.ts `sweepRuns`), printing one line for each. `open` comes from
+ * openPrs; without it, only age counts.
+ */
+export function settleRuns(root: string, { open, dryRun = false, log = console.log, days }: { open?: ReadonlyMap<number, string>; dryRun?: boolean; log?: (message: string) => void; days?: number } = {}): Settled[] {
   const { db, repo } = openRepoDb(root)
   try {
-    const select = () => retentionCandidates(db, repo, open, policy, except)
+    const settled = sweepRuns(db, repo, { open, dryRun, days: days ?? unfinishedDays(loadSettings()) })
+    for (const item of settled) log(describeSettled(item, dryRun))
+    return settled
+  } catch (error) {
+    // Settling is housekeeping: a failure is reported, and never stops the start or the cleanup.
+    log(`could not settle unfinished runs: ${(error as Error).message}`)
+    return []
+  } finally { db.close() }
+}
+
+function applyRetention(root: string, open: ReadonlySet<number> | ReadonlyMap<number, string>, policy: Retention, dryRun: boolean, log: (message: string) => void, except?: number): number {
+  const { db, repo } = openRepoDb(root)
+  try {
+    const select = () => retentionCandidates(db, repo, new Set(open.keys()), policy, except)
     // Select and delete together so a concurrent start cannot adopt a run
     // between those steps. The run folder is disposable once its row is gone.
     const candidates = dryRun ? select() : transaction(db, () => {
@@ -357,19 +383,33 @@ function applyRetention(root: string, open: Set<number>, policy: Retention, dryR
 const hasRetention = ({ days, perPr }: Retention) => days !== undefined || perPr !== undefined
 
 /**
- * Start of a review: clean closed PR workspaces and apply the configured
- * history limits. Returns whether it got that far: false when the open PRs
- * couldn't be listed.
+ * Start of a review: settle the runs that would stay active for good, clean
+ * closed PR workspaces and apply the configured history limits. Returns
+ * whether it got that far: false when the open PRs couldn't be listed.
  */
-export function removeClosedPrs(root: string, except?: number, log = console.log, policy: Retention = {}, env = process.env, sinceLast = false): boolean {
+export function removeClosedPrs(root: string, except?: number, log = console.log, policy: Retention = {}, env = process.env, sinceLast = false, days?: number): boolean {
   // Only PRs close: a commit, range or uncommitted review needs no GitHub lookup.
   const local = localPrs(root).all.filter((n) => n > 0 && n !== except)
-  if (!local.length && !hasRetention(policy)) return true
+  if (!local.length && !hasRetention(policy) && !hasActiveRuns(root, true)) {
+    // Nothing GitHub needs to answer for: only age settles the runs of commits, ranges and uncommitted work.
+    if (hasActiveRuns(root)) settleRuns(root, { log, days })
+    return true
+  }
   const open = openPrs(root, log, env)
   if (!open) return false
-  for (const n of selectPrs(local, { explicit: [], all: false, open, except })) removePr(root, n, log, { protectActive: true })
+  // First, so a delivered review of a closed PR is finished, and kept as history, before its workspace goes.
+  if (hasActiveRuns(root)) settleRuns(root, { open, log, days })
+  for (const n of selectPrs(local, { explicit: [], all: false, open: new Set(open.keys()), except })) removePr(root, n, log, { protectActive: true })
   if (hasRetention(policy)) applyRetention(root, open, policy, false, log, sinceLast ? except : undefined)
   return true
+}
+
+/** Whether this repository has an active run, in any checkout, or with `prs` an active run of a PR: what settling looks at. */
+function hasActiveRuns(root: string, prs = false): boolean {
+  const { db, repo } = openRepoDb(root)
+  try {
+    return db.prepare(`SELECT 1 FROM runs WHERE repo = ? AND state = 'active'${prs ? ' AND pr > 0' : ''} LIMIT 1`).get(repo) !== undefined
+  } finally { db.close() }
 }
 
 /** How often a review's start looks for closed PRs: listing them costs a GitHub call, and nothing is lost by waiting. */
@@ -440,16 +480,19 @@ export async function main({ positionals, values }: Args): Promise<void> {
   const explicit = numberTargets(root, positionals)
 
   const local = localPrs(root, history).all
-  let open: Set<number> | null = null
-  if (!explicit.length && !all && local.some((n) => n > 0)) {
+  let open: Map<number, string> | null = null
+  const plain = !explicit.length && !all
+  if (plain && (local.some((n) => n > 0) || hasActiveRuns(root, true))) {
     open = openPrs(root, console.warn)
     if (!open) process.exit(1)
   }
 
+  // A plain cleanup settles stuck runs first (#153): a delivered review of a closed PR is then kept as history.
+  if (plain) settleRuns(root, { open: open ?? undefined, dryRun })
   if (!dryRun) pruneRevertWorktrees()
   // Snapshots of uncommitted work are throwaway: a plain cleanup removes those no active run uses.
   const snapshots = explicit.length || all ? [] : local.filter((n) => n < 0 && nameOf(root, n).startsWith('uncommitted-'))
-  const targets = [...selectPrs(local, { explicit, all, open }), ...snapshots]
+  const targets = [...selectPrs(local, { explicit, all, open: open && new Set(open.keys()) }), ...snapshots]
   for (const n of targets) {
     const name = nameOf(root, n)
     const kept = !explicit.includes(n) && workspaceOwner(join(root, '.review', name)).owner === 'foreign'

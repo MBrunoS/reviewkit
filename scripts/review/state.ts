@@ -146,7 +146,8 @@ const STAGE_ATTEMPTS_SCHEMA_VERSION = 19
 const INLINE_REASON_SCHEMA_VERSION = 20
 const TARGETS_SCHEMA_VERSION = 21
 const DISMISSAL_KINDS_SCHEMA_VERSION = 22
-export const SCHEMA_VERSION = DISMISSAL_KINDS_SCHEMA_VERSION
+const WAITING_REASON_SCHEMA_VERSION = 23
+export const SCHEMA_VERSION = WAITING_REASON_SCHEMA_VERSION
 
 /** Stored run settings. Use {@link publicRunConfig} when serializing settings for output. */
 export interface RunConfig {
@@ -179,6 +180,8 @@ export interface RunConfig {
   escalates?: Escalation
   /** The run's purpose by name (profiles.ts), such as `testing` for a QA run (#59). Absent for a code review. */
   purpose?: RecordedPurpose | (string & {})
+  /** `run start --post`: the reviewer asked to post the review, so once delivered it waits for closeout instead of finishing (#153). */
+  post?: true
 }
 
 export function projectConfigOf(run: Pick<Run, 'root' | 'config'>): ReviewConfig {
@@ -393,6 +396,11 @@ export function openDb(path: string): Db {
         if (version < DISMISSAL_KINDS_SCHEMA_VERSION) {
           db.exec("ALTER TABLE finding_status ADD COLUMN dismissal_kind TEXT CHECK (dismissal_kind IN ('contradicted', 'decided', 'not-worth-it'))")
         }
+        // What a waiting run waits for, in words, and since when (#153). Runs already waiting keep null: their wait reads as unknown.
+        if (version < WAITING_REASON_SCHEMA_VERSION) db.exec(`
+          ALTER TABLE runs ADD COLUMN waiting_reason TEXT;
+          ALTER TABLE runs ADD COLUMN waiting_since TEXT;
+        `)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
@@ -515,8 +523,13 @@ export function addAll<T, R>(db: Db, items: T[], batch: boolean, add: (item: T) 
 const now = () => new Date().toISOString()
 
 export type WaitingFor = 'confirmation' | 'reviewer'
-/** How a stopped run stopped: abandoned (cancelled, replaced, setup failed) or interrupted (failed, interrupted). */
-export type Disposition = 'cancelled' | 'replaced' | 'setup failed' | 'failed' | 'interrupted'
+/**
+ * How a stopped run stopped: abandoned (cancelled, replaced, setup failed, or
+ * stale: left waiting or idle past the cutoff, or its PR closed or moved on,
+ * #153) or interrupted (failed, interrupted).
+ */
+export type Disposition = 'cancelled' | 'replaced' | 'setup failed' | 'stale' | 'failed' | 'interrupted'
+export type AbandonDisposition = 'cancelled' | 'replaced' | 'setup failed' | 'stale'
 
 export interface Run {
   /** Internal: what stages, files, findings and usage reference. */
@@ -541,6 +554,10 @@ export interface Run {
   headlessLeaseUntil?: number
   coordinatorSession?: string
   waitingFor?: WaitingFor
+  /** What the run waits for, in a few words ("2 issue drafts"). Absent for a wait recorded without one, or before #153. */
+  waitingReason?: string
+  /** When the wait began. Absent for a wait recorded before #153. */
+  waitingSince?: string
   disposition?: Disposition
   dispositionAt?: string
   dispositionDetail?: string
@@ -573,6 +590,8 @@ interface RunRow {
   headless_lease_until: number | null
   coordinator_session: string | null
   waiting_for: WaitingFor | null
+  waiting_reason?: string | null
+  waiting_since?: string | null
   disposition: Disposition | null
   disposition_at: string | null
   disposition_detail: string | null
@@ -604,6 +623,8 @@ const toRun = (r: RunRow): Run => ({
   ...(r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until }),
   coordinatorSession: r.coordinator_session ?? undefined,
   waitingFor: r.waiting_for ?? undefined,
+  ...(r.waiting_for && r.waiting_reason ? { waitingReason: r.waiting_reason } : {}),
+  ...(r.waiting_for && r.waiting_since ? { waitingSince: r.waiting_since } : {}),
   disposition: r.disposition ?? undefined,
   dispositionAt: r.disposition_at ?? undefined,
   dispositionDetail: r.disposition_detail ?? undefined,
@@ -659,6 +680,19 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
 
 export function reportDone(db: Db, key: number): boolean {
   return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== undefined
+}
+
+/** When the run's report was done: when the review was delivered (#153). Undefined before. */
+export function reportDoneAt(db: Db, key: number): string | undefined {
+  return (db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) as { ended_at: string | null } | undefined)?.ended_at ?? undefined
+}
+
+/** The newest moment anything happened to a run: its start, or a stage beginning or ending (#153). */
+export function lastActivityAt(db: Db, key: number): string {
+  return (db.prepare(`SELECT MAX(t) AS at FROM (
+      SELECT created_at AS t FROM runs WHERE key = ?
+      UNION ALL SELECT started_at FROM stages WHERE run = ?
+      UNION ALL SELECT ended_at FROM stages WHERE run = ?)`).get(key, key, key) as { at: string }).at
 }
 
 export interface StartRun {
@@ -728,7 +762,8 @@ export function publishHeadlessReview<T>(db: Db, key: number, validate: (run: Ru
     }
     const output = validate(run)
     completeReview(db, run)
-    db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL, waiting_for = 'reviewer' WHERE key = ?").run(key)
+    db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL, waiting_for = 'reviewer', waiting_reason = ?, waiting_since = ? WHERE key = ?")
+      .run(HEADLESS_DRAFT_WAIT, now(), key)
     return output
   })
 }
@@ -869,10 +904,11 @@ export function startRun(
     // Reserve the run id without taking the active slot until installation succeeds.
     const createdAt = new Date(Date.now()).toISOString()
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, target, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key",
+      "INSERT INTO runs (repo, id, pr, target, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, waiting_reason, waiting_since, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key",
     ).get(repo, id, start.pr, start.target ?? null, seq, start.root, start.base, start.mergeBase, start.head, start.level, start.incremental ? 1 : 0, start.previous, createdAt,
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
-      start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null, process.pid, localPidScope()) as { key: number }
+      start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null,
+      start.waitingFor ? WAIT_REASONS[start.waitingFor] ?? null : null, start.waitingFor ? createdAt : null, process.pid, localPidScope()) as { key: number }
     if (profileOf(start).additions && start.config?.stages.secondExplain && !start.skip['second-explain']) {
       db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'second-explain', 'pending')").run(key)
     }
@@ -919,17 +955,18 @@ export function startRun(
   }
 }
 
-export function abandonRun(db: Db, run: number, disposition: 'cancelled' | 'replaced' | 'setup failed', detail?: string): void {
+export function abandonRun(db: Db, run: number, disposition: AbandonDisposition, detail?: string): void {
   transaction(db, () => {
     const at = now()
     const updated = db.prepare(`UPDATE runs SET state = 'abandoned', finished_at = ?, disposition = ?, disposition_at = ?,
-      disposition_detail = ?, waiting_for = NULL, setup_pid = NULL, setup_scope = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`)
+      disposition_detail = ?, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL, setup_pid = NULL, setup_scope = NULL WHERE key = ? AND state IN ('active', 'interrupted', 'preparing')`)
       .run(at, disposition, at, detail ?? null, run)
     if (updated.changes) interruptStages(db, run, `Run ${disposition}`, at)
   })
 }
 
-function interruptStages(db: Db, key: number, detail: string, at: string): void {
+/** Fail the run's running stages, saying why: their workers are gone. */
+export function interruptStages(db: Db, key: number, detail: string, at = now()): void {
   db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND state = 'running'").run(detail, at, key)
 }
 
@@ -941,6 +978,11 @@ function interruptRun(db: Db, key: number, disposition: 'failed' | 'interrupted'
 }
 
 export class Refused extends Error {}
+
+/** What a wait the CLI starts on its own waits for, in words (#153). A reviewer wait the skill marks names no reason: it asks in the session. */
+const WAIT_REASONS: Partial<Record<WaitingFor, string>> = { confirmation: 'confirm the estimate' }
+/** A published headless draft's wait: finish needs the reviewer's results and identity. */
+export const HEADLESS_DRAFT_WAIT = 'the headless draft needs your results'
 
 export const leaseExpired = (run: Pick<Run, 'headlessLeaseUntil'>) => run.headlessLeaseUntil !== undefined && run.headlessLeaseUntil <= Date.now()
 
@@ -980,7 +1022,10 @@ export function waitForReviewer(db: Db, key: number, session: string, waitingFor
     if (run.coordinatorSession === undefined && hasRunningStage(db, key)) {
       throw new Refused(`run ${run.id} has running work; after confirming the workers stopped, use run resume ${run.id} --recover unowned`)
     }
-    db.prepare('UPDATE runs SET waiting_for = ?, coordinator_session = ? WHERE key = ?').run(waitingFor, session, key)
+    // Marked again for the same thing, the wait keeps its reason and start.
+    const again = run.waitingFor === waitingFor
+    db.prepare('UPDATE runs SET waiting_for = ?, waiting_reason = ?, waiting_since = ?, coordinator_session = ? WHERE key = ?')
+      .run(waitingFor, again ? run.waitingReason ?? null : WAIT_REASONS[waitingFor] ?? null, again ? run.waitingSince ?? now() : now(), session, key)
     return runByKey(db, key)!
   })
 }
@@ -992,7 +1037,25 @@ export function waitForReviewer(db: Db, key: number, session: string, waitingFor
  * anyway, and a refusal rolls this back with the rest.
  */
 export function releaseForCloseout(db: Db, key: number): void {
-  db.prepare('UPDATE runs SET coordinator_session = NULL, waiting_for = NULL WHERE key = ?').run(key)
+  db.prepare('UPDATE runs SET coordinator_session = NULL, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?').run(key)
+}
+
+/**
+ * Mark a delivered run waiting for the reviewer, with what it waits for
+ * (#153): its closeout needs a person. Keeps its coordinator, so that
+ * session resumes it with `run resume`. Changes nothing, and returns
+ * undefined, unless the run is still active, interactive and unleased, with
+ * no running stage. Keeps the time an earlier reviewer wait began.
+ */
+export function markDeliveredWaiting(db: Db, key: number, reason: string): Run | undefined {
+  return transaction(db, () => {
+    const run = runByKey(db, key)
+    if (run?.state !== 'active' || run.mode !== 'interactive' || run.headlessLeaseUntil !== undefined || hasRunningStage(db, key)) return undefined
+    if (run.waitingFor === 'confirmation') return undefined
+    db.prepare("UPDATE runs SET waiting_for = 'reviewer', waiting_reason = ?, waiting_since = COALESCE(CASE WHEN waiting_for = 'reviewer' THEN waiting_since END, ?) WHERE key = ?")
+      .run(reason, now(), key)
+    return runByKey(db, key)!
+  })
 }
 
 export function resumeRun(db: Db, key: number, session: string, recover?: string): Run {
@@ -1008,7 +1071,7 @@ export function resumeRun(db: Db, key: number, session: string, recover?: string
       throw new Refused(`run ${run.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`)
     }
     if (takingOver && recover !== undefined) interruptStages(db, key, 'Coordinator ownership interrupted', now())
-    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL,
+    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL,
       disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, key)
     return runByKey(db, key)!
   })
@@ -1088,7 +1151,7 @@ export function stageStep(
       action === 'done' ? model ?? null : null, begin ? attempt ?? randomUUID() : null, begin ? claimedBy ?? null : null, begin && bound ? 1 : 0,
       action === 'done' ? inlineReason ?? null : null, begin ? 1 : 0, begin ? 1 : 0, begin ? 1 : 0)
     if (action === 'done' && stage === 'finish') {
-      db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL WHERE key = ?").run(at, key)
+      db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?").run(at, key)
     }
     // Only code-review history leaves a receipt for watch and headless: a QA run's report is no code review of its head.
     if (action === 'done' && stage === 'report' && run.mode === 'interactive' && countsAsReview(run)) completeReview(db, run)
@@ -1266,6 +1329,8 @@ export function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>
     : stages.some((row) => row.state === 'running') ? 'analyzing' : 'ready'
   return {
     state, activity, coordinatorSession: run.coordinatorSession, waitingFor: state === 'active' ? run.waitingFor : undefined,
+    ...(state === 'active' && run.waitingFor && run.waitingReason ? { waitingReason: run.waitingReason } : {}),
+    ...(state === 'active' && run.waitingFor && run.waitingSince ? { waitingSince: run.waitingSince } : {}),
     disposition,
     dispositionDetail: expired ? 'Headless coordinator lease expired' : stopped ? run.dispositionDetail : undefined,
     dispositionAt: expired ? new Date(run.headlessLeaseUntil!).toISOString() : stopped ? run.dispositionAt : undefined,
