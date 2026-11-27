@@ -3080,7 +3080,8 @@
      },
      "liteSuggestion": "**Needs a closer look** — the review could not link all changed lines to changed tests. Rerun with `--standard` for a deeper review.",
      "fastApproval": "closer-look",
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -3390,7 +3391,8 @@
        "Follow-up": 0
       },
       "misses": 1
-     }
+     },
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -3617,7 +3619,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -3910,7 +3913,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -4137,7 +4141,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -4433,7 +4438,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -4584,7 +4590,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -4811,7 +4818,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -5034,7 +5042,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -5272,7 +5281,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -5439,7 +5449,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/a",
@@ -5590,7 +5601,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/b",
@@ -5841,7 +5853,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     },
     {
      "repository": "example.com/o/b",
@@ -6068,7 +6081,8 @@
      "routing": null,
      "liteSuggestion": null,
      "fastApproval": null,
-     "escalates": null
+     "escalates": null,
+     "stageOutputs": {}
     }
    ],
    "findingOutcomes": {
@@ -9730,7 +9744,8 @@
       },
       "liteSuggestion": "**Needs a closer look** — the review could not link all changed lines to changed tests. Rerun with `--standard` for a deeper review.",
       "fastApproval": "closer-look",
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -10040,7 +10055,8 @@
         "Follow-up": 0
        },
        "misses": 1
-      }
+      },
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -10267,7 +10283,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -10560,7 +10577,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -10787,7 +10805,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -11083,7 +11102,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -11234,7 +11254,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -11461,7 +11482,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -11684,7 +11706,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -11922,7 +11945,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -12089,7 +12113,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/a",
@@ -12240,7 +12265,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      }
     ],
     "findingOutcomes": {
@@ -13652,7 +13678,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      },
      {
       "repository": "example.com/o/b",
@@ -13879,7 +13906,8 @@
       "routing": null,
       "liteSuggestion": null,
       "fastApproval": null,
-      "escalates": null
+      "escalates": null,
+      "stageOutputs": {}
      }
     ],
     "findingOutcomes": {

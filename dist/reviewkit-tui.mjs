@@ -19731,6 +19731,13 @@ var init_ultra_lenses = __esm({
   }
 });
 
+// scripts/review/stage-outputs.ts
+var init_stage_outputs = __esm({
+  "scripts/review/stage-outputs.ts"() {
+    "use strict";
+  }
+});
+
 // scripts/review/run-lifecycle.ts
 var Refused;
 var init_run_lifecycle = __esm({
@@ -19742,6 +19749,7 @@ var init_run_lifecycle = __esm({
     init_runs();
     init_db();
     init_run_records();
+    init_stage_outputs();
     Refused = class extends Error {
     };
   }
@@ -22405,6 +22413,15 @@ function openDb(path) {
           ALTER TABLE runs ADD COLUMN waiting_reason TEXT;
           ALTER TABLE runs ADD COLUMN waiting_since TEXT;
         `);
+        if (version < STAGE_OUTPUTS_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE IF NOT EXISTS stage_outputs (
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            stage TEXT NOT NULL,
+            outputs_json TEXT NOT NULL,
+            recorded_at TEXT NOT NULL,
+            PRIMARY KEY (run, stage)
+          );
+        `);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -22472,7 +22489,7 @@ function transaction(db, fn) {
     openTransactions.delete(db);
   }
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, STAGE_OUTPUTS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
 var init_db = __esm({
   "scripts/review/db.ts"() {
     "use strict";
@@ -22575,7 +22592,8 @@ CREATE TABLE run_sequences (
     TARGETS_SCHEMA_VERSION = 21;
     DISMISSAL_KINDS_SCHEMA_VERSION = 22;
     WAITING_REASON_SCHEMA_VERSION = 23;
-    SCHEMA_VERSION = WAITING_REASON_SCHEMA_VERSION;
+    STAGE_OUTPUTS_SCHEMA_VERSION = 24;
+    SCHEMA_VERSION = STAGE_OUTPUTS_SCHEMA_VERSION;
     allRows = (statement, ...params) => statement.all(...params);
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -24169,6 +24187,7 @@ var init_stats_export = __esm({
     init_lite_misses();
     init_scope();
     init_stage_yield();
+    init_stage_outputs();
     init_run_records();
     init_history();
     init_logs();

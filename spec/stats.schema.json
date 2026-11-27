@@ -280,6 +280,21 @@
             "trivial": { "$ref": "#/$defs/count" },
             "other": { "$ref": "#/$defs/count" }
           }
+        },
+        "outputs": {
+          "type": "object",
+          "description": "On the plan and audit rows only: what they produced, summed over the measured runs that recorded it; runs is how many recorded any. Added after version 1 shipped (#149).",
+          "required": ["runs"],
+          "additionalProperties": false,
+          "properties": {
+            "runs": { "$ref": "#/$defs/count" },
+            "casesPlanned": { "$ref": "#/$defs/count" },
+            "highRiskCases": { "$ref": "#/$defs/count" },
+            "casesMapped": { "$ref": "#/$defs/count" },
+            "casesAssessed": { "$ref": "#/$defs/count" },
+            "untestedHighRisk": { "$ref": "#/$defs/count" },
+            "revertTests": { "type": "object", "additionalProperties": { "$ref": "#/$defs/count" } }
+          }
         }
       }
     },
@@ -568,6 +583,28 @@
             },
             { "type": "null" }
           ]
+        },
+        "stageOutputs": {
+          "description": "What plan and audit produced, counted from their outputs when each was done (#149). Empty for runs before it was recorded. Added after version 1 shipped, so older documents may lack it.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "plan": {
+              "type": "object",
+              "required": ["casesPlanned", "highRiskCases"],
+              "properties": { "casesPlanned": { "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] }, "highRiskCases": { "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] } }
+            },
+            "audit": {
+              "type": "object",
+              "required": ["casesMapped", "casesAssessed", "untestedHighRisk", "revertTests"],
+              "properties": {
+                "casesMapped": { "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
+                "casesAssessed": { "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
+                "untestedHighRisk": { "oneOf": [{ "$ref": "#/$defs/count" }, { "type": "null" }] },
+                "revertTests": { "oneOf": [{ "type": "object", "additionalProperties": { "$ref": "#/$defs/count" } }, { "type": "null" }] }
+              }
+            }
+          }
         }
       }
     }

@@ -27,6 +27,7 @@ import {
   type RunRow,
   type WaitingFor,
 } from './run-records'
+import { recordStageOutputs } from './stage-outputs'
 
 export interface StartRun {
   coordinatorSession?: string
@@ -483,6 +484,8 @@ export function stageStep(
     ).run(key, stage, state, reason ?? (action === 'fail' ? 'Stage failed' : null), begin ? at : null, begin ? null : at,
       action === 'done' ? model ?? null : null, begin ? attempt ?? randomUUID() : null, begin ? claimedBy ?? null : null, begin && bound ? 1 : 0,
       action === 'done' ? inlineReason ?? null : null, begin ? 1 : 0, begin ? 1 : 0, begin ? 1 : 0)
+    // What plan and audit produced, while their outputs are still in the workspace. Never refuses the step.
+    if (action === 'done') recordStageOutputs(db, run, stage)
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?").run(at, key)
     }

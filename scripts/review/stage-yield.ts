@@ -32,6 +32,7 @@ import { countsAsReview, levelHasStage } from './profiles'
 import { inputOf } from './logs'
 import { STAGES } from './attribution'
 import { skipKind, type SkipKind } from './skip-reasons'
+import type { AuditOutputs, PlanOutputs } from './stage-outputs'
 
 export const UNATTRIBUTED = 'unattributed'
 
@@ -68,6 +69,39 @@ export interface YieldRow extends YieldCounts {
   elapsedMs: number | null
   /** How often the stage was skipped on those runs, by kind of reason. Kinds with no skip are left out. */
   skipped: Partial<Record<SkipKind, number>>
+  /**
+   * On the plan and audit rows only: what they produced (stage-outputs.ts),
+   * summed over the measured runs that recorded it. Each count sums the runs
+   * where it was known; `runs` is how many recorded any.
+   */
+  outputs?: OutputTotals
+}
+
+export interface OutputTotals {
+  runs: number
+  casesPlanned?: number
+  highRiskCases?: number
+  casesMapped?: number
+  casesAssessed?: number
+  untestedHighRisk?: number
+  /** The revert check's tests by verdict. */
+  revertTests?: Record<string, number>
+}
+
+/** Add one run's recorded outputs to a row's totals; null counts are unknown and left out. */
+function addOutputs(totals: OutputTotals | undefined, outputs: PlanOutputs | AuditOutputs): OutputTotals {
+  const next: OutputTotals = totals ?? { runs: 0 }
+  next.runs++
+  for (const [key, value] of Object.entries(outputs) as [keyof OutputTotals, unknown][]) {
+    if (key === 'revertTests') {
+      if (!value) continue
+      next.revertTests ??= {}
+      for (const [verdict, n] of Object.entries(value as Record<string, number>)) next.revertTests[verdict] = (next.revertTests[verdict] ?? 0) + n
+    } else if (typeof value === 'number' && key !== 'runs') {
+      next[key] = (next[key] ?? 0) + value
+    }
+  }
+  return next
 }
 
 export interface StageYield {
@@ -137,7 +171,7 @@ export function stageYield(all: StatsRun[]): StageYield {
     },
     levels: levels.map((level) => {
       const atLevel = measured.filter((run) => run.level === level)
-      const rows = new Map<string, YieldCounts & Extra & { runs: Set<string>; input: number | null }>()
+      const rows = new Map<string, YieldCounts & Extra & { runs: Set<string>; input: number | null; outputs?: OutputTotals }>()
       const row = (stage: string) => {
         const entry = rows.get(stage) ?? { ...zero(), runs: new Set<string>(), input: null, elapsed: null, skipped: {} }
         rows.set(stage, entry)
@@ -146,6 +180,10 @@ export function stageYield(all: StatsRun[]): StageYield {
       const total: YieldCounts & Extra & { input: number } = { ...zero(), input: 0, elapsed: null, skipped: {} }
       for (const run of atLevel) {
         const id = `${run.repository} ${run.id}`
+        for (const stage of ['plan', 'audit'] as const) {
+          const outputs = run.stageOutputs?.[stage]
+          if (outputs) row(stage).outputs = addOutputs(row(stage).outputs, outputs)
+        }
         for (const { stage, state, reason, elapsedMs } of run.stages ?? []) {
           if (state === 'skipped') {
             if (!levelHasStage(run.level, stage)) continue
@@ -195,8 +233,9 @@ export function stageYield(all: StatsRun[]): StageYield {
       return {
         level,
         total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed, skipped },
-        stages: [...rows].sort(([a], [b]) => byStage(a, b)).map(([stage, { runs: seen, input: tokens, elapsed: ms, skipped: skips, ...rest }]) => ({
+        stages: [...rows].sort(([a], [b]) => byStage(a, b)).map(([stage, { runs: seen, input: tokens, elapsed: ms, skipped: skips, outputs, ...rest }]) => ({
           stage, runs: seen.size, ...rest, inputTokens: tokens, acceptedPer1kInputTokens: rate(rest.accepted, tokens), elapsedMs: ms, skipped: skips,
+          ...(outputs ? { outputs } : {}),
         })),
       }
     }),

@@ -390,6 +390,38 @@ describe('stats export', () => {
     expect(atStandard.total.skipped).toEqual({ 'on-demand': 1, headless: 1 })
   })
 
+  it('exports what plan and audit produced, and sums it on their yield rows', () => {
+    const outputs = (run: Run, stage: string, value: object) =>
+      db.prepare("INSERT INTO stage_outputs (run, stage, outputs_json, recorded_at) VALUES (?, ?, ?, '2026-11-27T00:00:00Z')").run(run.key, stage, JSON.stringify(value))
+    const measured = (run: Run) => saveUsageCollection(db, run.key, usage([{ stage: 'audit', agent: 'claude', model: 'claude-test', calls: 1, tokens: tokens(1000, 10) }]))
+    const one = start({ pr: 1, config })
+    measured(one)
+    finish(one)
+    // These runs have no workspace, so done recorded unknown outputs: put known ones in their place.
+    db.prepare('DELETE FROM stage_outputs').run()
+    outputs(one, 'plan', { casesPlanned: 6, highRiskCases: 2 })
+    outputs(one, 'audit', { casesMapped: 4, casesAssessed: 6, untestedHighRisk: 1, revertTests: { 'detects-change': 3, crashed: 1 } })
+    const two = start({ pr: 2, config })
+    measured(two)
+    finish(two)
+    db.prepare('DELETE FROM stage_outputs WHERE run = ?').run(two.key)
+    // An audit from before the mapping line: its unknown counts are left out of the sums.
+    outputs(two, 'audit', { casesMapped: null, casesAssessed: null, untestedHighRisk: 0, revertTests: null })
+    const doc = statsExport(db, { repo })
+    expect(statsProblems(doc)).toEqual([])
+    expect(doc.runs.map((run) => run.stageOutputs)).toEqual([
+      { plan: { casesPlanned: 6, highRiskCases: 2 }, audit: { casesMapped: 4, casesAssessed: 6, untestedHighRisk: 1, revertTests: { 'detects-change': 3, crashed: 1 } } },
+      { audit: { casesMapped: null, casesAssessed: null, untestedHighRisk: 0, revertTests: null } },
+    ])
+    const [{ stages }] = doc.stageYield!.levels
+    expect(stages.find((r) => r.stage === 'plan')!.outputs).toEqual({ runs: 1, casesPlanned: 6, highRiskCases: 2 })
+    expect(stages.find((r) => r.stage === 'audit')!.outputs).toEqual({ runs: 2, casesMapped: 4, casesAssessed: 6, untestedHighRisk: 1, revertTests: { 'detects-change': 3, crashed: 1 } })
+    expect(stages.find((r) => r.stage === 'report')!.outputs).toBeUndefined()
+    const summary = statsSummary(doc).join('\n')
+    expect(summary).toContain('plan produced, over 1 run: 6 cases planned (H: 2)')
+    expect(summary).toContain('audit produced, over 2 runs: 4 of 6 cases mapped to a test; 1 untested high-risk; revert check tests: detects-change 3, crashed 1')
+  })
+
   it('counts a finding dismissed and then removed from the final review, as the lifecycle records it', () => {
     const run = start({ config })
     const kept = addFinding(db, repo, run.id, input())
