@@ -59,6 +59,7 @@ import { REVERT_WORKTREE_PREFIX } from './cleanup'
 import type { Args } from './args'
 import { loadConfig } from './config'
 import { gitOk, git as runGit } from './proc'
+import { detectPackageManager, LOCKFILES, lockedInstall } from './package-manager'
 import { parseRunId } from './runs'
 import { openRun, repoRoot } from './run-context'
 import { classifyPath, isExcluded } from './paths'
@@ -72,6 +73,19 @@ import {
   detectRunner, E2E, groupKey, invocation, isRunnableTest, JS_FILE, parseReport, RUNNER_LABEL,
   type Assignment, type CaseStatus, type FileResult, type Group,
 } from './runners'
+
+/**
+ * The revert check's install: the package manager and lockfile flags that
+ * hand-off preparation uses too (package-manager.ts's detectPackageManager and
+ * lockedInstall), but with the repository's install scripts run, since its
+ * tests may need what they build, and a cached download preferred.
+ */
+export function revertInstall(manifest: { packageManager?: unknown }, files: string[]): [string, string[]] {
+  const choice = detectPackageManager(manifest, files)
+  const extra = choice.manager === 'npm' ? [...(choice.locked ? ['--prefer-offline'] : []), '--no-audit', '--no-fund']
+    : choice.manager === 'pnpm' ? ['--prefer-offline'] : []
+  return [choice.manager, [...lockedInstall(choice), ...extra]]
+}
 
 /** The command, run by cli.ts with its arguments already parsed. */
 /** What a finished check printed, from the result it saved: a reused or joined check ends the same way. */
@@ -235,17 +249,21 @@ export function main({ positionals, values }: Args): void {
     throw new Error('cannot tell the default branch: pass --base <rev>')
   }
 
-  /** Install command from the lockfile at the PR head. */
-  function installCommand(): [string, string[]] {
-    if (existsAt(head, 'pnpm-lock.yaml')) return ['pnpm', ['install', '--frozen-lockfile', '--prefer-offline']]
-    if (existsAt(head, 'bun.lockb') || existsAt(head, 'bun.lock')) return ['bun', ['install', '--frozen-lockfile']]
-    if (existsAt(head, 'yarn.lock')) return ['yarn', ['install', '--frozen-lockfile']]
-    if (existsAt(head, 'package-lock.json')) return ['npm', ['ci', '--prefer-offline', '--no-audit', '--no-fund']]
-    return ['npm', ['install', '--no-audit', '--no-fund']]
+  /** The install at the PR head: its package.json and lockfiles, read once it is needed (revertInstall). */
+  let install: [string, string[]] | undefined
+  const installCommand = (): [string, string[]] => {
+    if (install) return install
+    let manifest: { packageManager?: unknown } = {}
+    try {
+      const parsed: unknown = JSON.parse(readAtHead('package.json') ?? '{}')
+      if (parsed && typeof parsed === 'object') manifest = parsed
+    } catch { /* an unreadable package.json: the lockfiles decide */ }
+    return install = revertInstall(manifest, Object.values(LOCKFILES).flat().filter((file) => existsAt(head, file)))
   }
-  const [installCmd, installArgs] = installCommand()
-  const exec = (bin: string): [string, string[]] =>
-    installCmd === 'npm' ? ['npx', ['--no-install', bin]] : installCmd === 'bun' ? ['bunx', [bin]] : [installCmd, ['exec', bin]]
+  const exec = (bin: string): [string, string[]] => {
+    const [installCmd] = installCommand()
+    return installCmd === 'npm' ? ['npx', ['--no-install', bin]] : installCmd === 'bun' ? ['bunx', [bin]] : [installCmd, ['exec', bin]]
+  }
 
   if (sourcePaths.length === 0 || runnable.length === 0) {
     const why =
@@ -563,7 +581,10 @@ export function main({ positionals, values }: Args): void {
   try {
     console.log(`worktree: ${wt}`)
     git(['worktree', 'add', '--detach', wt, head], root)
-    if (existsAt(head, 'package.json')) step(`${installCmd} install`, installCmd, installArgs)
+    if (existsAt(head, 'package.json')) {
+      const [installCmd, installArgs] = installCommand()
+      step(`${installCmd} install`, installCmd, installArgs)
+    }
     else console.log('→ no package.json at the root: nothing to install')
     // Each pass's inputs are captured before it runs: the source is switched
     // between passes, and the worktree is removed afterwards.

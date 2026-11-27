@@ -7,6 +7,7 @@ import { usageError, type Args } from './args'
 import { git as runGit } from './proc'
 import { openRun } from './run-context'
 import { APP_WORKTREE_PREFIX, worktreeOwner } from './cleanup'
+import { detectPackageManager, LOCKFILES, lockedInstall } from './package-manager'
 
 export interface PreparationPlan {
   manager: string
@@ -27,22 +28,15 @@ export function installerCodeSettings(manager: string, config: { yarnrcYml?: str
   ]
 }
 
-/** Each package manager's lockfiles: a run in a worktree looks for exactly these. */
-const LOCKFILES: Record<string, string[]> = { npm: ['package-lock.json', 'npm-shrinkwrap.json'], pnpm: ['pnpm-lock.yaml'], yarn: ['yarn.lock'], bun: ['bun.lock', 'bun.lockb'] }
-
+/**
+ * How to prepare the worktree: the package manager and its locked install
+ * from package-manager.ts (the revert check's too), with nothing of the
+ * repository's run during install, and the start command if there is one.
+ */
 export function preparationPlan(manifest: { packageManager?: unknown; scripts?: unknown }, files: string[], config: { yarnrcYml?: string; yarnrc?: string } = {}): PreparationPlan {
-  const declared = manifest.packageManager
-  if (declared !== undefined && (typeof declared !== 'string' || !/^(npm|pnpm|yarn|bun)@\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/.test(declared))) {
-    throw new Error('Unsupported package manager in package.json; choose installation instructions explicitly')
-  }
-  const manager = typeof declared === 'string' ? declared.split('@')[0]
-    : files.includes('pnpm-lock.yaml') ? 'pnpm' : files.includes('yarn.lock') ? 'yarn'
-    : files.some((file) => /^bun\.lockb?$/.test(file)) ? 'bun' : 'npm'
-  const locked = files.some((file) => LOCKFILES[manager].includes(file))
-  const yarnModern = manager === 'yarn' && typeof declared === 'string' && Number(declared.split('@')[1].split('.')[0]) >= 2
-  const install = manager === 'npm' ? [locked ? 'ci' : 'install', '--ignore-scripts']
-    : yarnModern ? ['install', ...(locked ? ['--immutable'] : []), '--mode=skip-builds']
-    : ['install', ...(locked ? ['--frozen-lockfile'] : []), '--ignore-scripts', ...(manager === 'pnpm' ? ['--ignore-pnpmfile'] : [])]
+  const choice = detectPackageManager(manifest, files)
+  const { manager, locked, yarnModern } = choice
+  const install = [...lockedInstall(choice), ...(yarnModern ? ['--mode=skip-builds'] : ['--ignore-scripts', ...(manager === 'pnpm' ? ['--ignore-pnpmfile'] : [])])]
   const scripts = manifest.scripts && typeof manifest.scripts === 'object' ? manifest.scripts as Record<string, unknown> : {}
   const script = ['dev', 'start'].find((name) => typeof scripts[name] === 'string' && scripts[name].trim())
   const settings = installerCodeSettings(manager, config)
