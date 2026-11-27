@@ -25,8 +25,14 @@ const deps = (files: Record<string, string>, programs: string[] = []): FindDeps 
 })
 
 describe('reviewkit init', () => {
-  it('starts the agent in the repository, told to follow review-init with the resolved cli and root', () => {
-    const launch = initLaunch({ agent: agent('claude', 'manual'), update: false, ...at })
+  it('opens the session with the in-session command when ReviewKit is installed for the agent', () => {
+    expect(initLaunch({ agent: agent('claude', 'manual'), update: false, ...at })).toEqual({ cmd: 'claude', args: ['/review init'], cwd: '/work/app' })
+    expect(initLaunch({ agent: agent('claude', 'plugin'), update: true, ...at }).args).toEqual(['/reviewkit:review init --update'])
+    expect(initLaunch({ agent: agent('codex', 'manual'), update: false, ...at })).toEqual({ cmd: 'codex', args: ['$review init'], cwd: '/work/app' })
+  })
+
+  it("names the skill by its path, with the resolved cli and root, when ReviewKit isn't installed for the agent", () => {
+    const launch = initLaunch({ agent: agent('claude', undefined), update: false, ...at })
     expect(launch.cmd).toBe('claude')
     expect(launch.cwd).toBe('/work/app')
     const [prompt] = launch.args
@@ -34,7 +40,7 @@ describe('reviewkit init', () => {
     expect(prompt).toContain('"/opt/reviewkit/bin/reviewkit" as <cli>')
     expect(prompt).toContain('"/opt/reviewkit" as <root>; <entry> is /review.')
     expect(prompt).not.toContain('--update')
-    expect(initLaunch({ agent: agent('codex', 'manual'), update: true, ...at }).args[0]).toMatch(/with --update[\s\S]*<entry> is \$review\./)
+    expect(initLaunch({ agent: agent('codex', undefined), update: true, ...at }).args[0]).toMatch(/with --update[\s\S]*<entry> is \$review\./)
   })
 
   it('names the in-session command for how ReviewKit is installed', () => {
@@ -60,6 +66,7 @@ describe('reviewkit init', () => {
     expect(choices.map((c) => c.label)).toEqual([
       'Start Codex here', 'Start Claude Code here', "I'll run it myself: copy $review init", 'Cancel',
     ])
+    expect(choices[0]).toMatchObject({ hint: 'opens with $review init' })
     expect(choices[1]).toMatchObject({ hint: expect.stringContaining("aren't installed") })
   })
 
