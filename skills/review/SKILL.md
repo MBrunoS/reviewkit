@@ -1,6 +1,6 @@
 ---
 name: review
-description: Use when the user asks, in any words, to review or re-review code with ReviewKit, a pull request, this branch, a commit, a range or uncommitted changes, or to test one without a code review (QA) ("review PR 12", "review my changes before I commit", "I fixed it, review again", "I did the manual checks, here's what I found", "post the review"), or asks about ReviewKit's settings, a review's cost, its setup for this repository, or cleaning up reviews. Not for reviewing code the user hasn't asked to have reviewed, nor for a pasted ReviewKit run prompt ("ReviewKit run 42-3 …"): the reviewkit skill discusses that one.
+description: Use when the user asks, in any words, to review or re-review code with ReviewKit, a pull request, this branch, a commit, a range or uncommitted changes, or to test one without a code review (QA) ("review PR 12", "review my changes before I commit", "I fixed it, review again", "I did the manual checks, here's what I found", "post the review"), or asks about ReviewKit's settings, a review's cost, its setup for this repository, or cleaning up reviews. Not for reviewing code the user hasn't asked to have reviewed, nor for a pasted ReviewKit run prompt ("ReviewKit run 42-3 …") or a review that already finished - the reviewkit skill discusses and acts on those.
 argument-hint: [<pr-number> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--finish] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--exclude <glob>]… [--post] | settings | cost <pr> | cancel <run> | clean
 ---
 
@@ -29,8 +29,8 @@ People ask in their own words, and need not know any command or flag. Arguments,
 | "QA this PR", "what should I test?", "test it without a code review" | `--qa`: plan, execute and hand-off only, with a QA report instead of a code review. It needs a `## Running the app` section in `.reviewkit/project.md`: if the CLI refuses for want of it, relay its message and suggest running `reviewkit init` in a terminal in this repository. Uncommitted work also needs `--intent` |
 | "go deeper", "be thorough" / "just a quick look" | `--deep` / `--lite`. At a head that was already reviewed, a level reviews it again in full |
 | "resume run R", for a run started in `reviewkit ui` or left by another session | An explicit resume of R: below, under Review or resume. Don't start a new run for it |
-| "I did the checks", results of the hand-off | `--finish` for that PR, with their results |
-| "post it", "comment it on the PR" | `--finish --post` for that PR: closeout shows the exact text and asks before posting. If its newest run is already finished (a review that needed nothing more finishes on its own), follow "Post a finished review" in `references/resume.md` |
+| "I did the checks", results of the hand-off | `--finish` for that PR, with their results. If its newest run is already finished, this is the reviewkit skill's: run `reviewkit guide agent` and follow it (`reviewkit manual R` records each result) |
+| "post it", "comment it on the PR" | `--finish --post` for that PR: closeout shows the exact text and asks before posting. If its newest run is already finished (a review finishes on its own unless its hand-off is pending), this is the reviewkit skill's: run `reviewkit guide agent` and follow it, as "Post a finished review" in `references/resume.md` does. Never claim finish for a finished run |
 | "how much did that cost", "tokens" | `cost N` |
 | "set up ReviewKit here" | Not from a session: tell them to run `reviewkit init` in a terminal in this repository. It explains the setup and starts an agent for it |
 | "use a cheaper model", "turn off execute" | `settings` |

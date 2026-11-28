@@ -23,7 +23,7 @@ A file the workspace no longer has (after `reviewkit cleanup`) names the command
 
 ## The skill and the guide
 
-`reviewkit guide agent` prints everything the agent needs, for the installed version: how to read a run, what it may do and with which commands, and what it must never do. It is the one source of those instructions. The reviewkit skill (`skills/reviewkit/`) only says to run it and follow it, so a skill installed earlier never drifts from the CLI it calls, and an agent without the skill gets the same from the prompt's last line.
+`reviewkit guide agent` prints everything the agent needs, for the installed version: how to read a run, what it may do and with which commands, and what it must never do. It is the one source of those instructions. The reviewkit skill (`skills/reviewkit/`) only says to run it and follow it, and is for a run that was handed over or already finished; the review skill keeps starting, resuming and finishing reviews, and a run whose hand-off is still pending, so a skill installed earlier never drifts from the CLI it calls, and an agent without the skill gets the same from the prompt's last line.
 
 The installer asks whether to install the skill, for Claude Code and Codex, and the plugins ship it. It's optional. `reviewkit doctor` says whether it's installed for each host and is this installation's: a link to it, a copy of it, or the plugin ReviewKit runs from. A different skill by that name (from another clone or version) is a warning: re-run `./install.sh`.
 
@@ -38,7 +38,7 @@ Only when you ask:
 | File an issue draft | `reviewkit issue <run> <draft>`, the same way |
 | Record that you filed a finding elsewhere, dismiss one, undo that | `reviewkit finding file`, `reviewkit finding dismiss`, `reviewkit finding reopen` |
 | Record a manual check's result | `reviewkit manual <run> <check-id> --result pass\|fail\|skip --note "<what you saw>"` |
-| "I fixed it, check again" | A new review: `reviewkit review <N> --headless` for a PR, or it asks you to start one in `reviewkit` |
+| "I fixed it, check again" | A new review: `reviewkit review <N> --headless` for a PR, run in the background or with a long timeout, since a shell tool that gives up stops it (`--resume <run>` goes on), or it asks you to start one in `reviewkit` |
 
 It never runs the review's lifecycle (starting, claiming, finishing or cancelling a run, stages, adding findings, budgets), never edits anything under `.review/`, and never posts or files any other way than `post` and `issue`.
 
@@ -60,4 +60,4 @@ Everything the agent records is kept with where it came from (the TUI, the CLI, 
 
 ## A session without `reviewkit`
 
-The agent runs `reviewkit` from its PATH, else by the prompt's `ReviewKit CLI:` path. A cloud or web session may have neither: the guide tells the agent to say ReviewKit can't be reached from there, to discuss only what you pasted, and never to claim it posted or recorded anything. For that case, `reviewkit guide run <run> --with-report`, or "Copy the prompt with the report" in the TUI's command palette, adds the report itself to the prompt.
+The agent runs `reviewkit` from its PATH, else by the prompt's `ReviewKit CLI:` path, else by the skill's own installation (`bin/reviewkit`, two folders above the skill's real folder), and always from the run's checkout: ReviewKit finds the run through the repository the command runs in. A cloud or web session may have neither: the guide tells the agent to say ReviewKit can't be reached from there, to discuss only what you pasted, and never to claim it posted or recorded anything. For that case, `reviewkit guide run <run> --with-report`, or "Copy the prompt with the report" in the TUI's command palette, adds the report itself to the prompt.

@@ -144,6 +144,10 @@ describe('the guide (guide agent)', () => {
     expect(guide).toContain("If `reviewkit` isn't on your PATH")
     expect(guide).toContain(join(toolRoot, 'bin', 'reviewkit'))
     expect(guide).toContain('`reviewkit review <N> --headless`')
+    // Commands find the run through the current repository, and a re-review outlives a short shell timeout.
+    expect(guide).toContain('Run every `reviewkit` and `git` command from the checkout the prompt names')
+    expect(guide).toContain('run it in the background, or with\na timeout of 30 minutes or more')
+    expect(guide).toContain('`reviewkit review <N> --headless --resume <run>`')
   })
 })
 
@@ -154,6 +158,8 @@ describe('the reviewkit skill', () => {
     expect(skill).toMatch(/^---\nname: reviewkit\n/)
     expect(skill).toContain('Run `reviewkit guide agent` and follow what it prints')
     expect(skill.split('\n').length).toBeLessThan(25)
+    // A plugin install may put nothing on PATH: the skill falls back to its own installation.
+    expect(skill).toContain('follow any symlink of this skill\'s folder, then go two folders up')
     // No command but the guide: the instructions live in agent-guide.ts.
     expect([...skill.matchAll(/`reviewkit [^`]+`/g)].map((m) => m[0])).toEqual(['`reviewkit guide agent`'])
   })

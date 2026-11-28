@@ -80,6 +80,11 @@ explain, re-check, draft wording, and act on it only when the person asks.
 
 ## Read the run
 
+Run every \`reviewkit\` and \`git\` command from the checkout the prompt names
+(\`cd\` to it first): ReviewKit finds the run through the repository you are
+in, so from another folder a command says it isn't in a git repository, or has
+no such run. That is not "ReviewKit can't be reached".
+
 - \`reviewkit closeout <run>\`: the verdict, what it asks of the person, and
   where the full report is. A \`Waiting for you:\` line lists what the run
   still asks of the person: manual checks without a result, failed checks,
@@ -132,10 +137,16 @@ explain, re-check, draft wording, and act on it only when the person asks.
 
 Never edit the run, or decide yourself that a finding is fixed: a new review
 decides. Once the fix is pushed, for a PR, \`reviewkit review <N> --headless\`
-reviews its new commits without a session. It takes minutes, prints the new
-run's id, and saves an advisory draft. Otherwise, or if the person prefers,
-ask them to start one in \`reviewkit\` (the terminal UI). A commit, a range or
-uncommitted work is always started there.
+reviews its new commits without a session, from the checkout. It takes
+minutes, often more than a shell tool waits: run it in the background, or with
+a timeout of 30 minutes or more. A shell tool that gives up stops it, and the
+new run is left interrupted. It needs the network and writes ReviewKit's state
+outside the checkout, so in a sandbox, ask for that access when your host
+offers it. It prints the new run's id: tell the person, and that \`reviewkit\`
+(the terminal UI) shows it. If it was stopped, \`reviewkit review <N> --headless --resume <run>\`
+goes on from where it stopped. Otherwise, or if the person prefers, ask them to
+start one in \`reviewkit\`. A commit, a range or uncommitted work is always
+started there.
 
 ## If \`reviewkit\` isn't on your PATH
 
