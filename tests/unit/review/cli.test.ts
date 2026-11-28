@@ -317,6 +317,17 @@ describe('the removed web pages', () => {
     expect(run('report', '7-1', '--open').stderr).toBe(line('open'))
     expect(run('report', '7-1', '--out', join(data, 'page.html')).stderr).toBe(line('out'))
     expect(run('report', '7-1', '--out=page.html').stderr).toBe(line('out'))
+    // With or without a value, before or after other arguments: the same line, never parseArgs' own error.
+    for (const [flag, args] of [
+      ['out', ['report', '--out']], ['out', ['report', '7-1', '--out']], ['out', ['report', '--out', '7-1']], ['out', ['report', '--out=']],
+      ['html', ['report', '--html=1']], ['html', ['report', '--html=1', '7-1']], ['open', ['report', '--open=yes', '7-1']], ['out', ['report', '--final', '--out']],
+    ] as const) {
+      const result = run(...args)
+      expect(result.status, args.join(' ')).toBe(2)
+      expect(result.stderr, args.join(' ')).toBe(line(flag))
+    }
+    // After `--` it is an argument, not the removed flag.
+    expect(run('report', '--', '--html').stderr).not.toContain('was removed')
     expect(htmlFiles(data)).toEqual([])
     expect(htmlFiles(repo)).toEqual([])
     expect(existsSync(join(repo, 'opened'))).toBe(false)
@@ -332,6 +343,17 @@ describe('the removed web pages', () => {
     expect(run('status', '--open').stderr).toBe(line('open'))
     expect(run('status', '--open', '--out', join(data, 'page.html')).stderr).toBe(line('open'))
     expect(run('status', '--out', join(repo, 'docs', 'page.html')).stderr).toBe(line('out'))
+    for (const [flag, args] of [
+      ['out', ['status', '--out']], ['out', ['status', '--json', '--out']], ['html', ['status', '--html=1']], ['html', ['status', '--pr', '3', '--html=yes']],
+      ['open', ['status', '--open=1', '--all-repos']], ['out', ['status', '--out=x.html', '--csv', 'runs']],
+    ] as const) {
+      const result = run(...args)
+      expect(result.status, args.join(' ')).toBe(2)
+      expect(result.stderr, args.join(' ')).toBe(line(flag))
+    }
+    // A removed flag as the value of an option isn't one: --pr refuses it as a number.
+    expect(run('status', '--pr', '--html').stderr).not.toContain('was removed')
+    expect(run('status', '--', '--open').stderr).not.toContain('was removed')
     expect(htmlFiles(data)).toEqual([])
     expect(htmlFiles(repo)).toEqual([])
     expect(existsSync(join(repo, 'docs'))).toBe(false)

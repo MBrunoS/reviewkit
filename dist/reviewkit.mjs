@@ -18597,7 +18597,7 @@ function describe2(db, run3) {
     timings
   };
 }
-function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2 } = {}) {
+function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2, suggestions = true } = {}) {
   const runs = finishedRunsWhere(db, filter).map((run3) => describe2(db, run3));
   const { schema: _schema, ...findingOutcomes } = findingStats(db, filter);
   const repositories = filter.repo === void 0 ? [...new Set(runs.map(({ repository }) => repository))].sort() : [db.prepare("SELECT key FROM repos WHERE id = ?").get(filter.repo).key];
@@ -18610,7 +18610,7 @@ function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2 } = {
     runs,
     findingOutcomes,
     stageYield: stageYield(runs),
-    nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings2 }),
+    ...suggestions ? { nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings2 }) } : {},
     lite: liteStats(runs)
   };
 }
@@ -18747,7 +18747,11 @@ function stageOutcomes(runs) {
     }
   }
   const kindOrder = (kind) => SKIP_KINDS.indexOf(kind);
-  return [...stages.values()].sort((a2, b3) => byStage2(a2.stage, b3.stage)).map((entry) => ({
+  const order = (stage) => {
+    const at3 = STAGES.indexOf(stage);
+    return at3 < 0 ? STAGES.length : at3;
+  };
+  return [...stages.values()].sort((a2, b3) => order(a2.stage) - order(b3.stage) || a2.stage.localeCompare(b3.stage)).map((entry) => ({
     ...entry,
     skips: entry.skips.sort((a2, b3) => kindOrder(a2.kind) - kindOrder(b3.kind) || b3.runs.length - a2.runs.length || (a2.reason ?? "").localeCompare(b3.reason ?? ""))
   }));
@@ -18885,6 +18889,7 @@ var init_stats_export = __esm({
     init_lite_misses();
     init_scope();
     init_stage_yield();
+    init_runs();
     init_skip_reasons();
     init_stage_outputs();
     init_timings();
@@ -43772,9 +43777,17 @@ function parseCommand(command, argv) {
   const { values: values2, positionals } = parseArgs({ args: argv, options: { ...command.options, ...command.removed?.options }, allowPositionals: true, strict: true });
   return { values: values2, positionals };
 }
-function removedFlagLine(name, command, args) {
-  const flag2 = Object.keys(command.removed?.options ?? {}).find((option) => args.values[option] !== void 0);
-  return flag2 && `reviewkit ${name}: --${flag2} was removed; ${command.removed.instead}`;
+function removedFlagLine(name, command, argv) {
+  const removed = command.removed?.options ?? {};
+  for (let i2 = 0; i2 < argv.length; i2++) {
+    const arg = argv[i2];
+    if (arg === "--") return void 0;
+    if (!arg.startsWith("--")) continue;
+    const flag2 = arg.slice(2).split("=")[0];
+    if (Object.hasOwn(removed, flag2)) return `reviewkit ${name}: --${flag2} was removed; ${command.removed.instead}`;
+    if (!arg.includes("=") && command.options?.[flag2]?.type === "string") i2++;
+  }
+  return void 0;
 }
 function wantsHelp(command, argv) {
   const options = { ...command.options, ...command.removed?.options };
@@ -43840,6 +43853,11 @@ async function run2(argv) {
     console.log(commandHelp(command));
     return;
   }
+  const removed = removedFlagLine(name, command, rest);
+  if (removed) {
+    console.error(removed);
+    process.exit(2);
+  }
   let args;
   try {
     args = parseCommand(command, rest);
@@ -43847,11 +43865,6 @@ async function run2(argv) {
     const message = error.message.replace(/\. To specify a positional argument[\s\S]*$/, "");
     console.error(`reviewkit ${sub ? `${name} ${sub}` : name}: ${message}
 usage: reviewkit ${command.usage}`);
-    process.exit(2);
-  }
-  const removed = removedFlagLine(name, command, args);
-  if (removed) {
-    console.error(removed);
     process.exit(2);
   }
   const { main: main26 } = await command.load();

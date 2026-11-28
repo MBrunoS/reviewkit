@@ -4,7 +4,7 @@
 
 ## The integration surface
 
-A person reads reviews and their history in the terminal UI, `reviewkit ui` ([tui.md](tui.md)), or prints one with `reviewkit report <run> --show`. Anything else reads one of these exports. ReviewKit writes no web pages: `report --html` and `status --html|--open|--out` were removed (#167, 2026-11).
+A person reads reviews and their history in the terminal UI, `reviewkit ui` ([tui.md](tui.md)), or prints one with `reviewkit report <run> --show`. Anything else reads one of these exports. ReviewKit writes no web pages: `report --html|--open|--out` and `status --html|--open|--out` were removed (#167, 2026-11).
 
 | Export | What it carries | Contract |
 | --- | --- | --- |

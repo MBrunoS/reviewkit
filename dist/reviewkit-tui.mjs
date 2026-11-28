@@ -25156,7 +25156,7 @@ function describe(db, run3) {
     timings
   };
 }
-function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2 } = {}) {
+function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2, suggestions = true } = {}) {
   const runs = finishedRunsWhere(db, filter).map((run3) => describe(db, run3));
   const { schema: _schema, ...findingOutcomes } = findingStats(db, filter);
   const repositories = filter.repo === void 0 ? [...new Set(runs.map(({ repository }) => repository))].sort() : [db.prepare("SELECT key FROM repos WHERE id = ?").get(filter.repo).key];
@@ -25169,7 +25169,7 @@ function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2 } = {
     runs,
     findingOutcomes,
     stageYield: stageYield(runs),
-    nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings2 }),
+    ...suggestions ? { nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings2 }) } : {},
     lite: liteStats(runs)
   };
 }
@@ -25198,7 +25198,11 @@ function stageOutcomes(runs) {
     }
   }
   const kindOrder = (kind) => SKIP_KINDS.indexOf(kind);
-  return [...stages.values()].sort((a, b) => byStage(a.stage, b.stage)).map((entry) => ({
+  const order = (stage) => {
+    const at3 = STAGES.indexOf(stage);
+    return at3 < 0 ? STAGES.length : at3;
+  };
+  return [...stages.values()].sort((a, b) => order(a.stage) - order(b.stage) || a.stage.localeCompare(b.stage)).map((entry) => ({
     ...entry,
     skips: entry.skips.sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind) || b.runs.length - a.runs.length || (a.reason ?? "").localeCompare(b.reason ?? ""))
   }));
@@ -25218,6 +25222,7 @@ var init_stats_export = __esm({
     init_lite_misses();
     init_scope();
     init_stage_yield();
+    init_runs();
     init_skip_reasons();
     init_stage_outputs();
     init_timings();
@@ -35839,12 +35844,16 @@ function repoOverview(db, repo) {
     if (resolved) findings.resolved++;
     if (!decision && !resolved) findings.open++;
   }
-  const doc = statsExport(db, { repo });
   return {
     repository,
     runs: { total, levels: [...runLevels].sort(([a], [b]) => a.localeCompare(b)).map(([level, runs]) => ({ level, runs })), notReviews },
     tokens: tokens3,
-    findings,
+    findings
+  };
+}
+function repoAnalytics(db, repo) {
+  const doc = statsExport(db, { repo }, { suggestions: false });
+  return {
     yield: doc.stageYield,
     outcomes: doc.findingOutcomes,
     stages: { reviews: doc.runs.length, rows: stageOutcomes(doc.runs) },
@@ -36317,6 +36326,7 @@ function openSource(root = repoRoot()) {
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
     overview: () => repoOverview(db, repo),
+    analytics: () => repoAnalytics(db, repo),
     close: () => db.close()
   };
 }
@@ -36388,6 +36398,7 @@ function safeSource(source) {
       );
     },
     ...source.overview ? { overview: () => clean2(() => source.overview()) } : {},
+    ...source.analytics ? { analytics: () => clean2(() => source.analytics()) } : {},
     close: () => source.close()
   };
 }
@@ -40469,7 +40480,7 @@ var plural3 = (n, word2) => `${count2(n)} ${word2}${n === 1 ? "" : "s"}`;
 var percent = (share2) => share2 === void 0 ? "" : `${Math.round(share2 * 100)}%`;
 var share = (part, whole) => whole > 0 ? part / whole : 0;
 var showsShare = (line) => line.share !== void 0 && (line.depth > 0 || line.share < 1 || !!line.rate);
-var took = (ms) => ms === null || ms === void 0 ? "not recorded" : duration2(ms);
+var took = (ms) => ms === null || ms === void 0 ? "not recorded" : ms < 1e3 ? "<1s" : duration2(ms);
 var per1k = (rate2) => rate2 === null ? "-" : rate2.toFixed(3);
 function tokensTab(overview) {
   const { tokens: tokens3 } = overview;
@@ -40605,8 +40616,8 @@ function yieldLine(label, of, row, depth) {
     copy: `${of}: ${detail}`
   };
 }
-function yieldTab(overview) {
-  const { runs, levels } = overview.yield;
+function yieldTab(analytics) {
+  const { runs, levels } = analytics.yield;
   const left = [runs.noUsage ? `${plural3(runs.noUsage, "run")} without a usage record` : "", runs.noStatuses ? `${plural3(runs.noStatuses, "run")} without finding statuses` : ""].filter(Boolean);
   const notes = [
     { text: `Accepted findings per 1k input tokens, over ${plural3(runs.measured, "run")} with usage and statuses` },
@@ -40625,23 +40636,23 @@ function yieldTab(overview) {
   return { notes, entries, details: true, extraMax: 48 };
 }
 var KIND_LABELS = [["contradicted", "contradicted"], ["decided", "decided"], ["not-worth-it", "not worth it"], ["unknown", "untyped"]];
-function rulesTab(overview) {
-  const { runs, byRule, byModel } = overview.outcomes;
+function rulesTab(analytics) {
+  const { runs, byRule, byModel } = analytics.outcomes;
   const notes = [
     { text: `Each finding once per PR, by its latest decision, over ${plural3(runs.tracked, "run")} with statuses` },
     ...runs.untracked ? [{ text: `${plural3(runs.untracked, "older run")} without statuses: their findings are unknown, out of the rate`, color: TONE.warn }] : [],
-    { text: "%: dismissed of the findings with statuses.", color: MUTED }
+    { text: "Count: every finding, unknown ones too. %: dismissed of those with statuses.", color: MUTED }
   ];
   if (!byRule.length) return { notes, entries: [{ kind: "row", label: "No findings yet", depth: 0, value: "", copy: "Rules: no findings recorded yet" }] };
   const line = (name, of, counts) => {
     const kinds = KIND_LABELS.filter(([kind]) => counts.dismissedByKind[kind]).map(([kind, label]) => `${label} ${count2(counts.dismissedByKind[kind])}`);
     const rate2 = counts.findings ? share(counts.dismissed, counts.findings) : void 0;
-    const detail = `${plural3(counts.findings, "finding")} with statuses: ${count2(counts.filed)} filed, ${count2(counts.dismissed)} dismissed${kinds.length ? ` (${kinds.join(", ")})` : ""}, ${count2(counts.resolved)} resolved \xB7 ${rate2 === void 0 ? "no dismissal rate" : `dismissal rate ${percent(rate2)}`}${counts.unknown ? ` \xB7 ${count2(counts.unknown)} unknown, from before statuses` : ""}`;
+    const detail = `${counts.unknown ? `${count2(counts.unknown)} unknown, from before statuses \xB7 ` : ""}${plural3(counts.findings, "finding")} with statuses: ${count2(counts.filed)} filed, ${count2(counts.dismissed)} dismissed${kinds.length ? ` (${kinds.join(", ")})` : ""}, ${count2(counts.resolved)} resolved \xB7 ${rate2 === void 0 ? "no dismissal rate" : `dismissal rate ${percent(rate2)}`}`;
     return {
       kind: "row",
       label: name,
       depth: 1,
-      value: count2(counts.findings),
+      value: count2(counts.findings + counts.unknown),
       share: rate2,
       rate: true,
       extra: `${count2(counts.filed)} filed \xB7 ${count2(counts.dismissed)} dismissed \xB7 ${count2(counts.resolved)} resolved${counts.unknown ? ` \xB7 ${count2(counts.unknown)} unknown` : ""}`,
@@ -40663,8 +40674,8 @@ function rulesTab(overview) {
   };
 }
 var reasonOf = (reason) => reason ?? "no reason recorded";
-function stagesTab(overview) {
-  const { reviews, rows } = overview.stages;
+function stagesTab(analytics) {
+  const { reviews, rows } = analytics.stages;
   const notes = [
     { text: `Each stage's final state in ${plural3(reviews, "finished review")}` },
     { text: "A stage retried counts by its final state. %: left failed of the reviews it ran in.", color: MUTED }
@@ -40675,7 +40686,7 @@ function stagesTab(overview) {
     const states = [[row.done, "done"], [row.failed, "left failed"], [row.skipped, "skipped"], [row.pending, "never started"]];
     const parts = states.filter(([n]) => n).map(([n, state]) => `${count2(n)} ${state}`);
     const failedShare = row.ran ? share(row.failed, row.ran) : void 0;
-    const summary = `ran in ${plural3(row.ran, "review")} \xB7 ${parts.join(" \xB7 ")}`;
+    const summary = `ran in ${plural3(row.ran, "review")} \xB7 ${parts.join(" \xB7 ")}${failedShare === void 0 ? "" : ` (${percent(failedShare)} left failed)`}`;
     entries.push({
       kind: "row",
       label: row.stage,
@@ -40686,7 +40697,7 @@ function stagesTab(overview) {
       color: row.failed ? TONE.warn : void 0,
       extra: parts.join(" \xB7 "),
       detail: summary,
-      copy: `Stage ${row.stage}: ${summary}${failedShare === void 0 ? "" : ` (${percent(failedShare)} left failed)`}`
+      copy: `Stage ${row.stage}: ${summary}`
     });
     if (row.failed) {
       const reasons = /* @__PURE__ */ new Map();
@@ -40721,8 +40732,8 @@ function stagesTab(overview) {
   return { notes, entries, details: true, extraMax: 48 };
 }
 var misses = (n) => `${count2(n)} ${n === 1 ? "miss" : "misses"}`;
-function liteTab(overview) {
-  const { runs, routed: routed2, overridden, liteRuns, fastApproval, escalations: up } = overview.lite;
+function liteTab(analytics) {
+  const { runs, routed: routed2, overridden, liteRuns, fastApproval, escalations: up } = analytics.lite;
   const notes = [
     { text: `How each review's level was chosen, over ${plural3(runs.recorded, "review")} that recorded it` },
     ...runs.unrecorded ? [{ text: `${plural3(runs.unrecorded, "older review")} from before routing was recorded, left out`, color: TONE.warn }] : [],
@@ -40734,15 +40745,17 @@ function liteTab(overview) {
     ...LEVELS.map((level) => {
       const n = counts[level];
       return {
+        // Nothing to share out when no review was chosen this way: no %, as `status --verbose` says "none".
         kind: "row",
         label: level,
         depth: 1,
         value: count2(n),
-        share: share(n, counts.total),
+        share: counts.total ? share(n, counts.total) : void 0,
         copy: `Lite, ${how.toLowerCase()}, ${level}: ${count2(n)} of ${count2(counts.total)}${counts.total ? ` (${percent(share(n, counts.total))})` : ""}`
       };
     })
   ];
+  const followed = new Set(up.items.map((item) => `${item.repository} ${item.lite}`)).size;
   const covered = CATEGORIES.map((category) => `${category} ${count2(up.onCovered[category])}`).join(", ");
   const ready = fastApproval ? fastApproval.ready + fastApproval.closerLook : 0;
   const entries = [
@@ -40755,10 +40768,10 @@ function liteTab(overview) {
       kind: "row",
       label: "followed deeper",
       depth: 1,
-      value: count2(up.total),
-      share: share(up.total, liteRuns.total),
-      extra: `${count2(up.suggested)} as suggested \xB7 ${count2(up.sameHead)} same head`,
-      copy: `Lite reviews followed by a full, deeper review: ${count2(up.total)} (${count2(up.suggested)} suggested by Lite, ${count2(up.sameHead)} on the same head)`
+      value: count2(followed),
+      share: share(followed, liteRuns.total),
+      extra: `${plural3(up.total, "deeper review")} \xB7 ${count2(up.suggested)} as suggested \xB7 ${count2(up.sameHead)} same head`,
+      copy: `Lite reviews followed by a full, deeper review: ${count2(followed)} of ${count2(liteRuns.total)}, by ${plural3(up.total, "deeper review")} (${count2(up.suggested)} suggested by Lite, ${count2(up.sameHead)} on the same head)`
     },
     {
       kind: "row",
@@ -40807,15 +40820,9 @@ function liteTab(overview) {
   }
   return { notes, entries, details: true, extraMax: 48 };
 }
-var VIEWS = {
-  Tokens: tokensTab,
-  Runs: runsTab,
-  Findings: findingsTab,
-  Yield: yieldTab,
-  Rules: rulesTab,
-  Stages: stagesTab,
-  Lite: liteTab
-};
+var OVERVIEW_VIEWS = { Tokens: tokensTab, Runs: runsTab, Findings: findingsTab };
+var ANALYTICS_VIEWS = { Yield: yieldTab, Rules: rulesTab, Stages: stagesTab, Lite: liteTab };
+var USAGE_READING = "Reading every finished review\u2026";
 function tabText(tab, view, repository) {
   const lines = [`Usage \xB7 ${tab} \xB7 ${repository}`, ...view.notes.map((note) => note.text), ...tab === "Findings" ? ["A filed or dismissed finding can be resolved later, by a run that no longer raises it."] : [], ""];
   for (const entry of view.entries) {
@@ -40835,29 +40842,47 @@ function readOverview(source) {
     return { error: `Usage can\u2019t be read: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
+function readAnalytics(source) {
+  if (!source.analytics) return { error: "This tab can\u2019t be read here: this source keeps no stats." };
+  try {
+    return { analytics: source.analytics() };
+  } catch (error) {
+    return { error: `This tab can\u2019t be read: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
 function Usage({ source, width, height, onBack, onPick, onSettings }) {
   const { exit } = useApp();
   const { active, focusNav, hasNav, copy } = useShell();
-  const [{ overview, error }] = (0, import_react47.useState)(() => readOverview(source));
+  const [{ overview, error: overviewError }] = (0, import_react47.useState)(() => readOverview(source));
+  const [analytics, setAnalytics] = (0, import_react47.useState)();
   const [tab, setTab] = (0, import_react47.useState)(0);
   const [cursors, setCursors] = (0, import_react47.useState)({});
   const [help, setHelp] = (0, import_react47.useState)(false);
   const [toast, setShownToast] = (0, import_react47.useState)();
   const setToast = (next) => setShownToast(next && { ...next, text: safeText(next.text) });
   const tabName = USAGE_TABS[tab];
-  const view = overview ? VIEWS[tabName](overview) : { notes: [], entries: [] };
+  const fromExport = ANALYTICS_VIEWS[tabName];
+  (0, import_react47.useEffect)(() => {
+    if (!fromExport || analytics || !overview) return;
+    const timer = setTimeout(() => setAnalytics(readAnalytics(source)), 0);
+    return () => clearTimeout(timer);
+  }, [fromExport, analytics, overview, source]);
+  const error = overviewError ?? (fromExport ? analytics?.error : void 0);
+  const reading = !!overview && !!fromExport && !analytics;
+  const view = !overview || error ? { notes: [], entries: [] } : fromExport ? analytics?.analytics ? fromExport(analytics.analytics) : { notes: [{ text: USAGE_READING }], entries: [] } : OVERVIEW_VIEWS[tabName](overview);
   const lines = view.entries.filter((entry) => entry.kind === "row");
   const at3 = Math.min(cursors[tab] ?? 0, Math.max(0, lines.length - 1));
   const move = (to) => setCursors((all) => ({ ...all, [tab]: Math.max(0, Math.min(to, lines.length - 1)) }));
   const switchTo = (to) => setTab((to + USAGE_TABS.length) % USAGE_TABS.length);
   const copyRow = () => {
     const line = lines[at3];
-    if (!overview || !line) return setToast({ text: `Nothing to copy here: ${error ? "usage can\u2019t be read" : "no row selected"}.` });
+    if (!overview || !line) return setToast({ text: `Nothing to copy here: ${error ? "usage can\u2019t be read" : reading ? "still reading" : "no row selected"}.` });
     setToast({ text: copiedMessage(`${line.label.trim().toLowerCase()} (${tabName.toLowerCase()})`, copy(`${line.copy}
 `, `reviewkit-usage-${tabName.toLowerCase()}-row.txt`)), tone: "good" });
   };
   const copyTab = () => {
-    if (!overview) return setToast({ text: "Nothing to copy here: usage can\u2019t be read." });
+    if (!overview || error) return setToast({ text: "Nothing to copy here: usage can\u2019t be read." });
+    if (reading) return setToast({ text: "Nothing to copy yet: still reading." });
     setToast({ text: copiedMessage(`the ${tabName.toLowerCase()} tab`, copy(tabText(tabName, view, overview.repository), `reviewkit-usage-${tabName.toLowerCase()}.txt`)), tone: "good" });
   };
   use_input_default((input, key) => {
@@ -40912,7 +40937,8 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
     const filled = here && active;
     if (here) focusRow = rows.length;
     const label = `${"  ".repeat(entry.depth)}${entry.label}`;
-    const bar = barWidth >= 6 && entry.share !== void 0 ? Math.max(entry.share > 0 ? 1 : 0, Math.round(entry.share * barWidth)) : 0;
+    const filledShare = Math.min(1, Math.max(0, entry.share ?? 0));
+    const bar = barWidth >= 6 && entry.share !== void 0 ? Math.max(filledShare > 0 ? 1 : 0, Math.round(filledShare * barWidth)) : 0;
     rows.push({
       key: `r:${i}`,
       bg: filled ? C.selectedBg : void 0,
@@ -40940,7 +40966,7 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
       toast,
       commands: [
         { id: "copy-row", label: "Copy this row", key: "c", ...overview && lines[at3] ? {} : { reason: "nothing selected" }, run: copyRow },
-        { id: "copy-tab", label: `Copy the ${tabName.toLowerCase()} tab`, key: "C", ...overview ? {} : { reason: "usage can\u2019t be read" }, run: copyTab },
+        { id: "copy-tab", label: `Copy the ${tabName.toLowerCase()} tab`, key: "C", ...overview && !error ? reading ? { reason: "still reading" } : {} : { reason: "usage can\u2019t be read" }, run: copyTab },
         ...USAGE_TABS.map((name, i) => ({ id: `tab:${name}`, label: `usage: ${name}`, key: String(i + 1), run: () => switchTo(i) }))
       ],
       children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Pane, { tabs: USAGE_TABS.map((label) => ({ label })), active: tab, width: body.width, height: body.height, focused: active, children: error ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: error }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { flexDirection: "column", width: inner, height: room, children: [

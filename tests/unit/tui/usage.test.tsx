@@ -14,6 +14,7 @@ import { addFinding, type Finding, type FindingInput } from '../../../scripts/re
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { repoKey } from '../../../scripts/review/repo'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
+import { BUDGET_SPENT, EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, TURNED_OFF } from '../../../scripts/review/skip-reasons'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { saveReviewRecord, type Run, type RunConfig } from '../../../scripts/review/run-records'
 import { statsExport, statsSummary } from '../../../scripts/review/stats-export'
@@ -24,7 +25,7 @@ import type { UsageCollection } from '../../../scripts/review/usage'
 import { App, type Size } from '../../../scripts/tui/app'
 import { openSetup } from '../../../scripts/tui/setup'
 import { openSource, type ReviewSource } from '../../../scripts/tui/source'
-import { USAGE_MORE, USAGE_TABS } from '../../../scripts/tui/screens/Usage'
+import { USAGE_MORE, USAGE_READING, USAGE_TABS } from '../../../scripts/tui/screens/Usage'
 import { fixtureSource, codeReview } from './fixtures'
 import { useEnv } from './git-seed'
 import { makeRepo } from './seed'
@@ -85,10 +86,11 @@ function seed({ more = false }: { more?: boolean } = {}) {
         stageStep(db, run.key, 'begin', stage)
         stageStep(db, run.key, 'done', stage)
       }
-      for (const stage of ['execute', 'nearby'] as const) stageStep(db, run.key, 'skip', stage, 'off')
+      stageStep(db, run.key, 'skip', 'execute', EXECUTE_NOT_NEEDED)
+      stageStep(db, run.key, 'skip', 'nearby', NEARBY_NO_LEADS)
       stageStep(db, run.key, 'begin', 'report')
       stageStep(db, run.key, 'done', 'report')
-      stageStep(db, run.key, 'skip', 'handoff', 'off')
+      stageStep(db, run.key, 'skip', 'handoff', SETTINGS_OFF)
       stageStep(db, run.key, 'begin', 'finish')
       stageStep(db, run.key, 'done', 'finish', undefined, { beforeDone: (current) => recordLifecycle(db, current) })
     }
@@ -151,7 +153,7 @@ function seed({ more = false }: { more?: boolean } = {}) {
     finish(deeper)
     recordDecision(db, deeper, [missed.findingId], 'filed')
     db.prepare("UPDATE stages SET state = 'failed', reason = 'the app did not start' WHERE run = ? AND stage = 'execute'").run(deeper.key)
-    db.prepare("UPDATE stages SET reason = 'review budget spent at 412k' WHERE run = ? AND stage = 'handoff'").run(deeper.key)
+    db.prepare('UPDATE stages SET reason = ? WHERE run = ? AND stage = \'handoff\'').run(`${BUDGET_SPENT} at 412k`, deeper.key)
     const quiet = start({ pr: 7 })
     finish(quiet)
     db.prepare("UPDATE stages SET state = 'failed', reason = NULL WHERE run = ? AND stage = 'execute'").run(quiet.key)
@@ -175,7 +177,7 @@ function seedOld() {
       addFinding(db, repo, run.id, input({ rule: 'retry', quote: `r${pr}()` }))
       for (const stage of ['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const) {
         if (stage === 'execute' || stage === 'nearby' || stage === 'handoff') {
-          stageStep(db, run.key, 'skip', stage, 'off')
+          stageStep(db, run.key, 'skip', stage, TURNED_OFF)
           continue
         }
         stageStep(db, run.key, 'begin', stage)
@@ -185,6 +187,43 @@ function seedOld() {
       if (pr === 2) db.prepare("UPDATE stages SET state = 'failed', reason = NULL WHERE run = ? AND stage = 'execute'").run(run.key)
       // Nor did it record when its stages started and ended.
       db.prepare('UPDATE stages SET started_at = NULL, ended_at = NULL WHERE run = ?').run(run.key)
+    }
+  } finally {
+    db.close()
+  }
+}
+
+/**
+ * One routed Lite run that three full, deeper runs followed, all routed automatically,
+ * so no review's level was overridden. The deepest has a sub-second recorded stage time.
+ */
+function seedEscalations() {
+  const db: Db = openDb(process.env.REVIEWKIT_STATE_DB!)
+  try {
+    const repo = ensureRepo(db, repoKey(root))
+    const walk = (over: Partial<StartRun>): Run => {
+      const result = startRun(db, { repo, pr: 8, root, base: 'b', mergeBase: 'b', head: 'h1', level: 'standard', incremental: false, previous: null, skip: {}, config, ...over })
+      if (!('started' in result)) throw new Error('expected a new run')
+      const run = result.started
+      for (const stage of ['plan', 'explain', 'audit'] as const) {
+        stageStep(db, run.key, 'begin', stage)
+        stageStep(db, run.key, 'done', stage)
+      }
+      stageStep(db, run.key, 'skip', 'execute', EXECUTE_NOT_NEEDED)
+      stageStep(db, run.key, 'skip', 'nearby', NEARBY_NO_LEADS)
+      stageStep(db, run.key, 'begin', 'report')
+      stageStep(db, run.key, 'done', 'report')
+      stageStep(db, run.key, 'skip', 'handoff', SETTINGS_OFF)
+      stageStep(db, run.key, 'begin', 'finish')
+      stageStep(db, run.key, 'done', 'finish', undefined, { beforeDone: (current) => recordLifecycle(db, current) })
+      return run
+    }
+    const covered = [{ path: 'src/task.ts', lines: [[3, 4]] as [number, number][] }]
+    const lite = walk({ level: 'lite', config: { ...config, routing: { source: 'automatic', automatic: 'lite', reason: '2 separate diff locations' }, coverage: covered } })
+    for (const level of ['standard', 'deep', 'standard'] as const) {
+      const deeper = walk({ level, config: { ...config, routing: { source: 'automatic', automatic: level, reason: 'risk path' }, escalates: { run: lite.id, head: 'h1', covered } } })
+      saveUsageCollection(db, deeper.key, usage([{ stage: 'plan', agent: 'claude', model: 'claude-test', calls: 1, tokens: tokens(1_000, 10) }]))
+      db.prepare("UPDATE stages SET started_at = '2026-11-10T10:00:00.000Z', ended_at = '2026-11-10T10:00:00.400Z' WHERE run = ? AND stage = 'plan'").run(deeper.key)
     }
   } finally {
     db.close()
@@ -210,6 +249,8 @@ function open(size: Size, { source, copied = [], initial = false, home = false }
     for (const key of keys) {
       app.stdin.write(key)
       await settle()
+      // A tab from the stats export reads it after its first frame.
+      for (let tries = 0; frame().includes(USAGE_READING) && tries < 100; tries++) await settle(20)
     }
     return frame()
   }
@@ -268,7 +309,7 @@ describe.each(SIZES)('usage at $columns×$rows', (size) => {
   })
 })
 
-describe.each(SIZES)('usage, the analytics tabs at $columns×$rows', (size) => {
+describe.each(SIZES)('usage, the yield, rules, stages and Lite tabs at $columns×$rows', (size) => {
   const name = `${size.columns}x${size.rows}`
 
   it('shows the yield, rules, stages and Lite on 4–7 and the arrows', async () => {
@@ -303,7 +344,7 @@ describe.each(SIZES)('usage, the analytics tabs at $columns×$rows', (size) => {
   })
 })
 
-describe('usage, the analytics tabs', () => {
+describe('usage, the yield, rules, stages and Lite tabs', () => {
   it('gives the numbers `status --verbose` and `--json` give for the same database', async () => {
     seed({ more: true })
     const { doc, summary } = exported()
@@ -360,7 +401,7 @@ describe('usage, the analytics tabs', () => {
     expect(summary).toContain('  routed: lite 1 (100%), standard 0 (0%), deep 0 (0%), ultra 0 (0%)')
     expect(lite).toMatch(/\nRouted: 1 \(50%\)\n {2}lite: 1 \(100%\)\n {2}standard: 0 \(0%\)\n/)
     expect(summary).toContain('Lite reviews: 1, 1 suggesting a deeper level. Followed by a full, deeper review: 1 (1 suggested by Lite, 1 on the same head).')
-    expect(lite).toContain('\nLite reviews: 1\n  suggested deeper: 1 (100%)\n  followed deeper: 1 (100%) · 1 as suggested · 1 same head\n')
+    expect(lite).toContain('\nLite reviews: 1\n  suggested deeper: 1 (100%)\n  followed deeper: 1 (100%) · 1 deeper review · 1 as suggested · 1 same head\n')
     expect(summary.join('\n')).toContain('Lite misses (Blocker or Should fix): 1.')
     expect(lite).toContain(`\n  Lite misses: ${doc.lite!.escalations.misses} · `)
     expect(lite).toContain('\n6-1 → 6-2: 1 miss · standard · same head · suggested by Lite · on covered lines: Blocker 0, Should fix 1, Test improvement 0, Follow-up 0\n')
@@ -373,12 +414,12 @@ describe('usage, the analytics tabs', () => {
     const { press, close } = open({ columns: 100, rows: 30 }, { copied })
     await press('u', '4')
     expect(await press('j', 'j', 'j', 'c')).toContain('copied audit (yield)')
-    expect(copied.at(-1)).toMatch(/^Yield, standard, audit: 0\.\d{3} accepted per 1k input tokens · 1 finding: 1 accepted, 0 dismissed, 0 open · 1\.50M input · time \d+s · scripts not recorded · 3 runs\n$/)
+    expect(copied.at(-1)).toMatch(/^Yield, standard, audit: 0\.\d{3} accepted per 1k input tokens · 1 finding: 1 accepted, 0 dismissed, 0 open · 1\.50M input · time (<1s|\d+s) · scripts not recorded · 3 runs\n$/)
     await press('5', 'j', 'j', 'c')
     expect(copied.at(-1)).toBe('Rule noise: 1 finding with statuses: 0 filed, 1 dismissed (contradicted 1), 0 resolved · dismissal rate 100%\n')
-    await press('6', 'G')
-    // From finish up to execute's failures.
-    await press('k', 'k', 'k', 'k', 'k', 'k', 'c')
+    await press('6', 'g')
+    // Down to execute's failures.
+    for (let i = 0; i < 20 && !copied.at(-1)!.startsWith('Stage execute, left failed'); i++) await press('j', 'c')
     expect(copied.at(-1)).toBe('Stage execute, left failed 2 of 2: the app did not start (6-2); no reason recorded (7-1)\n')
     await press('7', 'G', 'c')
     expect(copied.at(-1)).toMatch(/^Lite 6-1 followed by 6-2: 1 miss · standard · same head/)
@@ -399,15 +440,64 @@ describe('usage, the analytics tabs', () => {
     expect(frames.yield).toContain('Left out: 2 runs without finding statuses')
     // Their findings are unknown: counted, never a 0% dismissal rate.
     expect(frames.rules).toContain('2 older runs without statuses')
-    expect(frames.rules).toMatch(/retry\s+0\s+0 filed · 0 dismissed · 0 resolved · 2 unknown/)
-    expect(frames.rules).not.toMatch(/retry\s+0\s+0%/)
-    await press('5', 'j', 'c')
-    expect(copied.at(-1)).toContain('no dismissal rate · 2 unknown, from before statuses')
+    // The count is every finding, unknown ones too: never `retry 0`.
+    expect(frames.rules).toMatch(/retry\s+2\s+0 filed · 0 dismissed · 0 resolved · 2 unknown/)
+    expect(frames.rules).not.toMatch(/retry\s+0/)
+    await press('5', 'g', 'c')
+    expect(copied.at(-1)).toBe('Rule retry: 2 unknown, from before statuses · 0 findings with statuses: 0 filed, 0 dismissed, 0 resolved · no dismissal rate\n')
     expect(frames.stages).toMatch(/execute\s+1\s+100%/)
     await press('6', 'G', 'k', 'k', 'k', 'k', 'k', 'c')
     expect(copied.at(-1)).toBe('Stage execute, left failed 1 of 1: no reason recorded (2-1)\n')
     expect(frames.lite).toContain('No routing recorded yet')
     expect(frames.lite).toContain('2 older reviews from before routing was recorded, left out')
+    close()
+  })
+
+  it('says the unknown findings of a rule at 60×20, where the columns after the count are gone', async () => {
+    seedOld()
+    const { press, close } = open({ columns: 60, rows: 20 })
+    const rules = await press('u', '5')
+    fits(rules, { columns: 60, rows: 20 })
+    expect(rules).toMatchSnapshot('older reviews 60x20 rules')
+    expect(rules).toMatch(/retry\s+2\n/)
+    // The line under the rows leads with them.
+    expect(rules).toContain('retry: 2 unknown, from before statuses')
+    close()
+  })
+
+  it('shares out Lite runs a deeper review followed, not the deeper reviews, and no level of no review', async () => {
+    seedEscalations()
+    const { doc } = exported()
+    expect(doc.lite!.escalations.total).toBe(3)
+    const copied: string[] = []
+    const { press, close } = open({ columns: 100, rows: 30 }, { copied })
+    const lite = await press('u', '7')
+    fits(lite, { columns: 100, rows: 30 })
+    expect(lite).toMatchSnapshot('one Lite run followed three times')
+    // One Lite run, followed: 1 of 1, 100%, never 300%, with the three deeper reviews said.
+    expect(lite).toMatch(/followed deeper\s+1\s+100% █+\s+3 deeper reviews/)
+    expect(lite).not.toMatch(/([2-9]\d\d|\d{4,})%/)
+    // No review was overridden: its levels show no share.
+    expect(lite).toMatch(/Overridden\s+0\s+0%\s*\n\s+│\s+lite\s+0\s*\n/)
+    await press('C')
+    expect(copied.at(-1)).toContain('\n  followed deeper: 1 (100%) · 3 deeper reviews · 0 as suggested · 3 same head\n')
+    expect(copied.at(-1)).toContain('\nOverridden: 0 (0%)\n  lite: 0\n')
+    // A recorded time under a second is "<1s", not "0s".
+    expect(await press('4')).toMatch(/plan\s+[\d.]+\s+0 of 0 accepted · 11k input · time <1s/)
+    close()
+  })
+
+  it('reads the stats export only when one of its tabs first shows, and once', async () => {
+    seed({ more: true })
+    const source = openSource(root)
+    let reads = 0
+    const counted: ReviewSource = { ...source, analytics: () => { reads++; return source.analytics!() } }
+    const { press, close } = open({ columns: 100, rows: 30 }, { source: counted })
+    await press('u', '2', '3')
+    expect(reads).toBe(0)
+    expect(await press('4')).toMatch(/Standard\s+0\.\d{3}/)
+    await press('5', '6', '7', '1', '4')
+    expect(reads).toBe(1)
     close()
   })
 })

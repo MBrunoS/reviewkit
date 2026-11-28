@@ -1,14 +1,20 @@
 /**
  * One repository's reviews at a glance, for the TUI's Usage screen (#154,
- * #167): the tokens its finished runs used by level and stage, its runs by
- * outcome, what became of its findings, and from the stats export the stage
- * yield, rule and model outcomes, stage failures and skips, and Lite's routing
- * and misses. Reads only what the state database stores
- * (never host logs): one pass over the repository's runs and one over the
- * finding statuses, plus, through findingTracks, each finished run from
- * before statuses read on its own (its findings are parsed to count them as
- * unknown). So it costs more the more such runs a repository has; it's still
- * cheap enough for a screen to call on a visit.
+ * #167), in two reads. Both read only what the state database stores, never
+ * host logs.
+ *
+ * repoOverview: the tokens its finished runs used by level and stage, its runs
+ * by outcome, and what became of its findings. One pass over the repository's
+ * runs and one over the finding statuses, plus, through findingTracks, each
+ * finished run from before statuses read on its own (its findings are parsed
+ * to count them as unknown). Read when the screen opens.
+ *
+ * repoAnalytics: the stage yield, rule and model outcomes, stage failures and
+ * skips, and Lite's routing and misses, from the stats export of every finished
+ * run (without its non-findings suggestions, which the screen doesn't show).
+ * That describes each run, so it costs several times repoOverview: around half
+ * a second at 1,000 runs. The screen reads it once, when one of its tabs is
+ * first shown.
  *
  * The numbers are the ones `reviewkit status --verbose` and `--json` print,
  * from the same sources:
@@ -114,6 +120,10 @@ export interface RepoOverview {
     levels: LevelTokens[]
   }
   findings: FindingCounts
+}
+
+/** What `status --verbose` and `--json` count beyond the overview, from the stats export. */
+export interface RepoAnalytics {
   /** Accepted findings per 1k input tokens by level and stage: the export's `stageYield` (stage-yield.ts). */
   yield: StageYield
   /** Filed, dismissed (by kind) and resolved per rule and per source model: the export's `findingOutcomes` (findingStats). */
@@ -230,13 +240,18 @@ export function repoOverview(db: Db, repo: number): RepoOverview {
     if (!decision && !resolved) findings.open++
   }
 
-  // The rest is the stats export's, so it is what `status --verbose` and `--json` print.
-  const doc = statsExport(db, { repo })
   return {
     repository,
     runs: { total, levels: [...runLevels].sort(([a], [b]) => a.localeCompare(b)).map(([level, runs]) => ({ level, runs })), notReviews },
     tokens,
     findings,
+  }
+}
+
+/** The stats export's yield, rule and model outcomes, stage states and Lite block for one repository: what `status --verbose` and `--json` print. */
+export function repoAnalytics(db: Db, repo: number): RepoAnalytics {
+  const doc = statsExport(db, { repo }, { suggestions: false })
+  return {
     yield: doc.stageYield!,
     outcomes: doc.findingOutcomes,
     stages: { reviews: doc.runs.length, rows: stageOutcomes(doc.runs) },

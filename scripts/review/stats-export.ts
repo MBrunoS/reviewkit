@@ -3,9 +3,10 @@
  * CSV tables for spreadsheets. Unlike the state database, the document is a
  * public contract: spec/stats.schema.json and docs/stats-export.md.
  *
- *   statsExport(db, filter)   the document (version 1), for `stats --json` and reports
+ *   statsExport(db, filter)   the document (version 1), for `status --json` and the TUI's Usage screen
  *   statsCsv(doc, kind)       one table of it: runs, stages or findings
  *   statsSummary(doc)         the short text `reviewkit status --verbose` prints
+ *   stageOutcomes(runs)       each stage's final state, for `status --verbose` and the Usage screen
  *
  * Reads only what is stored. A measurement that was never recorded is null in
  * the document and an empty CSV cell, never zero.
@@ -26,7 +27,8 @@ import { LEVELS } from './depth'
 import { levelHasStage, levelTraits } from './profiles'
 import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type RouteRecord } from './lite-misses'
 import { SCOPE_RULE, type Scope } from './scope'
-import { byStage, stageYield, type StageYield } from './stage-yield'
+import { stageYield, type StageYield } from './stage-yield'
+import { STAGES as WORKFLOW } from './runs'
 import { SKIP_KINDS, skipKind, type SkipKind } from './skip-reasons'
 import { stageOutputsOf, type StageOutputs } from './stage-outputs'
 import { runTimings, spansOf, sumKnown, type RunTimings } from './timings'
@@ -403,9 +405,11 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
  * The export document for the finished runs `filter` selects, oldest first.
  * `filter.repo` absent means every repository in the database.
  * `nonFindingHeadings` are the entries the project's non-findings file already
- * has, so they aren't suggested again.
+ * has, so they aren't suggested again. `suggestions: false` leaves the
+ * suggestions out (the TUI's Usage screen doesn't show them, and they cost a
+ * pass over every dismissal); the default, for `status`, includes them.
  */
-export function statsExport(db: Db, filter: RunFilter, { nonFindingHeadings }: { nonFindingHeadings?: string[] } = {}): StatsExport {
+export function statsExport(db: Db, filter: RunFilter, { nonFindingHeadings, suggestions = true }: { nonFindingHeadings?: string[]; suggestions?: boolean } = {}): StatsExport {
   const runs = finishedRunsWhere(db, filter).map((run) => describe(db, run))
   const { schema: _schema, ...findingOutcomes } = findingStats(db, filter)
   const repositories = filter.repo === undefined
@@ -420,7 +424,7 @@ export function statsExport(db: Db, filter: RunFilter, { nonFindingHeadings }: {
     runs,
     findingOutcomes,
     stageYield: stageYield(runs),
-    nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings }),
+    ...(suggestions ? { nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings }) } : {}),
     lite: liteStats(runs),
   }
 }
@@ -571,7 +575,10 @@ export interface StageOutcome {
   skips: { kind: SkipKind; reason: string | null; runs: string[] }[]
 }
 
-/** Each stage's final state over `runs`, in workflow order (byStage). */
+/**
+ * Each stage's final state over `runs`, in workflow order (runs.ts `STAGES`, the
+ * order a run lists its stages in), then any stage this version doesn't know, by name.
+ */
 export function stageOutcomes(runs: StatsRun[]): StageOutcome[] {
   const stages = new Map<string, StageOutcome>()
   for (const run of runs) {
@@ -597,7 +604,8 @@ export function stageOutcomes(runs: StatsRun[]): StageOutcome[] {
     }
   }
   const kindOrder = (kind: SkipKind) => SKIP_KINDS.indexOf(kind)
-  return [...stages.values()].sort((a, b) => byStage(a.stage, b.stage)).map((entry) => ({
+  const order = (stage: string) => { const at = (WORKFLOW as readonly string[]).indexOf(stage); return at < 0 ? WORKFLOW.length : at }
+  return [...stages.values()].sort((a, b) => order(a.stage) - order(b.stage) || a.stage.localeCompare(b.stage)).map((entry) => ({
     ...entry,
     skips: entry.skips.sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind) || b.runs.length - a.runs.length || (a.reason ?? '').localeCompare(b.reason ?? '')),
   }))

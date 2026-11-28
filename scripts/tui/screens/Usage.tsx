@@ -10,17 +10,19 @@
  * (findingStats). Stages: each stage's final state, what was left failed and
  * why, and its skips by kind and reason (stageOutcomes). Lite: routed and
  * overridden shares, Lite reviews a deeper one followed, and what Lite missed
- * (lite-misses.ts). All of it is `repoOverview` (overview.ts): the numbers
- * `reviewkit status --verbose` and `--json` print. Where a tab's rows say more
- * than fits, a line under them spells out the selected one. `c` copies the
- * selected row, `C` the tab. It reads once when it opens and changes nothing.
+ * (lite-misses.ts). The first three are `repoOverview`, read when the screen
+ * opens; the other four `repoAnalytics` (overview.ts), from the stats export,
+ * read once when one of them first shows, since that takes longer. Both are the
+ * numbers `reviewkit status --verbose` and `--json` print. Where a tab's rows
+ * say more than fits, a line under them spells out the selected one. `c` copies
+ * the selected row, `C` the tab. It changes nothing.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { LEVELS } from '../../review/depth'
 import { CATEGORIES } from '../../review/findings'
 import { inLevelOrder } from '../../review/profiles'
-import type { RepoOverview, RunCounts, TokenCount } from '../../review/overview'
+import type { RepoAnalytics, RepoOverview, RunCounts, TokenCount } from '../../review/overview'
 import { UNATTRIBUTED, type YieldRow } from '../../review/stage-yield'
 import { formatTokens } from '../../review/usage-format'
 import { duration } from '../progress'
@@ -77,7 +79,7 @@ const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0)
 /** Whether a row draws its share as a percentage: a part of something, or a rate. */
 const showsShare = (line: Line) => line.share !== undefined && (line.depth > 0 || line.share < 1 || !!line.rate)
 /** Summed time, or that it wasn't recorded: never 0s for a time no run recorded. */
-const took = (ms: number | null | undefined) => (ms === null || ms === undefined ? 'not recorded' : duration(ms))
+const took = (ms: number | null | undefined) => (ms === null || ms === undefined ? 'not recorded' : ms < 1000 ? '<1s' : duration(ms))
 const per1k = (rate: number | null) => (rate === null ? '-' : rate.toFixed(3))
 
 function tokensTab(overview: RepoOverview): TabView {
@@ -205,8 +207,8 @@ function yieldLine(label: string, of: string, row: Omit<YieldRow, 'stage'> & { s
   }
 }
 
-function yieldTab(overview: RepoOverview): TabView {
-  const { runs, levels } = overview.yield
+function yieldTab(analytics: RepoAnalytics): TabView {
+  const { runs, levels } = analytics.yield
   const left = [runs.noUsage ? `${plural(runs.noUsage, 'run')} without a usage record` : '', runs.noStatuses ? `${plural(runs.noStatuses, 'run')} without finding statuses` : ''].filter(Boolean)
   const notes: TabView['notes'] = [
     { text: `Accepted findings per 1k input tokens, over ${plural(runs.measured, 'run')} with usage and statuses` },
@@ -228,23 +230,25 @@ function yieldTab(overview: RepoOverview): TabView {
 
 const KIND_LABELS = [['contradicted', 'contradicted'], ['decided', 'decided'], ['not-worth-it', 'not worth it'], ['unknown', 'untyped']] as const
 
-function rulesTab(overview: RepoOverview): TabView {
-  const { runs, byRule, byModel } = overview.outcomes
+function rulesTab(analytics: RepoAnalytics): TabView {
+  const { runs, byRule, byModel } = analytics.outcomes
   const notes: TabView['notes'] = [
     { text: `Each finding once per PR, by its latest decision, over ${plural(runs.tracked, 'run')} with statuses` },
     ...(runs.untracked ? [{ text: `${plural(runs.untracked, 'older run')} without statuses: their findings are unknown, out of the rate`, color: TONE.warn }] : []),
-    { text: '%: dismissed of the findings with statuses.', color: MUTED },
+    { text: 'Count: every finding, unknown ones too. %: dismissed of those with statuses.', color: MUTED },
   ]
   if (!byRule.length) return { notes, entries: [{ kind: 'row', label: 'No findings yet', depth: 0, value: '', copy: 'Rules: no findings recorded yet' }] }
   type Counts = Omit<(typeof byRule)[number], 'rule'>
   const line = (name: string, of: string, counts: Counts): Line => {
     const kinds = KIND_LABELS.filter(([kind]) => counts.dismissedByKind[kind]).map(([kind, label]) => `${label} ${count(counts.dismissedByKind[kind])}`)
     const rate = counts.findings ? share(counts.dismissed, counts.findings) : undefined
-    const detail = `${plural(counts.findings, 'finding')} with statuses: ${count(counts.filed)} filed, ${count(counts.dismissed)} dismissed`
+    // Unknown findings first, so a narrow details line still shows why the rate is missing.
+    const detail = `${counts.unknown ? `${count(counts.unknown)} unknown, from before statuses · ` : ''}`
+      + `${plural(counts.findings, 'finding')} with statuses: ${count(counts.filed)} filed, ${count(counts.dismissed)} dismissed`
       + `${kinds.length ? ` (${kinds.join(', ')})` : ''}, ${count(counts.resolved)} resolved`
-      + ` · ${rate === undefined ? 'no dismissal rate' : `dismissal rate ${percent(rate)}`}${counts.unknown ? ` · ${count(counts.unknown)} unknown, from before statuses` : ''}`
+      + ` · ${rate === undefined ? 'no dismissal rate' : `dismissal rate ${percent(rate)}`}`
     return {
-      kind: 'row', label: name, depth: 1, value: count(counts.findings), share: rate, rate: true,
+      kind: 'row', label: name, depth: 1, value: count(counts.findings + counts.unknown), share: rate, rate: true,
       extra: `${count(counts.filed)} filed · ${count(counts.dismissed)} dismissed · ${count(counts.resolved)} resolved${counts.unknown ? ` · ${count(counts.unknown)} unknown` : ''}`,
       detail, copy: `${of}: ${detail}`,
     }
@@ -265,8 +269,8 @@ function rulesTab(overview: RepoOverview): TabView {
 
 const reasonOf = (reason: string | null) => reason ?? 'no reason recorded'
 
-function stagesTab(overview: RepoOverview): TabView {
-  const { reviews, rows } = overview.stages
+function stagesTab(analytics: RepoAnalytics): TabView {
+  const { reviews, rows } = analytics.stages
   const notes: TabView['notes'] = [
     { text: `Each stage's final state in ${plural(reviews, 'finished review')}` },
     { text: 'A stage retried counts by its final state. %: left failed of the reviews it ran in.', color: MUTED },
@@ -277,10 +281,10 @@ function stagesTab(overview: RepoOverview): TabView {
     const states: [number, string][] = [[row.done, 'done'], [row.failed, 'left failed'], [row.skipped, 'skipped'], [row.pending, 'never started']]
     const parts = states.filter(([n]) => n).map(([n, state]) => `${count(n)} ${state}`)
     const failedShare = row.ran ? share(row.failed, row.ran) : undefined
-    const summary = `ran in ${plural(row.ran, 'review')} · ${parts.join(' · ')}`
+    const summary = `ran in ${plural(row.ran, 'review')} · ${parts.join(' · ')}${failedShare === undefined ? '' : ` (${percent(failedShare)} left failed)`}`
     entries.push({
       kind: 'row', label: row.stage, depth: 0, value: count(row.ran), share: failedShare, rate: true, color: row.failed ? TONE.warn : undefined,
-      extra: parts.join(' · '), detail: summary, copy: `Stage ${row.stage}: ${summary}${failedShare === undefined ? '' : ` (${percent(failedShare)} left failed)`}`,
+      extra: parts.join(' · '), detail: summary, copy: `Stage ${row.stage}: ${summary}`,
     })
     if (row.failed) {
       const reasons = new Map<string, string[]>()
@@ -306,8 +310,8 @@ function stagesTab(overview: RepoOverview): TabView {
 
 const misses = (n: number) => `${count(n)} ${n === 1 ? 'miss' : 'misses'}`
 
-function liteTab(overview: RepoOverview): TabView {
-  const { runs, routed, overridden, liteRuns, fastApproval, escalations: up } = overview.lite
+function liteTab(analytics: RepoAnalytics): TabView {
+  const { runs, routed, overridden, liteRuns, fastApproval, escalations: up } = analytics.lite
   const notes: TabView['notes'] = [
     { text: `How each review's level was chosen, over ${plural(runs.recorded, 'review')} that recorded it` },
     ...(runs.unrecorded ? [{ text: `${plural(runs.unrecorded, 'older review')} from before routing was recorded, left out`, color: TONE.warn }] : []),
@@ -319,11 +323,14 @@ function liteTab(overview: RepoOverview): TabView {
     ...LEVELS.map((level): Line => {
       const n = counts[level]
       return {
-        kind: 'row', label: level, depth: 1, value: count(n), share: share(n, counts.total),
+        // Nothing to share out when no review was chosen this way: no %, as `status --verbose` says "none".
+        kind: 'row', label: level, depth: 1, value: count(n), share: counts.total ? share(n, counts.total) : undefined,
         copy: `Lite, ${how.toLowerCase()}, ${level}: ${count(n)} of ${count(counts.total)}${counts.total ? ` (${percent(share(n, counts.total))})` : ''}`,
       }
     }),
   ]
+  // Lite runs a deeper review followed: one Lite run can be followed by several.
+  const followed = new Set(up.items.map((item) => `${item.repository} ${item.lite}`)).size
   const covered = CATEGORIES.map((category) => `${category} ${count(up.onCovered[category])}`).join(', ')
   const ready = fastApproval ? fastApproval.ready + fastApproval.closerLook : 0
   const entries: Entry[] = [
@@ -333,8 +340,9 @@ function liteTab(overview: RepoOverview): TabView {
     { kind: 'row', label: 'Lite reviews', depth: 0, value: count(liteRuns.total), copy: `Lite reviews: ${count(liteRuns.total)}, ${count(liteRuns.suggested)} suggesting a deeper level` },
     { kind: 'row', label: 'suggested deeper', depth: 1, value: count(liteRuns.suggested), share: share(liteRuns.suggested, liteRuns.total), copy: `Lite reviews suggesting a deeper level: ${count(liteRuns.suggested)} of ${count(liteRuns.total)}` },
     {
-      kind: 'row', label: 'followed deeper', depth: 1, value: count(up.total), share: share(up.total, liteRuns.total), extra: `${count(up.suggested)} as suggested · ${count(up.sameHead)} same head`,
-      copy: `Lite reviews followed by a full, deeper review: ${count(up.total)} (${count(up.suggested)} suggested by Lite, ${count(up.sameHead)} on the same head)`,
+      kind: 'row', label: 'followed deeper', depth: 1, value: count(followed), share: share(followed, liteRuns.total),
+      extra: `${plural(up.total, 'deeper review')} · ${count(up.suggested)} as suggested · ${count(up.sameHead)} same head`,
+      copy: `Lite reviews followed by a full, deeper review: ${count(followed)} of ${count(liteRuns.total)}, by ${plural(up.total, 'deeper review')} (${count(up.suggested)} suggested by Lite, ${count(up.sameHead)} on the same head)`,
     },
     {
       kind: 'row', label: 'Lite misses', depth: 1, value: count(up.misses), color: up.misses ? TONE.warn : undefined, extra: up.total ? covered : undefined,
@@ -370,9 +378,12 @@ function liteTab(overview: RepoOverview): TabView {
   return { notes, entries, details: true, extraMax: 48 }
 }
 
-const VIEWS: Record<TabName, (overview: RepoOverview) => TabView> = {
-  Tokens: tokensTab, Runs: runsTab, Findings: findingsTab, Yield: yieldTab, Rules: rulesTab, Stages: stagesTab, Lite: liteTab,
-}
+/** The tabs drawn from the overview, read when the screen opens. */
+const OVERVIEW_VIEWS: Partial<Record<TabName, (overview: RepoOverview) => TabView>> = { Tokens: tokensTab, Runs: runsTab, Findings: findingsTab }
+/** The tabs drawn from the stats export, read when one of them first shows. */
+const ANALYTICS_VIEWS: Partial<Record<TabName, (analytics: RepoAnalytics) => TabView>> = { Yield: yieldTab, Rules: rulesTab, Stages: stagesTab, Lite: liteTab }
+/** What a tab from the stats export shows while it is read. */
+export const USAGE_READING = 'Reading every finished review…'
 
 /** A tab as plain text: what `C` copies. */
 function tabText(tab: TabName, view: TabView, repository: string): string {
@@ -396,6 +407,16 @@ function readOverview(source: ReviewSource): { overview?: RepoOverview; error?: 
   }
 }
 
+/** Read the stats export's part once: the source's, or why there is none. */
+function readAnalytics(source: ReviewSource): { analytics?: RepoAnalytics; error?: string } {
+  if (!source.analytics) return { error: 'This tab can’t be read here: this source keeps no stats.' }
+  try {
+    return { analytics: source.analytics() }
+  } catch (error) {
+    return { error: `This tab can’t be read: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
 export function Usage({ source, width, height, onBack, onPick, onSettings }: {
   source: ReviewSource
   width: number
@@ -408,7 +429,9 @@ export function Usage({ source, width, height, onBack, onPick, onSettings }: {
 }) {
   const { exit } = useApp()
   const { active, focusNav, hasNav, copy } = useShell()
-  const [{ overview, error }] = useState(() => readOverview(source))
+  const [{ overview, error: overviewError }] = useState(() => readOverview(source))
+  // Read once, the first time a tab needs it, and kept while the screen is open.
+  const [analytics, setAnalytics] = useState<{ analytics?: RepoAnalytics; error?: string }>()
   const [tab, setTab] = useState(0)
   const [cursors, setCursors] = useState<Record<number, number>>({})
   const [help, setHelp] = useState(false)
@@ -416,7 +439,18 @@ export function Usage({ source, width, height, onBack, onPick, onSettings }: {
   const setToast = (next: Toast | undefined) => setShownToast(next && { ...next, text: safeText(next.text) })
 
   const tabName = USAGE_TABS[tab]
-  const view = overview ? VIEWS[tabName](overview) : { notes: [], entries: [] }
+  const fromExport = ANALYTICS_VIEWS[tabName]
+  useEffect(() => {
+    if (!fromExport || analytics || !overview) return
+    // After this frame, so the tab and "Reading…" show before the read holds the screen.
+    const timer = setTimeout(() => setAnalytics(readAnalytics(source)), 0)
+    return () => clearTimeout(timer)
+  }, [fromExport, analytics, overview, source])
+  const error = overviewError ?? (fromExport ? analytics?.error : undefined)
+  const reading = !!overview && !!fromExport && !analytics
+  const view: TabView = !overview || error ? { notes: [], entries: [] }
+    : fromExport ? (analytics?.analytics ? fromExport(analytics.analytics) : { notes: [{ text: USAGE_READING }], entries: [] })
+    : OVERVIEW_VIEWS[tabName]!(overview)
   const lines = view.entries.filter((entry): entry is Line => entry.kind === 'row')
   const at = Math.min(cursors[tab] ?? 0, Math.max(0, lines.length - 1))
   const move = (to: number) => setCursors((all) => ({ ...all, [tab]: Math.max(0, Math.min(to, lines.length - 1)) }))
@@ -425,12 +459,13 @@ export function Usage({ source, width, height, onBack, onPick, onSettings }: {
   /** `c`: the selected row. */
   const copyRow = () => {
     const line = lines[at]
-    if (!overview || !line) return setToast({ text: `Nothing to copy here: ${error ? 'usage can’t be read' : 'no row selected'}.` })
+    if (!overview || !line) return setToast({ text: `Nothing to copy here: ${error ? 'usage can’t be read' : reading ? 'still reading' : 'no row selected'}.` })
     setToast({ text: copiedMessage(`${line.label.trim().toLowerCase()} (${tabName.toLowerCase()})`, copy(`${line.copy}\n`, `reviewkit-usage-${tabName.toLowerCase()}-row.txt`)), tone: 'good' })
   }
   /** `C`: the whole tab. */
   const copyTab = () => {
-    if (!overview) return setToast({ text: 'Nothing to copy here: usage can’t be read.' })
+    if (!overview || error) return setToast({ text: 'Nothing to copy here: usage can’t be read.' })
+    if (reading) return setToast({ text: 'Nothing to copy yet: still reading.' })
     setToast({ text: copiedMessage(`the ${tabName.toLowerCase()} tab`, copy(tabText(tabName, view, overview.repository), `reviewkit-usage-${tabName.toLowerCase()}.txt`)), tone: 'good' })
   }
 
@@ -482,7 +517,8 @@ export function Usage({ source, width, height, onBack, onPick, onSettings }: {
     const filled = here && active
     if (here) focusRow = rows.length
     const label = `${'  '.repeat(entry.depth)}${entry.label}`
-    const bar = barWidth >= 6 && entry.share !== undefined ? Math.max(entry.share > 0 ? 1 : 0, Math.round(entry.share * barWidth)) : 0
+    const filledShare = Math.min(1, Math.max(0, entry.share ?? 0))
+    const bar = barWidth >= 6 && entry.share !== undefined ? Math.max(filledShare > 0 ? 1 : 0, Math.round(filledShare * barWidth)) : 0
     rows.push({
       key: `r:${i}`,
       bg: filled ? C.selectedBg : undefined,
@@ -512,7 +548,7 @@ export function Usage({ source, width, height, onBack, onPick, onSettings }: {
       toast={toast}
       commands={[
         { id: 'copy-row', label: 'Copy this row', key: 'c', ...(overview && lines[at] ? {} : { reason: 'nothing selected' }), run: copyRow },
-        { id: 'copy-tab', label: `Copy the ${tabName.toLowerCase()} tab`, key: 'C', ...(overview ? {} : { reason: 'usage can’t be read' }), run: copyTab },
+        { id: 'copy-tab', label: `Copy the ${tabName.toLowerCase()} tab`, key: 'C', ...(overview && !error ? reading ? { reason: 'still reading' } : {} : { reason: 'usage can’t be read' }), run: copyTab },
         ...USAGE_TABS.map((name, i) => ({ id: `tab:${name}`, label: `usage: ${name}`, key: String(i + 1), run: () => switchTo(i) })),
       ]}
     >

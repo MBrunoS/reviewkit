@@ -466,10 +466,24 @@ export function parseCommand(command: Command, argv: string[]): Args {
   return { values: values as Args['values'], positionals }
 }
 
-/** The one line refusing the first removed flag `args` has, naming what replaced it; undefined when it has none. */
-export function removedFlagLine(name: string, command: Command, args: Args): string | undefined {
-  const flag = Object.keys(command.removed?.options ?? {}).find((option) => args.values[option] !== undefined)
-  return flag && `reviewkit ${name}: --${flag} was removed; ${command.removed!.instead}`
+/**
+ * The one line refusing the first removed flag in a command's arguments, naming
+ * what replaced it; undefined when it has none. Read from the raw arguments, before
+ * parseArgs, so a removed flag with a value or without one (`--out`, `--html=1`)
+ * gets this line rather than parseArgs' own error. A removed flag after `--`, or
+ * as the value of a string option, doesn't count.
+ */
+export function removedFlagLine(name: string, command: Command, argv: string[]): string | undefined {
+  const removed = command.removed?.options ?? {}
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--') return undefined
+    if (!arg.startsWith('--')) continue
+    const flag = arg.slice(2).split('=')[0]
+    if (Object.hasOwn(removed, flag)) return `reviewkit ${name}: --${flag} was removed; ${command.removed!.instead}`
+    if (!arg.includes('=') && command.options?.[flag]?.type === 'string') i++
+  }
+  return undefined
 }
 
 const HELP_FLAGS = new Set(['--help', '-h'])
@@ -547,6 +561,11 @@ async function run(argv: string[]): Promise<void> {
     console.log(commandHelp(command))
     return
   }
+  const removed = removedFlagLine(name, command, rest)
+  if (removed) {
+    console.error(removed)
+    process.exit(2)
+  }
   let args: Args
   try {
     args = parseCommand(command, rest)
@@ -554,11 +573,6 @@ async function run(argv: string[]): Promise<void> {
     // Node appends advice about `--` to every unknown-option message; keep the first sentence.
     const message = (error as Error).message.replace(/\. To specify a positional argument[\s\S]*$/, '')
     console.error(`reviewkit ${sub ? `${name} ${sub}` : name}: ${message}\nusage: reviewkit ${command.usage}`)
-    process.exit(2)
-  }
-  const removed = removedFlagLine(name, command, args)
-  if (removed) {
-    console.error(removed)
     process.exit(2)
   }
   const { main } = await command.load()
