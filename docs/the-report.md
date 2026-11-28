@@ -126,7 +126,7 @@ It checks the shape, not whether the evidence is convincing. That part is still 
 
 ## The review in a terminal
 
-`reviewkit ui [<run|pr>]`, or plain `reviewkit` in a terminal, shows the same review full screen: the verdict first, then the findings by category, the reading guide and, for a QA run, the hand-off. Keys file or dismiss a finding as `reviewkit finding file|dismiss` do, and `c`/`C` copy one finding or all of them as Markdown. It reads `review.json` as the state database keeps it, never `report.md`. See [tui.md](tui.md). ReviewKit writes no web page of a review; to use one in another tool, read its `review.json`, `render` it or `export` it ([stats-export.md](stats-export.md#the-integration-surface)).
+`reviewkit ui [<run|pr>]`, or plain `reviewkit` in a terminal, shows the same review full screen: the verdict first, then the findings by category, the reading guide and, for a QA run, the hand-off. Keys file or dismiss a finding as `reviewkit finding file|dismiss` do, and `c`/`C` copy one finding or all of them as Markdown. It reads `review.json` as the state database keeps it, never `report.md`. See [tui.md](tui.md). To use a review in another tool, read its `review.json`, `render` it or `export` it ([stats-export.md](stats-export.md#the-integration-surface)).
 
 ## What a review costs
 

@@ -23,7 +23,7 @@ export interface Tab { label: string; count?: number | string }
  * focus reads without colour too.
  *
  * With `tabs` the title row is a strip of tabs instead: the active one in bold,
- * the heavy rule under it alone, the way a web page draws tabs. A strip wider
+ * the heavy rule under it alone. A strip wider
  * than the pane shows the tabs around the active one, with `‹` and `›` where
  * more are. `right` goes at the right end of the title row (a filter).
  *
