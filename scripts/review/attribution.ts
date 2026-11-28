@@ -34,7 +34,8 @@
  */
 import { STAGES as RUN_STAGES } from './runs'
 import type { Run } from './run-records'
-import { addTokens, noTokens, RUN_ID, RUN_STEM, STAGE_NAMES, type LogEvent, type LogStream, type Tokens } from './logs'
+import { addTokens, CLI, noTokens, RUN_ID, RUN_STEM, STAGE_NAMES, type LogEvent, type LogStream, type Tokens } from './logs'
+import { finishPrompt, HEADLESS_LAUNCH } from './log-reduce'
 
 export const STAGES = ['setup', 'plan', 'explain', 'second-explain', 'nearby', 'audit', 'execute', 'lenses', 'report', 'handoff', 'finish', 'other'] as const
 export type Stage = (typeof STAGES)[number]
@@ -64,6 +65,21 @@ export interface UsageSummary {
   total: { calls: number; tokens: Tokens }
 }
 
+/**
+ * A pattern built for a PR, made once per PR and reused: the matchers run on
+ * every call of every log at each measurement, and building them per call was
+ * most of what attribution cost on large logs (#168).
+ */
+function perPr(make: (pr: string) => RegExp): (pr: Stem | undefined) => RegExp {
+  const made = new Map<string, RegExp>()
+  return (pr) => {
+    const key = pr === undefined ? '' : String(pr)
+    let re = made.get(key)
+    if (!re) made.set(key, (re = make(key)))
+    return re
+  }
+}
+
 const RANK: Record<Stage, number> = Object.fromEntries(STAGES.map((s, i) => [s, i])) as Record<Stage, number>
 
 /**
@@ -74,17 +90,16 @@ export type Stem = number | string
 export const stemOf = (run: Pick<Run, 'pr' | 'target'>): Stem => (run.pr > 0 ? run.pr : run.target)
 const folderOf = (pr: Stem) => (typeof pr === 'number' ? `pr-${pr}` : pr)
 
-// A command can quote its absolute path, including inside serialized tool arguments.
-// The CLI, named (`reviewkit`, `…/bin/reviewkit"`) or through a variable bound
-// to its path (`$cli`, `"${p}"`, as stage specs tell agents to bind it).
-export const CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`
+// The CLI, named or through a variable bound to its path: defined beside what the parsers keep (log-reduce.ts).
+export { CLI }
 
+const stageBegun = perPr((pr) => new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(${STAGE_NAMES})(?=\\s|["'\`;&|)]|$)`))
 /**
  * A stage's start: `reviewkit stage begin N-<seq> <stage>`, or `reviewkit stage N <stage>` in older logs,
  * or a `reviewkit work|submit N-<seq>` call whose output says which stage it claimed (`"began":"<stage>"`).
  */
 function explicitStage(text: string, pr: Stem, result?: string): Stage | undefined {
-  const begun = new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(${STAGE_NAMES})(?=\\s|["'\`;&|)]|$)`).exec(text)?.[1] as Stage | undefined
+  const begun = stageBegun(pr).exec(text)?.[1] as Stage | undefined
   return begun ?? claimedStage(text, pr, result)?.stage
 }
 
@@ -98,12 +113,14 @@ export function claimedStage(text: string, pr: Stem | undefined, result?: string
   return claimedStages(text, pr, result).at(-1)
 }
 
+const workCall = perPr((pr) => new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr || RUN_STEM}-\\d+)(?!\\d)`))
+const BEGAN = new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`, 'g')
 /** Every stage a call's `work` or `submit` claimed, in order: a script may submit one stage and then claim another. */
 export function claimedStages(text: string, pr: Stem | undefined, result?: string): { run: string; stage: Stage }[] {
-  const call = new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr ?? RUN_STEM}-\\d+)(?!\\d)`).exec(text)
-  if (!call || !result) return []
-  const began = new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`, 'g')
-  return [...result.matchAll(began)].map((m) => ({ run: call[1], stage: m[1] as Stage }))
+  if (!result) return []
+  const call = workCall(pr).exec(text)
+  if (!call) return []
+  return [...result.matchAll(BEGAN)].map((m) => ({ run: call[1], stage: m[1] as Stage }))
 }
 
 /**
@@ -112,18 +129,21 @@ export function claimedStages(text: string, pr: Stem | undefined, result?: strin
  */
 const SKILL_MARKER = new RegExp(String.raw`skills\/review-(${RUN_STAGES.filter((s) => s !== 'report' && s !== 'finish').join('|')})\/SKILL\.md`)
 
+/** The older markers, tried in order: the verification input, a final check-report, a cleanup, any other check-report. */
+const OLDER_MARKERS: [Stage, (pr: Stem | undefined) => RegExp][] = ([
+  ['report', (pr: string) => `\\.review/${folderOf(/^\d+$/.test(pr) ? Number(pr) : pr)}(?!\\d)/runs/\\d+/verification-input\\.json`],
+  ['finish', (pr: string) => `check(?:-|\\s+)report\\s+${pr}(?!\\d)[^"\\n]*--final`],
+  ['finish', (pr: string) => `cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`],
+  ['report', (pr: string) => `check(?:-|\\s+)report\\s+${pr}(?!\\d)(?!\\s+--head)`],
+] as const).map(([stage, source]) => [stage, perPr((pr) => new RegExp(source(pr)))])
+
 /** Which stage a tool call moves the review to, if any. */
 export function stageMarker(text: string, pr: Stem): Stage | null {
   const explicit = explicitStage(text, pr)
   if (explicit) return explicit
   const skill = text.match(SKILL_MARKER)
   if (skill) return skill[1] as Stage
-  const n = `${pr}(?!\\d)`
-  if (new RegExp(`\\.review/${folderOf(pr)}(?!\\d)/runs/\\d+/verification-input\\.json`).test(text)) return 'report'
-  if (new RegExp(`check(?:-|\\s+)report\\s+${n}[^"\\n]*--final`).test(text)) return 'finish'
-  if (new RegExp(`cleanup\\s+(?:--trim\\s+)?${n}`).test(text)) return 'finish'
-  if (new RegExp(`check(?:-|\\s+)report\\s+${n}(?!\\s+--head)`).test(text)) return 'report'
-  return null
+  return OLDER_MARKERS.find(([, marker]) => marker(pr).test(text))?.[0] ?? null
 }
 
 /** What `reviewkit run start N --since-last` prints when there's nothing new: it built no workspace, so no review started. */
@@ -138,19 +158,39 @@ const contextCall = (pr: Stem) => typeof pr === 'string'
 const otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`)
 /** `run start` with no target picks one itself: only its printed run id tells which. */
 const ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`)
+const STARTED = new RegExp(`→ run (${RUN_STEM})-\\d+, workspace`)
 const startedIn = (e?: LogEvent) =>
-  e?.kind === 'call' ? new RegExp(`→ run (${RUN_STEM})-\\d+, workspace`).exec(e.result ?? '')?.[1] : undefined
+  e?.kind === 'call' ? STARTED.exec(e.result ?? '')?.[1] : undefined
 /** A start this review's target came from: named in the command, or picked by a bare `run start` and printed. */
 const startsTarget = (contextOf: RegExp, pr: Stem, text: string, e?: LogEvent) =>
   contextOf.test(text) || (ANY_START.test(text) && !otherContext.test(text) && startedIn(e) === String(pr))
 /** A Phase B session: asked for with `--finish`, or running the finish's final check. */
 const finishOf = (pr: Stem) => ({
-  // Claude Code logs a slash command as `<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`.
-  prompt: new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`),
+  // The parsers keep only the text around `--finish` that this can match (log-reduce.ts `keptPrompt`).
+  prompt: finishPrompt(pr),
   call: new RegExp(`${CLI}\\s+check(?:-|\\s+)report\\s+${pr}(?!\\d)[^"\\n]*--final`),
 })
 const touches = (pr: Stem) =>
   new RegExp(`\\.review/${folderOf(pr)}(?!\\d)|${CLI}\\s+[a-z-]+(?:\\s+(?:begin|done|fail|skip|start|report|review|trace|--trim))?\\s+${pr}(?!\\d)`)
+
+const LOGGED_RUN = new RegExp(`→ run (${RUN_ID}), workspace`)
+
+/**
+ * Whether a call's text may hold anything the matchers below look for: every
+ * one of them needs the CLI (`reviewkit`, or a variable), the workspace
+ * (`.review/`), a skill, `review/context.ts`, a check-report or a cleanup.
+ * Most calls hold none, and are ruled out once rather than by each matcher.
+ */
+const MAY_MARK = new RegExp(String.raw`${CLI}\s|\.review/|skills/review-|review/context\.ts|report|cleanup`)
+
+/** The calls among `streams` that `MAY_MARK` lets through: few, and found once per measurement. */
+function markedCalls(streams: LogStream[]): Set<LogEvent> {
+  const out = new Set<LogEvent>()
+  for (const s of streams) {
+    for (const e of s.events) if (e.kind === 'call' && MAY_MARK.test(e.text)) out.add(e)
+  }
+  return out
+}
 
 /** The part of one log that belongs to a review. */
 export interface ReviewSlice {
@@ -168,7 +208,7 @@ export interface ReviewSlice {
  * launches name the run only.
  */
 export function headlessLaunch(text: string): { run: string; stage?: Stage; created?: string } | undefined {
-  const m = /^Run ReviewKit headless Phase A (?:stage ([a-z]+) )?for existing run ((\d+)-\d+) of PR #\3(?: \(created ([^)\s]+)\))?\./.exec(text)
+  const m = HEADLESS_LAUNCH.exec(text)
   if (!m) return undefined
   const stage = STAGES.find((s) => s === m[1] && s !== 'setup' && s !== 'other')
   if (m[1] && !stage) return undefined
@@ -181,13 +221,15 @@ export function headlessLaunch(text: string): { run: string; stage?: Stage; crea
  * prompt. Older interactive runs use the latest start marker at or before
  * their creation time.
  */
-export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): { start: string; slices: ReviewSlice[] } | null {
+export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>,
+  marked = markedCalls(streams)): { start: string; slices: ReviewSlice[] } | null {
+  const mayMark = (e: LogEvent) => marked.has(e)
   const contextOf = contextCall(pr)
   // Only a run that built the workspace starts a review.
   const builtNothing = (e?: LogEvent) => e?.kind === 'call' && NOTHING_NEW.test(e.result ?? '')
   const isContext = { test: (text: string, e?: LogEvent) => startsTarget(contextOf, pr, text, e) && !builtNothing(e) && !/--join\b/.test(text) && !(e?.kind === 'call' && NOT_STARTED.test(e.result ?? '')) }
   // A join or resume adds a session to an existing review.
-  const joinsRun = (e: LogEvent) => e.kind === 'call' && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? '')
+  const joinsRun = (e: LogEvent) => e.kind === 'call' && mayMark(e) && contextOf.test(e.text) && /--join\b/.test(e.text) && !/reviewkit run refused:/.test(e.result ?? '')
   const touchesPr = touches(pr)
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
   const headlessRun = (e: LogEvent) => (e.kind === 'prompt' ? headlessLaunch(e.text)?.run : undefined)
@@ -200,9 +242,9 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
   }
   const startsRun = (e: LogEvent) => {
     if (headless) return launchesHeadless(e)
-    if (e.kind !== 'call' || !isContext.test(e.text, e) || (startedBy !== undefined && e.ts > startedBy)) return false
+    if (e.kind !== 'call' || !mayMark(e) || !isContext.test(e.text, e) || (startedBy !== undefined && e.ts > startedBy)) return false
     if (!run) return true
-    const loggedRun = new RegExp(`→ run (${RUN_ID}), workspace`).exec(e.result ?? '')?.[1]
+    const loggedRun = LOGGED_RUN.exec(e.result ?? '')?.[1]
     return loggedRun ? loggedRun === run.id : !run.config
   }
   let start = ''
@@ -228,14 +270,14 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
     for (const { events } of streams) {
       for (const e of events) {
         if (e.ts > (startedBy ?? start) && (newerStart === undefined || e.ts < newerStart) &&
-            e.kind === 'call' && isContext.test(e.text, e)) newerStart = e.ts
+            e.kind === 'call' && mayMark(e) && isContext.test(e.text, e)) newerStart = e.ts
       }
     }
   }
   const joinsLegacy = (e: LogEvent) =>
-    e.kind === 'prompt' ? isFinish.prompt.test(e.text) : e.kind === 'call' && (joinsRun(e) || isFinish.call.test(e.text))
+    e.kind === 'prompt' ? isFinish.prompt.test(e.text) : e.kind === 'call' && mayMark(e) && (joinsRun(e) || isFinish.call.test(e.text))
   const joinsRecordedRun = (record: NonNullable<typeof run>, e: LogEvent, allowLegacy: boolean) => {
-    if (e.kind === 'call') {
+    if (e.kind === 'call' && mayMark(e)) {
       if (joinsRun(e)) return !!e.result?.includes(`joined run ${record.id},`)
       const resumed = resumeRun.exec(e.text)
       if (resumed) return resumed[1] === record.id && !!e.result?.includes(`run ${record.id}: resumed`)
@@ -253,7 +295,7 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
     const hasHeadlessLaunch = events.some((event) => headlessRun(event) !== undefined)
     let turn: LogEvent[] = []
     const addAnchors = () => {
-      const allowLegacy = !run || (!hasHeadlessLaunch && !turn.some((event) => event.kind === 'call' &&
+      const allowLegacy = !run || (!hasHeadlessLaunch && !turn.some((event) => event.kind === 'call' && mayMark(event) &&
         (isContext.test(event.text, event) || finishRun.test(event.text) || claimedStage(event.text, pr, event.result)?.stage === 'finish' || resumeRun.test(event.text))))
       for (const event of turn) {
         if (event.ts < start) continue
@@ -282,7 +324,7 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
     const since = joined.get(s.session)
     if (since === undefined) continue
     // From the event that joined it, or (a subagent) its first touch of the PR after that.
-    const anchor = s.events.findIndex((e) => e.ts >= since && (anchors.has(e) || (e.kind === 'call' && touchesPr.test(e.text))))
+    const anchor = s.events.findIndex((e) => e.ts >= since && (anchors.has(e) || (e.kind === 'call' && mayMark(e) && touchesPr.test(e.text))))
     if (anchor < 0) continue
     let from = 0
     for (let i = anchor; i >= 0; i--) {
@@ -293,7 +335,7 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
     }
     let to = s.events.length
     // The close-out trims the workspace and then replies with the report: stop at the next prompt.
-    const closed = s.events.findIndex((e, i) => i >= anchor && e.kind === 'call' && closesPr.test(e.text))
+    const closed = s.events.findIndex((e, i) => i >= anchor && e.kind === 'call' && mayMark(e) && closesPr.test(e.text))
     if (closed >= 0) {
       const next = s.events.findIndex((e, i) => i > closed && e.kind === 'prompt')
       if (next >= 0) to = next
@@ -303,7 +345,7 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
       if (i <= anchor || i >= to) return false
       const launched = headlessRun(e)
       if (launched && run && launched !== run.id) return true
-      if (e.kind !== 'call' || NOTHING_NEW.test(e.result ?? '')) return false
+      if (e.kind !== 'call' || !mayMark(e) || NOTHING_NEW.test(e.result ?? '')) return false
       const m = e.text.match(otherContext)
       if (m === null && !(ANY_START.test(e.text) && startedIn(e))) return false
       // Another target's review, or a newer run of this one (only possible when measuring an older run).
@@ -334,16 +376,25 @@ export function summarize(streams: LogStream[], pr: Stem, startedBy?: string, ru
 /** `summarize`, and the streams it took the review's usage from: the review's own, and the guardian sessions that served it. */
 export function attribute(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): { summary: UsageSummary; streams: Set<LogStream> } | null {
   const guardians = streams.filter((s) => s.guardian)
-  const review = reviewSlices(streams.filter((s) => !s.guardian), pr, startedBy, run)
+  const own = streams.filter((s) => !s.guardian)
+  const marked = markedCalls(own)
+  const mayMark = (e: LogEvent) => marked.has(e)
+  const review = reviewSlices(own, pr, startedBy, run, marked)
   if (!review) return null
   const used = new Set(review.slices.map(({ stream }) => stream))
   const { start } = review
   const rows = new Map<string, UsageRow>()
   const sessions: UsageSummary['sessions'] = { claude: 0, codex: 0 }
+  // The row the last usage went to: the next one usually goes there too.
+  let last: UsageRow | undefined
   const count = (agent: LogStream['tool'], stage: Stage, e: Extract<LogEvent, { kind: 'usage' }>, role = e.role) => {
-    const key = `${agent}\u0000${role ?? ''}\u0000${stage}\u0000${e.model}`
-    let r = rows.get(key)
-    if (!r) rows.set(key, (r = { stage, agent, ...(role ? { role } : {}), model: e.model, calls: 0, tokens: noTokens() }))
+    let r = last
+    if (!r || r.agent !== agent || r.role !== (role || undefined) || r.stage !== stage || r.model !== e.model) {
+      const key = `${agent}\u0000${role ?? ''}\u0000${stage}\u0000${e.model}`
+      r = rows.get(key)
+      if (!r) rows.set(key, (r = { stage, agent, ...(role ? { role } : {}), model: e.model, calls: 0, tokens: noTokens() }))
+      last = r
+    }
     r.calls++
     addTokens(r.tokens, e.tokens)
   }
@@ -362,11 +413,12 @@ export function attribute(streams: LogStream[], pr: Stem, startedBy?: string, ru
     let used = false
     // Runs that only mark nearby or report predate explicit stage tracking.
     const explicitTracking = events.some((event) => {
-      if (event.kind !== 'call') return false
+      if (event.kind !== 'call' || !mayMark(event)) return false
       const marker = explicitStage(event.text, pr, event.result)
       return marker !== undefined && marker !== 'nearby' && marker !== 'report'
     })
     const move = (event: Extract<LogEvent, { kind: 'call' }>) => {
+      if (!mayMark(event)) return
       const explicit = explicitStage(event.text, pr, event.result)
       if (explicit && event.result?.includes('reviewkit stage refused:')) return
       const next = explicitTracking ? explicit : stageMarker(event.text, pr)
@@ -384,12 +436,13 @@ export function attribute(streams: LogStream[], pr: Stem, startedBy?: string, ru
     }
     // A reply that opens a stage's instructions is that stage's work: apply its
     // calls before counting it (a streamed reply logs its usage before its calls).
+    // Only calls that may mark a stage move it, so only those are kept track of.
     const callsOf = new Map<string, Extract<LogEvent, { kind: 'call' }>[]>()
-    for (const e of events) if (e.kind === 'call' && e.msg) callsOf.set(e.msg, [...(callsOf.get(e.msg) ?? []), e])
+    for (const e of events) if (e.kind === 'call' && e.msg && mayMark(e)) callsOf.set(e.msg, [...(callsOf.get(e.msg) ?? []), e])
     const applied = new Set<LogEvent>()
     for (const e of events) {
       if (e.kind === 'call') {
-        if (!applied.has(e)) move(e)
+        if (mayMark(e) && !applied.has(e)) move(e)
       } else if (e.kind === 'prompt') {
         if (stage === 'handoff') { // the reviewer is back from the checklist
           stage = 'finish'

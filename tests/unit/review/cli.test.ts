@@ -1933,7 +1933,7 @@ require('node:module').syncBuiltinESMExports()
     expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(true)
   })
 
-  it('cleanup --purge removes the host log cache, which holds prompts and commands copied from the logs (#151)', () => {
+  it('cleanup --purge removes the host log cache, which holds commands and replies copied from the logs (#151)', () => {
     const log = join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
     mkdirSync(dirname(log), { recursive: true })
     writeFileSync(log, JSON.stringify({ type: 'user', cwd: repo, sessionId: 's', timestamp: new Date().toISOString(), message: { content: '/review-pr 7' } }) + '\n')
@@ -1941,10 +1941,14 @@ require('node:module').syncBuiltinESMExports()
     const cache = join(dirname(env.REVIEWKIT_STATE_DB!), 'log-cache')
     const files = readdirSync(cache).filter((name) => /^[0-9a-f]{32}\.json$/.test(name))
     expect(files).toHaveLength(1)
+    // An entry and the segment it lists (#168).
+    const segments = readdirSync(cache).filter((name) => /^[0-9a-f]{32}\.[0-9a-z]+\.seg$/.test(name))
+    expect(segments).toHaveLength(1)
     // Only the cache's own files are listed and go; the folder goes once empty.
     const preview = run('cleanup', '--purge', '--dry-run').stdout
     expect(preview).toContain("would remove the host log cache (every repository's; the next measurement parses the logs again):\n")
     expect(preview).toContain(`  - ${join(cache, files[0])}\n`)
+    expect(preview).toContain(`  - ${join(cache, segments[0])}\n`)
     expect(preview).not.toContain(`  - ${cache}\n`)
     expect(existsSync(cache)).toBe(true)
     const purged = run('cleanup', '--purge')

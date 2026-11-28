@@ -10760,8 +10760,8 @@ function changeRegions(hunks) {
 function trivialLines(lines) {
   let inBlock = false;
   return lines.map((line) => {
-    const trimmed = line.trim();
-    if (!trimmed) return true;
+    const trimmed2 = line.trim();
+    if (!trimmed2) return true;
     if (DIRECTIVE.test(line)) return false;
     if (inBlock) {
       const at3 = line.indexOf("*/");
@@ -11101,7 +11101,7 @@ function plannedSkips(plan, settings) {
   }
   return skips;
 }
-var STAGES, PREREQUISITES, REQUIRED, isOptInStage, defaultState, satisfied, parseRunId, workspaceOf, SETTING_STAGES;
+var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isOptInStage, defaultState, satisfied, parseRunId, workspaceOf, SETTING_STAGES;
 var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
@@ -11119,6 +11119,16 @@ var init_runs = __esm({
       report: ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses"],
       handoff: ["report"],
       finish: ["report", "handoff"]
+    };
+    OUTPUT = {
+      plan: "plan.md",
+      explain: "explain.md",
+      "second-explain": "second-explain.md",
+      audit: "audit.md",
+      execute: "execute.md",
+      nearby: "nearby.md",
+      lenses: "lenses.md",
+      report: "report.md"
     };
     REQUIRED = ["plan", "report", "finish"];
     isOptInStage = (stage) => stage === "second-explain" || stage === "lenses";
@@ -20809,6 +20819,312 @@ var init_log_cache = __esm({
   }
 });
 
+// scripts/review/shell.ts
+import { basename } from "node:path";
+function shellCommands(line) {
+  const out = [];
+  let words = [];
+  let reads = [];
+  let writes = [];
+  let word2 = null;
+  let redirect = null;
+  const heredocs = [];
+  const endWord = () => {
+    if (word2 === null) return;
+    if (redirect === "in") reads.push(word2);
+    else if (redirect === "out") writes.push(word2);
+    else if (redirect === "heredoc") heredocs.push({ delimiter: word2, owner: out.length });
+    else if (redirect === null) words.push(word2);
+    redirect = null;
+    word2 = null;
+  };
+  const endCommand = () => {
+    endWord();
+    if (words.length || reads.length || writes.length) out.push({ words, reads, writes });
+    words = [];
+    reads = [];
+    writes = [];
+  };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "#" && word2 === null) {
+      const j = line.indexOf("\n", i);
+      i = (j < 0 ? line.length : j) - 1;
+    } else if (c === "$" && line[i + 1] === "'") {
+      let j = i + 2;
+      let v = "";
+      while (j < line.length && line[j] !== "'") {
+        if (line[j] === "\\" && j + 1 < line.length) {
+          const e = line[j + 1];
+          v += e === "n" ? "\n" : e === "t" ? "	" : e;
+          j += 2;
+        } else v += line[j++];
+      }
+      word2 = (word2 ?? "") + v;
+      i = j;
+    } else if (c === "'") {
+      const j = line.indexOf("'", i + 1);
+      word2 = (word2 ?? "") + line.slice(i + 1, j < 0 ? void 0 : j);
+      i = j < 0 ? line.length : j;
+    } else if (c === '"') {
+      let j = i + 1;
+      let v = "";
+      while (j < line.length && line[j] !== '"') {
+        if (line[j] === "\\" && j + 1 < line.length && '$`"\\\n'.includes(line[j + 1])) {
+          if (line[j + 1] !== "\n") v += line[j + 1];
+          j += 2;
+        } else v += line[j++];
+      }
+      word2 = (word2 ?? "") + v;
+      i = j;
+    } else if (c === "\\" && i + 1 < line.length) {
+      if (line[i + 1] !== "\n") word2 = (word2 ?? "") + line[i + 1];
+      i++;
+    } else if (c === "\n") {
+      endCommand();
+      for (const { delimiter, owner } of heredocs.splice(0)) {
+        const body = [];
+        let j = i + 1;
+        let end = line.length;
+        while (j < line.length) {
+          const k = line.indexOf("\n", j);
+          const text2 = line.slice(j, k < 0 ? void 0 : k);
+          if (text2.trim() === delimiter) {
+            end = j;
+            j = k < 0 ? line.length : k + 1;
+            break;
+          }
+          j = k < 0 ? line.length : k + 1;
+          body.push(text2);
+        }
+        const cmd = out[owner];
+        if (cmd) {
+          (cmd.heredocs ??= []).push(body.join("\n"));
+          (cmd.bodies ??= []).push([i + 1, end]);
+        }
+        i = j - 1;
+      }
+    } else if (/\s/.test(c)) endWord();
+    else if (";|&()`".includes(c)) endCommand();
+    else if (c === ">" || c === "<") {
+      if (word2 !== null && /^\d+$/.test(word2)) word2 = null;
+      else endWord();
+      if (c === "<" && line[i + 1] === "<") {
+        i++;
+        if (line[i + 1] === "<") {
+          i++;
+          redirect = "skip";
+        } else {
+          if (line[i + 1] === "-") i++;
+          redirect = "heredoc";
+        }
+        continue;
+      }
+      if (line[i + 1] === ">" || line[i + 1] === "|") i++;
+      if (line[i + 1] === "&") {
+        i++;
+        while (/[\d-]/.test(line[i + 1] ?? "")) i++;
+        continue;
+      }
+      redirect = c === "<" ? "in" : "out";
+    } else word2 = (word2 ?? "") + c;
+  }
+  endCommand();
+  return out;
+}
+function programOf(words) {
+  let i = 0;
+  while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i]) || PREFIXES.includes(words[i]))) i++;
+  return { program: basename(words[i] ?? ""), args: words.slice(i + 1) };
+}
+function writesOf({ words, writes }) {
+  const { program, args } = programOf(words);
+  return [...writes, ...program === "tee" ? args.filter((a) => !a.startsWith("-")) : []];
+}
+function jsLiteral(text2, at3, cut = false) {
+  const quote = text2[at3];
+  if (!quote || !`'"\``.includes(quote)) return void 0;
+  const escapes = { n: "\n", t: "	", r: "\r", b: "\b", f: "\f", v: "\v", 0: "\0" };
+  let out = "";
+  for (let i = at3 + 1; i < text2.length; i++) {
+    const c = text2[i];
+    if (c === quote) return { value: out, end: i + 1 };
+    if (quote === "`" && c === "$" && text2[i + 1] === "{") return void 0;
+    if (c !== "\\") {
+      out += c;
+      continue;
+    }
+    const e = text2[++i];
+    if (e === "u" && /^[\da-fA-F]{4}$/.test(text2.slice(i + 1, i + 5))) {
+      out += String.fromCharCode(parseInt(text2.slice(i + 1, i + 5), 16));
+      i += 4;
+    } else if (e === "x" && /^[\da-fA-F]{2}$/.test(text2.slice(i + 1, i + 3))) {
+      out += String.fromCharCode(parseInt(text2.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else if (e !== "\n") out += escapes[e] ?? e ?? "";
+  }
+  return cut ? { value: out, end: text2.length } : void 0;
+}
+function codeModeLine(script) {
+  const lines = [];
+  for (const m of script.matchAll(EXEC_CMD)) {
+    const cmd = jsString(script, m.index + m[0].length);
+    if (cmd !== void 0) lines.push(cmd);
+  }
+  return lines.length ? lines.join("\n") : void 0;
+}
+function shellLine(input) {
+  if (typeof input === "string") return codeModeLine(input);
+  const args = input;
+  if (typeof args?.cmd === "string") return args.cmd;
+  const c = args?.command;
+  if (typeof c === "string") return c;
+  if (!Array.isArray(c) || !c.length || !c.every((a) => typeof a === "string")) return void 0;
+  if (/^(ba|z|da)?sh$/.test(basename(c[0])) && /^-\w*c$/.test(c[1] ?? "")) return c.slice(2).join(" ");
+  return c.map((a) => /[\s'"]/.test(a) ? `'${a.replace(/'/g, `'\\''`)}'` : a).join(" ");
+}
+var PREFIXES, jsString, EXEC_CMD, APPLY_PATCH;
+var init_shell = __esm({
+  "scripts/review/shell.ts"() {
+    "use strict";
+    PREFIXES = ["sudo", "command", "env", "exec", "time", "nice", "!", "{", "if", "then", "else", "elif", "while", "until", "do"];
+    jsString = (text2, at3, cut = false) => jsLiteral(text2, at3, cut)?.value;
+    EXEC_CMD = /\btools\.exec_command\s*\(\s*\{[^]*?\bcmd["']?\s*:\s*/g;
+    APPLY_PATCH = /\btools\.apply_patch\s*\(\s*/g;
+  }
+});
+
+// scripts/review/log-reduce.ts
+import { createHash as createHash5 } from "node:crypto";
+import { basename as basename2 } from "node:path";
+function keptOutput(text2) {
+  if (text2.length <= OUTPUT_HEAD) return text2;
+  const kept2 = [];
+  let at3 = 0;
+  for (const line of text2.split("\n")) {
+    if (REPLY_LINE.test(line)) kept2.push(line);
+    else if (at3 < OUTPUT_HEAD) kept2.push(line.slice(0, OUTPUT_HEAD - at3));
+    at3 += line.length + 1;
+  }
+  return kept2.join("\n");
+}
+function replyLines(text2) {
+  if (!NO_REPLY.test(text2)) return "";
+  return text2.split("\n").filter((line) => REPLY_LINE.test(line)).join("\n");
+}
+function callResult(call, text2) {
+  if (CLI_CALL.test(call.text)) return keptOutput(text2);
+  const line = shellLine(call.input);
+  return line !== void 0 && CLI_CALL.test(line) ? keptOutput(text2) : replyLines(text2);
+}
+function keptPrompt(text2) {
+  const pieces = [];
+  const launch = HEADLESS_LAUNCH.exec(text2);
+  if (launch) pieces.push([0, launch[0].length]);
+  for (let at3 = text2.indexOf("--finish"); at3 >= 0; at3 = text2.indexOf("--finish", at3 + 1)) {
+    const from = Math.max(0, at3 + 8 - FINISH_WINDOW);
+    const last = pieces.at(-1);
+    if (last && from <= last[1]) last[1] = at3 + 8;
+    else pieces.push([from, at3 + 8]);
+  }
+  return pieces.map(([from, to]) => (from > 0 ? "\n" : "") + text2.slice(from, to)).join("");
+}
+function keptCommand(line) {
+  if (!line.includes("<<")) return line;
+  const cuts = [];
+  for (const cmd of shellCommands(line)) {
+    if (!cmd.bodies) continue;
+    if (/^(?:ba|z|da|k)?sh$/.test(programOf(cmd.words).program)) continue;
+    const written = writesOf(cmd);
+    if (!written.length || written.some(readByRule)) continue;
+    cuts.push(...cmd.bodies);
+  }
+  let out = line;
+  for (const [from, to] of cuts.sort((a, b) => b[0] - a[0])) out = out.slice(0, from) + out.slice(to);
+  return out;
+}
+function keptPatch(patch) {
+  if (!patch.includes("*** Begin Patch")) return patch;
+  let keep2 = false;
+  let changed = false;
+  const out = [];
+  for (const line of patch.split("\n")) {
+    const head = /^\*\*\* (?:(?:Add|Update|Delete) File|(Move to)): (.+?)\r?$/.exec(line);
+    if (head) keep2 = (head[1] ? keep2 : false) || readByRule(head[2]);
+    if (keep2 || line.startsWith("*** ")) out.push(line);
+    else changed = true;
+  }
+  return changed ? out.join("\n") : patch;
+}
+function keptScript(script) {
+  const edits = [];
+  const each = (pattern2, keep2) => {
+    for (const m of script.matchAll(pattern2)) {
+      const at3 = m.index + m[0].length;
+      const literal = jsLiteral(script, at3);
+      if (!literal) continue;
+      const value = keep2(literal.value);
+      if (value !== literal.value) edits.push({ from: at3, to: literal.end, text: JSON.stringify(value) });
+    }
+  };
+  each(EXEC_CMD, keptCommand);
+  each(APPLY_PATCH, keptPatch);
+  let out = script;
+  for (const { from, to, text: text2 } of edits.sort((a, b) => b.from - a.from)) out = out.slice(0, from) + text2 + out.slice(to);
+  return out;
+}
+function keptInput(name, input) {
+  if (typeof input === "string") {
+    if (/^\s*\*\*\* Begin Patch/.test(input)) return keptPatch(input);
+    return input.includes("tools.") ? keptScript(input) : input;
+  }
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
+  const args = input;
+  let out;
+  const set = (key, value) => {
+    if (value !== args[key]) (out ??= { ...args })[key] = value;
+  };
+  const path = typeof args.file_path === "string" ? args.file_path : typeof args.notebook_path === "string" ? args.notebook_path : void 0;
+  if (WRITERS.test(name) && !(path !== void 0 && readByRule(path))) {
+    for (const key of WRITTEN) if (key in args) delete (out ??= { ...args })[key];
+  }
+  if (typeof args.command === "string") set("command", keptCommand(args.command));
+  else if (Array.isArray(args.command) && args.command.every((a) => typeof a === "string")) {
+    const kept2 = args.command.map((a, i) => i < 2 ? a : keptCommand(a));
+    if (kept2.some((a, i) => a !== args.command[i])) set("command", kept2);
+  }
+  if (typeof args.cmd === "string") set("cmd", keptCommand(args.cmd));
+  if (typeof args.input === "string") set("input", keptPatch(args.input));
+  if (SPAWN.test(name) && typeof args.prompt === "string") set("prompt", args.prompt.split("\n").filter((line) => MARKER.test(line)).join("\n"));
+  return out ?? input;
+}
+var RUN_STEM, RUN_ID, STAGE_NAMES, CLI, REPLY_LINE, NO_REPLY, OUTPUT_HEAD, CLI_CALL, HEADLESS_LAUNCH, FINISH_WINDOW, CONTENT_READ, readByRule, WRITERS, WRITTEN, SPAWN, MARKER, callHash;
+var init_log_reduce = __esm({
+  "scripts/review/log-reduce.ts"() {
+    "use strict";
+    init_runs();
+    init_target();
+    init_shell();
+    RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
+    RUN_ID = String.raw`${RUN_STEM}-\d+`;
+    STAGE_NAMES = STAGES.join("|");
+    CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
+    REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:|: (?:${STAGE_NAMES}) skipped \(run ${RUN_ID}`);
+    NO_REPLY = /\{"run":"|: (?:subagent|inline) \(|→ |: resumed|stage refused:| skipped \(run /;
+    OUTPUT_HEAD = 2e3;
+    CLI_CALL = new RegExp(String.raw`${CLI}\s`);
+    HEADLESS_LAUNCH = /^Run ReviewKit headless Phase A (?:stage ([a-z]+) )?for existing run ((\d+)-\d+) of PR #\3(?: \(created ([^)\s]+)\))?\./;
+    FINISH_WINDOW = 160;
+    CONTENT_READ = /* @__PURE__ */ new Set([OUTPUT.explain, OUTPUT["second-explain"]]);
+    readByRule = (path) => CONTENT_READ.has(basename2(path.trim()));
+    WRITERS = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
+    WRITTEN = ["content", "old_string", "new_string", "edits", "new_source"];
+    SPAWN = /^(?:Task|Agent|spawn_agent)$/;
+    MARKER = new RegExp(String.raw`${CLI}\s|\.review/|skills/review-|review/context\.ts|check(?:-|\s+)report|cleanup`);
+    callHash = (text2) => createHash5("sha256").update(text2).digest("base64url").slice(0, 22);
+  }
+});
+
 // scripts/review/logs.ts
 function jsonLine(line, partial, onBad) {
   if (!line.trim()) return void 0;
@@ -20853,13 +21169,73 @@ function claudeTokens(u) {
     output: num(prop(u, "output_tokens"))
   };
 }
-function savedEvents(raw) {
-  if (!isArray(raw)) throw new Error("bad events");
-  for (const e of raw) {
-    const ok = isObject2(e) && typeof e.ts === "string" && (e.kind === "prompt" && typeof e.text === "string" || e.kind === "call" && typeof e.text === "string" && (e.result === void 0 || typeof e.result === "string") || e.kind === "usage" && typeof e.model === "string" && isTokens(e.tokens));
-    if (!ok) throw new Error("bad event");
+function trimmed(fields2) {
+  let n = fields2.length;
+  while (n && fields2[n - 1] === null) n--;
+  return n === fields2.length ? fields2 : fields2.slice(0, n);
+}
+function packed(e, before, keepText, keepInput) {
+  const ts = before && e.ts === before.ts ? 0 : e.ts;
+  if (before) before.ts = e.ts;
+  if (e.kind === "prompt") return [0, ts, e.text];
+  const msg = e.msg === void 0 ? null : before && e.msg === before.msg ? 0 : e.msg;
+  if (before && e.msg !== void 0) before.msg = e.msg;
+  if (e.kind === "usage") {
+    const t = e.tokens;
+    return trimmed([1, ts, e.model, t.input, t.cacheWrite, t.cacheRead, t.output, msg, e.role ?? null]);
   }
-  return raw;
+  const cwd2 = e.cwd === void 0 ? null : before && e.cwd === before.cwd ? 0 : e.cwd;
+  if (before && e.cwd !== void 0) before.cwd = e.cwd;
+  return trimmed([
+    2,
+    ts,
+    msg,
+    e.name ?? null,
+    cwd2,
+    e.result ?? null,
+    e.hash ?? null,
+    keepText ? e.text : null,
+    keepInput && "input" in e ? [e.input] : null
+  ]);
+}
+function sameAs(x, before, key) {
+  if (x !== 0) return x;
+  if (!before || before[key] === void 0) throw new Error("bad event");
+  return before[key];
+}
+function unpacked(raw, before, text2, input) {
+  if (!isArray(raw)) throw new Error("bad event");
+  const ts = sameAs(raw[1], before, "ts");
+  if (typeof ts !== "string") throw new Error("bad event");
+  if (before) before.ts = ts;
+  if (raw[0] === 0 && typeof raw[2] === "string" && raw.length === 3) return { kind: "prompt", ts, text: raw[2] };
+  const msg = sameAs(raw[2 + (raw[0] === 1 ? 5 : 0)], before, "msg");
+  if (!isField(msg)) throw new Error("bad event");
+  if (before && typeof msg === "string") before.msg = msg;
+  if (raw[0] === 1) {
+    const model = raw[2], i = raw[3], w = raw[4], r = raw[5], o = raw[6], role = raw[8];
+    if (typeof model !== "string" || typeof i !== "number" || typeof w !== "number" || typeof r !== "number" || typeof o !== "number" || !isField(role) || raw.length > 9) throw new Error("bad event");
+    const e = { kind: "usage", ts, model, tokens: { input: i, cacheWrite: w, cacheRead: r, output: o } };
+    if (typeof msg === "string") e.msg = msg;
+    if (typeof role === "string") e.role = role;
+    return e;
+  }
+  const name = raw[3], result = raw[5], hash = raw[6], saved = raw[7], args = raw[8];
+  const cwd2 = sameAs(raw[4], before, "cwd");
+  if (raw[0] !== 2 || raw.length > 9 || !isField(name) || !isField(cwd2) || !isField(result) || !isField(hash) || !isField(saved) || !(args === void 0 || args === null || isArray(args) && args.length === 1)) throw new Error("bad event");
+  if (before && typeof cwd2 === "string") before.cwd = cwd2;
+  const call = { kind: "call", ts, text: "" };
+  if (typeof msg === "string") call.msg = msg;
+  if (typeof name === "string") call.name = name;
+  if (isArray(args)) call.input = args[0];
+  else if (input && typeof saved === "string") call.input = input(saved);
+  if (typeof saved === "string") call.text = saved;
+  else if (text2) call.text = text2(call.input);
+  else throw new Error("bad event");
+  if (typeof cwd2 === "string") call.cwd = cwd2;
+  if (typeof result === "string") call.result = result;
+  if (typeof hash === "string") call.hash = hash;
+  return call;
 }
 function codexLine(d) {
   if (typeof d.type !== "string") return null;
@@ -20925,19 +21301,7 @@ function shellOwners(text2, shells, polls) {
   return owners;
 }
 function resultText(raw) {
-  const text2 = typeof raw === "string" ? raw : isArray(raw) ? raw.map((b) => typeof b === "string" ? b : str(prop(b, "text")) ?? "").join("\n") : JSON.stringify(raw ?? "");
-  return keptOutput(text2);
-}
-function keptOutput(text2) {
-  if (text2.length <= OUTPUT_HEAD) return text2;
-  const kept2 = [];
-  let at3 = 0;
-  for (const line of text2.split("\n")) {
-    if (REPLY_LINE.test(line)) kept2.push(line);
-    else if (at3 < OUTPUT_HEAD) kept2.push(line.slice(0, OUTPUT_HEAD - at3));
-    at3 += line.length + 1;
-  }
-  return kept2.join("\n");
+  return typeof raw === "string" ? raw : isArray(raw) ? raw.map((b) => typeof b === "string" ? b : str(prop(b, "text")) ?? "").join("\n") : JSON.stringify(raw ?? "");
 }
 function codexCallText(raw) {
   let args = raw;
@@ -20952,13 +21316,13 @@ function codexCallText(raw) {
   if (isArray(command) && command.every((a) => typeof a === "string")) return command.join(" ");
   return typeof raw === "string" ? raw : JSON.stringify(raw);
 }
-var noTokens, addTokens, inputOf, num, isObject2, prop, at, str, idOf, isArray, list, hasCounts, withoutText, ClaudeLog, isTokens, CODEX_PAYLOADS, CodexLog, OUTPUT_HEAD, RUN_STEM, RUN_ID, STAGE_NAMES, REPLY_LINE, CLAUDE, CODEX;
+var noTokens, addTokens, inputOf, num, isObject2, prop, at, str, idOf, isArray, list, hasCounts, Saves, isField, records, claudeText, claudePacked, optional, ClaudeLog, CODEX_PAYLOADS, sameValue, codexPacked, CodexLog, CLAUDE, CODEX;
 var init_logs = __esm({
   "scripts/review/logs.ts"() {
     "use strict";
-    init_target();
-    init_runs();
     init_log_cache();
+    init_log_reduce();
+    init_log_reduce();
     noTokens = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
     addTokens = (a, b) => {
       a.input += b.input;
@@ -20976,17 +21340,54 @@ var init_logs = __esm({
     isArray = (x) => Array.isArray(x);
     list = (x) => isArray(x) ? x : [];
     hasCounts = (x, ...keys) => isObject2(x) && keys.some((key) => typeof x[key] === "number");
-    withoutText = ({ text: _text, ...call }) => call;
+    Saves = class {
+      events = 0;
+      changed = /* @__PURE__ */ new Set();
+      /** `Before` past the last event saved: where the next save's records start from. */
+      before = {};
+      touch(i) {
+        if (i < this.events) this.changed.add(i);
+      }
+      /** The updates to write, oldest first, and from where the new events start. */
+      take(whole, count3) {
+        const out = { updates: whole ? [] : [...this.changed].sort((a, b) => a - b), from: whole ? 0 : this.events, before: whole ? {} : this.before };
+        this.before = out.before;
+        this.events = count3;
+        this.changed.clear();
+        return out;
+      }
+    };
+    isField = (x) => x === void 0 || x === null || typeof x === "string";
+    records = (raw) => {
+      if (!isArray(raw) || !raw.every(isArray)) throw new Error("bad records");
+      return raw;
+    };
+    claudeText = (input) => JSON.stringify(input ?? {});
+    claudePacked = (e, before) => packed(e, before, false, true);
+    optional = (x, key, type) => x[key] === void 0 || (type === "object" ? isObject2(x[key]) : typeof x[key] === type);
     ClaudeLog = class _ClaudeLog {
       constructor(id) {
         this.id = id;
       }
       id;
-      streams = /* @__PURE__ */ new Map();
+      streams = [];
+      streamAt = /* @__PURE__ */ new Map();
+      /** Every event, in the order made, with its stream and the id later lines find it by. */
+      made = [];
+      madeIn = [];
+      keys = [];
+      /**
+       * Usage events by the id their later lines update, and calls by tool-use
+       * id: indexes into `made`. Built from `keys` when a restored log gets new
+       * lines: a warm read with nothing appended never needs them.
+       */
       usageById = /* @__PURE__ */ new Map();
       callById = /* @__PURE__ */ new Map();
+      indexed = true;
       /** The first sessionId logged: every stream of the file is that conversation's. */
       sessionId;
+      saves = new Saves();
+      savedStreams = 0;
       unrecognised = 0;
       text(line, partial) {
         const d = jsonLine(line, partial, () => this.unrecognised++);
@@ -20997,6 +21398,7 @@ var init_logs = __esm({
           this.unrecognised++;
           return;
         }
+        if (!this.indexed) this.index();
         if (this.sessionId === void 0 && typeof raw.sessionId === "string") this.sessionId = raw.sessionId;
         const d = claudeEntry(raw);
         if (!d) {
@@ -21010,13 +21412,16 @@ var init_logs = __esm({
         if (d.type === "user") {
           for (const b of list(d.message?.content)) {
             const use15 = prop(b, "type") === "tool_result" ? str(prop(b, "tool_use_id")) : void 0;
-            const call = use15 === void 0 ? void 0 : this.callById.get(use15);
-            if (call) call.result = resultText(prop(b, "content"));
+            const at3 = use15 === void 0 ? void 0 : this.callById.get(use15);
+            if (at3 === void 0) continue;
+            const call = this.made[at3];
+            call.result = callResult(call, resultText(prop(b, "content")));
+            this.saves.touch(at3);
           }
         }
         const said = claudePrompt(d);
         if (said !== null) {
-          this.stream(d).events.push({ kind: "prompt", ts, text: said });
+          this.push(d, { kind: "prompt", ts, text: keptPrompt(said) });
           return;
         }
         if (d.type !== "assistant" || !d.message) return;
@@ -21027,11 +21432,10 @@ var init_logs = __esm({
           const u = m.usage;
           const record3 = (id, ev) => {
             const seen = id ? this.usageById.get(id) : void 0;
-            if (seen) seen.tokens = ev.tokens;
-            else {
-              if (id) this.usageById.set(id, ev);
-              this.stream(d).events.push(ev);
-            }
+            if (seen !== void 0) {
+              this.made[seen].tokens = ev.tokens;
+              this.saves.touch(seen);
+            } else this.push(d, ev, id || void 0);
           };
           record3(key, { kind: "usage", ts, model, tokens: claudeTokens(u), ...key !== void 0 ? { msg: key } : {} });
           list(prop(u, "iterations")).forEach((iteration, i) => {
@@ -21049,27 +21453,45 @@ var init_logs = __esm({
         }
         for (const b of list(m.content)) {
           if (prop(b, "type") !== "tool_use") continue;
-          const input = prop(b, "input");
+          const name = String(prop(b, "name") ?? "");
+          const logged = prop(b, "input");
+          const input = keptInput(name, logged);
           const call = {
             kind: "call",
             ts,
-            text: JSON.stringify(input ?? {}),
+            text: claudeText(input),
             ...key !== void 0 ? { msg: key } : {},
-            name: String(prop(b, "name") ?? ""),
+            name,
             ...input !== void 0 ? { input } : {},
-            ...d.cwd !== void 0 ? { cwd: d.cwd } : {}
+            ...d.cwd !== void 0 ? { cwd: d.cwd } : {},
+            ...input !== logged ? { hash: callHash(claudeText(logged)) } : {}
           };
-          const use15 = str(prop(b, "id"));
-          if (use15 !== void 0) this.callById.set(use15, call);
-          this.stream(d).events.push(call);
+          this.push(d, call, str(prop(b, "id")));
         }
       }
-      stream(d) {
+      /** Add an event to its stream; `key`: the id later lines find it by. */
+      push(d, e, key) {
         const inSubagentFile = /\/subagents\//.test(this.id);
-        const key = d.isSidechain && !inSubagentFile ? `${this.id}#${d.agentId ?? "sidechain"}` : this.id;
-        let s = this.streams.get(key);
-        if (!s) this.streams.set(key, s = { id: key, ...key !== this.id || inSubagentFile ? { subagent: true } : {}, events: [] });
-        return s;
+        const id = d.isSidechain && !inSubagentFile ? `${this.id}#${d.agentId ?? "sidechain"}` : this.id;
+        let s = this.streamAt.get(id);
+        if (s === void 0) {
+          this.streamAt.set(id, s = this.streams.length);
+          this.streams.push({ id, ...id !== this.id || inSubagentFile ? { subagent: true } : {}, events: [] });
+        }
+        this.add(s, e, key);
+      }
+      add(s, e, key) {
+        this.streams[s].events.push(e);
+        const i = this.made.push(e) - 1;
+        this.madeIn.push(s);
+        this.keys.push(key);
+        if (key !== void 0 && this.indexed) (e.kind === "usage" ? this.usageById : this.callById).set(key, i);
+      }
+      index() {
+        this.keys.forEach((key, i) => {
+          if (key !== void 0) (this.made[i].kind === "usage" ? this.usageById : this.callById).set(key, i);
+        });
+        this.indexed = true;
       }
       /** The conversation the file belongs to: its first sessionId, else, for a subagent's file, its session's file. */
       session() {
@@ -21078,49 +21500,62 @@ var init_logs = __esm({
       /** The file's streams. Subagent entries carry their parent's sessionId; without one, a subagent file (`<session>/subagents/agent-x.jsonl`) belongs to `<session>.jsonl`. */
       output() {
         const session = this.session();
-        return [...this.streams.values()].filter((s) => s.events.length).map(({ id, subagent, events }) => ({ id, tool: "claude", session, ...subagent ? { subagent } : {}, events }));
+        return this.streams.filter((s) => s.events.length).map(({ id, subagent, events }) => ({ id, tool: "claude", session, ...subagent ? { subagent } : {}, events }));
       }
-      save() {
-        const streams = [...this.streams.values()];
-        const places = /* @__PURE__ */ new Map();
-        streams.forEach((s, i) => s.events.forEach((e, j) => places.set(e, [i, j])));
-        const placed = (map) => [...map].map(([id, e]) => [id, ...places.get(e)]);
-        const saved = streams.map((s) => ({ ...s, events: s.events.map((e) => e.kind === "call" ? withoutText(e) : e) }));
-        return {
-          streams: saved,
-          usage: placed(this.usageById),
-          calls: placed(this.callById),
-          ...this.sessionId !== void 0 ? { sessionId: this.sessionId } : {},
-          unrecognised: this.unrecognised
-        };
+      save(whole) {
+        const out = [];
+        for (let i = whole ? 0 : this.savedStreams; i < this.streams.length; i++) {
+          const { id, subagent } = this.streams[i];
+          out.push(subagent ? [id, 1] : [id]);
+        }
+        this.savedStreams = this.streams.length;
+        const { updates, from, before } = this.saves.take(whole, this.made.length);
+        for (const i of updates) out.push([-1, i, claudePacked(this.made[i])]);
+        for (let i = from; i < this.made.length; i++) {
+          const e = this.made[i];
+          const k = this.keys[i];
+          const event = claudePacked(e, before);
+          out.push(k === void 0 ? [this.madeIn[i], event] : [this.madeIn[i], event, e.kind !== "prompt" && k === e.msg ? 1 : k]);
+        }
+        return { state: { ...this.sessionId !== void 0 ? { sessionId: this.sessionId } : {}, unrecognised: this.unrecognised }, records: out };
       }
-      static restore(id, raw) {
+      static restore(id, raw, saved) {
         const log = new _ClaudeLog(id);
-        if (!isObject2(raw) || !isArray(raw.streams) || !Number.isSafeInteger(raw.unrecognised)) throw new Error("not a Claude log state");
-        const streams = raw.streams.map((s) => {
-          if (!isObject2(s) || typeof s.id !== "string" || s.subagent !== void 0 && s.subagent !== true) throw new Error("bad stream");
-          const events = list(s.events).map((e) => isObject2(e) && e.kind === "call" && e.text === void 0 ? { ...e, text: JSON.stringify(e.input ?? {}) } : e);
-          return { id: s.id, ...s.subagent ? { subagent: true } : {}, events: savedEvents(isArray(s.events) ? events : s.events) };
-        });
-        for (const s of streams) log.streams.set(s.id, s);
-        const find = (entry, kind) => {
-          if (!isArray(entry) || entry.length !== 3 || typeof entry[0] !== "string" || typeof entry[1] !== "number" || typeof entry[2] !== "number") {
-            throw new Error("bad place");
+        if (!isObject2(raw) || !Number.isSafeInteger(raw.unrecognised) || !optional(raw, "sessionId", "string")) throw new Error("not a Claude log state");
+        log.indexed = false;
+        const before = {};
+        for (const r of records(saved)) {
+          if (typeof r[0] === "string") {
+            if (r.length > 2 || r[1] !== void 0 && r[1] !== 1 || log.streamAt.has(r[0])) throw new Error("bad stream");
+            log.streamAt.set(r[0], log.streams.length);
+            log.streams.push({ id: r[0], ...r[1] ? { subagent: true } : {}, events: [] });
+          } else if (r[0] === -1) {
+            const at3 = typeof r[1] === "number" ? log.made[r[1]] : void 0;
+            const e = unpacked(r[2], void 0, claudeText);
+            if (!at3 || at3.kind !== e.kind || r.length !== 3) throw new Error("bad update");
+            Object.assign(at3, e);
+          } else {
+            const e = unpacked(r[1], before, claudeText);
+            const key = r[2] === 1 && e.kind !== "prompt" ? e.msg : r[2];
+            if (typeof r[0] !== "number" || !log.streams[r[0]] || r.length > 3 || r.length === 3 && (typeof key !== "string" || e.kind === "prompt")) throw new Error("bad record");
+            log.add(r[0], e, key);
           }
-          const e = streams[entry[1]]?.events[entry[2]];
-          if (!e || e.kind !== kind) throw new Error("bad place");
-          return [entry[0], e];
-        };
-        for (const entry of list(raw.usage)) log.usageById.set(...find(entry, "usage"));
-        for (const entry of list(raw.calls)) log.callById.set(...find(entry, "call"));
-        if (raw.sessionId !== void 0 && typeof raw.sessionId !== "string") throw new Error("bad session");
+        }
+        log.savedStreams = log.streams.length;
+        log.saves.events = log.made.length;
+        log.saves.before = before;
         log.sessionId = raw.sessionId;
         log.unrecognised = raw.unrecognised;
         return log;
       }
     };
-    isTokens = (t) => isObject2(t) && ["input", "cacheWrite", "cacheRead", "output"].every((k) => typeof t[k] === "number");
     CODEX_PAYLOADS = /* @__PURE__ */ new Set(["session_meta", "turn_context", "event_msg", "response_item"]);
+    sameValue = (a, b) => a === b || typeof a === "object" && typeof b === "object" && JSON.stringify(a) === JSON.stringify(b);
+    codexPacked = (e, before) => {
+      if (e.kind !== "call") return packed(e, before, true, false);
+      if (typeof e.input === "object" && e.input !== null && JSON.stringify(e.input) === e.text) return packed(e, before, false, true);
+      return packed(e, before, true, !sameValue(codexInput(e.text), e.input));
+    };
     CodexLog = class _CodexLog {
       constructor(id) {
         this.id = id;
@@ -21135,9 +21570,18 @@ var init_logs = __esm({
       thread;
       cwd;
       guardian;
+      /**
+       * Calls by call id, shells still running by session id, and each
+       * `write_stdin` call's polled sessions: event indexes. Calls by id are
+       * built from `keys` when a restored log gets new lines.
+       */
       callById = /* @__PURE__ */ new Map();
       shellSessions = /* @__PURE__ */ new Map();
       shellPolls = /* @__PURE__ */ new Map();
+      /** The call id each event was made under, by index: what its record carries. */
+      keys = [];
+      indexed = true;
+      saves = new Saves();
       unrecognised = 0;
       text(line, partial) {
         const d = jsonLine(line, partial, () => this.unrecognised++);
@@ -21148,6 +21592,10 @@ var init_logs = __esm({
         if (!d) {
           this.unrecognised++;
           return;
+        }
+        if (!this.indexed) {
+          this.keys.forEach((key, i) => key !== void 0 && this.callById.set(key, i));
+          this.indexed = true;
         }
         const { ts, p } = d;
         const events = this.events;
@@ -21169,9 +21617,9 @@ var init_logs = __esm({
         } else if (d.type === "turn_context" && p.model) {
           this.model = String(p.model);
           this.cwd ??= str(p.cwd);
-        } else if (d.type === "event_msg" && p.type === "user_message") events.push({ kind: "prompt", ts, text: str(p.message) ?? "" });
+        } else if (d.type === "event_msg" && p.type === "user_message") events.push({ kind: "prompt", ts, text: keptPrompt(str(p.message) ?? "") });
         else if (d.type === "event_msg" && p.type === "item_completed" && at(p, "item", "type") === "UserMessage") {
-          events.push({ kind: "prompt", ts, text: list(at(p, "item", "content")).map((c) => str(prop(c, "text")) ?? "").join("") });
+          events.push({ kind: "prompt", ts, text: keptPrompt(list(at(p, "item", "content")).map((c) => str(prop(c, "text")) ?? "").join("")) });
         } else if (d.type === "event_msg" && p.type === "token_count" && at(p, "info", "total_token_usage")) {
           const t = at(p, "info", "total_token_usage");
           const now2 = { input: num(prop(t, "input_tokens")), cached: num(prop(t, "cached_input_tokens")), output: num(prop(t, "output_tokens")) };
@@ -21187,27 +21635,40 @@ var init_logs = __esm({
           events.push({ kind: "usage", ts, model: this.model, tokens: { input: step.input - cacheRead, cacheWrite: 0, cacheRead, output: step.output } });
         } else if (d.type === "response_item" && /^(function_call|custom_tool_call|local_shell_call)$/.test(String(p.type))) {
           const raw2 = p.arguments ?? p.input ?? p.action ?? {};
-          const input = codexInput(raw2);
-          const call = { kind: "call", ts, text: codexCallText(raw2), name: String(p.name ?? p.type), ...input !== void 0 ? { input } : {} };
+          const name = String(p.name ?? p.type);
+          const logged = codexInput(raw2);
+          const input = keptInput(name, logged);
+          const text2 = codexCallText(input === logged ? raw2 : typeof raw2 === "string" && typeof input !== "string" ? JSON.stringify(input) : input);
+          const call = { kind: "call", ts, text: text2, name, ...input !== void 0 ? { input } : {}, ...input !== logged ? { hash: callHash(codexCallText(raw2)) } : {} };
+          const i = events.push(call) - 1;
+          this.keys.length = events.length;
           if (/(?:^|\.)write_stdin$/.test(String(p.name ?? "")) || /\btools\.write_stdin\s*\(/.test(call.text)) {
-            this.shellPolls.set(call, [...call.text.matchAll(/\bsession_id\\?["']?\s*:\s*(\d+)/g)].map((match) => Number(match[1])));
+            this.shellPolls.set(i, [...call.text.matchAll(/\bsession_id\\?["']?\s*:\s*(\d+)/g)].map((match) => Number(match[1])));
           }
-          if (typeof p.call_id === "string") this.callById.set(p.call_id, call);
-          events.push(call);
+          if (typeof p.call_id === "string") {
+            this.callById.set(p.call_id, i);
+            this.keys[i] = p.call_id;
+          }
         } else if (d.type === "response_item" && /_call_output$/.test(String(p.type))) {
-          const call = typeof p.call_id === "string" ? this.callById.get(p.call_id) : void 0;
-          if (call) {
+          const i = typeof p.call_id === "string" ? this.callById.get(p.call_id) : void 0;
+          if (i !== void 0) {
+            const call = events[i];
             const shells = codexShellResults(p.output);
-            call.result = shells.length ? keptOutput(shells.map(({ output }) => output).join("\n")) : resultText(p.output);
-            const polls = this.shellPolls.get(call) ?? [];
-            shellOwners(call.text, shells, polls).forEach((polled, i) => {
-              const shell = shells[i];
+            call.result = callResult(call, shells.length ? shells.map(({ output }) => output).join("\n") : resultText(p.output));
+            this.saves.touch(i);
+            const polls = this.shellPolls.get(i) ?? [];
+            shellOwners(call.text, shells, polls).forEach((polled, n) => {
+              const shell = shells[n];
               if (polled === void 0) {
-                if (shell.sessionId !== void 0 && !shell.finished) this.shellSessions.set(shell.sessionId, call);
+                if (shell.sessionId !== void 0 && !shell.finished) this.shellSessions.set(shell.sessionId, i);
                 return;
               }
               const origin = this.shellSessions.get(polled);
-              if (origin && origin !== call) origin.result = keptOutput((origin.result ?? "") + "\n" + shell.output);
+              if (origin !== void 0 && origin !== i) {
+                const started = events[origin];
+                started.result = callResult(started, (started.result ?? "") + "\n" + shell.output);
+                this.saves.touch(origin);
+              }
               if (shell.finished) this.shellSessions.delete(polled);
             });
           }
@@ -21226,25 +21687,32 @@ var init_logs = __esm({
           events
         };
       }
-      save() {
-        const index = /* @__PURE__ */ new Map();
-        this.events.forEach((e, i) => index.set(e, i));
+      save(whole) {
+        const out = [];
+        const { updates, from, before } = this.saves.take(whole, this.events.length);
+        for (const i of updates) out.push([-1, i, codexPacked(this.events[i])]);
+        for (let i = from; i < this.events.length; i++) {
+          const k = this.keys[i];
+          const p = this.shellPolls.get(i);
+          const event = codexPacked(this.events[i], before);
+          out.push(p ? [0, event, k ?? null, p] : k !== void 0 ? [0, event, k] : [0, event]);
+        }
         return {
-          events: this.events,
-          model: this.model,
-          last: this.last,
-          session: this.session,
-          subagent: this.subagent,
-          ...this.thread !== void 0 ? { thread: this.thread } : {},
-          ...this.cwd !== void 0 ? { cwd: this.cwd } : {},
-          ...this.guardian ? { guardian: this.guardian } : {},
-          calls: [...this.callById].map(([id, e]) => [id, index.get(e)]),
-          shells: [...this.shellSessions].map(([id, e]) => [id, index.get(e)]),
-          polls: [...this.shellPolls].map(([e, ids]) => [index.get(e), ids]),
-          unrecognised: this.unrecognised
+          state: {
+            model: this.model,
+            last: this.last,
+            session: this.session,
+            subagent: this.subagent,
+            ...this.thread !== void 0 ? { thread: this.thread } : {},
+            ...this.cwd !== void 0 ? { cwd: this.cwd } : {},
+            ...this.guardian ? { guardian: this.guardian } : {},
+            shells: [...this.shellSessions],
+            unrecognised: this.unrecognised
+          },
+          records: out
         };
       }
-      static restore(id, raw) {
+      static restore(id, raw, saved) {
         const log = new _CodexLog(id);
         if (!isObject2(raw) || typeof raw.model !== "string" || typeof raw.session !== "string" || typeof raw.subagent !== "boolean" || !Number.isSafeInteger(raw.unrecognised)) throw new Error("not a Codex log state");
         const last = raw.last;
@@ -21252,29 +21720,36 @@ var init_logs = __esm({
         if (raw.thread !== void 0 && typeof raw.thread !== "string" || raw.cwd !== void 0 && typeof raw.cwd !== "string") throw new Error("bad thread");
         const guardian = raw.guardian;
         if (guardian !== void 0 && (!isObject2(guardian) || guardian.parent !== void 0 && typeof guardian.parent !== "string")) throw new Error("bad guardian");
-        const events = savedEvents(raw.events);
-        const call = (i) => {
-          const e = typeof i === "number" ? events[i] : void 0;
-          if (!e || e.kind !== "call") throw new Error("bad place");
-          return e;
-        };
-        const pairs2 = (x) => list(x).map((pair) => {
-          if (!isArray(pair) || pair.length !== 2) throw new Error("bad pair");
-          return pair;
-        });
-        for (const [key, i] of pairs2(raw.calls)) {
-          if (typeof key !== "string") throw new Error("bad call id");
-          log.callById.set(key, call(i));
+        const events = log.events;
+        const before = {};
+        log.indexed = false;
+        for (const r of records(saved)) {
+          if (r[0] === -1) {
+            const target = typeof r[1] === "number" ? events[r[1]] : void 0;
+            const e = unpacked(r[2], void 0, claudeText, codexInput);
+            if (!target || target.kind !== e.kind || r.length !== 3) throw new Error("bad update");
+            Object.assign(target, e);
+            continue;
+          }
+          if (r[0] !== 0 || r.length > 4) throw new Error("bad record");
+          const i = events.push(unpacked(r[1], before, claudeText, codexInput)) - 1;
+          log.keys.length = events.length;
+          if (r[2] !== void 0 && r[2] !== null) {
+            if (typeof r[2] !== "string" || events[i].kind !== "call") throw new Error("bad call id");
+            log.keys[i] = r[2];
+          }
+          if (r[3] !== void 0) {
+            if (!isArray(r[3]) || !r[3].every((x) => typeof x === "number") || events[i].kind !== "call") throw new Error("bad polls");
+            log.shellPolls.set(i, r[3]);
+          }
         }
-        for (const [key, i] of pairs2(raw.shells)) {
-          if (typeof key !== "number") throw new Error("bad shell id");
-          log.shellSessions.set(key, call(i));
+        for (const pair of list(raw.shells)) {
+          if (!isArray(pair) || pair.length !== 2 || typeof pair[0] !== "number" || typeof pair[1] !== "number" || events[pair[1]]?.kind !== "call") throw new Error("bad shell");
+          log.shellSessions.set(pair[0], pair[1]);
         }
-        for (const [i, ids] of pairs2(raw.polls)) {
-          if (!isArray(ids) || !ids.every((x) => typeof x === "number")) throw new Error("bad polls");
-          log.shellPolls.set(call(i), ids);
-        }
-        log.events = events;
+        if (!isArray(raw.shells)) throw new Error("bad shells");
+        log.saves.events = events.length;
+        log.saves.before = before;
         log.model = raw.model;
         log.last = { input: last.input, cached: last.cached, output: last.output };
         log.session = raw.session;
@@ -21286,11 +21761,6 @@ var init_logs = __esm({
         return log;
       }
     };
-    OUTPUT_HEAD = 2e3;
-    RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`;
-    RUN_ID = String.raw`${RUN_STEM}-\d+`;
-    STAGE_NAMES = STAGES.join("|");
-    REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`);
     CLAUDE = { host: "claude", fresh: (path) => new ClaudeLog(path), restore: ClaudeLog.restore };
     CODEX = { host: "codex", fresh: (path) => new CodexLog(path), restore: CodexLog.restore };
   }
@@ -21330,19 +21800,41 @@ var init_rates = __esm({
 });
 
 // scripts/review/attribution.ts
-var STAGES2, RANK, CLI, SKILL_MARKER, LOCAL_START, otherContext, ANY_START, GUARDIAN_GRACE_MS;
+function perPr(make) {
+  const made = /* @__PURE__ */ new Map();
+  return (pr) => {
+    const key = pr === void 0 ? "" : String(pr);
+    let re = made.get(key);
+    if (!re) made.set(key, re = make(key));
+    return re;
+  };
+}
+var STAGES2, RANK, folderOf, stageBegun, workCall, BEGAN, SKILL_MARKER, OLDER_MARKERS, LOCAL_START, otherContext, ANY_START, STARTED, LOGGED_RUN, MAY_MARK, GUARDIAN_GRACE_MS;
 var init_attribution = __esm({
   "scripts/review/attribution.ts"() {
     "use strict";
     init_runs();
     init_logs();
+    init_log_reduce();
     STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
-    CLI = String.raw`(?:reviewkit|\$\{?[A-Za-z_]\w*\}?)(?:\\?["'])?`;
+    folderOf = (pr) => typeof pr === "number" ? `pr-${pr}` : pr;
+    stageBegun = perPr((pr) => new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(${STAGE_NAMES})(?=\\s|["'\`;&|)]|$)`));
+    workCall = perPr((pr) => new RegExp(`${CLI}\\s+(?:work|submit)\\s+(${pr || RUN_STEM}-\\d+)(?!\\d)`));
+    BEGAN = new RegExp(`(?:\\\\*")began(?:\\\\*"):\\s*(?:\\\\*")(${STAGE_NAMES})(?:\\\\*")`, "g");
     SKILL_MARKER = new RegExp(String.raw`skills\/review-(${STAGES.filter((s) => s !== "report" && s !== "finish").join("|")})\/SKILL\.md`);
+    OLDER_MARKERS = [
+      ["report", (pr) => `\\.review/${folderOf(/^\d+$/.test(pr) ? Number(pr) : pr)}(?!\\d)/runs/\\d+/verification-input\\.json`],
+      ["finish", (pr) => `check(?:-|\\s+)report\\s+${pr}(?!\\d)[^"\\n]*--final`],
+      ["finish", (pr) => `cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`],
+      ["report", (pr) => `check(?:-|\\s+)report\\s+${pr}(?!\\d)(?!\\s+--head)`]
+    ].map(([stage, source]) => [stage, perPr((pr) => new RegExp(source(pr)))]);
     LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
     otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
     ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`);
+    STARTED = new RegExp(`\u2192 run (${RUN_STEM})-\\d+, workspace`);
+    LOGGED_RUN = new RegExp(`\u2192 run (${RUN_ID}), workspace`);
+    MAY_MARK = new RegExp(String.raw`${CLI}\s|\.review/|skills/review-|review/context\.ts|report|cleanup`);
     GUARDIAN_GRACE_MS = 2 * 60 * 1e3;
   }
 });
@@ -22548,7 +23040,7 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   const withoutCitations = report.replace(GITHUB_LINK, (link2, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link2).replace(opts.localHead ? LOCAL_LOCATION : /(?!)/g, (span, _fence, label) => isLocalLocation(label) ? "" : span);
   const deleted = [.../* @__PURE__ */ new Set([
     ...withoutCitations.match(DELETED_FILES) ?? [],
-    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename3]) => basename3)
+    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename5]) => basename5)
   ])];
   if (deleted.length) {
     problems.push(`points at files the trim deletes: ${deleted.join(", ")}. Put what matters in the report itself`);
@@ -25165,7 +25657,7 @@ var require_jsx_runtime = __commonJS({
 });
 
 // scripts/tui/index.tsx
-import { basename as basename2 } from "node:path";
+import { basename as basename4 } from "node:path";
 
 // node_modules/.pnpm/ink@8.0.0_@types+react@19.3.3_react@19.3.1/node_modules/ink/build/render.js
 import { Stream } from "node:stream";
@@ -36695,11 +37187,11 @@ var import_react42 = __toESM(require_react(), 1);
 // scripts/tui/editor.ts
 import { spawnSync as spawnSync3 } from "node:child_process";
 import { existsSync as existsSync12, realpathSync as realpathSync2 } from "node:fs";
-import { basename, isAbsolute as isAbsolute3, relative as relative2, resolve as resolve2 } from "node:path";
+import { basename as basename3, isAbsolute as isAbsolute3, relative as relative2, resolve as resolve2 } from "node:path";
 function editorCommand(env3, file, at3) {
   const line = typeof at3 === "number" && Number.isInteger(at3) && at3 > 0 ? at3 : 1;
   const [command, ...own] = (env3.VISUAL || env3.EDITOR || "vi").trim().split(/\s+/);
-  const name = basename(command).replace(/\.exe$/i, "");
+  const name = basename3(command).replace(/\.exe$/i, "");
   if (/^(code|code-insiders|codium|cursor|windsurf)$/.test(name)) return { command, args: [...own, "--goto", `${file}:${line}`] };
   if (/^(subl|zed|hx|helix)$/.test(name)) return { command, args: [...own, `${file}:${line}`] };
   return { command, args: [...own, `+${line}`, file] };
@@ -38803,11 +39295,11 @@ function shown(field, value) {
   return String(value);
 }
 function parse(field, text2) {
-  const trimmed = text2.trim().replace(/[_,\s]/g, field.kind === "number" ? "" : "$&");
+  const trimmed2 = text2.trim().replace(/[_,\s]/g, field.kind === "number" ? "" : "$&");
   if (field.kind === "number") {
-    if (!trimmed) return field.nullable ? { value: null } : { problem: "a number is needed" };
-    const k = /^(\d+(?:\.\d+)?)([km])$/i.exec(trimmed);
-    const n = k ? Number(k[1]) * (k[2].toLowerCase() === "k" ? 1e3 : 1e6) : Number(trimmed);
+    if (!trimmed2) return field.nullable ? { value: null } : { problem: "a number is needed" };
+    const k = /^(\d+(?:\.\d+)?)([km])$/i.exec(trimmed2);
+    const n = k ? Number(k[1]) * (k[2].toLowerCase() === "k" ? 1e3 : 1e6) : Number(trimmed2);
     if (!Number.isInteger(n) || n < 0) return { problem: "a whole number, such as 200000, 200k or 1.5m" };
     return { value: n };
   }
@@ -41224,7 +41716,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
 init_runs();
 var import_jsx_runtime17 = __toESM(require_jsx_runtime(), 1);
 function repoName(root) {
-  const name = basename2(root);
+  const name = basename4(root);
   let head = "";
   try {
     head = git(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, stderr: "ignore", timeout: 2e3 });
