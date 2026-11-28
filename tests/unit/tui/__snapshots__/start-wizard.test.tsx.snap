@@ -1,62 +1,83 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 advanced 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 advanced 1`] = `
 "◆ reviewkit  new review
   New review   step 5 of 5
   ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
 
-  Ready to start
+  Ready to review
 
-  Target    range origin/main..HEAD
+  Target    PR #7
   Purpose   code review
   Change    2 files, 8 lines
   Level     Deep · ~1.5M tokens · a rough guess
 
-     Start the review
    › ▾ Advanced
-       Exclude                                       none
-       Full review                            unavailable
-       A run already going      stop and say so (default)
+
+  As of your last fetch: the PR's head and origin/main as
+  this clone has them. run start fetches both first, so
+  its diff and estimates can differ.
 
   ────────────────────────────────────────────────────────
-  $ reviewkit run start --range origin/main..HEAD --deep
+  $ reviewkit review 7 --headless --deep
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 confirm 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 confirm 1`] = `
 "◆ reviewkit  new review
-
   New review   step 5 of 5
   ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
 
-  Ready to start
+  Ready to review
 
-  Target    range origin/main..HEAD
+  Target    PR #7
   Purpose   code review
   Change    2 files, 8 lines
   Level     Deep · ~1.5M tokens · a rough guess
 
-   › Start the review
-       Runs the command below, then says how to hand the
-       run to your agent.
-     ▸ Advanced  exclude files, full review, a run alrea…
+   › Copy the review command
+
+  As of your last fetch: the PR's head and origin/main as
+  this clone has them. run start fetches both first, so
+  its diff and estimates can differ.
 
   ────────────────────────────────────────────────────────
-  $ reviewkit run start --range origin/main..HEAD --deep
+  $ reviewkit review 7 --headless --deep
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 deep 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 copied 1`] = `
 "◆ reviewkit  new review
+  New review   step 5 of 5
+  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
 
+  Ready to review
 
+  Target    PR #7
+  Purpose   code review
+  Change    2 files, 8 lines
+  Level     Deep · ~1.5M tokens · a rough guess
+
+   › Copy the review command
+
+  As of your last fetch: the PR's head and origin/main as
+  this clone has them. run start fetches both first, so
+  its diff and estimates can differ.
+
+  ────────────────────────────────────────────────────────
+  $ reviewkit review 7 --headless --deep --full
+ START  ✓ copied the review command: run it in a terminal i…"
+`;
+
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 deep 1`] = `
+"◆ reviewkit  new review
 
 
   New review   step 4 of 5
   ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
 
   How deep should it go?
-  range origin/main..HEAD · code review · 2 files, 8 line…
+  PR #7 · code review · 2 files, 8 lines changed
 
      Automatic → Lite         ~59k tokens · a rough guess
      Lite                     ~59k tokens · a rough guess
@@ -64,113 +85,44 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
    › Deep                    ~1.5M tokens · a rough guess
      Ultra      ~1.8M tokens · a rough guess · asks first
 
-
+  As of your last fetch: the PR's head and origin/main as
+  this clone has them. run start fetches both first, so
+  its diff and estimates can differ.
 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 done 1`] = `
-"◆ reviewkit  new review
-  New review   step 5 of 5
-  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ✓ Confirm
-
-  ✓ Started run range-2a09f57964d9-321d0c841384-1
-  range origin/main..HEAD · code review · Deep
-
-  Run range-2a09f57964d9-321d0c841384-1 is set up, and
-  nothing reviews it yet: an agent session does the
-  review. In the repository, ask your agent to resume it:
-      Claude Code: /reviewkit:review resume run
-      range-2a09f57964d9-321d0c841384-1 (/review with a
-      manual install)
-      Codex: $review resume run
-      range-2a09f57964d9-321d0c841384-1
-  Run progress follows it here while the agent works. To
-  cancel it instead: reviewkit run cancel
-  range-2a09f57964d9-321d0c841384-1
-
- DONE  enter follow its progress · ? help · q quit"
-`;
-
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 excludePrompt 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 full 1`] = `
 "◆ reviewkit  new review
   New review   step 5 of 5
   ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
 
-  Ready to start
+  Ready to review
 
-  Target    range origin/main..HEAD
+  Target    PR #7
   Purpose   code review
   Change    2 files, 8 lines
   Level     Deep · ~1.5M tokens · a rough guess
 
-   ›   Exclude                                       none
-       enter adds a glob; x removes the last. Added to
+   ›   Full review                            on (--full)
 
-  Leave out files matching (a glob such as vendor/**)
-  ›
-
-  ────────────────────────────────────────────────────────
-  $ reviewkit run start --range origin/main..HEAD --deep
- TYPE  enter ok · esc cancel"
-`;
-
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 excluded 1`] = `
-"◆ reviewkit  new review
-  New review   step 5 of 5
-  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
-
-  Ready to start
-
-  Target    range origin/main..HEAD
-  Purpose   code review
-  Change    1 file, 6 lines, 1 excluded
-  Level     Deep · ~1.5M tokens · a rough guess
-
-   ›   Exclude                                src/list.ts
-       enter adds a glob; x removes the last. Added to
-       the project's own exclude, for this run only.
-       Full review                            unavailable
+  As of your last fetch: the PR's head and origin/main as
+  this clone has them. run start fetches both first, so
+  its diff and estimates can differ.
 
   ────────────────────────────────────────────────────────
-  $ reviewkit run start --range origin/main..HEAD --deep -
-  -exclude src/list.ts
+  $ reviewkit review 7 --headless --deep --full
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 full 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 level 1`] = `
 "◆ reviewkit  new review
-  New review   step 5 of 5
-  ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
-
-  Ready to start
-
-  Target    range origin/main..HEAD
-  Purpose   code review
-  Change    1 file, 6 lines, 1 excluded
-  Level     Deep · ~1.5M tokens · a rough guess
-
-   ›   Full review                            unavailable
-       Unavailable: commits, ranges and uncommitted work
-       are always reviewed whole
-       A reviewed PR gets only the commits since its last
-
-  ────────────────────────────────────────────────────────
-  $ reviewkit run start --range origin/main..HEAD --deep -
-  -exclude src/list.ts
- START  ↑/↓ move · enter choose · esc back · ? help · q quit"
-`;
-
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 level 1`] = `
-"◆ reviewkit  new review
-
-
 
   New review   step 4 of 5
   ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
 
   How deep should it go?
-  range origin/main..HEAD · code review · 2 files, 8 line…
+  PR #7 · code review · 2 files, 8 lines changed
 
    › Automatic → Lite         ~59k tokens · a rough guess
        Why: 2 change regions in 2 files, 8 non-trivial
@@ -180,11 +132,13 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
      Deep                    ~1.5M tokens · a rough guess
      Ultra      ~1.8M tokens · a rough guess · asks first
 
-
+  As of your last fetch: the PR's head and origin/main as
+  this clone has them. run start fetches both first, so
+  its diff and estimates can differ.
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 looking 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 looking 1`] = `
 "◆ reviewkit  new review
 
 
@@ -207,7 +161,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 purpose 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 purpose 1`] = `
 "◆ reviewkit  new review
 
 
@@ -217,7 +171,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
   ✓ What ── ✓ Which ── ● Purpose ── ○ Level ── ○ Confirm
 
   Code review, or QA?
-  range origin/main..HEAD
+  PR #7
 
    › Code review
        Problems in the code: findings ready to paste as
@@ -230,14 +184,14 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 qaUnavailable 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 qaUnavailable 1`] = `
 "◆ reviewkit  new review
 
   New review   step 3 of 5
   ✓ What ── ✓ Which ── ● Purpose ── ○ Level ── ○ Confirm
 
   Code review, or QA?
-  range origin/main..HEAD
+  PR #7
 
      Code review
    › QA                                       unavailable
@@ -253,8 +207,9 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 target 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 target 1`] = `
 "◆ reviewkit  new review
+
 
 
 
@@ -263,12 +218,11 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
   New review   step 2 of 5
   ✓ What ── ● Which ── ○ Purpose ── ○ Level ── ○ Confirm
 
-  Which commits?
+  Which pull request?
 
-   › The whole branch: origin/main..HEAD (found)
-       Every commit on this branch that its base lacks.
-     A commit, by name…
-     A range, by name…
+   › #7  PR #7 (found)                        this branch
+     Another PR, by number…
+
 
 
 
@@ -276,8 +230,9 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then starts the run and follows it > 60x20 what 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 what 1`] = `
 "◆ reviewkit  new review
+
 
 
 
@@ -287,10 +242,9 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
 
   What do you want to review?
 
-   › A pull request                             by number
-       Its description, linked issues and review threads
-       come with it.
-     Commits (found)                              by name
+   › A pull request (found)                     by number
+       run start would pick PR #7, open for this branch.
+     Commits                                      by name
      Uncommitted work
 
 
@@ -299,76 +253,107 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 advanced 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 advanced 1`] = `
 "◆ reviewkit  new review
 
 
               New review   step 5 of 5
               ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
 
-              Ready to start
+              Ready to review
 
-              Target    range origin/main..HEAD
+              Target    PR #7
               Purpose   code review
               Change    2 files, 8 lines
               Level     Deep · ~1.5M tokens · a rough guess
 
 
-                 Start the review
+                 Copy the review command
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                › ▾ Advanced
               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                   Exclude                                                       none
+                   Full review                                                    off
 
-                   Full review                                            unavailable
 
-                   A run already going                      stop and say so (default)
-
+              As of your last fetch: the PR's head and origin/main as this clone has
+              them. run start fetches both first, so its diff and estimates can
+              differ.
 
               ────────────────────────────────────────────────────────────────────────
-              $ reviewkit run start --range origin/main..HEAD --deep
+              $ reviewkit review 7 --headless --deep
 
 
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 confirm 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 confirm 1`] = `
 "◆ reviewkit  new review
-
-
 
 
               New review   step 5 of 5
               ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
 
-              Ready to start
+              Ready to review
 
-              Target    range origin/main..HEAD
+              Target    PR #7
               Purpose   code review
               Change    2 files, 8 lines
               Level     Deep · ~1.5M tokens · a rough guess
 
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-               › Start the review
-                   Runs the command below, then says how to hand the run to your
-                   agent.
+               › Copy the review command
+                   Copies the command below: run it in a terminal in this repository.
+                   It runs the review to its report, and history follows it here.
               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                 ▸ Advanced           exclude files, full review, a run already going
+                 ▸ Advanced                                               full review
 
+
+              As of your last fetch: the PR's head and origin/main as this clone has
+              them. run start fetches both first, so its diff and estimates can
+              differ.
 
               ────────────────────────────────────────────────────────────────────────
-              $ reviewkit run start --range origin/main..HEAD --deep
-
-
+              $ reviewkit review 7 --headless --deep
 
 
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 deep 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 copied 1`] = `
 "◆ reviewkit  new review
 
+              New review   step 5 of 5
+              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
 
+              Ready to review
+
+              Target    PR #7
+              Purpose   code review
+              Change    2 files, 8 lines
+              Level     Deep · ~1.5M tokens · a rough guess
+
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               › Copy the review command
+                   Copies the command below: run it in a terminal in this repository.
+                   It runs the review to its report, and history follows it here.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                 ▾ Advanced
+
+                   Full review                                            on (--full)
+
+
+              As of your last fetch: the PR's head and origin/main as this clone has
+              them. run start fetches both first, so its diff and estimates can
+              differ.
+
+              ────────────────────────────────────────────────────────────────────────
+              $ reviewkit review 7 --headless --deep --full
+
+ START  ✓ copied the review command: run it in a terminal in this repository"
+`;
+
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 deep 1`] = `
+"◆ reviewkit  new review
 
 
 
@@ -377,7 +362,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
 
               How deep should it go?
-              range origin/main..HEAD · code review · 2 files, 8 lines changed
+              PR #7 · code review · 2 files, 8 lines changed
 
 
                  Automatic → Lite                         ~59k tokens · a rough guess
@@ -391,149 +376,50 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
                  Ultra                      ~1.8M tokens · a rough guess · asks first
 
 
-
+              As of your last fetch: the PR's head and origin/main as this clone has
+              them. run start fetches both first, so its diff and estimates can
+              differ.
 
 
 
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 done 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 full 1`] = `
 "◆ reviewkit  new review
-              New review   step 5 of 5
-              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ✓ Confirm
 
-              ✓ Started run range-2a09f57964d9-321d0c841384-1
-              range origin/main..HEAD · code review · Deep
-
-              Run range-2a09f57964d9-321d0c841384-1 is set up, and nothing reviews it
-              yet: an agent session does the review. In the repository, ask your agent
-              to resume it:
-                  Claude Code: /reviewkit:review resume run
-                  range-2a09f57964d9-321d0c841384-1 (/review with a manual install)
-                  Codex: $review resume run range-2a09f57964d9-321d0c841384-1
-              Run progress follows it here while the agent works. To cancel it
-              instead: reviewkit run cancel range-2a09f57964d9-321d0c841384-1
-
-              range 2a09f57964d9..321d0c841384 → run
-              range-2a09f57964d9-321d0c841384-1, workspace
-              .review/range-2a09f57964d9-321d0c841384/runs/1
-              Skipped from the start: execute (no "Running the app" section in
-              .reviewkit/project.md)
-              Review level: deep (--deep override (automatic: lite, 2 change regions
-              in 2 files, 8 non-trivial lines))
-              Explanation: in a background explainer
-              Estimated input: ~1,509,000 tokens (rough guess: no past review at this
-              level to compare; no per-stage history from Deep full review(s) here
-              yet)
-              Token counts are estimates, and they count cached re-reads at full size,
-              though those cost much less.
- DONE  enter follow its progress · ↑/↓ scroll · c copy · ? help · q quit"
-`;
-
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 excludePrompt 1`] = `
-"◆ reviewkit  new review
               New review   step 5 of 5
               ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
 
-              Ready to start
+              Ready to review
 
-              Target    range origin/main..HEAD
+              Target    PR #7
               Purpose   code review
               Change    2 files, 8 lines
               Level     Deep · ~1.5M tokens · a rough guess
 
 
-                 Start the review
+                 Copy the review command
 
                  ▾ Advanced
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-               ›   Exclude                                                       none
-                   enter adds a glob; x removes the last. Added to the project's own
-                   exclude, for this run only.
-              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                   Full review                                            unavailable
-
-                   A run already going                      stop and say so (default)
-
-              Leave out files matching (a glob such as vendor/**)
-              ›
-
-              ────────────────────────────────────────────────────────────────────────
-              $ reviewkit run start --range origin/main..HEAD --deep
- TYPE  enter ok · esc cancel"
-`;
-
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 excluded 1`] = `
-"◆ reviewkit  new review
-
-              New review   step 5 of 5
-              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
-
-              Ready to start
-
-              Target    range origin/main..HEAD
-              Purpose   code review
-              Change    1 file, 6 lines, 1 excluded
-              Level     Deep · ~1.5M tokens · a rough guess
-
-
-                 Start the review
-
-                 ▾ Advanced
-              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-               ›   Exclude                                                src/list.ts
-                   enter adds a glob; x removes the last. Added to the project's own
-                   exclude, for this run only.
-              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                   Full review                                            unavailable
-
-                   A run already going                      stop and say so (default)
-
-
-              ────────────────────────────────────────────────────────────────────────
-              $ reviewkit run start --range origin/main..HEAD --deep --exclude src/lis
-              t.ts
- START  ↑/↓ move · enter choose · esc back · x remove · ? help · q quit"
-`;
-
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 full 1`] = `
-"◆ reviewkit  new review
-              New review   step 5 of 5
-              ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
-
-              Ready to start
-
-              Target    range origin/main..HEAD
-              Purpose   code review
-              Change    1 file, 6 lines, 1 excluded
-              Level     Deep · ~1.5M tokens · a rough guess
-
-
-                 Start the review
-
-                 ▾ Advanced
-
-                   Exclude                                                src/list.ts
-
-               ›   Full review                                            unavailable
-                   Unavailable: commits, ranges and uncommitted work are always
-                   reviewed whole
+               ›   Full review                                            on (--full)
                    A reviewed PR gets only the commits since its last finished
                    review; --full reviews all of it again.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 
-                   A run already going                      stop and say so (default)
+              As of your last fetch: the PR's head and origin/main as this clone has
+              them. run start fetches both first, so its diff and estimates can
+              differ.
 
               ────────────────────────────────────────────────────────────────────────
-              $ reviewkit run start --range origin/main..HEAD --deep --exclude src/lis
-              t.ts
+              $ reviewkit review 7 --headless --deep --full
+
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 level 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 level 1`] = `
 "◆ reviewkit  new review
-
-
 
 
 
@@ -541,7 +427,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
 
               How deep should it go?
-              range origin/main..HEAD · code review · 2 files, 8 lines changed
+              PR #7 · code review · 2 files, 8 lines changed
 
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                › Automatic → Lite                         ~59k tokens · a rough guess
@@ -556,14 +442,16 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
                  Ultra                      ~1.8M tokens · a rough guess · asks first
 
 
-
+              As of your last fetch: the PR's head and origin/main as this clone has
+              them. run start fetches both first, so its diff and estimates can
+              differ.
 
 
 
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 looking 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 looking 1`] = `
 "◆ reviewkit  new review
 
 
@@ -596,7 +484,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 purpose 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 purpose 1`] = `
 "◆ reviewkit  new review
 
 
@@ -610,7 +498,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               ✓ What ── ✓ Which ── ● Purpose ── ○ Level ── ○ Confirm
 
               Code review, or QA?
-              range origin/main..HEAD
+              PR #7
 
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                › Code review
@@ -629,7 +517,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 qaUnavailable 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 qaUnavailable 1`] = `
 "◆ reviewkit  new review
 
 
@@ -640,7 +528,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               ✓ What ── ✓ Which ── ● Purpose ── ○ Level ── ○ Confirm
 
               Code review, or QA?
-              range origin/main..HEAD
+              PR #7
 
 
                  Code review
@@ -662,8 +550,9 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 target 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 target 1`] = `
 "◆ reviewkit  new review
+
 
 
 
@@ -677,12 +566,10 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               New review   step 2 of 5
               ✓ What ── ● Which ── ○ Purpose ── ○ Level ── ○ Confirm
 
-              Which commits?
+              Which pull request?
 
-               › The whole branch: origin/main..HEAD (found)
-                   Every commit on this branch that its base lacks.
-                 A commit, by name…
-                 A range, by name…
+               › #7  PR #7 (found)                                        this branch
+                 Another PR, by number…
 
 
 
@@ -692,10 +579,11 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
- START  ↑/↓ move · enter choose · esc back · space mark a range end · ? help · q quit"
+
+ START  ↑/↓ move · enter choose · esc back · / filter · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then starts the run and follows it > 100x30 what 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 what 1`] = `
 "◆ reviewkit  new review
 
 
@@ -711,10 +599,10 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               What do you want to review?
 
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-               › A pull request                                             by number
-                   Its description, linked issues and review threads come with it.
+               › A pull request (found)                                     by number
+                   run start would pick PR #7, open for this branch.
               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                 Commits (found)                                              by name
+                 Commits                                                      by name
 
                  Uncommitted work
 

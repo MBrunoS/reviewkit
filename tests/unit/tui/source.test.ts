@@ -13,7 +13,7 @@ import { saveUsageCollection } from '../../../scripts/review/history'
 import { keptCommands, waitingMessage } from '../../../scripts/review/process-group'
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
 import { ACTIONS, countOf } from '../../../scripts/tui/screens/ReportBrowser'
-import { RUN_ACTIONS, RUN_LOCAL_ACTIONS } from '../../../scripts/tui/run-commands'
+import { RUN_ACTIONS } from '../../../scripts/tui/run-commands'
 import { initialRun, openSource, type SendRequest } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
 import { makeRepo, seedActive, seedRun } from './seed'
@@ -159,10 +159,6 @@ describe('the TUI data source', () => {
     const user = COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name)
     for (const action of [...ACTIONS, ...RUN_ACTIONS]) expect(user, action.command).toContain(action.command)
     expect(user).toContain('ui')
-    // Resuming is the review skill's: the TUI copies the line for the agent, and runs no command for it.
-    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')?.audience).toBe('agent')
-    expect(RUN_ACTIONS.map((action) => action.command)).not.toContain('run resume')
-    expect(RUN_LOCAL_ACTIONS.map((action) => action.key)).toEqual(['R'])
   })
 
   it('merges the runs of a target into one review: its timeline, its findings with their details, and the newest finished run\'s report', () => {

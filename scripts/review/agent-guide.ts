@@ -23,7 +23,6 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { usageError, type Args } from './args'
 import type { Db } from './db'
-import { finishBlocker } from './finish-refusal'
 import { definedChecks } from './manual'
 import { runReportText } from './post'
 import { openRun } from './run-context'
@@ -65,8 +64,8 @@ explain, re-check, draft wording, and act on it only when the person asks.
 
 ## Never
 
-- Never run the review's lifecycle: \`run start\`, \`run finish\`, \`run resume\`,
-  \`run wait\`, \`run cancel\`, \`work\`, \`submit\`, \`next\`, \`stage\`, \`finding add\`,
+- Never run the review's lifecycle: \`run start\`, \`run finish\`,
+  \`run cancel\`, \`work\`, \`submit\`, \`next\`, \`stage\`, \`finding add\`,
   \`finding update\`, \`finding remove\`, \`report <run>\` without \`--show\`, \`budget\`,
   \`evidence\`. They are ReviewKit's own. Starting, claiming or finishing a run is
   the person's, from \`reviewkit\` (the terminal UI) or the CLI.
@@ -93,12 +92,11 @@ no such run. That is not "ReviewKit can't be reached".
   plain words, and do it only if they say so (\`--decline\` on \`post\` or
   \`issue\` when they don't want one sent). Failed manual checks are listed
   with the verdict: an outcome, not a task.
-- If closeout says \`Waiting for you: hand-off pending\` (or that the run waits
-  for your agent to finish it), finishing that run is the review skill's, with
-  the person's results: don't finish or resume it from here. Tell the person to
-  resume it in the review skill, \`/reviewkit:review resume run <run>\` in Claude
-  Code (\`/review\` with a manual install) or \`$review resume run <run>\` in
-  Codex; \`R\` in \`reviewkit\` copies that line. Discussing it meanwhile is fine.
+- If the run is still active (a headless draft no one has finished yet),
+  don't finish it from here: tell the person, who finishes it with
+  \`reviewkit run finish <run>\` or F in \`reviewkit\`, or cancels it with
+  \`reviewkit run cancel <run>\` (its work is kept). Discussing it meanwhile
+  is fine.
 - \`reviewkit finding status <run>\`: each finding and its decision, with where
   it came from. With the PR number instead of the run, every run of the PR,
   merged.
@@ -216,24 +214,11 @@ export function agentPrompt(db: Db, run: Run, { root = toolRoot(), withReport = 
     file('Review data', 'review.json', `\`reviewkit report ${run.id} --show\` and \`reviewkit finding status ${run.id}\` show it`),
     ...(existsSync(join(ws, 'checklist.md')) ? [file('Manual checklist', 'checklist.md', '')]
       : checks ? [`Manual checks: \`reviewkit manual ${run.id}\` lists them`] : []),
-    ...heldLine(db, run),
     `ReviewKit CLI: ${shown(join(root, 'bin', 'reviewkit'))}`,
     SKILL_LINE,
   ]
   if (!withReport) return lines.join('\n')
   return [...lines, '', "The report, for a session that can't run reviewkit:", '', runReportText(db, run).trimEnd()].join('\n')
-}
-
-/**
- * A delivered run still held for the reviewer (a pending hand-off): the line
- * saying that its finish is the review skill's, with how to resume it there.
- * The guide says the same, so the agent tells the person rather than acting.
- */
-function heldLine(db: Db, run: Run): string[] {
-  if (run.state !== 'active') return []
-  let held: string | undefined
-  try { held = finishBlocker(db, run)?.waiting } catch { held = undefined }
-  return held ? [`Still waiting: ${held}. Finishing it is the review skill's: \`/reviewkit:review resume run ${run.id}\` (Claude Code) or \`$review resume run ${run.id}\` (Codex).`] : []
 }
 
 /** How the TUI's `A` starts an agent with the prompt: everything but the process, so a test can check it. */

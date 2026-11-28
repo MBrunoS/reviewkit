@@ -30,7 +30,7 @@ Claude Code:
 /reviewkit:review 123
 ```
 
-Claude Code namespaces plugin skills: the entry point is `/reviewkit:review`, with `/reviewkit:review-pr` as a compatibility alias. Stage skills stay hidden from its command menu.
+Claude Code namespaces plugin skills: the entry point is `/reviewkit:review`. Stage skills stay hidden from its command menu.
 
 Codex:
 
@@ -55,7 +55,7 @@ git clone git@github.com:MBrunoS/reviewkit.git ~/reviewkit
 ~/reviewkit/install.sh
 ```
 
-Manual installation installs development dependencies for the installer itself. It links `reviewkit` into the selected bin directory (default `~/.local/bin`) and links skills into the selected host directories. The entry point is `/review` in Claude Code or `$review` in Codex. `/review-pr` remains an alias.
+Manual installation installs development dependencies for the installer itself. It links `reviewkit` into the selected bin directory (default `~/.local/bin`) and links skills into the selected host directories. The entry point is `/review` in Claude Code or `$review` in Codex.
 
 `--yes` reuses prior choices and is the default without a terminal. `--dry-run` previews changes. The installer records its links in `install.json` beside the shared settings.
 
@@ -67,15 +67,15 @@ From inside the repository the PR belongs to:
 
 | Claude Code | Codex | What it does |
 | --- | --- | --- |
-| `/reviewkit:review <N>` | `$review <N>` | Every stage, then a draft report. It may offer a hand-off, which is checks only a person can do |
-| `/reviewkit:review <N> --finish` | `$review <N> --finish` | After the hand-off: merges your results into the final report, from any session |
-| `/reviewkit:review <N> --post` | `$review <N> --post` | Same, and at the end offers to post the report as a PR comment. Saying "post it" later works too, even once the review has finished |
+| `/reviewkit:review <N>` | `$review <N>` | Starts `reviewkit review <N> --headless`: every stage, then a draft report. It runs no PR code and has no hand-off |
+
+The agent starts the review and waits for it; it doesn't coordinate it (#158). Read the draft, then `reviewkit run finish <run>`, or F in `reviewkit`, finishes it. To post the report as a PR comment, `reviewkit post <run>` (or `p` in `reviewkit`) shows it first and sends it only on your yes.
 
 Which target, level and purpose fits a change, and what routing picks on its own: [Choosing a review](choosing-a-review.md).
 
-You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch", "I fixed it, check again" or "here's what I found in the manual checks", and it runs the matching command. With no PR number, it reviews the branch's open PR, or else your uncommitted changes, or else the branch's commits since the default branch, and says which it picked.
+You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch" or "I fixed it, check again", and it runs the matching command. With no PR number, it reviews the branch's open PR, and says which it picked.
 
-**A review you walked away from.** Once the report is delivered, a review finishes on its own unless its hand-off is pending: it records the finding statuses and the usage, renders the final report and marks the run finished, so the next review builds on it. What it still asks of you (manual checks without a result, issue drafts, a post you asked for with `--post`) doesn't keep it open: `reviewkit closeout <run>` lists it on a `Waiting for you:` line, `reviewkit ui` shows it on the review and on Home, and `reviewkit manual`, `issue` and `post` do it on the finished run. A run with a hand-off pending waits for you, and says so: `reviewkit status <N>` and `reviewkit ui` show it, and `--finish` in your agent closes it. `reviewkit run finish <run>` closes a delivered run from the command line once nothing needs you in the session; it never posts or files anything, and otherwise says what still needs you. A run left waiting or idle for a week (`retention.unfinishedDays`), or whose PR closed or moved on, is settled at the next start or `reviewkit cleanup`: finished with what it left undone if its report was delivered, else abandoned as stale. `reviewkit run cancel <run>` abandons an unfinished run and keeps its work.
+**A review you walked away from.** Once the report is delivered, a review finishes on its own: it records the finding statuses and the usage, renders the final report and marks the run finished, so the next review builds on it. What it still asks of you (manual checks without a result, issue drafts, a post you asked for with `--post`) doesn't keep it open: `reviewkit closeout <run>` lists it on a `Waiting for you:` line, `reviewkit ui` shows it on the review and on Home, and `reviewkit manual`, `issue` and `post` do it on the finished run. A hand-off still pending is finished as not done, and the finish says so. A headless draft waits for you to read it: `reviewkit run finish <run>` (or F in `reviewkit ui`) finishes it, as it does any delivered run; it never posts or files anything, and says what it left undone. A run left waiting or idle for a week (`retention.unfinishedDays`), or whose PR closed or moved on, is settled at the next start or `reviewkit cleanup`: finished with what it left undone if its report was delivered, else abandoned as stale. `reviewkit run cancel <run>` abandons an unfinished run and keeps its work.
 
 **Reviewing again** covers only the commits since the last finished review, unless you ask for `--full` ([Choosing a review](choosing-a-review.md#reviewing-again)).
 
@@ -86,6 +86,8 @@ A review takes a few minutes. The report lands in the review run's folder, `.rev
 What happens during a review: [How it works](how-it-works.md). How to read the result: [Reading the report](the-report.md).
 
 ### Review a commit or a range
+
+> **Not runnable for now (#158).** Commits, ranges and uncommitted work were reviewed in the plugins' review session, which no longer coordinates a review, and the headless launcher reviews PRs only. They return once ReviewKit runs every target itself from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)). This section and the next describe them as they worked.
 
 To review work before it has a PR, name a commit or a range instead of a PR number:
 
@@ -146,11 +148,11 @@ reviewkit watch --label agent-review --author 'my-agent[bot]' --host codex
 
 Use `--host claude` for Claude Code. With no host specified, ReviewKit picks Claude Code if it's on PATH and Codex otherwise. The chosen agent uses its existing login or API key. Its account or API project pays for model usage. GitHub authentication comes from `gh`. Use `--lite`, `--standard`, `--deep` or `--ultra` to select the review level and `--head <sha>` to require a particular PR head.
 
-Headless Phase A reads the diff and tests, then saves `report.md` and a validated `review.json` with `phase: draft` and `mode: headless`. It skips test execution, the local app and the hand-off. These artifacts are advisory AI evidence only. They can inform a gate but never count as a human review. To record a person's results, resume from the same repository with `$review 123 --finish` or `/reviewkit:review 123 --finish`. The confirmed export carries `phase: final`, `mode: interactive` and `confirmedBy`.
+Headless Phase A reads the diff and tests, then saves `report.md` and a validated `review.json` with `phase: draft` and `mode: headless`. It skips test execution, the local app and the hand-off. These artifacts are advisory AI evidence only. They can inform a gate but never count as a human review. The draft waits for you to read it: `reviewkit run finish <run>` or F in `reviewkit ui` finishes it, and a week later (`retention.unfinishedDays`) the next start or `reviewkit cleanup` does. Its final review keeps `mode: headless`, with no `confirmedBy`, since no person confirmed it.
 
 Both headless commands reuse the repository’s record of a reviewed PR head. A direct `review --headless` returns the existing draft or final review when its artifacts are available. With `--json`, `status` is `created` or `reviewed`. After cleanup, a completion receipt still gives `status: reviewed` and the head SHA.
 
-A new head of a PR that a person has finished reviewing gets an incremental review, as in a session: only the commits since that review, with its open findings rechecked. A headless draft is never the baseline, since no one has confirmed it. Pass `--full` to `review --headless` or `watch` to review the whole PR every time.
+A new head of a PR that a person has finished reviewing gets an incremental review, as in a session: only the commits since that review, with its open findings rechecked. A headless draft, or a headless review finished without a person's confirmation, is never the baseline, since no one has confirmed it. Pass `--full` to `review --headless` or `watch` to review the whole PR every time.
 
 `watch` makes one pass, so it can run from cron or another local scheduler. It selects open PRs whose label **or** author matches and records their heads in the repository's shared SQLite database. A head counts as reviewed after both artifacts pass validation. Later passes skip it, including after a PR is reopened. A failed attempt can be retried on the next pass. If the launcher is hard-stopped, the next pass can retry after its claim expires, within two minutes of its last heartbeat. A PR that advances before it starts will be picked up on a later pass at the new head.
 

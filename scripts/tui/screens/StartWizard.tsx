@@ -1,13 +1,12 @@
 /**
  * Start a review (#124): what to review, code review or QA, and how deep, with
  * the level routing picks and the estimate at each level, then the advanced
- * options under a fold. It ends on the exact `reviewkit run start …` command,
- * runs that command with its argument array on enter, and hands over to run
- * progress. The preview and run start each run in a child process
- * (start-preview.ts), so the keys keep answering while git and gh work.
- *
- * run start only sets the run up: an agent session reviews it. The last step
- * says how to hand the run to one (start.ts, nextSteps).
+ * options under a fold. It ends on the exact command that runs the review,
+ * `reviewkit review <N> --headless …`, which enter copies to run in a
+ * terminal. Until #161, ReviewKit runs only a PR's code review itself: for a
+ * commit, a range, uncommitted work or QA the last step says so. The preview
+ * runs in a child process (start-preview.ts), so the keys keep answering
+ * while git and gh work.
  */
 import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
 import { useEffect, useRef, useState } from 'react'
@@ -16,11 +15,11 @@ import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
 import { copiedMessage } from '../clipboard'
 import { labelOf, matches, safeText, truncate, wrap } from '../model'
 import {
-  commandLine, commandRows, estimateText, excludeGlobProblem, fixedLevel, fullProblem, intentProblem, levelProblem, levelText, nextSteps, prProblem,
-  purposeFor, purposeOptions, purposeText, rangeProblem, revProblem, startArgv, startedRun, targetText,
-  type Existing, type Problem, type Purpose, type StartChoice, type TargetChoice,
+  commandLine, commandRows, estimateText, fixedLevel, fullProblem, headlessArgv, intentProblem, levelProblem, levelText, prProblem,
+  purposeFor, purposeOptions, purposeText, rangeProblem, revProblem, targetText,
+  type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
-import type { PreviewInput, StartOutcome, StartPreview, Starter } from '../start-preview'
+import type { PreviewInput, StartPreview, Starter } from '../start-preview'
 import type { Targets } from '../targets'
 import { ACCENT, C, GLYPH, MUTED, PLAIN, TONE, TONE_GLYPH } from '../theme'
 import { HELP, KeyHelp } from '../components/Help'
@@ -34,9 +33,9 @@ export const STEPS = ['what', 'which', 'purpose', 'level', 'confirm'] as const
 type Kind = 'pr' | 'commits' | 'uncommitted'
 /** The row of the first step for each kind of target run start can find. */
 const KIND_OF: Record<TargetChoice['kind'], number> = { pr: 0, commit: 1, range: 1, uncommitted: 2 }
-type Step = (typeof STEPS)[number] | 'starting' | 'done'
+type Step = (typeof STEPS)[number]
 
-type Field = 'pr' | 'commit' | 'range' | 'intent' | 'exclude'
+type Field = 'pr' | 'commit' | 'range' | 'intent'
 interface Prompt { field: Field; ask: string; text: string; staged?: boolean; error?: string }
 
 /** A row the cursor can rest on. */
@@ -54,9 +53,6 @@ interface Option {
 type Detected = { state: 'looking' } | { state: 'found'; preview: StartPreview } | { state: 'none'; why: string }
 type Previewed = { data?: StartPreview; error?: string }
 
-const EXISTING: Existing[] = ['refuse', 'join', 'replace']
-const EXISTING_TEXT: Record<Existing, string> = { refuse: 'stop and say so (default)', join: 'join it (--join)', replace: 'replace it (--replace)' }
-
 /** What the preview depends on: not the level (every level is estimated) nor the intent. */
 const previewInput = (choice: Pick<StartChoice, 'target' | 'purpose' | 'full' | 'exclude'>): PreviewInput => ({
   target: choice.target.kind === 'uncommitted' ? { kind: 'uncommitted', staged: choice.target.staged } : choice.target,
@@ -69,16 +65,14 @@ const FIELD: Record<Field, { ask: string; check: (text: string) => Problem }> = 
   commit: { ask: 'Commit (a SHA, HEAD~1, a branch)', check: (text) => revProblem(text) },
   range: { ask: 'Range <base>..<head>', check: rangeProblem },
   intent: { ask: 'What it is for, one line (enter alone: Lite only)', check: intentProblem },
-  exclude: { ask: 'Leave out files matching (a glob such as vendor/**)', check: excludeGlobProblem },
 }
 
-export function StartWizard({ starter, width, height, onBack, onStarted }: {
+export function StartWizard({ starter, width, height, onBack }: {
   /** Already passed through safeStarter. */
   starter: Starter
   width: number
   height: number
   onBack: () => void
-  onStarted: (id: string) => void
 }) {
   const { exit } = useApp()
   const { active, copy } = useShell()
@@ -97,8 +91,9 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const [purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)
   const [level, setLevel] = useState<'auto' | ReviewLevel>('auto')
   const [full, setFull] = useState(false)
-  const [existing, setExisting] = useState<Existing>('refuse')
-  const [exclude, setExclude] = useState<string[]>([])
+  // A headless review takes neither excludes for one run nor a run to join or replace.
+  const existing = 'refuse' as const
+  const exclude: string[] = []
   const [advanced, setAdvanced] = useState(false)
   /** The whole command in the body, when the rows under it can't hold it all. */
   const [showCommand, setShowCommand] = useState(false)
@@ -109,10 +104,9 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const live = useRef<Prompt>(undefined)
   const setPrompt = (next: Prompt | undefined) => { live.current = next; setShownPrompt(next) }
   const [previews, setPreviews] = useState<Record<string, Previewed>>({})
-  const [outcome, setOutcome] = useState<StartOutcome & { error?: string }>()
   const [runsApp] = useState(() => starter.runsApp())
   const abort = useRef(new AbortController())
-  /** The last row the done step can scroll to, from its last draw. */
+  /** The last row the whole command can scroll to, from its last draw. */
   const lastRow = useRef(0)
   useEffect(() => () => abort.current.abort(), [])
 
@@ -156,7 +150,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   let argv: string[] | undefined
   let argvProblem: string | undefined
   try {
-    argv = choice && startArgv(choice)
+    argv = choice && headlessArgv(choice)
   } catch (error) {
     argvProblem = (error as Error).message
   }
@@ -282,12 +276,10 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     if (step === 'confirm') {
       const fullWhy = target && fullProblem(target)
       return [
-        { id: 'start', label: 'Start the review', details: argvProblem ? [argvProblem] : ['Runs the command below, then says how to hand the run to your agent.'], ...(argvProblem ? { disabled: argvProblem } : {}) },
-        { id: 'advanced', label: `${advanced ? GLYPH.open : GLYPH.closed} Advanced`, note: advanced ? undefined : 'exclude files, full review, a run already going' },
+        { id: 'start', label: 'Copy the review command', details: argvProblem ? [argvProblem] : ['Copies the command below: run it in a terminal in this repository. It runs the review to its report, and history follows it here.'], ...(argvProblem ? { disabled: argvProblem } : {}) },
+        { id: 'advanced', label: `${advanced ? GLYPH.open : GLYPH.closed} Advanced`, note: advanced ? undefined : 'full review' },
         ...(advanced ? [
-          { id: 'exclude', label: '  Exclude', note: exclude.length ? exclude.join(' ') : 'none', details: ['enter adds a glob; x removes the last. Added to the project\'s own exclude, for this run only.'] },
           { id: 'full', label: '  Full review', note: full ? 'on (--full)' : 'off', details: ['A reviewed PR gets only the commits since its last finished review; --full reviews all of it again.'], ...(fullWhy ? { disabled: fullWhy } : {}) },
-          { id: 'existing', label: '  A run already going', note: EXISTING_TEXT[existing], details: ['For the same head of this change. Replace only once you know its agent has stopped.'] },
         ] : []),
       ]
     }
@@ -296,29 +288,12 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const at = Math.min(cursor, Math.max(0, options.length - 1))
   const selected = options[at]
 
-  const begin = () => {
-    if (!argv) return
-    go('starting')
-    starter.start(argv).then(
-      (result) => { setOutcome(result); go('done') },
-      (error: unknown) => { setOutcome({ code: 1, stdout: '', stderr: '', error: safeText((error as Error).message) }); go('done') },
-    )
-  }
-  const started = outcome && outcome.code === 0 ? startedRun(outcome.stdout) : undefined
-
-  /**
-   * `c`: the command, exactly as it runs (no `$ `), once there is a target;
-   * once run start made a run, how to hand it to your agent instead.
-   */
+  /** `c`, and enter on the last step: the command, exactly as it runs (no `$ `), once there is a target. */
   const copyCommand = () => {
-    if (step === 'done' && started) {
-      const text = `${nextSteps(started.id).map((line) => line.trim()).join('\n')}\n`
-      return setToast({ text: copiedMessage(`how to hand run ${started.id} to your agent`, copy(text, `reviewkit-${started.id}-next.txt`)), tone: 'good' })
-    }
-    if (!argv) return setToast({ text: 'Nothing to copy yet: pick a target first.' })
-    setToast({ text: copiedMessage('the command', copy(`${commandLine(argv)}\n`, 'reviewkit-run-start.txt')), tone: 'good' })
+    if (!argv) return setToast({ text: argvProblem ? safeText(argvProblem) : 'Nothing to copy yet: pick a target first.', tone: argvProblem ? 'warn' : undefined })
+    setToast({ text: `${copiedMessage('the review command', copy(`${commandLine(argv)}\n`, 'reviewkit-review.txt'))}: run it in a terminal in this repository`, tone: 'good' })
   }
-  const canCopy = Boolean(argv) || Boolean(step === 'done' && started)
+  const canCopy = Boolean(argv)
 
   const choose = () => {
     if (!selected || selected.disabled) return
@@ -354,11 +329,9 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       return go('confirm')
     }
     if (step === 'confirm') {
-      if (selected.id === 'start') return begin()
+      if (selected.id === 'start') return copyCommand()
       if (selected.id === 'advanced') return setAdvanced((open) => !open)
-      if (selected.id === 'exclude') return setPrompt({ field: 'exclude', ask: FIELD.exclude.ask, text: '' })
       if (selected.id === 'full') return setFull((on) => !on)
-      if (selected.id === 'existing') return setExisting((now) => EXISTING[(EXISTING.indexOf(now) + 1) % EXISTING.length])
     }
   }
 
@@ -371,7 +344,6 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     if (entry.field === 'commit') return pickTarget({ kind: 'commit', rev: text })
     if (entry.field === 'range') return pickTarget({ kind: 'range', range: text })
     if (entry.field === 'intent') return pickTarget({ kind: 'uncommitted', staged: entry.staged === true, ...(text ? { intent: text } : {}) })
-    if (entry.field === 'exclude' && !exclude.includes(text)) setExclude([...exclude, text])
   }
 
   useInput((input, key) => {
@@ -385,7 +357,6 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       if (next !== undefined) setPrompt({ ...now, text: next, error: undefined })
       return
     }
-    if (step === 'starting') return
     if (input === '?') return setHelp(true)
     if (showCommand) {
       if (input === 'q') return exit()
@@ -393,15 +364,6 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       if (input === 'v' || key.escape || key.return) return setShowCommand(false)
       if (input === 'j' || key.downArrow) return setCommandTop((top) => Math.min(top + 1, lastRow.current))
       if (input === 'k' || key.upArrow) return setCommandTop((top) => Math.max(0, top - 1))
-      return
-    }
-    if (step === 'done') {
-      if (input === 'c') return copyCommand()
-      if (input === 'q') return exit()
-      if (key.return && started) return onStarted(started.id)
-      if (key.escape || key.return) return go('confirm')
-      if (input === 'j' || key.downArrow) return setCursor((c) => Math.min(c + 1, lastRow.current))
-      if (input === 'k' || key.upArrow) return setCursor((c) => Math.max(0, c - 1))
       return
     }
     if (filtering) {
@@ -426,29 +388,25 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     }
     if (input === 'j' || key.downArrow) return setCursor(Math.min(at + 1, options.length - 1))
     if (input === 'k' || key.upArrow) return setCursor(Math.max(at - 1, 0))
-    if (input === 'x' && step === 'confirm' && selected?.id === 'exclude') return setExclude(exclude.slice(0, -1))
     if (key.return || input === ' ') return choose()
   }, { isActive: active })
 
   // ── drawing ──
-  if (help) return <KeyHelp screen="start" width={width} height={height} hide={step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']} onClose={() => setHelp(false)} />
+  if (help) return <KeyHelp screen="start" width={width} height={height} hide={['x']} onClose={() => setHelp(false)} />
 
   // Home's layout: no sidebar, one centred column, one question at a time.
   const body = shellBody(width, height, false)
   const W = Math.max(10, Math.min(COLUMN, body.width - 4))
   const compact = body.height < 16
 
-  const stepIndex = STEPS.indexOf(step as (typeof STEPS)[number])
+  const stepIndex = STEPS.indexOf(step)
   const summary = [
     target ? targetText(target) : undefined,
-    stepIndex > 2 || step === 'starting' || step === 'done' ? purposeText(purpose) : undefined,
-    step === 'confirm' || step === 'starting' || step === 'done' ? levelText(level) : undefined,
+    stepIndex > 2 ? purposeText(purpose) : undefined,
+    step === 'confirm' ? levelText(level) : undefined,
   ].filter(Boolean).join(' · ')
 
-  const ok = outcome?.code === 0
-  const question = step === 'done' && outcome
-    ? { text: started ? `${TONE_GLYPH.good} ${started.joined ? 'Joined' : 'Started'} run ${started.id}` : ok ? `${TONE_GLYPH.warn} run start made no run` : `${TONE_GLYPH.bad} run start refused (exit ${outcome.code})`, color: started ? TONE.good : ok ? TONE.warn : TONE.bad }
-    : { text: QUESTION[step === 'which' ? `which:${kind}` : step] ?? '', color: undefined }
+  const question = { text: QUESTION[step === 'which' ? `which:${kind}` : step] ?? '', color: undefined as string | undefined }
 
   // What the preview says, under the question: muted, only on the steps it matters to.
   const info: { text: string; color?: string; label?: string }[] = []
@@ -496,23 +454,6 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     for (const [i, line] of allCommandRows.entries()) text(`cmd:${i}`, line, ACCENT)
     lastRow.current = Math.max(0, rows.length - 1)
     const top = Math.min(commandTop, lastRow.current)
-    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (compact ? 6 : 10)) - 1)]
-  } else if (step === 'starting') {
-    for (const [i, line] of wrap('run start fetches a PR first, captures the diff, routes it and writes the run\'s workspace. It takes a few seconds; nothing reviews it yet.', W).entries()) text(`about:${i}`, line, MUTED)
-  } else if (step === 'done' && outcome) {
-    // What to do next comes first: run start only set the run up. Then what run start printed.
-    if (started) {
-      for (const [n, entry] of nextSteps(started.id, { waiting: /Confirmation required/.test(outcome.stdout) }).entries()) {
-        const command = entry.startsWith('  ')
-        for (const [w, line] of wrap(entry.trim(), W - (command ? 4 : 0)).entries()) text(`next:${n}:${w}`, `${command ? '    ' : ''}${line}`, command ? ACCENT : undefined)
-      }
-      text('gap2', ' ')
-    }
-    const printed = [outcome.error, outcome.stderr, outcome.stdout].filter(Boolean).join('\n').trim()
-    for (const [i, line] of printed.split('\n').flatMap((l) => wrap(l, W)).entries()) text(`out:${i}`, line, started ? MUTED : undefined)
-    // j/k scroll what run start printed.
-    lastRow.current = Math.max(0, rows.length - 1)
-    const top = Math.min(cursor, lastRow.current)
     focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (compact ? 6 : 10)) - 1)]
   } else {
     // Home's rows: the label left, its note right, the selected one on the accent fill, its details under it.
@@ -563,7 +504,7 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
   const commandRoom = Math.max(1, Math.min(3, body.height - (compact ? 6 : 14)))
   const room = allCommandRows.length > commandRoom ? Math.max(2, commandRoom) : commandRoom
   const elided = allCommandRows.length > room
-  const showCommandBlock = !showCommand && (step === 'confirm' || step === 'starting')
+  const showCommandBlock = !showCommand && step === 'confirm'
   const commandLines = showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, W)]
     : !showCommandBlock ? []
       : !commandText ? (argvProblem ? [truncate(argvProblem, W)] : [])
@@ -580,14 +521,14 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
     ? <Text wrap="truncate-end"><Text color={ACCENT}>/ </Text>{filter}{filtering ? <Text inverse> </Text> : null}<Text color={MUTED}>{filtering ? '   enter keep · esc clear' : '   esc clears it'}</Text></Text>
     : null
 
-  const stepper = STEPS.map((name, i) => ({ name, i, here: name === step, past: stepIndex > i || step === 'starting' || step === 'done' }))
+  const stepper = STEPS.map((name, i) => ({ name, i, here: name === step, past: stepIndex > i }))
   const above = (compact ? 0 : 3) + 1 + (summary && step !== 'confirm' ? 1 : 0) + (step === 'confirm' && info.length ? 1 : 0) + info.length + (filterRow ? 1 : 0) + (compact ? 0 : 1)
   const below = (footnote.length && !compact ? footnote.length + 1 : 0) + (promptRows.length ? promptRows.length + 1 : 0) + (commandLines.length ? commandLines.length + (showCommand ? 0 : compact ? 1 : 2) : 0)
   const listHeight = Math.max(1, Math.min(rows.length, body.height - above - below))
 
-  const statusKeys = prompt ? ['enter ok', 'esc cancel'] : showCommand ? HELP.startCommand : step === 'done' ? (started ? HELP.startDone : HELP.startFailed) : step === 'which' ? HELP.startWhich : HELP.start
+  const statusKeys = prompt ? ['enter ok', 'esc cancel'] : showCommand ? HELP.startCommand : step === 'which' ? HELP.startWhich : HELP.start
   const statusHide = [
-    ...(prompt || showCommand || step === 'done' ? [] : step === 'which' ? [...(kind === 'commits' ? [] : ['space']), ...(kind === 'uncommitted' ? ['/'] : [])] : [...(step === 'confirm' && selected?.id === 'exclude' ? [] : ['x']), ...(elided ? [] : ['v'])]),
+    ...(prompt || showCommand ? [] : step === 'which' ? [...(kind === 'commits' ? [] : ['space']), ...(kind === 'uncommitted' ? ['/'] : [])] : ['x', ...(elided ? [] : ['v'])]),
     ...(canCopy ? [] : ['c']),
   ]
 
@@ -596,15 +537,14 @@ export function StartWizard({ starter, width, height, onBack, onStarted }: {
       width={width}
       height={height}
       crumb="new review"
-      mode={prompt ? 'TYPE' : filtering ? 'FILTER' : step === 'starting' ? 'STARTING' : step === 'done' ? 'DONE' : 'START'}
+      mode={prompt ? 'TYPE' : filtering ? 'FILTER' : 'START'}
       keys={statusKeys}
       hide={statusHide}
-      statusLeft={step === 'starting' ? <Text color={MUTED}>run start is working…</Text> : undefined}
       toast={toast}
       typing={Boolean(prompt) || filtering}
       commands={[
-        ...(canCopy ? [{ id: 'copy-command', label: step === 'done' && started ? 'Copy how to hand the run to your agent' : 'Copy the command', key: 'c', run: copyCommand }] : []),
-        ...(argv && step !== 'done' ? [{ id: 'command', label: 'Show the whole command', key: 'v', run: () => { setCommandTop(0); setShowCommand(true) } }] : []),
+        ...(canCopy ? [{ id: 'copy-command', label: 'Copy the review command', key: 'c', run: copyCommand }] : []),
+        ...(argv ? [{ id: 'command', label: 'Show the whole command', key: 'v', run: () => { setCommandTop(0); setShowCommand(true) } }] : []),
       ]}
       bare
     >
@@ -669,6 +609,5 @@ const QUESTION: Record<string, string> = {
   'which:uncommitted': 'Which changes?',
   purpose: 'Code review, or QA?',
   level: 'How deep should it go?',
-  confirm: 'Ready to start',
-  starting: 'Starting the run…',
+  confirm: 'Ready to review',
 }

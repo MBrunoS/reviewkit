@@ -21,7 +21,7 @@ import type { Command } from '../components/Palette'
  * types (`audience: 'user'` in cli.ts) may appear; a test checks it.
  */
 export const HOME_ACTIONS = [
-  { key: 'enter', command: 'run start', does: 'start a review in the start wizard' },
+  { key: 'enter', command: 'review', does: 'start a review in the start wizard: it copies the command that runs it' },
   { key: 'enter', command: 'status', does: 'follow a run, open a report, or history' },
   { key: 's', command: 'settings', does: 'settings and doctor' },
 ] as const
@@ -87,13 +87,13 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
   // A run that waits for you comes first: the one running goes on without you.
   const going = runs.find((run) => run.state !== 'finished' && waitsForYou(run)) ?? runs.find((run) => run.state !== 'finished')
   const waiting = going && waitsForYou(going)
-  const delivered = Boolean(going?.deliveredAt)
   const finished = runs.find((run) => run.state === 'finished')
   const verdict = latest?.review && verdictOf(latest.review)
   const entries: Entry[] = [
     { kind: 'start', label: 'Start a new review', detail: 'a PR, commits or uncommitted work', ...(canStart ? {} : { off: 'no review can start here' }) },
+    // A delivered run or a headless draft is finished with F (#158); only an estimate to confirm is answered.
     going && waiting
-      ? { kind: 'follow', label: delivered && !going.waitingReason ? 'Finish the review waiting for you' : 'Answer the review waiting for you', detail: <Text>{going.subject} · {waiting} <Text color={TONE.warn}>!</Text></Text> }
+      ? { kind: 'follow', label: going.waitingFor === 'confirmation' ? 'Answer the review waiting for you' : 'Finish the review waiting for you', detail: <Text>{going.subject} · {waiting} <Text color={TONE.warn}>!</Text></Text> }
       : going
         ? { kind: 'follow', label: 'Follow the running review', detail: <Text>{going.subject} · {runLevelText(going)} · since {when(going.createdAt).slice(11)} <Text color={C.info}>●</Text></Text> }
         : { kind: 'follow', label: 'Follow the running review', detail: '', off: 'nothing running' },

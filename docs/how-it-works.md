@@ -20,13 +20,15 @@ Everything lands in one short report for the reviewer, who decides.
 
 [QA mode](testing-a-change.md) keeps only the parts a tester needs: the blind plan, the probes against the running app, and the hand-off checklist, with no code review.
 
-## The two phases
+## The draft and the finish
 
-**Phase A** (`/review-pr <N>`) runs the selected stages and writes a draft `report.md`. It then lists what only a person can check. In a project whose notes say how to run the app, it **offers** to prepare those checks (web, device, both or none), and waits for the answer. Nothing heavy starts before you answer.
+**Phase A** (`reviewkit review <N> --headless`, which the review skill starts for you) runs the selected stages and writes a draft `report.md` and `review.json`. It lists what only a person can check, but runs no PR code: no tests, no app, no hand-off.
 
-**Phase B** merges your results. After a hand-off, record them in the checklist and run `/review-pr <N> --finish` in a fresh session to avoid reloading Phase A context. You can also say "done" in the current session. It writes the final report and cleans up. Without anything to hand off, Phase B follows Phase A straight away.
+**Finishing** writes the final report, records the finding statuses and the usage, and ends the run. No agent session coordinates it any more (#158): you read the draft, then `reviewkit run finish <run>`, or F in `reviewkit`, finishes it; a week later (`retention.unfinishedDays`) the next start or `reviewkit cleanup` does. Manual checks, issue drafts and a post stay your tasks on the finished run (`reviewkit manual`, `issue`, `post`).
 
-Everything Phase B needs is on disk in the run's folder, `.review/pr-<N>/runs/<seq>/`, and the run's record says where it stands, so the two phases don't have to share a session.
+Everything a run needs is on disk in its folder, `.review/pr-<N>/runs/<seq>/`, and the run's record says where it stands.
+
+Until ReviewKit runs every target itself from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)), only PR reviews run: commits, ranges, uncommitted work, the hand-off and QA mode don't.
 
 ## Review depth and budget
 
@@ -126,7 +128,7 @@ At Standard, nearby doesn't run, and execute runs only when the audit's "Unteste
   `callers.md` lists source-only caller candidates for changed symbols. The explainer checks the PR's claims against these.
 - **Execute** needs a `## Running the app` section in the project’s notes. **Manual testing** always gets a checklist when needed; optional hand-off preparation can start with a worktree without notes, then add seeded data or a running app when setup and isolation are verified ([Running the app](running-the-app.md)).
 
-The review entry point runs the internal stages. Use `/reviewkit:review <N>` in the Claude Code plugin, `/review <N>` with manual Claude Code installation, or `$review <N>` in Codex. The audit requires a completed plan.
+The review entry point starts the headless launcher, which runs the internal stages. Use `/reviewkit:review <N>` in the Claude Code plugin, `/review <N>` with manual Claude Code installation, or `$review <N>` in Codex, or `reviewkit review <N> --headless` in a terminal. The audit requires a completed plan.
 
 ## Rules that shape the findings
 

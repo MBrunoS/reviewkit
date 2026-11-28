@@ -600,7 +600,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     }
   }, { isActive: active })
 
-  const hide = [...(onSettings ? [] : ['s']), ...(runOf ? [] : ['x', 'F', 'R'])]
+  const hide = [...(onSettings ? [] : ['s']), ...(runOf ? [] : ['x', 'F'])]
   if (mode.name === 'help') return <KeyHelp screen="report" width={width} height={height} hide={hide} onClose={() => setMode({ name: 'browse' })} />
 
   const listRows: Row[] = rows.length ? rows : [{ key: 'empty', node: <Text color={MUTED}>{emptyText(tabName, target, filter)}</Text> }]

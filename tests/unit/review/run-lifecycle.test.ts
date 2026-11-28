@@ -63,7 +63,6 @@ describe('run-lifecycle.ts', () => {
     const transitions = [...functions].filter(([name, fn]) => fn.exported && writes(name)).map(([name]) => name).sort()
     expect(transitions).toEqual([
       'abandonRun', // a run stops for good: cancelled, replaced, setup failed or stale
-      'adoptStage', // a running stage gets a new attempt
       'cancelRun', // a reviewer abandons a run
       'claimPrCleanup', // cleanup holds a PR off new runs, abandoning a dead installer's reservation
       'interruptStages', // running stages fail: their workers are gone
@@ -73,10 +72,8 @@ describe('run-lifecycle.ts', () => {
       'releaseHeadlessClaim', // a headless launcher gives its run up, interrupted or failed
       'renewHeadlessLease', // a headless launcher keeps its claim
       'resumeHeadlessRun', // an interrupted headless run is claimed again
-      'resumeRun', // a session takes an interactive run (back)
       'stageStep', // a stage begins, is done, fails or is skipped; finish finishes the run
       'startRun', // a run is reserved, installed and activated, replacing another
-      'waitForReviewer', // a coordinator marks its run waiting
     ])
   })
 

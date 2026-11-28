@@ -25,7 +25,7 @@ import { edited } from '../components/input'
 
 /** The history's keys that don't work now: esc with nowhere to go back to, n where no review can start, s without settings, the run commands without a run still going. */
 function hidden({ back, start, settings, going }: { back: boolean; start: boolean; settings: boolean; going: boolean }): string[] {
-  return [...(back ? [] : ['esc']), ...(start ? [] : ['n']), ...(settings ? [] : ['s']), ...(going ? [] : ['x', 'F', 'R'])]
+  return [...(back ? [] : ['esc']), ...(start ? [] : ['n']), ...(settings ? [] : ['s']), ...(going ? [] : ['x', 'F'])]
 }
 
 const GOING = ['active', 'preparing', 'interrupted']

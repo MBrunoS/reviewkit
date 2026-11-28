@@ -97,7 +97,6 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   const last = stages?.[stages.length - 1]
   const root = toolRoot()
   const workspace = realpathSync(join(run.root, run.workspace))
-  const skill = join(root, 'skills', 'review', 'SKILL.md')
   const reference = join(root, 'skills', 'review', 'references', 'headless.md')
   const cli = join(root, 'bin', 'reviewkit')
   // Claude permission rules can't express a quoted path holding * or ?, so only there the agent falls back to PATH.
@@ -123,7 +122,8 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
     stageSection(reference),
   ] : [
     headlessPromptLine(run),
-    `Read only the "Headless Phase A" section of the trusted ReviewKit skill at ${JSON.stringify(skill)} for coordination.`,
+    `Read only the "Headless Phase A" section of the trusted ReviewKit reference at ${JSON.stringify(reference)} for coordination.`,
+    `Your host is ${host}: wherever the reference writes <host>, use ${host}.`,
     ...shared,
     `Apply the shared review input rule in ${JSON.stringify(join(root, 'skills', 'review-pr', 'output-rules.md'))}. ${untrusted}`,
     'Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done.',
@@ -324,7 +324,7 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
   const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID()) } : startReview(db, repo, root, pr, {
     ...options, headless: true, expectedHead: selection.expectedHead,
     // Like run start: a head after a finished review gets the new commits only. A headless
-    // draft isn't finished until a person confirms it, so it is never a baseline.
+    // draft, or a headless run finished without a person's confirmation, is never a baseline (lastFinished).
     sinceLast: !options.full,
     beforeNewRun: selection.watch ? undefined : () => requireHost(options.host),
   })

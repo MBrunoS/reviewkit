@@ -167,9 +167,9 @@ export function parseEvidence(input: unknown): EvidenceInput {
         throw new Error(`reason must be one of ${UNCHECKED_REASONS.join(', ')}`)
       }
       if (rest.required !== undefined && typeof rest.required !== 'boolean') throw new Error('required must be a boolean')
-      // Phase A never runs PR code, so every headless review would be incomplete: the reviewer runs it at --finish (#91).
+      // Phase A never runs PR code, so every headless review would be incomplete: the reviewer runs it after reading the draft (#91).
       if (rest.reason === 'headless' && rest.required === true) {
-        throw new Error('headless work is never required: Phase A never runs PR code, and the reviewer runs it at --finish. Record it with "required": false')
+        throw new Error('headless work is never required: Phase A never runs PR code, and the reviewer runs it after reading the draft. Record it with "required": false')
       }
       const what = text(rest.what, 'what')
       // The report's "Not checked" line copies what as written, and the report stage can't edit it.

@@ -7,8 +7,8 @@ A review describes one GitHub pull request, commit, commit range or uncommitted 
 | `specVersion` | Version of this interchange format |
 | `reviewId` | Run ID scoped to the repository and target: `42-2` for a pull request, `commit-<sha12>-1` or `range-<base12>-<head12>-1` otherwise |
 | `subject` | Repository in `owner/name` form, base SHA and head SHA. From v0.6, `kind` says what was reviewed: `pullRequest`, `commit`, `range` or `uncommitted`, and `pullRequest` (the PR number) is present exactly when `kind` is `pullRequest`. Earlier versions review pull requests only and always carry `pullRequest`. A commit's base is its first parent; a range's base is the merge base of its two ends. The optional HTTPS `origin` defaults to `https://github.com`. An incremental run uses the earlier reviewed head as its base |
-| `phase` | `draft` after Phase A or `final` after Phase B |
-| `mode`, `confirmedBy` | Interactive or headless, and the person who confirmed manual results when known |
+| `phase` | `draft` after Phase A or `final` once the run is finished |
+| `mode`, `confirmedBy` | Interactive or headless, and the person who confirmed manual results when known. A headless run finished without a person's confirmation (#158) keeps `mode: headless` in its final review, with no `confirmedBy`; one a person confirmed carries `mode: interactive` and `confirmedBy` |
 | `level` | v0.5. The review level the run used: `lite`, `standard`, `deep` or `ultra`. `quick` appears only on runs from before Lite |
 | `supersedes` | ID of the earlier review this incremental review builds on |
 | `verdict` | Whether a Blocker exists, counts by category, highest finding risk (L with no active findings), tool and version, and model and independent-review details when known. v0.1 and v0.2 count disputed findings. v0.3 and later exclude them |

@@ -2,8 +2,8 @@
  * Run progress (#124): a run still going, read from the state database every
  * second. The stage graph (runs.ts), the elapsed time, the input tokens
  * against the soft budget, the revert check, and a budget checkpoint when one
- * waits for the reviewer. It changes nothing: the agent session runs the
- * review, and this screen watches. Once the run finishes, enter opens its report.
+ * waits for the reviewer. It changes nothing: whatever runs the review (the
+ * headless launcher), runs it, and this screen watches. Once the run finishes, enter opens its report.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
@@ -34,8 +34,8 @@ export const BACKOFF_MS = 60_000
 /**
  * What the reviewer can do from here, by the command it stands for. Only
  * commands a person types (`audience: 'user'` in cli.ts) may appear; a test
- * checks it. The budget checkpoint is answered in the agent session, so it is
- * shown, not offered (see checkpointLines).
+ * checks it. The budget checkpoint is answered by whatever runs the review, so
+ * it is shown, not offered (see checkpointLines).
  */
 export const PROGRESS_ACTIONS = [
   { key: 'enter', command: 'ui', does: 'open the report once the run finishes' },
@@ -171,7 +171,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
     ...unclaimedLines(progress),
     ...checkpointLines(progress),
     ...deliveredLines(progress),
-    ...(quiet ? [`Nothing has happened for ${quiet}: the session running it may have stopped. R copies how to resume it in your agent; F finishes it once its report is done and nothing needs you; x cancels it, keeping its work.`] : []),
+    ...(quiet ? [`Nothing has happened for ${quiet}: whatever ran it may have stopped. F finishes it once its report is done; x cancels it, keeping its work.`] : []),
   ].flatMap((text) => wrap(text, stagesWidth - PANE_X - 2)) : []
   // Tall enough, the selected stage's state is a pane of its own under the stages.
   const split = body.height >= STAGE_PANE_FROM
@@ -241,7 +241,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
     if (input === 'G' || key.end) return pick(stageCount - 1)
   }, { isActive: active })
 
-  const hide = [...(onSettings ? [] : ['s']), ...(progress && ['active', 'preparing', 'interrupted'].includes(progress.run.state) ? [] : ['x', 'F', 'R'])]
+  const hide = [...(onSettings ? [] : ['s']), ...(progress && ['active', 'preparing', 'interrupted'].includes(progress.run.state) ? [] : ['x', 'F'])]
   if (help) return <KeyHelp screen="progress" width={width} height={height} hide={hide} onClose={() => setHelp(false)} />
 
   if (!progress) {
@@ -400,7 +400,7 @@ const title = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
 /** How long a run still going has sat with no stage running, from STALLED_AFTER_MS on; undefined before. */
 function stalledFor(progress: Progress, now: number): string | undefined {
   // A run waiting for you isn't stalled: it says what it waits for instead.
-  // A run no agent has picked up says so at once (unclaimedLines), not after two hours.
+  // A run nothing runs says so at once (unclaimedLines), not after two hours.
   if (progress.state !== 'active' || progress.unclaimed || progress.stages.some((s) => s.state === 'running') || waitsForYou({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor, waitingReason: progress.waitingReason })) return undefined
   const last = Math.max(Date.parse(progress.createdAt), ...progress.stages.map((s) => Date.parse(s.endedAt ?? s.startedAt ?? '') || 0))
   return now - last >= STALLED_AFTER_MS ? duration(now - last) : undefined
