@@ -241,6 +241,19 @@ describe('copying with c and C', () => {
     app.unmount()
   })
 
+  it('shows the newest thing done to each run, and through what, in the review\'s timeline (#158)', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const acted = { ...source, targets: () => source.targets().map((target) => ({ ...target, runs: target.runs.map((run) => ({ ...run, lastAction: { text: 'posted the report', via: 'Codex', at: '2026-11-21T10:00:00.000Z' } })) })) }
+    const copied: string[] = []
+    const app = render(<App source={acted} size={SIZES[0]} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
+    await settle()
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Nov 20 10:00 · posted the report via')
+    app.stdin.write('c')
+    await settle()
+    expect(copied[0]).toMatch(/\nrun 1 · standard · finished · \w{7} · 5 findings · Nov 20 10:00 · posted the report via Codex\n$/)
+    app.unmount()
+  })
+
   it('copies a setting as path = value, the settings in force as reviewkit settings prints them, and the doctor\'s report', async () => {
     const copied: string[] = []
     const user = settingsInForce({ REVIEWKIT_CONFIG_DIR: '/home/reviewer/.config/reviewkit' }, null)

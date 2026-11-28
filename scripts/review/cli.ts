@@ -29,7 +29,12 @@ interface Form {
   usage: string
   summary: string
   audience: Audience
+  /** The one row `reviewkit help` gives this form and its siblings that name the same row, so the user help still fits a screen. */
+  row?: HelpRow
 }
+
+/** One row of `reviewkit help` for several forms of a command (`finding file|dismiss|reopen`), or for several commands (`post|issue`). */
+interface HelpRow { name: string; summary: string }
 
 interface CommandBase {
   usage: string
@@ -38,6 +43,8 @@ interface CommandBase {
   details?: readonly string[]
   options?: NonNullable<ParseArgsConfig['options']>
   load: () => Promise<{ main: (args: Args) => void | Promise<void> }>
+  /** The one row `reviewkit help` gives this command and the others that name the same row: `post|issue`. */
+  row?: HelpRow
 }
 
 type Command = CommandBase & ({ audience: Audience; forms?: never } | { audience?: never; forms: Record<string, Form> })
@@ -59,6 +66,9 @@ const value = { type: 'string' } as const
 const values = { type: 'string', multiple: true } as const
 /** Level overrides. `--quick` stays one release as a deprecated alias for `--lite`, and no help mentions it. */
 const levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick: flag } as const
+
+/** `reviewkit help`'s one row for ending a run: cancel it, or finish a delivered one. */
+const END_ROW: HelpRow = { name: 'run cancel|finish', summary: 'cancel a run and keep its work, or finish a delivered one that needs nothing' }
 
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
@@ -89,7 +99,7 @@ export const RUN_COMMANDS: Record<string, Command> = {
       '  --replace-run <run>           replace that run; for uncommitted work, reuse its snapshot',
       '',
       'Once the report is delivered (with none, a run that needs nothing more from you finishes then):',
-      '  --post                        you asked to post it on the PR: the run waits for closeout to show the comment and ask',
+      '  --post                        you asked to post it on the PR: closeout lists the post until it is sent',
       '',
       'Set by the review skills:',
       '  --host claude|codex, --session <uuid>',
@@ -101,12 +111,14 @@ export const RUN_COMMANDS: Record<string, Command> = {
     usage: 'run cancel <run>',
     summary: 'cancel a run and keep its work',
     audience: 'user',
+    row: END_ROW,
     load: async () => ({ main: (await import('./run-start')).cancel }),
   },
   finish: {
     usage: 'run finish <run>',
     summary: 'finish a delivered review that needs nothing more from you',
     audience: 'user',
+    row: END_ROW,
     load: () => import('./run-finish'),
   },
   wait: {
@@ -159,6 +171,14 @@ export const CHECK_COMMANDS: Record<string, Command> = {
  * Every command, user commands first, in the order `reviewkit help` lists them.
  * COMMAND_REGISTRY below flattens it into one entry per thing to type.
  */
+/** `reviewkit help`'s one row for the reviewer's decisions on a finding. */
+const DECISION_ROW: HelpRow = { name: 'finding file|dismiss|reopen', summary: 'record that you filed or dismissed a finding, and why, or undo it' }
+/** `reviewkit help`'s one row for a finished review's two views. */
+/** `reviewkit help`'s one row for sending a review's text to GitHub. */
+/** `reviewkit help`'s one row for handing a review to your own agent. */
+const GUIDE_ROW: HelpRow = { name: 'guide agent|run', summary: 'hand a review to your agent: the prompt to paste, and what the agent needs' }
+const SEND_ROW: HelpRow = { name: 'post|issue', summary: 'show what a PR comment or an issue would say; --confirm <token> sends it' }
+
 export const COMMANDS: Record<string, Command | CommandGroup> = {
   run: {
     usage: 'run <start|cancel|finish|wait|resume> [options]',
@@ -219,13 +239,44 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     'finding add': { usage: 'finding add <run> --json', summary: 'record a finding', audience: 'agent' },
     'finding update': { usage: 'finding update <run> <finding-id> --json', summary: 'revise a finding', audience: 'agent' },
     'finding remove': { usage: 'finding remove <run> <finding-id>', summary: 'remove a finding', audience: 'agent' },
-    'finding file': { usage: 'finding file <run> <finding-id>… [--reason <text>]', summary: 'record that you filed a finding, and where', audience: 'user' },
-    'finding dismiss': { usage: 'finding dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>]', summary: 'record that you dismissed a finding, and why', audience: 'user' },
+    'finding file': { usage: 'finding file <run> <finding-id>… [--reason <text>]', summary: 'record that you filed a finding, and where', audience: 'user', row: DECISION_ROW },
+    'finding dismiss': { usage: 'finding dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>]', summary: 'record that you dismissed a finding, and why', audience: 'user', row: DECISION_ROW },
+    'finding reopen': { usage: 'finding reopen <run> <finding-id>…', summary: 'undo your decision on a finding: it is open again', audience: 'user', row: DECISION_ROW },
     'finding status': { usage: 'finding status <run|pr|target> [--json]', summary: "what happened to a run's findings, or to all of a PR's or target's", audience: 'user' },
     'finding resolved': { usage: 'finding resolved <run> [--json]', summary: 'the earlier findings a run no longer raises, as the section its PR comment ends with', audience: 'agent' },
   }, {
     options: { json: flag, reason: value, kind: value },
     load: () => import('./findings'),
+  }),
+  manual: {
+    usage: 'manual <run> [<check-id> --result pass|fail|skip [--note <text>]] [--json]',
+    summary: "a run's manual checks, or record one's result (pass, fail or skip) and a note",
+    audience: 'user',
+    options: { result: value, note: value, json: flag },
+    load: () => import('./manual'),
+  },
+  post: {
+    usage: 'post <run> [<finding-id>…] [--confirm <token> | --decline] [--json]',
+    summary: 'show the review, or chosen findings, as the PR comment it would post; --confirm <token> posts exactly that, --decline drops a requested post',
+    audience: 'user',
+    row: SEND_ROW,
+    options: { confirm: value, decline: flag, json: flag },
+    load: async () => ({ main: (await import('./post')).postMain }),
+  },
+  issue: {
+    usage: 'issue <run> [<draft>] [--confirm <token> | --decline] [--json]',
+    summary: "list a run's issue drafts, or show one as the issue it would file; --confirm <token> files exactly that, --decline leaves it unfiled",
+    audience: 'user',
+    row: SEND_ROW,
+    options: { confirm: value, decline: flag, json: flag },
+    load: async () => ({ main: (await import('./post')).issueMain }),
+  },
+  guide: withForms({
+    'guide agent': { usage: 'guide agent', summary: 'what an agent needs to discuss and act on a review, for this version', audience: 'user', row: GUIDE_ROW },
+    'guide run': { usage: 'guide run <run> [--with-report]', summary: 'the short prompt that hands a run to your agent; --with-report adds the report', audience: 'user', row: GUIDE_ROW },
+  }, {
+    options: { 'with-report': flag },
+    load: async () => ({ main: (await import('./agent-guide')).guideMain }),
   }),
   check: {
     usage: 'check <config|review|report|trace> [options]',
@@ -403,11 +454,13 @@ export interface CommandEntry {
   usage: string
   summary: string
   audience: Audience
+  /** The help row it shares with its sibling forms, when it shares one. */
+  row?: HelpRow
 }
 
 function entriesOf(name: string, command: Command): CommandEntry[] {
-  if (command.forms) return Object.entries(command.forms).map(([form, { usage, summary, audience }]) => ({ name: form, usage, summary, audience }))
-  return [{ name, usage: command.usage, summary: command.summary, audience: command.audience }]
+  if (command.forms) return Object.entries(command.forms).map(([form, { usage, summary, audience, row }]) => ({ name: form, usage, summary, audience, ...(row ? { row } : {}) }))
+  return [{ name, usage: command.usage, summary: command.summary, audience: command.audience, ...(command.row ? { row: command.row } : {}) }]
 }
 
 /**
@@ -430,11 +483,15 @@ export { toolRoot }
  */
 export function helpText({ audience = 'user', all = false }: { audience?: Audience; all?: boolean } = {}): string {
   const of = (wanted: Audience) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted)
-  const list = (rows: string[][]) => {
-    const width = Math.max(...rows.map(([name]) => name.length)) + 2
-    return rows.map(([name, summary]) => `  ${name.padEnd(width)}${summary}`)
+  // A shared row (`finding file|dismiss|reopen`) doesn't widen the column: its summary follows it after two spaces.
+  const list = (rows: [name: string, summary: string, shared: boolean][]) => {
+    const width = Math.max(...rows.filter(([, , shared]) => !shared).map(([name]) => name.length)) + 2
+    return rows.map(([name, summary]) => `  ${name.length + 2 > width ? `${name}  ` : name.padEnd(width)}${summary}`)
   }
-  const user = list(of('user').map((entry) => [entry.name, entry.summary]))
+  // Forms that share a row are listed once, at the first of them.
+  const user = list(of('user').flatMap((entry, i, all): [string, string, boolean][] =>
+    !entry.row ? [[entry.name, entry.summary, false]]
+      : all.findIndex((one) => one.row?.name === entry.row!.name) === i ? [[entry.row.name, entry.row.summary, true]] : []))
   // An agent needs the arguments too, so each takes two lines.
   const agent = of('agent').flatMap((entry) => [`  ${entry.usage.split(' [')[0].split(' |')[0]}`, `      ${entry.summary}`])
   const plumbing = ['The review skills, hooks and integrations run these for you; a person rarely needs them:', '', ...agent]

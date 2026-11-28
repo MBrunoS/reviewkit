@@ -95,6 +95,12 @@ export const KEYS: readonly Key[] = [
   { keys: 'e', does: 'open path:line in $VISUAL or $EDITOR', on: ['report'] },
   { keys: 'f', does: 'finding file: record that you filed it, and where (on the run that last raised it)', on: ['report'] },
   { keys: 'd', does: 'finding dismiss: contradicted, decided or not worth it', on: ['report'] },
+  { keys: 'U', does: 'finding reopen: undo your decision on it, so it is open again; asks first', on: ['report'] },
+  { keys: 'm', does: 'manual: on Manual checks or Hand-off, record the selected check\'s result (pass, fail or skip) and a note', on: ['report'] },
+  { keys: 'p / P', does: 'post: the selected finding, or the newest finished review, on the PR; shows exactly what it sends, and y sends that', on: ['report'] },
+  { keys: 'i', does: 'issue: file the issue draft the selected finding links to; shows exactly what it files, and y files that', on: ['report'] },
+  { keys: 'a', does: 'copy the prompt that hands the review to your agent: paste it into Claude or Codex (reviewkit guide run)', on: ['report'] },
+  { keys: 'A', does: 'open Claude Code or Codex here with that prompt; the review is back when it exits', on: ['report'] },
   { keys: 'x', does: 'run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first', on: ['history', 'report', 'progress'] },
   { keys: 'F', does: 'run finish: finish a delivered run that needs nothing more from you; asks first, and says why when it can\'t', on: ['history', 'report', 'progress'] },
   { keys: 'R', does: 'resume: copy and show the line that hands the run back to your agent', on: ['history', 'report', 'progress'] },
@@ -138,7 +144,7 @@ export function helpRows(width: number, screen: HelpScreen, hide: readonly strin
   const keys = KEYS.filter((key) => key.on.includes(screen) && !hide.includes(key.keys))
   const keyWidth = Math.max(...keys.map(({ keys: k }) => k.length)) + 2
   const cli: Partial<Record<HelpScreen, [string, string]>> = {
-    report: ['  The same from a shell: reviewkit finding file|dismiss <run> <id>, reviewkit run cancel|finish <run>', '  Shell: reviewkit finding, run cancel|finish'],
+    report: ['  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run cancel|finish <run>', '  Shell: reviewkit finding, post, issue, run cancel|finish'],
     history: ['  The same list from a shell: reviewkit status', '  Shell: reviewkit status'],
     progress: ['  The same from a shell: reviewkit status <run>, reviewkit run cancel|finish <run>', '  Shell: reviewkit status, run cancel|finish'],
     settings: ['  The same from a shell: reviewkit settings, reviewkit doctor', '  Shell: reviewkit settings, doctor'],

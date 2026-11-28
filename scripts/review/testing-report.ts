@@ -17,6 +17,7 @@ import { uncheckedOf } from './evidence'
 import { findingsOf } from './findings'
 import { escapeInline } from './markdown'
 import { manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import { withRecorded } from './manual'
 import type { ReportView, RunRender } from './profiles'
 import { checklistFor, inlineNote, plain as reportText, publish, renderReview, type Prose } from './report'
 import type { Db } from './db'
@@ -258,7 +259,7 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => reportText(item.what)).join('; ')})` : '',
     unchecked.length ? `Not checked: ${unchecked.map((item) => `${reportText(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
   ].filter(Boolean)
-  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`)
+  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`, (list) => withRecorded(db, run, list))
   Object.assign(review, {
     title, summary, changes: [], readingGuide: [], manualChecks: checks,
     presentation: {

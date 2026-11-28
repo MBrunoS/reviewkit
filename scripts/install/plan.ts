@@ -15,10 +15,20 @@ export interface Choices {
   codex: boolean
   binDir: string
   settings: UserSettings
+  /**
+   * Whether to install the reviewkit skill (#158), which lets the agent you
+   * hand a review to discuss and act on it. Optional: `reviewkit guide agent`
+   * prints the same instructions without it.
+   */
+  agentSkill: boolean
 }
 
-/** Older manifests stored per-agent model choices. */
-export type SavedChoices = Choices & {
+/** The skill folder that hands a finished review to your own agent (#158): skills/reviewkit. */
+export const AGENT_SKILL = 'reviewkit'
+
+/** Older manifests stored per-agent model choices, and no answer for the agent skill (read as yes). */
+export type SavedChoices = Omit<Choices, 'agentSkill'> & {
+  agentSkill?: boolean
   models?: { claude: Record<LegacyAgentName, string>; codex: Record<LegacyAgentName, string> }
 }
 
@@ -50,6 +60,7 @@ export function defaultChoices(env: Env, detected: { claude: boolean; codex: boo
     codex: detected.codex,
     binDir: e.REVIEWKIT_BIN_DIR || join(env.home, '.local', 'bin'),
     settings: DEFAULT_SETTINGS,
+    agentSkill: true,
   }
 }
 
@@ -70,7 +81,7 @@ export function startingChoices(saved: SavedChoices | undefined, env: Env, detec
       if (model && !raw.models?.[host]?.[role]) settings.models[host][role] = model
     }
   }
-  return { claude: base.claude, codex: base.codex, binDir: base.binDir, settings }
+  return { claude: base.claude, codex: base.codex, binDir: base.binDir, settings, agentSkill: base.agentSkill ?? true }
 }
 
 export type Action =
@@ -81,7 +92,7 @@ export type Action =
 /** Everything the installer writes, for these choices. Files only: the caller creates parent folders. */
 export function plan(choices: Choices, env: Env): Action[] {
   const actions: Action[] = []
-  const skills = skillsInRepo(env.root)
+  const skills = skillsInRepo(env.root).filter((skill) => choices.agentSkill || skill !== AGENT_SKILL)
   actions.push({ kind: 'link', path: join(choices.binDir, 'reviewkit'), target: join(env.root, 'bin', 'reviewkit') })
 
   const targets = [

@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -17,6 +17,25 @@ it('ships matching plugin versions, a skill entry point and marketplaces rooted 
   expect(json('.agents/plugins/marketplace.json').plugins[0].source).toEqual({ source: 'local', path: './' })
   expect(json('.claude-plugin/marketplace.json').plugins[0].source).toBe('./')
   expect(readFileSync(join(root, 'skills/review/SKILL.md'), 'utf8')).toContain('reviewkit work R --host <host>')
+})
+
+it("gives every skill a name and description that parse as YAML plain scalars, as hosts read them", () => {
+  // No YAML parser is a dependency, so this checks what breaks a plain scalar: a ": " or " #" inside it,
+  // or a leading indicator character. A description that needs them must be quoted.
+  const wrong: string[] = []
+  for (const dir of readdirSync(join(root, 'skills'))) {
+    const path = join(root, 'skills', dir, 'SKILL.md')
+    if (!existsSync(path)) continue
+    const front = /^---\n([\s\S]*?)\n---\n/.exec(readFileSync(path, 'utf8'))?.[1]
+    if (!front) { wrong.push(`${dir}: no frontmatter`); continue }
+    for (const key of ['name', 'description']) {
+      const value = new RegExp(`^${key}: (.*)$`, 'm').exec(front)?.[1]
+      if (!value) { wrong.push(`${dir}: no ${key}`); continue }
+      if (/^"(?:[^"\\]|\\.)*"$/.test(value) || /^'(?:[^']|'')*'$/.test(value)) continue
+      if (/: |\s#|:$/.test(value) || /^[-?:,[\]{}#&*!|>'"%@`]/.test(value)) wrong.push(`${dir}: ${key} isn't a valid plain scalar`)
+    }
+  }
+  expect(wrong).toEqual([])
 })
 
 it('reports missing prerequisites on first use and never calls gh from setup', () => {

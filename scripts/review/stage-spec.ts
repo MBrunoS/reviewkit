@@ -11,6 +11,7 @@ import { ENFORCEMENT } from './budget'
 import { BLIND_STAGES, type listEvidence } from './evidence'
 import { limitsFor, loadSettings, mutationStage, runVerificationModels, runVerifyStage, secondExplainStage, ultraVerification, type BudgetLevel, type Host, type InvestigationLimits, type UserSettings } from './settings'
 import { baselineFindings, type BaselineFindings } from './lifecycle'
+import { checkResults } from './manual'
 import { testPatterns } from './paths'
 import type { Db } from './db'
 import { projectConfigOf, getRun, stagesOf, type Run } from './run-records'
@@ -320,8 +321,21 @@ export function buildSpec(db: Db, repo: number, run: Run, name: Stage, host: Hos
   if (name === 'report' && ctx.stages.some(({ stage, state }) => stage === 'lenses' && state === 'done')) {
     result.inputs.push(join(result.workspace, OUTPUT.lenses!))
   }
+  // A failed manual check stays a result, never a finding (#158), so the next review would lose it: report carries it into its own checks.
+  const failed = name === 'report' && run.incremental && previous ? failedBaselineChecks(db, previous) : []
+  if (failed.length) {
+    Object.assign(result, { baselineFailedChecks: failed })
+    result.instructions.push(`baselineFailedChecks lists manual checks that failed in run ${previous!.id}, the run this one compares against. Nothing turned them into findings, so carry each into this report's manualChecks (its steps and expected result are in previousWorkspace/review.json when it is still there), its title saying it failed in run ${previous!.id}, for the reviewer to check again on this head; raise a finding as well only where the code shows the failure.`)
+  }
   if (!existsSync(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`)
   return result
+}
+
+/** The manual checks that failed in `run`, with their recorded results, or none when they can't be read. */
+function failedBaselineChecks(db: Db, run: Run): { id: string; title: string; risk: string; note: string }[] {
+  try {
+    return checkResults(db, run).filter((check) => check.status === 'fail').map(({ id, title, risk, note }) => ({ id, title, risk, note }))
+  } catch { return [] }
 }
 
 export function spec({ positionals, values }: Args): void {

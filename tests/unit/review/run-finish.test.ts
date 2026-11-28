@@ -7,8 +7,10 @@ import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { renderReport } from '../../../scripts/review/report'
 import { FINISH_REASON, finishRefusal, finishRun } from '../../../scripts/review/run-finish'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
-import { getRun, stagesOf, type Run } from '../../../scripts/review/run-records'
+import { getRun, reviewRecordOf, stagesOf, type Run } from '../../../scripts/review/run-records'
 import { Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { recordCheckResult } from '../../../scripts/review/manual'
+import { openTasks } from '../../../scripts/review/finish-refusal'
 import { lastFinished, saveUsageCollection, usageCollectionOf } from '../../../scripts/review/history'
 import type { UsageCollection } from '../../../scripts/review/usage'
 
@@ -147,33 +149,54 @@ describe('run finish', () => {
     expect(refusalOf(cancelled)).toBe(`run ${cancelled.id} is abandoned (cancelled); only an active run can be finished`)
   })
 
-  it('refuses while the workspace still needs the reviewer: a pending hand-off, a check without a result, a failed check, an unfiled draft', () => {
+  it('refuses only while the reviewer must answer in the session: a pending hand-off line or an unreadable report (#158)', () => {
     const pendingLine = delivered({ prose: { trivial: 'Trivial: sets the value to 1.', header: '**Hand-off:** pending, 1 check for the reviewer' } })
     expect(refusalOf(pendingLine)).toBe(`run ${pendingLine.id}'s hand-off is pending; give your agent the checklist results`)
-
-    const summary = 'Trivial: sets the value to 1.'
-    const unchecked = delivered({ prose: { trivial: summary, manualChecks: [CHECK] } })
-    expect(refusalOf(unchecked)).toBe('manual check M1 has no result; record pass or skip in checklist.md, or finish it in your agent')
-    expect(() => finish(unchecked)).toThrow('manual check M1 has no result')
-    expect(getRun(db, repo, unchecked.id)!.state).toBe('active')
-
-    const failed = delivered({ prose: { trivial: summary, manualChecks: [{ ...CHECK, result: { status: 'fail', notes: 'Two tasks appeared.' } }] } })
-    expect(refusalOf(failed)).toMatch(/^manual check M1 failed; your agent turns a failure into a finding/)
-
-    const passed = delivered({ prose: { trivial: summary, manualChecks: [{ ...CHECK, result: { status: 'pass', notes: 'One task.' } }] } })
-    expect(refusalOf(passed)).toBeUndefined()
-
-    const drafted = delivered()
-    const issues = join(repoDir, drafted.workspace, 'issues')
-    mkdirSync(issues)
-    writeFileSync(join(issues, 'retry.md'), 'Retries duplicate tasks\n\nBody.\n')
-    expect(refusalOf(drafted)).toBe(`run ${drafted.id} has 1 unfiled issue draft (retry.md); your agent offers to file them`)
-    writeFileSync(join(issues, 'retry.md'), 'Retries duplicate tasks\n\nBody.\nFiled: https://github.com/example/values/issues/9\n')
-    expect(refusalOf(drafted)).toBeUndefined()
 
     const unreadable = delivered()
     writeFileSync(join(repoDir, unreadable.workspace, 'report-prose.json'), '{')
     expect(refusalOf(unreadable)).toMatch(/report-prose.json can't be read, so ReviewKit can't tell whether it still needs you/)
+  })
+
+  it('finishes with the person’s later tasks open: a check without a result, a failed check, an unfiled draft (#158)', () => {
+    const summary = 'Trivial: sets the value to 1.'
+    const unchecked = delivered({ prose: { trivial: summary, manualChecks: [CHECK] } })
+    expect(refusalOf(unchecked)).toBeUndefined()
+    const failed = delivered({ prose: { trivial: summary, manualChecks: [{ ...CHECK, result: { status: 'fail', notes: 'Two tasks appeared.' } }] } })
+    expect(refusalOf(failed)).toBeUndefined()
+    const drafted = delivered()
+    const issues = join(repoDir, drafted.workspace, 'issues')
+    mkdirSync(issues)
+    writeFileSync(join(issues, 'retry.md'), 'Retries duplicate tasks\n\nBody.\n')
+    expect(refusalOf(drafted)).toBeUndefined()
+    finish(drafted)
+    expect(getRun(db, repo, drafted.id)!.state).toBe('finished')
+    // The draft stays, and the finished run lists it.
+    expect(openTasks(db, getRun(db, repo, drafted.id)!)).toMatchObject({ drafts: ['retry.md'] })
+  })
+
+  it('writes a result recorded with `reviewkit manual` before the finish into the final report (#158)', () => {
+    const unchecked = delivered({ prose: { trivial: 'Trivial: sets the value to 1.', manualChecks: [CHECK] } })
+    recordCheckResult(db, unchecked, 'M1', 'fail', 'Two tasks appeared.', { origin: 'cli' })
+    recordCheckResult(db, unchecked, 'M1', 'pass', undefined, { origin: 'agent', host: 'codex' })
+    // The final render writes the result, so the stored review and its files don't call M1 pending.
+    finish(unchecked)
+    expect(reviewRecordOf(db, unchecked.key)?.review?.manualChecks?.[0].result).toEqual({ status: 'pass', notes: '', checkedBy: 'via Codex' })
+    const ws = join(repoDir, unchecked.workspace)
+    expect((JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8')) as { manualChecks: { result: unknown }[] }).manualChecks[0].result).toMatchObject({ status: 'pass' })
+    if (existsSync(join(ws, 'checklist.md'))) expect(readFileSync(join(ws, 'checklist.md'), 'utf8')).toMatch(/\*\*Result:\*\* pass/)
+    expect(openTasks(db, getRun(db, repo, unchecked.id)!)).toEqual({ checks: [], failed: [], drafts: [], post: false })
+  })
+
+  it('takes a result recorded after the finish, and the run lists the check as done', () => {
+    const later = delivered({ prose: { trivial: 'Trivial: sets the value to 1.', manualChecks: [CHECK] } })
+    finish(later)
+    const finished = getRun(db, repo, later.id)!
+    expect(openTasks(db, finished)).toMatchObject({ checks: ['M1'] })
+    recordCheckResult(db, finished, 'M1', 'fail', 'Two tasks appeared.', { origin: 'cli' })
+    expect(openTasks(db, finished)).toMatchObject({ checks: [], failed: ['M1'] })
+    recordCheckResult(db, finished, 'M1', 'skip', undefined, { origin: 'cli' })
+    expect(openTasks(db, finished)).toMatchObject({ checks: [], failed: [] })
   })
 
   it('changes nothing when the final render fails', () => {

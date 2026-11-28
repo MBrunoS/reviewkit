@@ -1,0 +1,6 @@
+interface:
+  display_name: "ReviewKit review chat"
+  short_description: "Discuss and act on a review ReviewKit ran"
+  default_prompt: "Use $reviewkit to discuss the ReviewKit run I paste."
+policy:
+  allow_implicit_invocation: true

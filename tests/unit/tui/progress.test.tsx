@@ -381,8 +381,10 @@ describe('polling', () => {
     const polls = view.progress.mock.calls.length
     await view.tick(5)
     expect(view.progress.mock.calls.length).toBe(polls)
-    expect(vi.getTimerCount()).toBe(0)
+    // Only the review's watch for changes from other processes is left (#158): one interval.
+    expect(vi.getTimerCount()).toBe(1)
     view.close()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('keeps the last good read on screen when a read fails, and shows why', async () => {

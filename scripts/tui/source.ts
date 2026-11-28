@@ -17,7 +17,7 @@ import { liveJob, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings } from '../review/settings'
-import { closeoutLeft, finishRefusal } from '../review/finish-refusal'
+import { closeoutLeft, finishRefusal, openTasks, tasksText } from '../review/finish-refusal'
 import { openRepoDb, type Db } from '../review/db'
 import { activeRuns, getRun, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run } from '../review/run-records'
 import { finishedRuns } from '../review/history'
@@ -27,6 +27,9 @@ import { sumKnown, timingsOf } from '../review/timings'
 import type { UsageSummary } from '../review/attribution'
 import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
 import { runGroup, withoutSession } from '../review/process-group'
+import { actionsOf, actionText, originText } from '../review/actions'
+import { recordCheckResult, withRecorded, type CheckResultStatus } from '../review/manual'
+import { agentPrompt } from '../review/agent-guide'
 import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
 /** One run, as the run picker lists it: a finished review (the rows of `reviewkit status`), or one still going. */
@@ -50,7 +53,7 @@ export interface RunSummary {
   head: string
   /** A run still going that waits for a person: for its estimate's confirmation, or for you at closeout (#153). */
   waitingFor?: 'confirmation' | 'reviewer'
-  /** What it waits for, in words ("2 issue drafts"), when the CLI recorded it. */
+  /** What it waits for, in words ("hand-off pending"), when the CLI recorded it. */
   waitingReason?: string
   /**
    * When the review was delivered (its hand-off's end, else its report's), set
@@ -59,6 +62,8 @@ export interface RunSummary {
   deliveredAt?: string
   /** How a stopped run stopped (cancelled, replaced, stale…). */
   disposition?: string
+  /** The newest thing a person did to it after its report, and where it came from (#158): what history shows. Set by `targets()`. */
+  lastAction?: RunActivity
 }
 
 export interface OpenedRun {
@@ -66,9 +71,21 @@ export interface OpenedRun {
   /** Absent when the run kept only its Markdown report (it predates review.json). */
   review?: Review
   marks: Map<string, Mark>
+  /** What the finished run still asks of you, in words ("1 manual check (M2) · post requested"), when anything (#158). It doesn't keep the run open. */
+  tasks?: string
 }
 
-export type Decision = 'file' | 'dismiss'
+/** A decision on a finding, or undoing one (`finding reopen`). */
+export type Decision = 'file' | 'dismiss' | 'reopen'
+
+/** One thing a person did to a run after its report (actions.ts), in words, for the Runs tab. */
+export interface RunActivity {
+  /** "dismissed F2 (decided)", "reopened F2", "M1: pass (works on iOS)". */
+  text: string
+  /** Where it came from: "the TUI", "the CLI", "Claude Code", "Codex", "an agent". */
+  via: string
+  at: string
+}
 
 /**
  * One target (a PR, commits, a commit, an uncommitted snapshot) as history
@@ -99,8 +116,8 @@ export interface OpenedTarget {
   pr: number
   target: string
   subject: string
-  /** Every run of it, oldest first: the Runs tab's timeline. */
-  runs: (RunSummary & { incremental: boolean })[]
+  /** Every run of it, oldest first: the Runs tab's timeline, with what was done to each after its report, oldest first. */
+  runs: (RunSummary & { incremental: boolean; activity?: RunActivity[] })[]
   /** Each finding once (targetFindings), resolved ones kept and marked. */
   findings: MergedFinding[]
   /** Whether any of its runs is a code review, so it has a Findings tab. */
@@ -111,6 +128,27 @@ export interface OpenedTarget {
 
 /** A run command the review screen runs as a person would type it (`audience: 'user'`). */
 export type RunCommand = 'cancel' | 'finish'
+
+/** Text the review screen sends to GitHub (#158): the whole report or chosen findings as a PR comment (`post`), or an issue draft (`issue`). */
+export type SendRequest =
+  | { kind: 'post'; run: string; findingIds: string[] }
+  | { kind: 'issue'; run: string; draft: string }
+
+/** What `post|issue … --json` prints before sending: the exact text, the token that sends exactly it, and where it goes. */
+export interface SendPreview {
+  kind: 'post' | 'issue'
+  run: string
+  repository: string
+  /** A post's PR. */
+  pr?: number
+  /** An issue's title and the label it gets (null: none). */
+  title?: string
+  label?: string | null
+  body: string
+  /** The findings sending it records as filed. */
+  files: string[]
+  token: string
+}
 
 export interface ReviewSource {
   /** The checkout that `path:line` locations resolve in. */
@@ -132,8 +170,13 @@ export interface ReviewSource {
    * child process and resolves later; `signal` stops it.
    */
   measure(id: string, signal?: AbortSignal): Promise<Usage>
-  /** Record a decision as `finding file|dismiss` does; returns the lines that command prints. Throws when refused. */
+  /** Record a decision as `finding file|dismiss|reopen` does, as the TUI; returns the lines that command prints. Throws when refused. */
   decide(id: string, findingIds: string[], decision: Decision, reason?: string, kind?: string): Promise<string[]>
+  /**
+   * Record a manual check's result as `reviewkit manual <run> <check> --result …` does, as the TUI;
+   * returns the line that command prints. Throws when refused.
+   */
+  recordCheck(id: string, checkId: string, status: CheckResultStatus, note?: string): Promise<string[]>
   /** Every target of this repository with a run, in any state, by when it was last active. */
   targets(): TargetSummary[]
   /** One target's review, by its run number key (`pr`). Throws when it has no run here. */
@@ -143,11 +186,33 @@ export interface ReviewSource {
   /** `reviewkit run cancel|finish <id>` in a child process; resolves to what it printed, rejects with its refusal. */
   act(id: string, command: RunCommand): Promise<string[]>
   /**
+   * `reviewkit post|issue … --json` in a child process (#158): the exact text it
+   * would send, and its token. Read-only, but an issue's preview asks GitHub
+   * for its label. Absent where nothing can be sent (a fixture may stub it).
+   */
+  preview?(request: SendRequest): Promise<SendPreview>
+  /** `reviewkit post|issue … --confirm <token>` in a child process: sends exactly what that preview showed, or rejects with its refusal. */
+  send?(request: SendRequest, token: string): Promise<string[]>
+  /**
    * This repository's tokens, run outcomes and finding fates over all its
    * reviews (overview.ts), for the Usage screen. Absent where the source has
    * none (a fixture): the screen then says it can't be read.
    */
   overview?(): RepoOverview
+  /**
+   * A mark that changes whenever another process (a shell, an agent, a run)
+   * commits to the database: the screen polls it and reads again when it
+   * moves. Absent where nothing else writes (a fixture).
+   */
+  changeMark?(): string
+  /**
+   * The prompt that hands a run to your own agent (#158), as `reviewkit guide
+   * run <id> [--with-report]` prints it. Throws for a run without a report.
+   * Absent where there's no installation to point at (a fixture).
+   */
+  agentPrompt?(id: string, withReport?: boolean): string
+  /** Where a run is checked out: where `A` starts your agent, which may be another worktree than this one. */
+  checkoutOf?(id: string): string
   /**
    * The stats export's stage yield, rule and model outcomes, stage states and
    * Lite block for this repository (overview.ts), for Usage's other tabs. Slower
@@ -333,16 +398,43 @@ export const ACT_TIMEOUT_MS = 2 * 60_000
  * without a session's variables, as the person's own command, and is left to
  * finish if the TUI exits first.
  */
-export function actInChild(root: string, id: string, command: RunCommand, { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<string[]> {
-  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'run', command, id],
-    { cwd: root, env: withoutSession(process.env), timeoutMs, killOnExit: false, label: `run ${command}` }).then(({ code, stdout, stderr, error, stopped }) => {
-    if (stopped) throw new Error(`reviewkit run ${command} ${stopped}`)
-    const said = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
+export function actInChild(root: string, id: string, command: RunCommand, options: { bundle?: string; timeoutMs?: number } = {}): Promise<string[]> {
+  return cliInChild(root, ['run', command, id], options).then(said)
+}
+
+const said = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
+
+/**
+ * A user command (`args`, after `reviewkit`) in a child process, as a person
+ * would type it, with the TUI as its origin: resolves to what it printed,
+ * rejects with the first line of its refusal. Left to finish if the TUI exits.
+ */
+export function cliInChild(root: string, args: string[], { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<string> {
+  const name = args.slice(0, args[0] === 'run' ? 2 : 1).join(' ')
+  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args],
+    { cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: 'tui' }, timeoutMs, killOnExit: false, label: name }).then(({ code, stdout, stderr, error, stopped }) => {
+    if (stopped) throw new Error(`reviewkit ${name} ${stopped}`)
     if (code !== 0) {
-      const why = said(stderr)[0] ?? error?.message.split('\n')[0] ?? `reviewkit run ${command} exited with ${code ?? 'a signal'}`
-      throw new Error(why.replace(/^reviewkit run \w+ refused: /, '').replace(/^reviewkit: /, ''))
+      const why = said(stderr)[0] ?? error?.message.split('\n')[0] ?? `reviewkit ${name} exited with ${code ?? 'a signal'}`
+      throw new Error(why.replace(/^reviewkit (?:run )?\w+ refused: /, '').replace(/^reviewkit: /, ''))
     }
-    return said(stdout)
+    return stdout
+  })
+}
+
+/** The arguments of `post|issue` for a request: what to type after `reviewkit`. */
+export function sendArgs(request: SendRequest): string[] {
+  return request.kind === 'post' ? ['post', request.run, ...request.findingIds] : ['issue', request.run, request.draft]
+}
+
+/** `post|issue … --json` in a child: the exact text it would send, and its token. */
+export function previewInChild(root: string, request: SendRequest, options: { bundle?: string; timeoutMs?: number } = {}): Promise<SendPreview> {
+  return cliInChild(root, [...sendArgs(request), '--json'], options).then((stdout) => {
+    const json = JSON.parse(stdout) as SendPreview
+    return {
+      kind: json.kind, run: json.run, repository: json.repository, body: json.body, files: json.files, token: json.token,
+      ...(json.pr !== undefined ? { pr: json.pr } : {}), ...(json.title !== undefined ? { title: json.title, label: json.label ?? null } : {}),
+    }
   })
 }
 
@@ -407,9 +499,16 @@ export function openSource(root = repoRoot()): ReviewSource {
     const review = reviewOfRun(db, run)
     const marks = new Map<string, Mark>()
     for (const f of runStatus(db, run).findings) {
-      if (f.decision === 'filed' || f.decision === 'dismissed') marks.set(f.findingId, { decision: f.decision, ...(f.dismissalKind ? { kind: f.dismissalKind } : {}), ...(f.reason ? { reason: f.reason } : {}) })
+      if (f.decision === 'filed' || f.decision === 'dismissed') {
+        marks.set(f.findingId, {
+          decision: f.decision, ...(f.dismissalKind ? { kind: f.dismissalKind } : {}), ...(f.reason ? { reason: f.reason } : {}), ...(f.decidedBy ? { by: f.decidedBy } : {}),
+        })
+      }
     }
-    return { run: summaryOf(run, db), review, marks }
+    // A check's result recorded after the report (`reviewkit manual`, #158) is the one to show.
+    const checked = review?.manualChecks?.length ? { ...review, manualChecks: withRecorded(db, run, review.manualChecks) } : review
+    const tasks = tasksText(openTasks(db, run))
+    return { run: summaryOf(run, db), review: checked, marks, ...(tasks ? { tasks } : {}) }
   }
   /**
    * A target's findings, merged (targetFindings), each with its details from
@@ -439,7 +538,7 @@ export function openSource(root = repoRoot()): ReviewSource {
             return {
               findingId: detail.findingId, rule: detail.rule, models: [], track: detail.findingId, fingerprint: detail.findingId,
               status: 'unknown', open: true, firstRaised: ref, lastRaised: ref,
-              ...(mark ? { decision: { status: mark.decision, run: last.id, ...(mark.reason ? { reason: mark.reason } : {}), ...(mark.kind ? { dismissalKind: mark.kind as never } : {}) } } : {}),
+              ...(mark ? { decision: { status: mark.decision, run: last.id, findingId: detail.findingId, ...(mark.reason ? { reason: mark.reason } : {}), ...(mark.kind ? { dismissalKind: mark.kind as never } : {}), ...(mark.by ? { by: mark.by } : {}) } } : {}),
               decideOn: { run: last.id, findingId: detail.findingId }, detail,
             }
           }),
@@ -465,8 +564,12 @@ export function openSource(root = repoRoot()): ReviewSource {
     },
     open,
     async decide(id, findingIds, decision, reason, kind) {
-      const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind)
-      return [recorded, ...(suggestions.length ? ['Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry'] : [])]
+      const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind, { origin: 'tui' })
+      return [...recorded.split('\n'), ...(suggestions.length ? ['Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry'] : [])]
+    },
+    async recordCheck(id, checkId, status, note) {
+      const saved = recordCheckResult(db, finished(id), checkId, status, note, { origin: 'tui' })
+      return [`run ${id}: ${saved.id} recorded as ${saved.status}${saved.note ? ` (${saved.note})` : ''}`]
     },
     targets() {
       // Every target with a run, whatever state its runs are in: interrupted only (a headless lease ran out) or
@@ -474,7 +577,10 @@ export function openSource(root = repoRoot()): ReviewSource {
       const counts = new Map(finishedRuns(db, repo).map((run) => [run.id, run.findingCount]))
       const prs = (db.prepare('SELECT DISTINCT pr FROM runs WHERE repo = ?').all(repo) as { pr: number }[]).map((row) => row.pr)
       return prs.map((pr): TargetSummary => {
-        const runs = runsOf(db, repo, pr).map((run) => summaryOf({ ...run, findingCount: counts.get(run.id) ?? 0 }, db))
+        const runs = runsOf(db, repo, pr).map((run) => {
+          const last = actionsOf(db, run).at(-1)
+          return { ...summaryOf({ ...run, findingCount: counts.get(run.id) ?? 0 }, db), ...(last ? { lastAction: { text: actionText(last), via: originText(last), at: last.at } } : {}) }
+        })
         // Counting needs no finding's details: they aren't joined here.
         const { view, findings } = mergedOf(pr, { details: false })
         const reviewed = view.runs.some((run) => run.state === 'finished')
@@ -491,7 +597,10 @@ export function openSource(root = repoRoot()): ReviewSource {
       const { view, findings } = mergedOf(pr)
       // A finished run's count is its review's, as history lists it; one still going, what it recorded so far.
       const counted = new Map([...view.runs.map((run) => [run.id, run.findings] as const), ...finishedRuns(db, repo).filter((run) => run.pr === pr).map((run) => [run.id, run.findingCount] as const)])
-      const runs = all.map((run) => ({ ...summaryOf({ ...run, findingCount: counted.get(run.id) ?? 0 }, db), incremental: run.incremental }))
+      const runs = all.map((run) => {
+        const activity = actionsOf(db, run).map((action): RunActivity => ({ text: actionText(action), via: originText(action), at: action.at }))
+        return { ...summaryOf({ ...run, findingCount: counted.get(run.id) ?? 0 }, db), incremental: run.incremental, ...(activity.length ? { activity } : {}) }
+      })
       const newest = all.filter((run) => run.state === 'finished').at(-1)
       let latest: OpenedRun | undefined
       if (newest) {
@@ -505,7 +614,13 @@ export function openSource(root = repoRoot()): ReviewSource {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
+    preview: async (request) => previewInChild(root, { ...request, run: known(request.run).id }),
+    send: async (request, token) => cliInChild(root, [...sendArgs({ ...request, run: known(request.run).id }), '--confirm', token]).then(said),
     overview: () => repoOverview(db, repo),
+    // Changes when another connection commits, never for this one's own writes: those reload as they happen.
+    changeMark: () => String((db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version),
+    agentPrompt: (id, withReport = false) => agentPrompt(db, known(id), { withReport }),
+    checkoutOf: (id) => known(id).root,
     analytics: () => repoAnalytics(db, repo),
     close: () => db.close(),
   }
@@ -570,6 +685,10 @@ export function safeSource(source: ReviewSource): ReviewSource {
       (lines) => sanitize(lines),
       (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
     ),
+    recordCheck: (id, checkId, status, note) => source.recordCheck(id, checkId, status, note).then(
+      (lines) => sanitize(lines),
+      (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
+    ),
     targets: () => clean(() => source.targets()),
     openTarget: (pr) => clean(() => source.openTarget(pr)),
     finishRefusal: (id) => clean(() => source.finishRefusal(id)),
@@ -585,7 +704,26 @@ export function safeSource(source: ReviewSource): ReviewSource {
         (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
       )
     },
+    ...(source.preview ? {
+      preview: (request: SendRequest) => source.preview!(request).then(
+        (preview) => {
+          // post and issue send safeText's text, so drawing it changes nothing: what the person sees is what is sent.
+          if (safeText(preview.body) !== preview.body || safeText(preview.title ?? '') !== (preview.title ?? '')) throw new Error('the text to send has characters a terminal can\'t show: preview it with reviewkit post or issue in a shell')
+          return sanitize(preview)
+        },
+        (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
+      ),
+    } : {}),
+    ...(source.send ? {
+      send: (request: SendRequest, token: string) => source.send!(request, token).then(
+        (lines) => sanitize(lines),
+        (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
+      ),
+    } : {}),
     ...(source.overview ? { overview: () => clean(() => source.overview!()) } : {}),
+    ...(source.changeMark ? { changeMark: () => source.changeMark!() } : {}),
+    ...(source.agentPrompt ? { agentPrompt: (id: string, withReport?: boolean) => clean(() => source.agentPrompt!(id, withReport)) } : {}),
+    ...(source.checkoutOf ? { checkoutOf: (id: string) => source.checkoutOf!(id) } : {}),
     ...(source.analytics ? { analytics: () => clean(() => source.analytics!()) } : {}),
     close: () => source.close(),
   }
