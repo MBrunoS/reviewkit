@@ -30,12 +30,12 @@ const allFiles = (d: string): string[] =>
   existsSync(d) ? readdirSync(d, { withFileTypes: true, recursive: true }).filter((e) => !e.isDirectory()).map((e) => join(e.parentPath, e.name)) : []
 
 describe('plan', () => {
-  it('always installs review-pr, the command and the settings', () => {
+  it('always installs the review skill, the command and the settings', () => {
     const { env, choices } = sandbox()
     const paths = plan(choices, env).map((a) => a.path)
     expect(paths).toContain(join(choices.binDir, 'reviewkit'))
-    expect(paths).toContain(join(env.claudeDir, 'skills', 'review-pr'))
-    expect(paths).toContain(join(env.agentsSkillsDir, 'review-pr'))
+    expect(paths).toContain(join(env.claudeDir, 'skills', 'review'))
+    expect(paths).toContain(join(env.agentsSkillsDir, 'review'))
     expect(paths).toContain(join(env.configDir, 'settings.json'))
   })
 
@@ -108,7 +108,7 @@ describe('apply and uninstall', () => {
     expect(changed.filter((r) => r.outcome === 'removed').length).toBeGreaterThan(0)
     expect(existsSync(link)).toBe(true)
     expect(allFiles(env.agentsSkillsDir)).toEqual([])
-    expect(lstatSync(join(env.claudeDir, 'skills', 'review-pr')).isSymbolicLink()).toBe(true)
+    expect(lstatSync(join(env.claudeDir, 'skills', 'review')).isSymbolicLink()).toBe(true)
 
     uninstall(env)
     expect(allFiles(base)).toEqual([join(env.configDir, 'settings.json')])

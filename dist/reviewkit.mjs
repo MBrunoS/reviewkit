@@ -24906,7 +24906,6 @@ function agentLaunch(run3, host, database, only) {
   const last = stages?.[stages.length - 1];
   const root = toolRoot();
   const workspace = realpathSync6(join37(run3.root, run3.workspace));
-  const skill = join37(root, "skills", "review", "SKILL.md");
   const reference = join37(root, "skills", "review", "references", "headless.md");
   const cli = join37(root, "bin", "reviewkit");
   const globbed = host === "claude" && /[*?]/.test(cli);
@@ -24930,7 +24929,7 @@ function agentLaunch(run3, host, database, only) {
     stageSection(reference)
   ] : [
     headlessPromptLine(run3),
-    `Read only the "Headless Phase A" section of the trusted ReviewKit skill at ${JSON.stringify(skill)} for coordination.`,
+    `Read only the "Headless Phase A" section of the trusted ReviewKit reference at ${JSON.stringify(reference)} for coordination.`,
     ...shared,
     `Apply the shared review input rule in ${JSON.stringify(join37(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
     "Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done."

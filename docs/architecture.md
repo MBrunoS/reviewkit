@@ -14,8 +14,8 @@ It is not a service, a CI check or a bot. It runs inside your own Claude Code or
 
 | Path | What it is |
 | --- | --- |
-| `skills/review/SKILL.md` | Thin coordinator: asks the CLI for ready stages and dispatches their specs |
-| `skills/review-pr/SKILL.md` | Compatibility alias; no stage order of its own |
+| `skills/review/SKILL.md` | The plugin entry point: starts a PR review with `reviewkit review <N> --headless`, hands a finished review to the `reviewkit` skill, and runs the utilities. It never coordinates a run (#158) |
+| `skills/review/references/headless.md` | The coordination the headless launcher's sessions follow: the `work`/`submit` loop for a whole-run session (Deep, Ultra) and one stage per session (Lite, Standard) |
 | `skills/review-report/`, `skills/review-finish/` | Report consolidation and reviewer closeout instructions |
 | `skills/review-pr/categories.md` | The finding categories, the evidence bar, source links and the comment format: every stage that writes findings reads it |
 | `skills/review-pr/finding-examples.md` | A worked Blocker and Should fix, and the caps: only the report and Lite, which write the final findings, read it |

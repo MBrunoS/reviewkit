@@ -31,7 +31,7 @@ In Claude Code:
 /reviewkit:review 123
 ```
 
-Plugin skills are namespaced in Claude Code. `/reviewkit:review-pr` remains an alias.
+Plugin skills are namespaced in Claude Code.
 
 You don't need the commands: ask the agent in your own words ("review PR 123", "review my changes before I commit", "I fixed it, check again") and it picks the right one.
 

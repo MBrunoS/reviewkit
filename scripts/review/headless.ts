@@ -97,7 +97,6 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   const last = stages?.[stages.length - 1]
   const root = toolRoot()
   const workspace = realpathSync(join(run.root, run.workspace))
-  const skill = join(root, 'skills', 'review', 'SKILL.md')
   const reference = join(root, 'skills', 'review', 'references', 'headless.md')
   const cli = join(root, 'bin', 'reviewkit')
   // Claude permission rules can't express a quoted path holding * or ?, so only there the agent falls back to PATH.
@@ -123,7 +122,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
     stageSection(reference),
   ] : [
     headlessPromptLine(run),
-    `Read only the "Headless Phase A" section of the trusted ReviewKit skill at ${JSON.stringify(skill)} for coordination.`,
+    `Read only the "Headless Phase A" section of the trusted ReviewKit reference at ${JSON.stringify(reference)} for coordination.`,
     ...shared,
     `Apply the shared review input rule in ${JSON.stringify(join(root, 'skills', 'review-pr', 'output-rules.md'))}. ${untrusted}`,
     'Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done.',

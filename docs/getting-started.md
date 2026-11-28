@@ -30,7 +30,7 @@ Claude Code:
 /reviewkit:review 123
 ```
 
-Claude Code namespaces plugin skills: the entry point is `/reviewkit:review`, with `/reviewkit:review-pr` as a compatibility alias. Stage skills stay hidden from its command menu.
+Claude Code namespaces plugin skills: the entry point is `/reviewkit:review`. Stage skills stay hidden from its command menu.
 
 Codex:
 
@@ -55,7 +55,7 @@ git clone git@github.com:MBrunoS/reviewkit.git ~/reviewkit
 ~/reviewkit/install.sh
 ```
 
-Manual installation installs development dependencies for the installer itself. It links `reviewkit` into the selected bin directory (default `~/.local/bin`) and links skills into the selected host directories. The entry point is `/review` in Claude Code or `$review` in Codex. `/review-pr` remains an alias.
+Manual installation installs development dependencies for the installer itself. It links `reviewkit` into the selected bin directory (default `~/.local/bin`) and links skills into the selected host directories. The entry point is `/review` in Claude Code or `$review` in Codex.
 
 `--yes` reuses prior choices and is the default without a terminal. `--dry-run` previews changes. The installer records its links in `install.json` beside the shared settings.
 

@@ -1,6 +1,6 @@
 # Utility requests
 
-The coordinator skill's setup still applies: run commands in the repository under review, with `PATH="<root>/bin:$PATH"`, and pass the absolute `<root>/bin/reviewkit` as `<cli>` to a skill.
+The review skill's setup still applies: run commands in the repository under review, with `PATH="<root>/bin:$PATH"`.
 
 - `settings`: show `reviewkit settings` with minimal narration. For requested changes, pipe a JSON patch into `reviewkit settings set --json`, then show the result. Models live in settings, never in agent files.
 - `cost <pr|run>`: run `reviewkit status <pr|run> --verbose` and show its output.
