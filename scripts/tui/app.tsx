@@ -124,9 +124,12 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   const [navFocused, setNavFocused] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
 
+  // Counts each read of the lists, so what Home derives from a finished run (its tasks) is read again with them.
+  const [listings, setListings] = useState(0)
   const list = () => {
     setRuns([...source.active(), ...source.recent()])
     setTargets(source.targets())
+    setListings((n) => n + 1)
   }
   /** Read a target's review again, or say why it can't be read. */
   const load = (pr: number): OpenedTarget | undefined => {
@@ -225,7 +228,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     if (!finished[0]) return undefined
     if (opened?.latest?.run.id === finished[0].id) return opened.latest
     try { return source.open(finished[0].id) } catch { return undefined }
-  }, [finished[0]?.id, opened, source])
+  }, [finished[0]?.id, opened, source, listings])
 
   // No New review entry: ctrl-n starts one from any screen, and Home's first entry does too.
   const nav: NavEntry[] = [

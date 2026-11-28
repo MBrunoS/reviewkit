@@ -12,8 +12,9 @@ import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, runDetails, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
 import { publishHeadlessReview, resumeRun, stageStep, startRun, waitForReviewer, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { lastFinished } from '../../../scripts/review/history'
-import { openTasks, POST_WAIT, tasksText } from '../../../scripts/review/finish-refusal'
-import { recordAction } from '../../../scripts/review/actions'
+import { failedChecksText, openTasks, POST_WAIT, tasksText } from '../../../scripts/review/finish-refusal'
+import { actionsOf, recordAction } from '../../../scripts/review/actions'
+import { declineSend } from '../../../scripts/review/post'
 
 const SESSION = '11111111-2222-3333-4444-555555555555'
 const DAY = 86_400_000
@@ -134,7 +135,9 @@ describe('settling a delivered run', () => {
     expect(openTasks(db, now(post))).toMatchObject({ post: true })
     expect(tasksText(openTasks(db, now(drafts)))).toBe('2 issue drafts')
     expect(tasksText(openTasks(db, now(checks)))).toBe('1 manual check (M1)')
-    expect(tasksText(openTasks(db, now(failed)))).toBe('1 failed check (M1)')
+    // A failed check is an outcome, said with the verdict: not a task, with nothing left to do (#158).
+    expect(tasksText(openTasks(db, now(failed)))).toBeUndefined()
+    expect(failedChecksText(openTasks(db, now(failed)))).toBe('1 manual check failed (M1)')
     expect(tasksText(openTasks(db, now(post)))).toBe(POST_WAIT)
     expect(tasksText(openTasks(db, delivered()))).toBeUndefined()
   })
@@ -151,6 +154,32 @@ describe('settling a delivered run', () => {
     recordAction(db, run, 'post', null, { status: 'sent', findingIds: [], token: 'd', url: 'https://github.com/example/values/pull/1#issuecomment-1' }, who)
     recordAction(db, run, 'issue', 'draft-1.md', { status: 'sent', token: 'e', url: null }, who)
     expect(openTasks(db, now(run))).toEqual({ checks: [], failed: [], drafts: [], post: false })
+  })
+
+  it('says a failed check in the final report it finishes with: never "nothing blocks" over it (#158)', () => {
+    const run = delivered({ prose: { summary: summary(), manualChecks: [{ ...CHECK, result: { status: 'fail', notes: 'the value stays 0' } }] } })
+    expect(settleDelivery(db, repo, run.id, { usage: null })).toMatchObject({ outcome: 'finished' })
+    const report = readFileSync(join(repoDir, run.workspace, 'report.md'), 'utf8')
+    expect(report).toMatch(/^\*\*0 blockers · 0 should fix · 0 test improvements · 0 follow-ups\*\*: \*\*1 manual check failed\*\*; no asks$/m)
+    expect(report).not.toContain('nothing blocks')
+    expect(report).toMatch(/^## Failed manual checks\n- \*\*M1\*\* \[H\] .+: the value stays 0$/m)
+  })
+
+  it('clears a draft and a requested post you decline, sending nothing (#158)', () => {
+    const run = delivered({ post: true, drafts: 2 })
+    settleDelivery(db, repo, run.id, { usage: null })
+    const who = { origin: 'cli' } as const
+    expect(openTasks(db, now(run))).toMatchObject({ drafts: ['draft-1.md', 'draft-2.md'], post: true })
+    expect(declineSend(db, now(run), 'post', undefined, who)).toMatch(/declined the post/)
+    expect(declineSend(db, now(run), 'issue', 'draft-1.md', who)).toMatch(/declined issues\/draft-1\.md/)
+    expect(declineSend(db, now(run), 'issue', 'draft-1.md', who)).toMatch(/already declined/)
+    expect(openTasks(db, now(run))).toMatchObject({ drafts: ['draft-2.md'], post: false })
+    expect(() => declineSend(db, now(run), 'issue', 'draft-9.md', who)).toThrow(/has no draft draft-9\.md/)
+    const plain = delivered()
+    settleDelivery(db, repo, plain.id, { usage: null })
+    expect(() => declineSend(db, now(plain), 'post', undefined, who)).toThrow(/wasn't started with --post/)
+    // Declining sends nothing and holds no token: a preview and its token can still send it later.
+    expect(actionsOf(db, now(run), ['post', 'issue']).every((action) => action.detail.status === 'declined' && action.detail.token === undefined)).toBe(true)
   })
 
   it('leaves a run alone while more than closeout is left, and once it is settled', () => {

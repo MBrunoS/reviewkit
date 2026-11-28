@@ -20,7 +20,7 @@ import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { enabledLenses } from './ultra-lenses'
 import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingEntry, type ReadingFile } from './reading-guide'
-import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, failedChecks, failedText, type ManualCheck } from './manual-checklist'
 import { withRecorded } from './manual'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
 import { isStoredLevel } from './depth'
@@ -305,7 +305,11 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const local = localHead !== undefined || review.subject.kind === 'uncommitted'
   const { counts, blocking } = review.verdict
   const asks = counts['Should fix']
-  const verdict = blocking ? 'recommend requesting changes' : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
+  // A failed manual check is an outcome, not a finding (#158): the verdict never says "nothing blocks" over it.
+  const failed = failedChecks(prose.manualChecks)
+  const verdict = blocking ? 'recommend requesting changes'
+    : failed.length ? `**${failedText(failed.length)}**; ${asks ? `**${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'no asks'}`
+    : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
   // Part of the v0.7/v0.8 render contract: saved report.md files are compared to this text, so its plurals stay as they are.
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
@@ -360,6 +364,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const sections = [
     heading, fastApproval ?? prose.header, ...verdictNotes,
     readingGuide ? guideMarkdown(readingGuide, guideLocation(review.subject, local), prose.focusReasons) + '\n\n---' : undefined,
+    failed.length ? `## Failed manual checks\n${failed.map((check) => `- **${check.id}** [${check.risk}] ${plain(check.title)}${check.result?.notes ? `: ${plain(check.result.notes)}` : ''}${check.result?.checkedBy ? ` (${plain(check.result.checkedBy)})` : ''}`).join('\n')}` : undefined,
     ...actionable,
     ...(coverage.length ? ['## Review coverage', ...coverage] : []),
     `## What this PR does\n${readingGuide ? orderExplanation(prose.summary ?? '', readingGuide) : prose.summary?.trim() ?? ''}`,

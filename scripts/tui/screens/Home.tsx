@@ -98,10 +98,11 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
         ? { kind: 'follow', label: 'Follow the running review', detail: <Text>{going.subject} · {runLevelText(going)} · since {when(going.createdAt).slice(11)} <Text color={C.info}>●</Text></Text> }
         : { kind: 'follow', label: 'Follow the running review', detail: '', off: 'nothing running' },
     finished
-      // What the latest review still asks of you (#158) comes before its verdict: the run is finished, so nothing else says it.
-      ? latest?.tasks && latest.run.id === finished.id
-        ? { kind: 'report', label: 'Open latest report', detail: <Text>{finished.subject} · waiting for you: {latest.tasks} <Text color={TONE.warn}>!</Text></Text> }
-        : { kind: 'report', label: 'Open latest report', detail: verdict ? <Text color={TONE[verdict.tone]}>{TONE_GLYPH[verdict.tone]} {verdict.text.split(' · ')[0].toLowerCase()}</Text> : `${finished.subject} · ${when(finished.finishedAt)}` }
+      // What the latest review still asks of you (#158) follows its verdict: the run is finished, so nothing else says it.
+      ? { kind: 'report', label: 'Open latest report', detail: <Text>
+        {verdict ? <Text color={TONE[verdict.tone]}>{TONE_GLYPH[verdict.tone]} {verdict.text.split(' · ')[0].toLowerCase()}</Text> : `${finished.subject} · ${when(finished.finishedAt)}`}
+        {latest?.tasks && latest.run.id === finished.id ? <Text> · <Text color={TONE.warn}>!</Text> for you: {latest.tasks}</Text> : null}
+      </Text> }
       : { kind: 'report', label: 'Open latest report', detail: '', off: 'no review yet' },
     { kind: 'history', label: 'See review history', detail: `${runs.length} run${runs.length === 1 ? '' : 's'}` },
     { kind: 'settings', label: 'Settings', detail: 'and doctor', ...(canSettings ? {} : { off: 'settings can’t be read here' }) },

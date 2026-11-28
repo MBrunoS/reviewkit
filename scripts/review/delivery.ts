@@ -5,11 +5,13 @@ import { usageError, type Args } from './args'
 import { checkRunReview, completeSpec, reviewProblems, subjectLabel, type Review } from './check-review'
 import { reviewReportProfile } from './profiles'
 import { renderReview } from './report'
-import { openTasks, tasksText } from './finish-refusal'
+import { finishBlocker, openTasks, tasksText } from './finish-refusal'
 import { openRun } from './run-context'
 import { parseRunId } from './runs'
 import type { Db } from './db'
 import { reviewRecordOf, type Run } from './run-records'
+import { failedChecks, failedText } from './manual-checklist'
+import { withRecorded } from './manual'
 
 export function readReview(target: string): { review: Review; reportPath?: string } {
   if (!parseRunId(target)) {
@@ -56,7 +58,10 @@ function countLine(counts: Review['verdict']['counts']): string {
 }
 export function verdictLine(review: Review): string {
   const counts = review.verdict.counts
-  return `${countLine(counts)}: ${review.verdict.blocking ? 'recommend requesting changes' : counts['Should fix'] ? 'asks before approving' : 'nothing blocks; no asks'}`
+  const failed = failedChecks(review.manualChecks).length
+  return `${countLine(counts)}: ${review.verdict.blocking ? 'recommend requesting changes'
+    : failed ? `${failedText(failed)}; ${counts['Should fix'] ? 'asks before approving' : 'no asks'}`
+    : counts['Should fix'] ? 'asks before approving' : 'nothing blocks; no asks'}`
 }
 /** What `closeout` prints: the review's own report profile decides (a QA run's lists its cases instead). */
 export function closeoutLines(review: Review, reportPath?: string, command = `reviewkit report ${review.reviewId} --show`): string {
@@ -69,6 +74,7 @@ export function codeCloseout(review: Review, reportPath: string | undefined, com
   return [
     `${subjectLabel(review.subject)}: ${verdictLine(review)}`,
     ...asks.map((finding) => `- ${finding.category} [${finding.risk}]: ${singleLine(finding.title ?? finding.rule)}${'path' in finding ? ` (${singleLine(finding.path)}:${finding.startLine})` : ''}`),
+    ...failedChecks(review.manualChecks).map((check) => `- Failed manual check ${check.id} [${check.risk}]: ${singleLine(check.title)}${check.result?.notes ? ` (${singleLine(check.result.notes)})` : ''}`),
     ...(reportPath ? [`Full report: ${reportPath}`] : []),
     `Full report command: ${command}`,
   ].join('\n') + '\n'
@@ -92,8 +98,10 @@ export function renderMain({ positionals, values }: Args): void {
 }
 export function closeoutMain({ positionals }: Args): void {
   if (positionals.length !== 1) usageError('usage: reviewkit closeout <run|review.json>')
-  const { review, reportPath } = readReview(positionals[0])
+  const { review: read, reportPath } = readReview(positionals[0])
   const run = parseRunId(positionals[0])
+  // A run's results recorded since its report (`reviewkit manual`, #158) count: a fail recorded after finish is said here too.
+  const review = run && read.manualChecks?.length ? withRecordedOf(positionals[0], read) : read
   const command = run ? undefined : `reviewkit render '${resolve(positionals[0]).replaceAll("'", "'\\''")}'`
   process.stdout.write(closeoutLines(review, reportPath, command))
   if (!run) return
@@ -103,18 +111,37 @@ export function closeoutMain({ positionals }: Args): void {
   console.log(handOffLine(positionals[0]))
 }
 
-/** "Waiting for you: 1 manual check (M2) · post requested", with the commands that do them, or undefined when the run asks nothing more. */
+function withRecordedOf(id: string, review: Review): Review {
+  const { db, run } = openRun(id)
+  try { return { ...review, manualChecks: withRecorded(db, run, review.manualChecks!) } } finally { db.close() }
+}
+
+/**
+ * "Waiting for you: 1 manual check (M2) · post requested", with the commands
+ * that do them, or undefined when the run asks nothing more. A run still held
+ * for the reviewer (a pending hand-off) says that first: it does wait, for
+ * your agent to finish it with your results. Failed checks aren't tasks:
+ * closeout lists them with the verdict.
+ */
 export function waitingLine(id: string): string | undefined {
   const { db, run } = openRun(id)
   try {
     const tasks = openTasks(db, run)
     const text = tasksText(tasks)
-    if (!text) return undefined
     const how = [
-      ...(tasks.checks.length || tasks.failed.length ? [`\`reviewkit manual ${id}\``] : []),
+      ...(tasks.checks.length ? [`\`reviewkit manual ${id}\``] : []),
       ...(tasks.drafts.length ? [`\`reviewkit issue ${id}\``] : []),
       ...(tasks.post ? [`\`reviewkit post ${id}\``] : []),
     ]
+    const held = run.state === 'active' ? finishBlocker(db, run)?.waiting : undefined
+    if (held) {
+      const answer = /hand-off/.test(held)
+        ? `give your agent the checklist results, and it finishes the run with them${tasks.checks.length ? ` (results you record with \`reviewkit manual ${id}\` count; the hand-off stays pending until your agent merges them)` : ''}`
+        : 'your agent finishes the run'
+      const rest = [...(tasks.drafts.length ? [`\`reviewkit issue ${id}\``] : []), ...(tasks.post ? [`\`reviewkit post ${id}\``] : [])]
+      return `Waiting for you: ${held}: ${answer}.${rest.length ? ` Also open: ${tasksText({ ...tasks, checks: [] })}, ${rest.join(', ')} ${rest.length === 1 ? 'does it' : 'do them'}.` : ''}`
+    }
+    if (!text) return undefined
     return `Waiting for you: ${text}. ${how.join(', ')} ${how.length === 1 ? 'does it' : 'do them'}; the run doesn't wait for them.`
   } finally { db.close() }
 }

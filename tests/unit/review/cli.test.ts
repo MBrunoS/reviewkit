@@ -4705,13 +4705,19 @@ describe('a Lite review, through the bundle', () => {
     step('stage', 'done', '7-1', 'plan')
     step('stage', 'begin', '7-1', 'report')
     const earlier = json(addFinding('7-1'))
-    const prose = JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [earlier.findingId]: details } })
+    const check = {
+      id: 'M1', title: 'Saving twice keeps one task', risk: 'H', kind: 'web', startingState: 'A task list with one task.',
+      steps: ['Press save twice.'], expected: 'One task.', breakCondition: { notApplicable: 'Nothing to break.' },
+    }
+    const prose = JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [earlier.findingId]: details }, manualChecks: [check] })
     write('7-1', 'report-prose.json', prose)
     step('report', '7-1')
     step('stage', 'done', '7-1', 'report')
     step('stage', 'begin', '7-1', 'finish')
     step('report', '7-1', '--final')
     step('stage', 'done', '7-1', 'finish')
+    // A check that failed after the run finished stays a result: the next review checks it again (#158).
+    step('manual', '7-1', 'M1', '--result', 'fail', '--note', 'two tasks')
 
     writeFileSync(join(repo, 'src', 'note.ts'), 'export const note = 1\n')
     git('add', 'src')
@@ -4726,6 +4732,8 @@ describe('a Lite review, through the bundle', () => {
     expect(claim.spec.previousRun).toBe('7-1')
     expect(claim.spec.previousWorkspace).toEqual(expect.any(String))
     expect(claim.spec.baselineFindings.open).toEqual([expect.objectContaining({ findingId: earlier.findingId, path: finding.path })])
+    expect(claim.spec.baselineFailedChecks).toEqual([{ id: 'M1', title: 'Saving twice keeps one task', risk: 'H', note: 'two tasks' }])
+    expect(claim.spec.instructions.join('\n')).toMatch(/baselineFailedChecks lists manual checks that failed in run 7-1/)
     expect(readFileSync(claim.spec.skillPath, 'utf8')).toContain('references/incremental.md')
 
     // Carried forward, the finding is still there after closeout, not resolved.
@@ -5106,6 +5114,10 @@ describe('work and submit, through the bundle', () => {
     expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: 'hand-off pending', message: expect.stringContaining(`run resume ${r.id}`) })
     expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0]).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: 'hand-off pending', waitingSince: expect.any(String) })
     expect(stageOf(r.id, 'finish').state).toBe('pending')
+    // Held for the reviewer, closeout says the run waits for your agent, never that it doesn't wait (#158).
+    const heldLine = run('closeout', r.id).stdout
+    expect(heldLine).toContain('Waiting for you: hand-off pending: give your agent the checklist results, and it finishes the run with them.')
+    expect(heldLine).not.toContain("doesn't wait")
     // Unowned, the wait only says what closeout needs: work goes on without a resume.
     write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
     const held = json(work(r.id))
@@ -5139,6 +5151,15 @@ describe('work and submit, through the bundle', () => {
     const closeout = run('closeout', r.id).stdout
     expect(closeout).toContain(`Waiting for you: 1 issue draft. \`reviewkit issue ${r.id}\` does it; the run doesn't wait for them.`)
     expect(closeout.trimEnd().split('\n').at(-1)).toBe(`Discuss it in Claude or Codex: \`reviewkit guide run ${r.id}\` prints a prompt to paste.`)
+    // A draft you don't want filed is declined: nothing is sent, and it's no longer a task.
+    write(r.id, 'issues/other.md', 'Another typo\n\nA second one.\n')
+    expect(run('closeout', r.id).stdout).toContain('Waiting for you: 2 issue drafts.')
+    expect(run('issue', r.id, 'other.md', '--decline').stdout).toContain(`run ${r.id}: declined issues/other.md`)
+    expect(run('issue', r.id).stdout).toMatch(/other\.md .*declined/)
+    expect(run('closeout', r.id).stdout).toContain('Waiting for you: 1 issue draft.')
+    const bare = run('issue', r.id, '--decline')
+    expect(bare.status).toBe(2)
+    expect(bare.stderr).toContain('--decline needs a draft')
     write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\nFiled: https://github.com/example/tasks/issues/1\n')
     expect(run('closeout', r.id).stdout).not.toContain('Waiting for you')
   })

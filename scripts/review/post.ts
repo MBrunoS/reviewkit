@@ -25,7 +25,7 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { usageError, type Args } from './args'
-import { actionOrigin, actionWithToken, deleteAction, recordAction, updateActionDetail, type ActionOrigin } from './actions'
+import { actionOrigin, actionsOf, actionWithToken, deleteAction, recordAction, updateActionDetail, type ActionOrigin, type RunAction } from './actions'
 import { completeSpec, subjectLabel, type Review } from './check-review'
 import { transaction, type Db } from './db'
 import { reviewOfRun } from './delivery'
@@ -442,6 +442,8 @@ export interface Draft {
   filed?: string
   /** The findings that link to it (their `draft` names `issues/<name>`). */
   findingIds: string[]
+  /** You chose not to file it (`issue <run> <draft> --decline`): no longer a task. */
+  declined?: true
 }
 
 const draftsDir = (run: Run) => join(run.root, run.workspace, 'issues')
@@ -468,12 +470,45 @@ export function issueDrafts(db: Db, run: Run): Draft[] {
   if (!existsSync(dir)) return []
   let review: Review | undefined
   try { review = reportOf(db, run, run.state).review } catch { review = undefined }
+  const declinedDrafts = new Set(declined(db, run, 'issue').map((action) => action.subject))
   return readdirSync(dir).filter((name) => DRAFT_NAME.test(name)).sort().map((name): Draft => {
     const text = readFileSync(join(dir, name), 'utf8')
     let title: string
     try { title = parseDraft(run, name, text).title } catch { title = '(no title line)' }
     const filed = FILED.exec(text)?.[1]
-    return { name, title, ...(filed ? { filed } : {}), findingIds: linkedFindings(review, name) }
+    return { name, title, ...(filed ? { filed } : {}), findingIds: linkedFindings(review, name), ...(declinedDrafts.has(name) ? { declined: true as const } : {}) }
+  })
+}
+
+/** The drafts and post a person chose not to send (#158): recorded as a `post` or `issue` action with status "declined", and no token. */
+export const declined = (db: Db, run: Pick<Run, 'key'>, kind: 'post' | 'issue'): RunAction[] =>
+  actionsOf(db, run, [kind]).filter((action) => action.detail.status === 'declined')
+
+/**
+ * Decline what the run asks you to send, so it is no longer a task: the post
+ * a run started with `--post` asked for, or an issue draft. Nothing is sent,
+ * and it can still be sent later with a preview and its token.
+ */
+export function declineSend(db: Db, run: Run, kind: 'post' | 'issue', draft: string | undefined, who: ActionOrigin): string {
+  return transaction(db, () => {
+    assertActionable(db, run, kind === 'post' ? 'decline the post' : 'decline an issue draft')
+    if (kind === 'post') {
+      if (!run.config?.post || run.pr <= 0) throw new Refused(`run ${run.id} wasn't started with --post: there's no post to decline`)
+      if (declined(db, run, 'post').length) return `run ${run.id}: the post was already declined`
+      recordAction(db, run, 'post', null, { status: 'declined', findingIds: [] }, who)
+      return `run ${run.id}: declined the post; \`reviewkit post ${run.id}\` can still post it`
+    }
+    const name = draft!
+    const file = join(draftsDir(run), name)
+    if (!DRAFT_NAME.test(name) || !existsSync(file)) {
+      const left = issueDrafts(db, run).map((entry) => entry.name)
+      throw new Refused(left.length ? `run ${run.id} has no draft ${name}; its drafts are ${ids(left)}` : `run ${run.id} has no issue drafts here`)
+    }
+    const filed = FILED.exec(readFileSync(file, 'utf8'))?.[1]
+    if (filed) throw new Refused(`issues/${name} is already filed: ${filed}`)
+    if (declined(db, run, 'issue').some((action) => action.subject === name)) return `run ${run.id}: issues/${name} was already declined`
+    recordAction(db, run, 'issue', name, { status: 'declined' }, who)
+    return `run ${run.id}: declined issues/${name}; \`reviewkit issue ${run.id} ${name}\` can still file it`
   })
 }
 
@@ -571,8 +606,8 @@ export function confirmIssue(db: Db, run: Run, name: string, token: string, who:
   return { url, filed: sent.filed, ...(warnings.length ? { warning: warnings.join('; ') } : {}) }
 }
 
-const POST_USAGE = 'usage: reviewkit post <run> [<finding-id>…] [--confirm <token>] [--json]'
-const ISSUE_USAGE = 'usage: reviewkit issue <run> [<draft>] [--confirm <token>] [--json]'
+const POST_USAGE = 'usage: reviewkit post <run> [<finding-id>…] [--confirm <token> | --decline] [--json]'
+const ISSUE_USAGE = 'usage: reviewkit issue <run> [<draft>] [--confirm <token> | --decline] [--json]'
 
 const between = (body: string) => ['----- begin -----', body.trimEnd(), '----- end -----']
 
@@ -591,15 +626,17 @@ function printSent(sent: Sent, json: boolean, what: string): void {
   if (sent.warning) console.error(`reviewkit: ${sent.warning}`)
 }
 
-/** `reviewkit post <run> [<finding-id>…] [--confirm <token>] [--json]`. */
+/** `reviewkit post <run> [<finding-id>…] [--confirm <token> | --decline] [--json]`. */
 export function postMain({ positionals, values }: Args): void {
   const [id, ...findingIds] = positionals
   if (!id) usageError(POST_USAGE)
   const token = typeof values.confirm === 'string' ? values.confirm.trim() : undefined
   if (values.confirm !== undefined && !token) usageError(`${POST_USAGE}\n--confirm needs the token a preview printed`)
   const json = values.json === true
+  if (values.decline === true && (token !== undefined || findingIds.length)) usageError(`${POST_USAGE}\n--decline declines the whole report's post, without --confirm or finding ids`)
   const { db, run } = openRun(id)
   try {
+    if (values.decline === true) return console.log(declineSend(db, run, 'post', undefined, actionOrigin()))
     if (token !== undefined) {
       const sent = confirmPost(db, run, findingIds, token, actionOrigin())
       return printSent(sent, json, `run ${run.id}: posted on PR #${run.pr}`)
@@ -619,23 +656,25 @@ export function postMain({ positionals, values }: Args): void {
   }
 }
 
-/** `reviewkit issue <run> [<draft>] [--confirm <token>] [--json]`. */
+/** `reviewkit issue <run> [<draft>] [--confirm <token> | --decline] [--json]`. */
 export function issueMain({ positionals, values }: Args): void {
   const [id, name, ...extra] = positionals
   if (!id || extra.length) usageError(ISSUE_USAGE)
   const token = typeof values.confirm === 'string' ? values.confirm.trim() : undefined
   if (values.confirm !== undefined && (!token || name === undefined)) usageError(`${ISSUE_USAGE}\n--confirm needs a draft and the token its preview printed`)
   const json = values.json === true
+  if (values.decline === true && (token !== undefined || name === undefined)) usageError(`${ISSUE_USAGE}\n--decline needs a draft, without --confirm`)
   const { db, run } = openRun(id)
   try {
+    if (values.decline === true) return console.log(declineSend(db, run, 'issue', name, actionOrigin()))
     if (name === undefined) {
       const drafts = issueDrafts(db, run)
       if (json) return console.log(JSON.stringify({ run: run.id, drafts }, null, 2))
       if (!drafts.length) return console.log(`run ${run.id} has no issue drafts`)
-      const open = drafts.filter((draft) => !draft.filed).length
+      const open = drafts.filter((draft) => !draft.filed && !draft.declined).length
       console.log(`run ${run.id}: ${drafts.length} issue draft${drafts.length === 1 ? '' : 's'}, ${open} not filed`)
       for (const draft of drafts) {
-        console.log(`  ${draft.name}  ${safeText(draft.title)}${draft.findingIds.length ? `  (${ids(draft.findingIds)})` : ''}${draft.filed ? `  filed: ${draft.filed}` : ''}`)
+        console.log(`  ${draft.name}  ${safeText(draft.title)}${draft.findingIds.length ? `  (${ids(draft.findingIds)})` : ''}${draft.filed ? `  filed: ${draft.filed}` : draft.declined ? '  declined' : ''}`)
       }
       return
     }

@@ -5,7 +5,7 @@
  */
 import type { Review } from '../review/check-review'
 import type { TargetFinding } from '../review/lifecycle'
-import type { ManualCheck } from '../review/manual-checklist'
+import { failedChecks, failedText, type ManualCheck } from '../review/manual-checklist'
 import { reviewReportProfile } from '../review/profiles'
 import { READING_GROUPS } from '../review/reading-guide'
 import { outcomeOf, OUTCOME_WORDS, type Outcome, type TestingCase } from '../review/testing-report'
@@ -61,6 +61,9 @@ export function verdictOf(review: Review): { text: string; tone: Tone } {
   const also = (counts['Test improvement'] ?? 0) + (counts['Follow-up'] ?? 0)
   const tally = `${counts.Blocker} blocker${counts.Blocker === 1 ? '' : 's'} · ${counts['Should fix']} should fix · ${also} also noted · risk ${review.verdict.risk}`
   if (review.verdict.blocking) return { text: `Request changes · ${tally}`, tone: 'bad' }
+  // A failed manual check is an outcome nothing turns into a finding on its own (#158): never "Nothing blocks" over it.
+  const failed = failedChecks(review.manualChecks).length
+  if (failed) return { text: `${failedText(failed).replace(/^./, (c) => c.toUpperCase())} · ${tally}`, tone: 'bad' }
   if (counts['Should fix']) return { text: `Ask before approving · ${tally}`, tone: 'warn' }
   return { text: `Nothing blocks · ${tally}`, tone: 'good' }
 }

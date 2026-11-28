@@ -133,11 +133,14 @@ export function personNeeded(db: Db, run: Run): FinishBlocker | undefined {
 export interface OpenTasks {
   /** Manual checks without a pass, fail or skip, by id. */
   checks: string[]
-  /** Manual checks that failed, by id: a result, not a finding, unless someone files one. */
+  /**
+   * Manual checks that failed, by id: an outcome, not a task (nothing is left
+   * to do about them here), said with the verdict. `tasksText` leaves them out.
+   */
   failed: string[]
-  /** Issue drafts in the workspace that weren't filed, by file name. */
+  /** Issue drafts in the workspace that weren't filed or declined, by file name. */
   drafts: string[]
-  /** The run was started with `--post`, and the report wasn't posted yet. */
+  /** The run was started with `--post`, and the report wasn't posted or the post declined yet. */
   post: boolean
 }
 
@@ -163,25 +166,37 @@ export function openTasks(db: Db, run: Run): OpenTasks {
     if (existsSync(issues)) {
       const drafts = Object.fromEntries(readdirSync(issues).filter((name) => name.endsWith('.md')).map((name) => [name, readFileSync(join(issues, name), 'utf8')]))
       // A draft whose issue was filed but whose Filed: line couldn't be written counts as filed.
-      const filed = new Set(actionsOf(db, run, ['issue']).filter(sent).map((action) => action.subject))
+      // A draft you declined (`issue R <draft> --decline`) is done with too.
+      const filed = new Set(actionsOf(db, run, ['issue']).filter((action) => sent(action) || action.detail.status === 'declined').map((action) => action.subject))
       tasks.drafts = unfiledDrafts(drafts).filter((name) => !filed.has(name))
     }
   } catch { /* a workspace trimmed or being written: nothing to list */ }
   try {
     tasks.post = Boolean(run.config?.post) && run.pr > 0 &&
-      !actionsOf(db, run, ['post']).some((action) => sent(action) && (!Array.isArray(action.detail.findingIds) || action.detail.findingIds.length === 0))
+      !actionsOf(db, run, ['post']).some((action) => (sent(action) || action.detail.status === 'declined') && (!Array.isArray(action.detail.findingIds) || action.detail.findingIds.length === 0))
   } catch { /* the action log can't be read */ }
   return tasks
 }
 
-/** Open tasks in a few words ("1 manual check (M2) · 2 issue drafts · post requested"), or undefined when there are none. */
+const listed = (ids: string[]) => ids.length > 3 ? `${ids.slice(0, 3).join(', ')}…` : ids.join(', ')
+
+/**
+ * Open tasks in a few words ("1 manual check (M2) · 2 issue drafts · post
+ * requested"), or undefined when there are none. Failed checks aren't tasks:
+ * `failedText` says them, as an outcome.
+ */
 export function tasksText(tasks: OpenTasks): string | undefined {
-  const list = (ids: string[]) => ids.length > 3 ? `${ids.slice(0, 3).join(', ')}…` : ids.join(', ')
+  const list = listed
   const parts = [
     ...(tasks.checks.length ? [`${plural(tasks.checks.length, 'manual check')} (${list(tasks.checks)})`] : []),
-    ...(tasks.failed.length ? [`${plural(tasks.failed.length, 'failed check')} (${list(tasks.failed)})`] : []),
     ...(tasks.drafts.length ? [plural(tasks.drafts.length, 'issue draft')] : []),
     ...(tasks.post ? [POST_WAIT] : []),
   ]
   return parts.length ? parts.join(' · ') : undefined
+}
+
+/** "1 manual check failed (M2)", or undefined when none did: an outcome of the review, with no command attached. */
+export function failedChecksText(tasks: Pick<OpenTasks, 'failed'>): string | undefined {
+  if (!tasks.failed.length) return undefined
+  return `${tasks.failed.length} manual ${tasks.failed.length === 1 ? 'check' : 'checks'} failed (${listed(tasks.failed)})`
 }

@@ -11786,7 +11786,7 @@ function carryChecklist(previous, fresh) {
 ${extras.map((section) => section.trimEnd()).join("\n\n")}
 ` : carried;
 }
-var record, text2, steps, pendingChecks, plain, sectionsOf, checkIdOf;
+var record, text2, steps, pendingChecks, failedChecks, failedText, plain, sectionsOf, checkIdOf;
 var init_manual_checklist = __esm({
   "scripts/review/manual-checklist.ts"() {
     "use strict";
@@ -11796,6 +11796,8 @@ var init_manual_checklist = __esm({
     text2 = (value2) => typeof value2 === "string" && Boolean(value2.trim()) && value2.length <= 2e3 && !/[\r\n]/.test(value2) && !copiedTextProblem(value2);
     steps = (value2) => Array.isArray(value2) && value2.length > 0 && value2.every(text2);
     pendingChecks = (checks2 = []) => checks2.filter((check) => !check.result || ["pending", "skip"].includes(check.result.status));
+    failedChecks = (checks2 = []) => checks2.filter((check) => check.result?.status === "fail");
+    failedText = (count) => `${count} manual ${count === 1 ? "check" : "checks"} failed`;
     plain = (value2) => escapeInline(value2);
     sectionsOf = (markdown) => [...markdown.matchAll(sectionPattern(String.raw`[^\n]*\n`, { flags: "gm" }))].map(([text4]) => text4);
     checkIdOf = (section) => /^## (M[1-9]\d*): /.exec(section)?.[1];
@@ -12538,28 +12540,27 @@ function openTasks(db, run3) {
     const issues = join10(run3.root, run3.workspace, "issues");
     if (existsSync9(issues)) {
       const drafts = Object.fromEntries(readdirSync(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync10(join10(issues, name), "utf8")]));
-      const filed = new Set(actionsOf(db, run3, ["issue"]).filter(sent).map((action) => action.subject));
+      const filed = new Set(actionsOf(db, run3, ["issue"]).filter((action) => sent(action) || action.detail.status === "declined").map((action) => action.subject));
       tasks2.drafts = unfiledDrafts(drafts).filter((name) => !filed.has(name));
     }
   } catch {
   }
   try {
-    tasks2.post = Boolean(run3.config?.post) && run3.pr > 0 && !actionsOf(db, run3, ["post"]).some((action) => sent(action) && (!Array.isArray(action.detail.findingIds) || action.detail.findingIds.length === 0));
+    tasks2.post = Boolean(run3.config?.post) && run3.pr > 0 && !actionsOf(db, run3, ["post"]).some((action) => (sent(action) || action.detail.status === "declined") && (!Array.isArray(action.detail.findingIds) || action.detail.findingIds.length === 0));
   } catch {
   }
   return tasks2;
 }
 function tasksText(tasks2) {
-  const list2 = (ids2) => ids2.length > 3 ? `${ids2.slice(0, 3).join(", ")}\u2026` : ids2.join(", ");
+  const list2 = listed2;
   const parts = [
     ...tasks2.checks.length ? [`${plural2(tasks2.checks.length, "manual check")} (${list2(tasks2.checks)})`] : [],
-    ...tasks2.failed.length ? [`${plural2(tasks2.failed.length, "failed check")} (${list2(tasks2.failed)})`] : [],
     ...tasks2.drafts.length ? [plural2(tasks2.drafts.length, "issue draft")] : [],
     ...tasks2.post ? [POST_WAIT] : []
   ];
   return parts.length ? parts.join(" \xB7 ") : void 0;
 }
-var POST_WAIT, plural2;
+var POST_WAIT, plural2, listed2;
 var init_finish_refusal = __esm({
   "scripts/review/finish-refusal.ts"() {
     "use strict";
@@ -12573,6 +12574,7 @@ var init_finish_refusal = __esm({
     init_run_lifecycle();
     POST_WAIT = "post requested";
     plural2 = (n3, word2) => `${n3} ${word2}${n3 === 1 ? "" : "s"}`;
+    listed2 = (ids2) => ids2.length > 3 ? `${ids2.slice(0, 3).join(", ")}\u2026` : ids2.join(", ");
   }
 });
 
@@ -12626,7 +12628,8 @@ function countLine(counts) {
 }
 function verdictLine(review) {
   const counts = review.verdict.counts;
-  return `${countLine(counts)}: ${review.verdict.blocking ? "recommend requesting changes" : counts["Should fix"] ? "asks before approving" : "nothing blocks; no asks"}`;
+  const failed = failedChecks(review.manualChecks).length;
+  return `${countLine(counts)}: ${review.verdict.blocking ? "recommend requesting changes" : failed ? `${failedText(failed)}; ${counts["Should fix"] ? "asks before approving" : "no asks"}` : counts["Should fix"] ? "asks before approving" : "nothing blocks; no asks"}`;
 }
 function closeoutLines(review, reportPath, command = `reviewkit report ${review.reviewId} --show`) {
   return reviewReportProfile(review).view.closeout(review, reportPath, command);
@@ -12636,6 +12639,7 @@ function codeCloseout(review, reportPath, command) {
   return [
     `${subjectLabel(review.subject)}: ${verdictLine(review)}`,
     ...asks.map((finding) => `- ${finding.category} [${finding.risk}]: ${singleLine(finding.title ?? finding.rule)}${"path" in finding ? ` (${singleLine(finding.path)}:${finding.startLine})` : ""}`),
+    ...failedChecks(review.manualChecks).map((check) => `- Failed manual check ${check.id} [${check.risk}]: ${singleLine(check.title)}${check.result?.notes ? ` (${singleLine(check.result.notes)})` : ""}`),
     ...reportPath ? [`Full report: ${reportPath}`] : [],
     `Full report command: ${command}`
   ].join("\n") + "\n";
@@ -12655,8 +12659,9 @@ function renderMain({ positionals, values: values2 }) {
 }
 function closeoutMain({ positionals }) {
   if (positionals.length !== 1) usageError("usage: reviewkit closeout <run|review.json>");
-  const { review, reportPath } = readReview(positionals[0]);
+  const { review: read2, reportPath } = readReview(positionals[0]);
   const run3 = parseRunId(positionals[0]);
+  const review = run3 && read2.manualChecks?.length ? withRecordedOf(positionals[0], read2) : read2;
   const command = run3 ? void 0 : `reviewkit render '${resolve2(positionals[0]).replaceAll("'", "'\\''")}'`;
   process.stdout.write(closeoutLines(review, reportPath, command));
   if (!run3) return;
@@ -12664,17 +12669,31 @@ function closeoutMain({ positionals }) {
   if (waiting) console.log(waiting);
   console.log(handOffLine(positionals[0]));
 }
+function withRecordedOf(id, review) {
+  const { db, run: run3 } = openRun(id);
+  try {
+    return { ...review, manualChecks: withRecorded(db, run3, review.manualChecks) };
+  } finally {
+    db.close();
+  }
+}
 function waitingLine(id) {
   const { db, run: run3 } = openRun(id);
   try {
     const tasks2 = openTasks(db, run3);
     const text4 = tasksText(tasks2);
-    if (!text4) return void 0;
     const how = [
-      ...tasks2.checks.length || tasks2.failed.length ? [`\`reviewkit manual ${id}\``] : [],
+      ...tasks2.checks.length ? [`\`reviewkit manual ${id}\``] : [],
       ...tasks2.drafts.length ? [`\`reviewkit issue ${id}\``] : [],
       ...tasks2.post ? [`\`reviewkit post ${id}\``] : []
     ];
+    const held = run3.state === "active" ? finishBlocker(db, run3)?.waiting : void 0;
+    if (held) {
+      const answer = /hand-off/.test(held) ? `give your agent the checklist results, and it finishes the run with them${tasks2.checks.length ? ` (results you record with \`reviewkit manual ${id}\` count; the hand-off stays pending until your agent merges them)` : ""}` : "your agent finishes the run";
+      const rest = [...tasks2.drafts.length ? [`\`reviewkit issue ${id}\``] : [], ...tasks2.post ? [`\`reviewkit post ${id}\``] : []];
+      return `Waiting for you: ${held}: ${answer}.${rest.length ? ` Also open: ${tasksText({ ...tasks2, checks: [] })}, ${rest.join(", ")} ${rest.length === 1 ? "does it" : "do them"}.` : ""}`;
+    }
+    if (!text4) return void 0;
     return `Waiting for you: ${text4}. ${how.join(", ")} ${how.length === 1 ? "does it" : "do them"}; the run doesn't wait for them.`;
   } finally {
     db.close();
@@ -12692,6 +12711,8 @@ var init_delivery = __esm({
     init_run_context();
     init_runs();
     init_run_records();
+    init_manual_checklist();
+    init_manual();
     singleLine = (text4) => text4.replace(/[\r\n\t]+/g, " ").trim();
     handOffLine = (id) => `Discuss it in Claude or Codex: \`reviewkit guide run ${id}\` prints a prompt to paste.`;
   }
@@ -16187,7 +16208,7 @@ function renderTestingReview(review) {
   const manual = checks(review);
   const presentation = review.presentation;
   const failed = all.filter((item) => outcomeOf(item, manual) === "failed");
-  const failedChecks = byRisk(manual.filter((check) => check.result?.status === "fail" && !all.some((item) => item.manualCheck === check.id)));
+  const failedChecks2 = byRisk(manual.filter((check) => check.result?.status === "fail" && !all.some((item) => item.manualCheck === check.id)));
   const how = (item) => item.probe !== "notProbed" ? "Probe on the local app" : item.manualCheck ? `By hand (${item.manualCheck})` : "Not tested";
   const result = (item) => {
     const check = item.manualCheck ? manual.find((c3) => c3.id === item.manualCheck) : void 0;
@@ -16201,12 +16222,12 @@ function renderTestingReview(review) {
     checksLine(review),
     NOT_A_CODE_REVIEW,
     presentation.header,
-    failed.length || failedChecks.length ? `## Failed
+    failed.length || failedChecks2.length ? `## Failed
 ${[
       ...failed.map((item) => `- **[${item.risk}] ${plain5(item.title)}**
   **Scenario:** ${plain5(item.scenario)}
   **What happened:** ${result(item).replace(/^Failed: /, "")}`),
-      ...failedChecks.map((check) => `- **[${check.risk}] ${check.id}: ${plain5(check.title)}** (checked by hand)
+      ...failedChecks2.map((check) => `- **[${check.risk}] ${check.id}: ${plain5(check.title)}** (checked by hand)
   **Expected:** ${plain5(check.expected)}
   **What happened:** ${plain5(check.result?.notes || "failed")}`)
     ].join("\n")}` : void 0,
@@ -17112,7 +17133,8 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const local = localHead !== void 0 || review.subject.kind === "uncommitted";
   const { counts, blocking } = review.verdict;
   const asks = counts["Should fix"];
-  const verdict = blocking ? "recommend requesting changes" : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
+  const failed = failedChecks(prose.manualChecks);
+  const verdict = blocking ? "recommend requesting changes" : failed.length ? `**${failedText(failed.length)}**; ${asks ? `**${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "no asks"}` : asks ? `nothing blocks; **${asks} ${asks === 1 ? "ask" : "asks"}** before approving` : "nothing blocks; no asks";
   const countLine2 = `${counts.Blocker} blockers \xB7 ${asks} should fix \xB7 ${counts["Test improvement"]} test improvements \xB7 ${counts["Follow-up"]} follow-ups`;
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain4(title)}
 **${countLine2}**: ${verdict}`;
@@ -17167,6 +17189,8 @@ ${entries.join("\n")}`);
     fastApproval ?? prose.header,
     ...verdictNotes,
     readingGuide ? guideMarkdown(readingGuide, guideLocation(review.subject, local), prose.focusReasons) + "\n\n---" : void 0,
+    failed.length ? `## Failed manual checks
+${failed.map((check) => `- **${check.id}** [${check.risk}] ${plain4(check.title)}${check.result?.notes ? `: ${plain4(check.result.notes)}` : ""}${check.result?.checkedBy ? ` (${plain4(check.result.checkedBy)})` : ""}`).join("\n")}` : void 0,
     ...actionable,
     ...coverage.length ? ["## Review coverage", ...coverage] : [],
     `## What this PR does
@@ -20970,8 +20994,20 @@ function buildSpec(db, repo, run3, name, host, { ledger: ledger2, ctx = specCont
   if (name === "report" && ctx.stages.some(({ stage, state }) => stage === "lenses" && state === "done")) {
     result.inputs.push(join26(result.workspace, OUTPUT.lenses));
   }
+  const failed = name === "report" && run3.incremental && previous ? failedBaselineChecks(db, previous) : [];
+  if (failed.length) {
+    Object.assign(result, { baselineFailedChecks: failed });
+    result.instructions.push(`baselineFailedChecks lists manual checks that failed in run ${previous.id}, the run this one compares against. Nothing turned them into findings, so carry each into this report's manualChecks (its steps and expected result are in previousWorkspace/review.json when it is still there), its title saying it failed in run ${previous.id}, for the reviewer to check again on this head; raise a finding as well only where the code shows the failure.`);
+  }
   if (!existsSync22(result.skillPath)) throw new Refused(`stage skill is missing: ${result.skillPath}`);
   return result;
+}
+function failedBaselineChecks(db, run3) {
+  try {
+    return checkResults(db, run3).filter((check) => check.status === "fail").map(({ id, title, risk, note: note2 }) => ({ id, title, risk, note: note2 }));
+  } catch {
+    return [];
+  }
 }
 function spec({ positionals, values: values2 }) {
   const [id, name] = positionals;
@@ -21008,6 +21044,7 @@ var init_stage_spec = __esm({
     init_evidence();
     init_settings();
     init_lifecycle();
+    init_manual();
     init_paths();
     init_run_records();
     init_run_lifecycle();
@@ -21771,8 +21808,8 @@ function pruneRevertWorktrees(log2 = console.log, minAgeMs = 60 * 60 * 1e3) {
   const ours = (name) => name.startsWith(REVERT_WORKTREE_PREFIX);
   let removed = 0;
   const stale = (p3) => olderThan(p3, minAgeMs);
-  const listed2 = git2(["worktree", "list", "--porcelain"]).split("\n").filter((l2) => l2.startsWith("worktree ")).map((l2) => l2.slice("worktree ".length)).filter((p3) => ours(p3.slice(p3.lastIndexOf("/") + 1)) && stale(p3));
-  for (const p3 of listed2) {
+  const listed3 = git2(["worktree", "list", "--porcelain"]).split("\n").filter((l2) => l2.startsWith("worktree ")).map((l2) => l2.slice("worktree ".length)).filter((p3) => ours(p3.slice(p3.lastIndexOf("/") + 1)) && stale(p3));
+  for (const p3 of listed3) {
     if (existsSync25(join30(p3, ".git"))) git2(["worktree", "remove", "--force", p3]);
     else rmSync6(p3, { recursive: true, force: true });
     removed++;
@@ -21785,7 +21822,7 @@ function pruneRevertWorktrees(log2 = console.log, minAgeMs = 60 * 60 * 1e3) {
     const owner = worktreeOwner(path2);
     if (owner !== void 0 && owner !== (commonDir ??= realpathSync5(git2(["rev-parse", "--path-format=absolute", "--git-common-dir"])))) continue;
     rmSync6(path2, { recursive: true, force: true });
-    if (!listed2.some((p3) => p3.endsWith(name))) removed++;
+    if (!listed3.some((p3) => p3.endsWith(name))) removed++;
   }
   if (removed) log2(`pruned ${removed} leftover review worktree(s)`);
   return removed;
@@ -21932,9 +21969,9 @@ function trimRun(root, id, log2 = console.log, opts = {}) {
   log2(`trimmed run ${id} to ${kept.filter((file) => existsSync25(join30(ws, file))).join(" + ")}${existsSync25(join30(ws, "issues")) ? " + unfiled issue drafts" : ""}`);
 }
 function openPrs(root, log2, env = process.env) {
-  let listed2;
+  let listed3;
   try {
-    listed2 = gh(["pr", "list", "--state", "open", "--limit", "1000", "--json", "number,headRefOid", "--jq", '.[] | "\\(.number) \\(.headRefOid)"'], {
+    listed3 = gh(["pr", "list", "--state", "open", "--limit", "1000", "--json", "number,headRefOid", "--jq", '.[] | "\\(.number) \\(.headRefOid)"'], {
       cwd: root,
       stderr: "pipe",
       timeout: 3e4,
@@ -21945,7 +21982,7 @@ function openPrs(root, log2, env = process.env) {
     log2(`cleanup skipped: could not list open PRs; no reviews were removed. ${reason}`);
     return null;
   }
-  const rows = listed2.split("\n").map((line) => line.trim().split(/\s+/)).filter((row) => row[0]).map(([n3, head, ...rest]) => [n3, head === "null" ? void 0 : head, rest]);
+  const rows = listed3.split("\n").map((line) => line.trim().split(/\s+/)).filter((row) => row[0]).map(([n3, head, ...rest]) => [n3, head === "null" ? void 0 : head, rest]);
   if (rows.length >= 1e3 || rows.some(([n3, head, rest]) => !/^[1-9]\d*$/.test(n3) || rest.length || head !== void 0 && !/^[0-9a-f]{40,64}$/.test(head))) {
     log2("cleanup skipped: could not get a complete list of open PRs");
     return null;
@@ -25843,6 +25880,8 @@ __export(post_exports, {
   confirmIssue: () => confirmIssue,
   confirmPost: () => confirmPost,
   confirmToken: () => confirmToken,
+  declineSend: () => declineSend,
+  declined: () => declined,
   ghApi: () => ghApi,
   ghPrUrl: () => ghPrUrl,
   issueDrafts: () => issueDrafts,
@@ -26120,6 +26159,7 @@ function issueDrafts(db, run3) {
   } catch {
     review = void 0;
   }
+  const declinedDrafts = new Set(declined(db, run3, "issue").map((action) => action.subject));
   return readdirSync7(dir).filter((name) => DRAFT_NAME.test(name)).sort().map((name) => {
     const text4 = readFileSync33(join40(dir, name), "utf8");
     let title;
@@ -26129,7 +26169,29 @@ function issueDrafts(db, run3) {
       title = "(no title line)";
     }
     const filed = FILED.exec(text4)?.[1];
-    return { name, title, ...filed ? { filed } : {}, findingIds: linkedFindings(review, name) };
+    return { name, title, ...filed ? { filed } : {}, findingIds: linkedFindings(review, name), ...declinedDrafts.has(name) ? { declined: true } : {} };
+  });
+}
+function declineSend(db, run3, kind, draft, who2) {
+  return transaction(db, () => {
+    assertActionable(db, run3, kind === "post" ? "decline the post" : "decline an issue draft");
+    if (kind === "post") {
+      if (!run3.config?.post || run3.pr <= 0) throw new Refused(`run ${run3.id} wasn't started with --post: there's no post to decline`);
+      if (declined(db, run3, "post").length) return `run ${run3.id}: the post was already declined`;
+      recordAction(db, run3, "post", null, { status: "declined", findingIds: [] }, who2);
+      return `run ${run3.id}: declined the post; \`reviewkit post ${run3.id}\` can still post it`;
+    }
+    const name = draft;
+    const file = join40(draftsDir(run3), name);
+    if (!DRAFT_NAME.test(name) || !existsSync30(file)) {
+      const left = issueDrafts(db, run3).map((entry) => entry.name);
+      throw new Refused(left.length ? `run ${run3.id} has no draft ${name}; its drafts are ${ids(left)}` : `run ${run3.id} has no issue drafts here`);
+    }
+    const filed = FILED.exec(readFileSync33(file, "utf8"))?.[1];
+    if (filed) throw new Refused(`issues/${name} is already filed: ${filed}`);
+    if (declined(db, run3, "issue").some((action) => action.subject === name)) return `run ${run3.id}: issues/${name} was already declined`;
+    recordAction(db, run3, "issue", name, { status: "declined" }, who2);
+    return `run ${run3.id}: declined issues/${name}; \`reviewkit issue ${run3.id} ${name}\` can still file it`;
   });
 }
 function issuePreview(db, run3, name, api = ghApi, lookup = ghPrUrl) {
@@ -26234,8 +26296,11 @@ function postMain({ positionals, values: values2 }) {
   if (values2.confirm !== void 0 && !token) usageError(`${POST_USAGE}
 --confirm needs the token a preview printed`);
   const json = values2.json === true;
+  if (values2.decline === true && (token !== void 0 || findingIds.length)) usageError(`${POST_USAGE}
+--decline declines the whole report's post, without --confirm or finding ids`);
   const { db, run: run3 } = openRun(id);
   try {
+    if (values2.decline === true) return console.log(declineSend(db, run3, "post", void 0, actionOrigin()));
     if (token !== void 0) {
       const sent = confirmPost(db, run3, findingIds, token, actionOrigin());
       return printSent(sent, json, `run ${run3.id}: posted on PR #${run3.pr}`);
@@ -26261,16 +26326,19 @@ function issueMain({ positionals, values: values2 }) {
   if (values2.confirm !== void 0 && (!token || name === void 0)) usageError(`${ISSUE_USAGE}
 --confirm needs a draft and the token its preview printed`);
   const json = values2.json === true;
+  if (values2.decline === true && (token !== void 0 || name === void 0)) usageError(`${ISSUE_USAGE}
+--decline needs a draft, without --confirm`);
   const { db, run: run3 } = openRun(id);
   try {
+    if (values2.decline === true) return console.log(declineSend(db, run3, "issue", name, actionOrigin()));
     if (name === void 0) {
       const drafts = issueDrafts(db, run3);
       if (json) return console.log(JSON.stringify({ run: run3.id, drafts }, null, 2));
       if (!drafts.length) return console.log(`run ${run3.id} has no issue drafts`);
-      const open = drafts.filter((draft) => !draft.filed).length;
+      const open = drafts.filter((draft) => !draft.filed && !draft.declined).length;
       console.log(`run ${run3.id}: ${drafts.length} issue draft${drafts.length === 1 ? "" : "s"}, ${open} not filed`);
       for (const draft of drafts) {
-        console.log(`  ${draft.name}  ${safeText(draft.title)}${draft.findingIds.length ? `  (${ids(draft.findingIds)})` : ""}${draft.filed ? `  filed: ${draft.filed}` : ""}`);
+        console.log(`  ${draft.name}  ${safeText(draft.title)}${draft.findingIds.length ? `  (${ids(draft.findingIds)})` : ""}${draft.filed ? `  filed: ${draft.filed}` : draft.declined ? "  declined" : ""}`);
       }
       return;
     }
@@ -26293,7 +26361,7 @@ function issueMain({ positionals, values: values2 }) {
     db.close();
   }
 }
-var ghApi, BODY_MAX, ISSUE_LABEL, ghPrUrl, SEGMENT, keyOf, decided, plain6, ids, IN_FLIGHT_MS, sameText, httpUrl, DRAFT_NAME, FILED, draftsDir, POST_USAGE, ISSUE_USAGE, between;
+var ghApi, BODY_MAX, ISSUE_LABEL, ghPrUrl, SEGMENT, keyOf, decided, plain6, ids, IN_FLIGHT_MS, sameText, httpUrl, DRAFT_NAME, FILED, draftsDir, declined, POST_USAGE, ISSUE_USAGE, between;
 var init_post = __esm({
   "scripts/review/post.ts"() {
     "use strict";
@@ -26330,8 +26398,9 @@ var init_post = __esm({
     DRAFT_NAME = /^[A-Za-z0-9_][\w.-]*\.md$/;
     FILED = /^Filed: (https?:\/\/\S+)/m;
     draftsDir = (run3) => join40(run3.root, run3.workspace, "issues");
-    POST_USAGE = "usage: reviewkit post <run> [<finding-id>\u2026] [--confirm <token>] [--json]";
-    ISSUE_USAGE = "usage: reviewkit issue <run> [<draft>] [--confirm <token>] [--json]";
+    declined = (db, run3, kind) => actionsOf(db, run3, [kind]).filter((action) => action.detail.status === "declined");
+    POST_USAGE = "usage: reviewkit post <run> [<finding-id>\u2026] [--confirm <token> | --decline] [--json]";
+    ISSUE_USAGE = "usage: reviewkit issue <run> [<draft>] [--confirm <token> | --decline] [--json]";
     between = (body) => ["----- begin -----", body.trimEnd(), "----- end -----"];
   }
 });
@@ -26417,9 +26486,11 @@ no such run. That is not "ReviewKit can't be reached".
 
 - \`reviewkit closeout <run>\`: the verdict, what it asks of the person, and
   where the full report is. A \`Waiting for you:\` line lists what the run
-  still asks of the person: manual checks without a result, failed checks,
-  issue drafts, a post they asked for. The run doesn't wait for them: offer
-  each once, in plain words, and do it only if they say so.
+  still asks of the person: manual checks without a result, issue drafts, a
+  post they asked for. The run doesn't wait for them: offer each once, in
+  plain words, and do it only if they say so (\`--decline\` on \`post\` or
+  \`issue\` when they don't want one sent). Failed manual checks are listed
+  with the verdict: an outcome, not a task.
 - \`reviewkit finding status <run>\`: each finding and its decision, with where
   it came from. With the PR number instead of the run, every run of the PR,
   merged.
@@ -46412,19 +46483,19 @@ var init_cli = __esm({
         load: () => Promise.resolve().then(() => (init_manual(), manual_exports))
       },
       post: {
-        usage: "post <run> [<finding-id>\u2026] [--confirm <token>] [--json]",
-        summary: "show the review, or chosen findings, as the PR comment it would post; --confirm <token> posts exactly that",
+        usage: "post <run> [<finding-id>\u2026] [--confirm <token> | --decline] [--json]",
+        summary: "show the review, or chosen findings, as the PR comment it would post; --confirm <token> posts exactly that, --decline drops a requested post",
         audience: "user",
         row: SEND_ROW,
-        options: { confirm: value, json: flag },
+        options: { confirm: value, decline: flag, json: flag },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_post(), post_exports))).postMain })
       },
       issue: {
-        usage: "issue <run> [<draft>] [--confirm <token>] [--json]",
-        summary: "list a run's issue drafts, or show one as the issue it would file; --confirm <token> files exactly that",
+        usage: "issue <run> [<draft>] [--confirm <token> | --decline] [--json]",
+        summary: "list a run's issue drafts, or show one as the issue it would file; --confirm <token> files exactly that, --decline leaves it unfiled",
         audience: "user",
         row: SEND_ROW,
-        options: { confirm: value, json: flag },
+        options: { confirm: value, decline: flag, json: flag },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_post(), post_exports))).issueMain })
       },
       guide: withForms({

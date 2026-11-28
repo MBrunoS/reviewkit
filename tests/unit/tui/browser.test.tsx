@@ -192,7 +192,8 @@ describe('report browser actions', () => {
     app.unmount()
     const home = render(<App source={source} home size={size} />)
     await settle()
-    expect(stripVTControlCharacters(home.lastFrame() ?? '').replace(/\s+/g, ' ')).toContain('waiting for you: 1 manual check')
+    // The verdict stays first on Home, the tasks after it (#158).
+    expect(stripVTControlCharacters(home.lastFrame() ?? '').replace(/\s+/g, ' ')).toMatch(/Open latest report \S+ request changes · ! for you: 1 manual/)
     home.unmount()
   })
 

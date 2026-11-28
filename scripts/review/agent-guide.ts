@@ -87,9 +87,11 @@ no such run. That is not "ReviewKit can't be reached".
 
 - \`reviewkit closeout <run>\`: the verdict, what it asks of the person, and
   where the full report is. A \`Waiting for you:\` line lists what the run
-  still asks of the person: manual checks without a result, failed checks,
-  issue drafts, a post they asked for. The run doesn't wait for them: offer
-  each once, in plain words, and do it only if they say so.
+  still asks of the person: manual checks without a result, issue drafts, a
+  post they asked for. The run doesn't wait for them: offer each once, in
+  plain words, and do it only if they say so (\`--decline\` on \`post\` or
+  \`issue\` when they don't want one sent). Failed manual checks are listed
+  with the verdict: an outcome, not a task.
 - \`reviewkit finding status <run>\`: each finding and its decision, with where
   it came from. With the PR number instead of the run, every run of the PR,
   merged.
