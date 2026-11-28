@@ -58,7 +58,6 @@ This is the metric for deciding what each review level keeps. Keep a stage at a 
 ```sh
 reviewkit status --verbose      # the table per level, after the finding outcomes
 reviewkit status --json          # stageYield
-reviewkit status --open         # tokens, findings and outcomes per stage on the analytics page
 ```
 
 For each level, and for each stage within it, `status --verbose` reports:
@@ -74,7 +73,7 @@ For each level, and for each stage within it, `status --verbose` reports:
 | Unique, unique accepted | Findings whose only recorded stage is this one, and how many of those were accepted: what the stage adds that no other stage raised. In the level's total, findings with exactly one stage. Never counted under `unattributed` |
 | Blockers, should fix | Findings in those categories. A finding withdrawn at finish has no category and counts in neither |
 | Time | The stage's wall time (`started_at` to `ended_at`, its last attempt) summed over the measured runs that recorded it. In the total, every stage's, so stages that ran at the same time count twice |
-| Time over attempts | Added with #152 (`timeMs`): the stage's time over every attempt, failed ones included, where the run recorded attempts, else its last attempt's; on the setup row, run start's time (also `setupMs`, on that row and the total). This is the time to read next to the tokens, which cover every attempt too; the analytics page shows it |
+| Time over attempts | Added with #152 (`timeMs`): the stage's time over every attempt, failed ones included, where the run recorded attempts, else its last attempt's; on the setup row, run start's time (also `setupMs`, on that row and the total). This is the time to read next to the tokens, which cover every attempt too |
 | Script time | The script work recorded under the stage (`script/render`, `script/checks`, and closeout's `script/usage` under finish) summed over the runs that recorded it. In the total, all script work, including the budget checkpoint's usage reads between stages |
 | Skipped | How often the stage was skipped, by kind of reason: `on-demand` (Standard's execute when the audit left nothing for it), `no-leads` (nearby with no leads), `budget`, `settings` (turned off, or the project can't run its app), `headless`, `trivial` and `other`. A stage the level never has, such as Standard's nearby, is not counted |
 
@@ -109,7 +108,6 @@ Routing sends small changes to Lite: the thresholds are in [How it works](how-it
 ```sh
 reviewkit status --verbose      # "Routing" and "Lite reviews" lines, after the stage yield
 reviewkit status --json          # lite, and each run's routing, liteSuggestion and escalates
-reviewkit status --open         # the "Lite: routed share and misses" view
 ```
 
 | Measure | Meaning |

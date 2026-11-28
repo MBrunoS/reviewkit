@@ -51,7 +51,7 @@ In Codex, use `$review` in place of `/reviewkit:review`; with Manual installatio
 
 To set ReviewKit up for a repository (optional, once), run `reviewkit init` in it, in a terminal. It starts your agent to draft `.reviewkit/` notes and config, and offer a PR template, or copies the prompt for you to paste into one. `reviewkit` is in your terminal with [Manual installation](docs/getting-started.md#manual-installation).
 
-In a terminal, `reviewkit help` lists the commands a person types: `ui` (the terminal UI: start, follow and read reviews, with this repository's history, your settings and `doctor` a key away; plain `reviewkit` in a terminal opens it), `init` (sets up this repository), `doctor` (is this machine and repository ready for a review, and what to fix), `status` (your reviews; `--verbose` for usage and outcomes, `--open` for an analytics page), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more. `reviewkit help agent` lists the plumbing the review skills run for you.
+In a terminal, `reviewkit help` lists the commands a person types: `ui` (the terminal UI: start, follow and read reviews, with this repository's history, your settings and `doctor` a key away; plain `reviewkit` in a terminal opens it), `init` (sets up this repository), `doctor` (is this machine and repository ready for a review, and what to fix), `status` (your reviews; `--verbose` for usage and outcomes, `--json` and `--csv` to export them), `review --headless` and `watch` (reviews without a session, for scripts and CI), and a few more. `reviewkit help agent` lists the plumbing the review skills run for you.
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 

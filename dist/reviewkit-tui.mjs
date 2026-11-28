@@ -20194,9 +20194,6 @@ function codeCloseout(review, reportPath, command) {
     `Full report command: ${command}`
   ].join("\n") + "\n";
 }
-function codePageLabels(review) {
-  return { heading: `Review: ${subjectLabel(review.subject)}${review.title ? `, ${review.title}` : ""}`, verdict: verdictLine(review), notCodeReview: null };
-}
 var singleLine;
 var init_delivery = __esm({
   "scripts/review/delivery.ts"() {
@@ -22394,9 +22391,7 @@ var init_report = __esm({
       closeout: (review, reportPath, command) => codeCloseout(review, reportPath, command),
       githubCheck: (review) => checkOf(review),
       exportRefusal: () => void 0,
-      pageLabels: (review) => codePageLabels(review),
-      layout: "findings",
-      pageLayout: { purposeRow: "Code review", summary: "What this change does", checks: "Check manually" }
+      layout: "findings"
     };
   }
 });
@@ -24325,13 +24320,7 @@ var init_testing_report = __esm({
       githubCheck: testingCheckOf,
       // An empty SARIF run reads as clean, and uploading one can close earlier ReviewKit alerts.
       exportRefusal: (format) => format === "github-check" ? void 0 : `reviewkit export: --${format} carries code findings; a ${TESTING_NAME} review has none. Use render, closeout or --github-check.`,
-      pageLabels: (review) => ({
-        heading: testingHeading(review).replace(/^# /, "").replace(/, $/, "").replace(/\\([\\`*_[\]|])/g, "$1").replace(/&(amp|lt|gt);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">" })[e]),
-        verdict: testingOutcome(review),
-        notCodeReview: NOT_A_CODE_REVIEW
-      }),
       layout: "cases",
-      pageLayout: { purposeRow: `${TESTING_NAME}: the change tried on the running app`, summary: "What it should do", checks: "Hand-off checklist", verdictClass: "qa" },
       outcome: (review) => ({
         text: `${TESTING_NAME}, not a code review \xB7 ${testingOutcome(review)}`,
         failed: (review.testing?.cases ?? []).some((c) => outcomeOf(c, review.manualChecks ?? []) === "failed") || (review.manualChecks ?? []).some((check2) => check2.result?.status === "fail")
@@ -24702,16 +24691,6 @@ var init_revert_job = __esm({
   }
 });
 
-// scripts/review/page.ts
-var init_page = __esm({
-  "scripts/review/page.ts"() {
-    "use strict";
-    init_args();
-    init_proc();
-    init_repo();
-  }
-});
-
 // scripts/review/pairs.ts
 var init_pairs = __esm({
   "scripts/review/pairs.ts"() {
@@ -24860,25 +24839,11 @@ var init_stats_export = __esm({
         "decision",
         "reason",
         "stages",
-        "dismissal_kind"
+        "dismissal_kind",
+        "track"
       ]
     };
     CSV_KINDS = Object.keys(CSV_COLUMNS);
-  }
-});
-
-// scripts/review/analytics.ts
-var init_analytics = __esm({
-  "scripts/review/analytics.ts"() {
-    "use strict";
-    init_target();
-    init_args();
-    init_repo();
-    init_run_context();
-    init_page();
-    init_db();
-    init_stats();
-    init_stats_export();
   }
 });
 
@@ -24892,9 +24857,8 @@ var init_stats = __esm({
     init_run_context();
     init_settled();
     init_db();
-    init_analytics();
     init_stats_export();
-    STATS_USAGE = `usage: reviewkit status [--verbose | --json | --csv ${CSV_KINDS.join("|")} | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]`;
+    STATS_USAGE = `usage: reviewkit status [--verbose | --json | --csv ${CSV_KINDS.join("|")}] [--since <date>] [--pr <n>] [--all-repos]`;
   }
 });
 

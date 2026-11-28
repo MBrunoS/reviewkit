@@ -37,6 +37,11 @@ interface CommandBase {
   /** Lines printed after the usage by `--help`: the flags, grouped by concept. */
   details?: readonly string[]
   options?: NonNullable<ParseArgsConfig['options']>
+  /**
+   * Flags the command no longer takes, and what replaced them. They still parse,
+   * so they get one line naming the replacement instead of "unknown option".
+   */
+  removed?: { options: NonNullable<ParseArgsConfig['options']>; instead: string }
   load: () => Promise<{ main: (args: Args) => void | Promise<void> }>
 }
 
@@ -181,8 +186,8 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
   },
   status: withForms({
     status: {
-      usage: 'status [<pr|run>] [--verbose] [--json | --line] | status [--verbose | --json | --csv runs|stages|findings | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]',
-      summary: "your reviews, or one PR's runs; --verbose for usage, --open for analytics",
+      usage: 'status [<pr|run>] [--verbose] [--json | --line] | status [--verbose | --json | --csv runs|stages|findings] [--since <date>] [--pr <n>] [--all-repos]',
+      summary: "your reviews, or one PR's runs; --verbose for usage, --json or --csv export",
       audience: 'user',
     },
     'status --record': {
@@ -191,7 +196,8 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
       audience: 'agent',
     },
   }, {
-    options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, html: flag, open: flag, out: value, since: value, pr: value, 'all-repos': flag },
+    options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, since: value, pr: value, 'all-repos': flag },
+    removed: { options: { html: flag, open: flag, out: value }, instead: 'export with `reviewkit status --json` or `reviewkit status --csv runs|stages|findings`, or see Usage in `reviewkit ui`' },
     load: async () => ({ main: (await import('./stage')).status }),
   }),
   ui: {
@@ -211,13 +217,9 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
       summary: 'print a finished review, even after cleanup',
       audience: 'user',
     },
-    'report --html': {
-      usage: 'report <run|pr> --html [--open] [--out <file>]',
-      summary: 'write a review as a self-contained web page; --open shows it',
-      audience: 'user',
-    },
   }, {
-    options: { final: flag, show: flag, 'verification-input': flag, host: value, html: flag, open: flag, out: value },
+    options: { final: flag, show: flag, 'verification-input': flag, host: value },
+    removed: { options: { html: flag, open: flag, out: value }, instead: 'read the review with `reviewkit ui <run>` or `reviewkit report <run> --show`' },
     load: () => import('./report'),
   }),
   finding: withForms({
@@ -458,10 +460,16 @@ export function helpText({ audience = 'user', all = false }: { audience?: Audien
   ].join('\n')
 }
 
-/** Parse a command's arguments against its options. Throws on an unknown or malformed flag. */
+/** Parse a command's arguments against its options and its removed ones. Throws on an unknown or malformed flag. */
 export function parseCommand(command: Command, argv: string[]): Args {
-  const { values, positionals } = parseArgs({ args: argv, options: command.options ?? {}, allowPositionals: true, strict: true })
+  const { values, positionals } = parseArgs({ args: argv, options: { ...command.options, ...command.removed?.options }, allowPositionals: true, strict: true })
   return { values: values as Args['values'], positionals }
+}
+
+/** The one line refusing the first removed flag `args` has, naming what replaced it; undefined when it has none. */
+export function removedFlagLine(name: string, command: Command, args: Args): string | undefined {
+  const flag = Object.keys(command.removed?.options ?? {}).find((option) => args.values[option] !== undefined)
+  return flag && `reviewkit ${name}: --${flag} was removed; ${command.removed!.instead}`
 }
 
 const HELP_FLAGS = new Set(['--help', '-h'])
@@ -471,7 +479,7 @@ const HELP_FLAGS = new Set(['--help', '-h'])
  * not as the value of a string option (`--intent -h`) or after `--`.
  */
 function wantsHelp(command: Command, argv: string[]): boolean {
-  const options = command.options ?? {}
+  const options = { ...command.options, ...command.removed?.options }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--') return false
@@ -546,6 +554,11 @@ async function run(argv: string[]): Promise<void> {
     // Node appends advice about `--` to every unknown-option message; keep the first sentence.
     const message = (error as Error).message.replace(/\. To specify a positional argument[\s\S]*$/, '')
     console.error(`reviewkit ${sub ? `${name} ${sub}` : name}: ${message}\nusage: reviewkit ${command.usage}`)
+    process.exit(2)
+  }
+  const removed = removedFlagLine(name, command, args)
+  if (removed) {
+    console.error(removed)
     process.exit(2)
   }
   const { main } = await command.load()

@@ -462,7 +462,7 @@ export const CSV_COLUMNS = {
   findings: [
     'repository', 'run', 'pr', 'head', 'level', 'incremental', 'finding_id', 'category', 'risk', 'rule',
     'path', 'start_line', 'end_line', 'quote', 'verification', 'models', 'status', 'decision', 'reason', 'stages',
-    'dismissal_kind',
+    'dismissal_kind', 'track',
   ],
 } as const
 export type CsvKind = keyof typeof CSV_COLUMNS
@@ -532,7 +532,7 @@ function stageCells(run: StatsRun): Cell[][] {
 const findingCells = (run: StatsRun): Cell[][] => (run.findings?.items ?? []).map((f) => [
   run.repository, run.id, run.pr, run.head, run.level, run.incremental, f.findingId, f.category, f.risk, f.rule,
   f.path, f.startLine, f.endLine, f.quote, f.verification, join(f.models), f.status, f.decision, f.reason, join(f.stages ?? []),
-  f.dismissalKind,
+  f.dismissalKind, f.track,
 ])
 
 /** One CSV table of the export: a header row, then a row per run, per run stage, or per finding. */

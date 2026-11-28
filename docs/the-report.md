@@ -6,7 +6,7 @@
 
 A [QA mode](testing-a-change.md) run writes a QA report instead, with cases and results and no verdict line.
 
-Use `reviewkit status` to find a finished review and `reviewkit report <run> --show` to print it, even after cleanup removes the run folder. `reviewkit report <run> --open` shows it as a web page instead ([below](#the-review-as-a-web-page)). The current renderer rebuilds the report from the database. Its output matches the original byte for byte within the same ReviewKit version and can change when the renderer changes. Older reports imported from disk are printed from their saved Markdown.
+Use `reviewkit status` to find a finished review and `reviewkit report <run> --show` to print it, even after cleanup removes the run folder. `reviewkit ui <run>` browses it full screen instead ([below](#the-review-in-a-terminal)). The current renderer rebuilds the report from the database. Its output matches the original byte for byte within the same ReviewKit version and can change when the renderer changes. Older reports imported from disk are printed from their saved Markdown.
 
 ## The header
 
@@ -19,7 +19,7 @@ Skipped: nearby (turned off in your reviewkit settings)
 Independent verification: 2 checked, 1 refuted
 ```
 
-- **The verdict line** answers "can this merge?" at a glance. Its counts keep the plural even for one ("1 test improvements"), so a saved `report.md` re-renders byte for byte; closeout and the web page say "1 test improvement". With any Blocker it reads "recommend requesting changes"; with only Should fix items, "n asks before approving"; otherwise "no asks". It's advisory, never an approval or a rejection.
+- **The verdict line** answers "can this merge?" at a glance. Its counts keep the plural even for one ("1 test improvements"), so a saved `report.md` re-renders byte for byte; closeout and the adapters say "1 test improvement". With any Blocker it reads "recommend requesting changes"; with only Should fix items, "n asks before approving"; otherwise "no asks". It's advisory, never an approval or a rejection.
 - **Looks ready for a quick approval** or **Needs a closer look** can appear immediately after the verdict on automatically routed Lite PR reviews. Enable the experiment with `"liteFastApproval": true` in your [user settings](configuration.md). The setting defaults to off and is captured at run start. Ready requires checked claims, no Blocker or Should fix, no removed behaviour or risk signal, and changed source lines linked to changed test assertions. Lite inspects the tests without running them. When a check fails or evidence is incomplete, the line gives the first reason and suggests `--standard` when deeper review can help. The line replaces Lite's optional escalation header while enabled. It remains advisory.
 - **Intent** is how clear the PR's description and linked issue were. A vague intent gives a vague plan, and the report says so.
 - **Plan, Tests, Executed and Not run here** count what was planned, what the PR's tests prove, what was probed on a running app, and what nothing here could run.
@@ -126,29 +126,7 @@ It checks the shape, not whether the evidence is convincing. That part is still 
 
 ## The review in a terminal
 
-`reviewkit ui [<run|pr>]`, or plain `reviewkit` in a terminal, shows the same review full screen: the verdict first, then the findings by category, the reading guide and, for a QA run, the hand-off. Keys file or dismiss a finding as `reviewkit finding file|dismiss` do, and `c`/`C` copy one finding or all of them as Markdown. It reads `review.json` as the state database keeps it, never `report.md`. See [tui.md](tui.md).
-
-## The review as a web page
-
-`report.md` is long. `reviewkit report <run|pr> --html` writes the same review as one self-contained HTML page, and `--open` opens it. `--open` and `--out <file>` each imply `--html`, so `reviewkit report 42 --out pr42.html` writes the page too. The page can't be combined with `--show`, `--final` or `--verification-input`. With a PR number it takes the PR's newest finished run (or, before any finished, the newest run that has a `review.json`).
-
-```sh
-reviewkit report 42 --open                  # the newest finished review of PR 42, opened in the browser
-reviewkit report 42-3 --html                # that run's page; prints the path
-reviewkit report 42-3 --out pr42.html      # --out alone writes the page there
-```
-
-The page is built from `review.json` and the run's metadata in the state database only, so it says what `report.md`, `closeout` and the adapters say. It needs a complete review, v0.7 or later ([review-spec.md](review-spec.md)); for an older one, `reviewkit report <run> --show` prints its saved report. `review.json` is checked against the run as `closeout` checks it, but `report.md` isn't read: the page works after `report.md` is edited or removed.
-- **Header:** the target with its base and head, the level and purpose, the verdict line, how the level was chosen (routing's reason, or the flag that overrode it), and the cost: the saved usage record's tokens by category and the run's budget. A QA run carries the "Not a code review" banner and its outcome line instead of a verdict.
-- **Findings** (code reviews): grouped by category and sorted by risk, collapsed to their titles. Each expands to what happens, the evidence, why, the fix, any verification and its source: a GitHub link pinned to the reviewed commit, or a `path:line` when GitHub doesn't have the head (as in the Markdown). Filter by category, file and status: the lifecycle status (new, still there) and the reviewer's decision (filed, dismissed) from [finding-lifecycle.md](finding-lifecycle.md), or disputed.
-- **Reading guide** (code reviews): files by group with their evidence and a changed-lines bar, all bars on one scale.
-- **Plan and probes** (QA runs): each case with how it was tried and what happened.
-- **Check manually / Hand-off checklist:** each manual check with a checkbox per step. Ticks are kept in the browser's `localStorage` only: never sent anywhere, and never written back to `review.json` or `checklist.md`. Record results in `checklist.md` as before.
-- **Coverage and stages**, collapsed: whether required work was done, what was not checked, skipped stages and their reasons, every stage's state, the revert check's verdicts (while `revert-check.json` is still in the workspace) and the coverage notes.
-
-The page follows the same rules as [the analytics page](analytics-page.md): the data is embedded as JSON and drawn by inline JavaScript and CSS, a `Content-Security-Policy` blocks every request, and it follows the system's light or dark setting. Every text from the review is escaped. A link is made only to an `http(s)` address: source locations and the pull request on the review's GitHub host, `http(s)` links in the report's own lines, and review threads on that same host. Any other address, such as a `javascript:` one, is shown as text. Links open only when you click them.
-
-By default it goes to the per-user data folder, `<data folder>/reports/review-<repository>-<hash>-<run>.html`, where `<hash>` is a short hash of the repository key that keeps keys like `a/b` and `a-b` apart, beside the analytics page, which then links each run to its page. As with the analytics page, a path inside the checkout that git doesn't ignore is refused, and a headless review can't write one.
+`reviewkit ui [<run|pr>]`, or plain `reviewkit` in a terminal, shows the same review full screen: the verdict first, then the findings by category, the reading guide and, for a QA run, the hand-off. Keys file or dismiss a finding as `reviewkit finding file|dismiss` do, and `c`/`C` copy one finding or all of them as Markdown. It reads `review.json` as the state database keeps it, never `report.md`. See [tui.md](tui.md). ReviewKit writes no web page of a review; to use one in another tool, read its `review.json`, `render` it or `export` it ([stats-export.md](stats-export.md#the-integration-surface)).
 
 ## What a review costs
 

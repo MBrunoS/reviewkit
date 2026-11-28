@@ -8,7 +8,7 @@
  * unknown). So it costs more the more such runs a repository has; it's still
  * cheap enough for a screen to call on a visit.
  *
- * The numbers are the ones `reviewkit status --verbose` and the analytics page
+ * The numbers are the ones `reviewkit status --verbose` and `status --json`
  * show, from the same sources:
  *
  *   tokens     each finished run's saved usage record (usage_collections), summed by level and stage
@@ -31,7 +31,7 @@ export interface TokenCount {
   calls: number
   /** By category: full-price input, cache writes, cache reads, output. */
   tokens: Tokens
-  /** Everything the model read: input plus cache writes and reads (`inputOf`), what the analytics' stage yield counts. */
+  /** Everything the model read: input plus cache writes and reads (`inputOf`), what the stats export's stage yield counts. */
   inputTokens: number
 }
 
@@ -96,7 +96,7 @@ export interface RepoOverview {
   /**
    * Tokens of finished runs, QA runs included, as `status --verbose` counts
    * them. Usage saved for runs that never finished (abandoned, interrupted,
-   * active) is left out, as it is from the status summary and the analytics.
+   * active) is left out, as it is from the status summary and its export.
    */
   tokens: {
     runs: { measured: number; unmeasured: number }
