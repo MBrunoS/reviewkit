@@ -719,7 +719,8 @@ describe('summarize', () => {
       ]),
       'rollout-x.jsonl',
     )
-    expect(s.events.map((e) => e.kind === 'call' && e.result)).toEqual(['PR #7 has no commits since the last completed review (abc).', 'done'])
+    // A call that doesn't name the CLI keeps only ReviewKit's reply lines of what it printed (#168): here, none.
+    expect(s.events.map((e) => e.kind === 'call' && e.result)).toEqual(['PR #7 has no commits since the last completed review (abc).', ''])
     expect(summarize([s], 7)).toBeNull()
   })
 

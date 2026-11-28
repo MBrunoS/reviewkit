@@ -9,23 +9,25 @@
  *
  * Each log is streamed line by line and its parser's state cached per file
  * (log-cache.ts): a measurement parses only the bytes appended since the last.
- * The parsers keep what attribution needs, and their state is plain JSON:
- * events in order, and the maps that later lines update (a streamed reply's
- * usage by message id, calls by tool-use or call id, running shells) as
- * indexes into them.
+ * The parsers keep only what attribution and trace-check read of each event
+ * (log-reduce.ts), and save it as records appended to the cache, with a small
+ * state beside them; the maps that later lines update (a streamed reply's
+ * usage by message id, calls by tool-use or call id) are rebuilt from the
+ * records.
  *
  * **Claude server tools.** A reply's top-level usage counts only its own
  * iterations. A server tool's model call inside it, such as the advisor's
  * (`usage.iterations[]` of type `advisor_message`), counts as its own call with
  * role `advisor` and the iteration's model, under the reply's stage.
  */
-import { NON_PR_KEY } from './target'
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { STAGES as RUN_STAGES } from './runs'
 import type { Run } from './run-records'
 import { logCacheDir, parserCode, pruneLogCache, readLog, type LineParser, type LogCache, type LogFormat } from './log-cache'
+import { callHash, callResult, CONTENT_READ, FINISH_WINDOW, keptInput, keptPrompt, OUTPUT_HEAD, REPLY_LINE } from './log-reduce'
+
+export { CLI, keptOutput, RUN_ID, RUN_STEM, STAGE_NAMES } from './log-reduce'
 
 export interface Tokens {
   /** Input sent at full price (not read from or written to the cache). */
@@ -39,10 +41,12 @@ export type LogEvent =
   | { kind: 'prompt'; ts: string; text: string }
   | {
     kind: 'call'; ts: string; text: string; msg?: string; /** The start of what the call printed, when the log has it. */ result?: string
-    /** The tool's name and its arguments as logged, for `trace-check`. */
+    /** The tool's name and its arguments, as kept (log-reduce.ts: without what they write into files), for `trace-check`. */
     name?: string; input?: unknown
     /** The directory the call ran in, when the log says (Claude logs it on every line). */
     cwd?: string
+    /** When the arguments lost anything: a hash of them as logged, which tells apart calls that now read the same. */
+    hash?: string
   }
   | { kind: 'usage'; ts: string; model: string; tokens: Tokens; msg?: string; /** A server-side tool's own model call inside the message (Claude's `advisor`), counted apart. */ role?: string }
 
@@ -164,17 +168,147 @@ function claudeTokens(u: unknown): Tokens {
   }
 }
 
-/** Where an event sits in a saved state: its stream (Claude) and index. */
-type Place = [number, number]
+/**
+ * What the cache saves of a parser (log-cache.ts): records appended at each
+ * save, and a small state rewritten each time. A record is a stream (Claude),
+ * an event as it stood when saved, with the id later lines find it by (a
+ * reply's message id, a call's tool-use or call id) and a Codex `write_stdin`
+ * call's polled sessions, or an update: an event saved earlier, changed since
+ * (a streamed reply's later usage, a call's result), written again whole.
+ * Restoring replays them in order, so the maps later lines update are rebuilt
+ * from the records rather than saved.
+ *
+ * Records are arrays, their fields by position, since reading them back is
+ * most of a warm measurement's time (#168):
+ *   - Claude: `[stream id, 1?]` a stream (1: a subagent's), `[stream, event, key?]`
+ *     a new event, `[-1, index, event]` an update.
+ *   - Codex: `[0, event, key?, polls?]` a new event, `[-1, index, event]` an update.
+ *   - A key of 1 is the event's own message id.
+ */
+type SavedRecord = unknown[]
 
-/** A Claude call as saved: its text is rebuilt from its input. */
-const withoutText = ({ text: _text, ...call }: Call): Omit<Call, 'text'> => call
+/** Which of a parser's events a save has written, and which of those changed since. */
+class Saves {
+  events = 0
+  readonly changed = new Set<number>()
+  /** `Before` past the last event saved: where the next save's records start from. */
+  before: Before = {}
+  touch(i: number) {
+    if (i < this.events) this.changed.add(i)
+  }
+  /** The updates to write, oldest first, and from where the new events start. */
+  take(whole: boolean, count: number): { updates: number[]; from: number; before: Before } {
+    const out = { updates: whole ? [] : [...this.changed].sort((a, b) => a - b), from: whole ? 0 : this.events, before: whole ? {} : this.before }
+    this.before = out.before
+    this.events = count
+    this.changed.clear()
+    return out
+  }
+}
+
+/** Absent fields as `null`, and none at the end. */
+function trimmed(fields: unknown[]): unknown[] {
+  let n = fields.length
+  while (n && fields[n - 1] === null) n--
+  return n === fields.length ? fields : fields.slice(0, n)
+}
+
+/**
+ * What a record's event leaves out because the event before it in the log
+ * (by the order the parser made them) had it: its time, its message id, and
+ * a call's directory, the last call's. Claude logs a reply's usage and its
+ * calls on the same line, and the directory on every line.
+ */
+interface Before { ts?: string; msg?: string; cwd?: string }
+
+/**
+ * An event as a record holds it: `[0, ts, text]` a prompt, `[1, ts, model,
+ * input, cacheWrite, cacheRead, output, msg, role]` a usage, `[2, ts, msg,
+ * name, cwd, result, hash, text, [input]]` a call. Absent fields are null;
+ * with `before`, a time, message id or directory the same as before is 0.
+ * `keepText`, `keepInput`: whether the call's text and arguments are saved,
+ * or rebuilt from the other.
+ */
+function packed(e: LogEvent, before: Before | undefined, keepText: boolean, keepInput: boolean): unknown[] {
+  const ts = before && e.ts === before.ts ? 0 : e.ts
+  if (before) before.ts = e.ts
+  if (e.kind === 'prompt') return [0, ts, e.text]
+  const msg = e.msg === undefined ? null : before && e.msg === before.msg ? 0 : e.msg
+  if (before && e.msg !== undefined) before.msg = e.msg
+  if (e.kind === 'usage') {
+    const t = e.tokens
+    return trimmed([1, ts, e.model, t.input, t.cacheWrite, t.cacheRead, t.output, msg, e.role ?? null])
+  }
+  const cwd = e.cwd === undefined ? null : before && e.cwd === before.cwd ? 0 : e.cwd
+  if (before && e.cwd !== undefined) before.cwd = e.cwd
+  return trimmed([2, ts, msg, e.name ?? null, cwd, e.result ?? null, e.hash ?? null,
+    keepText ? e.text : null, keepInput && 'input' in e ? [e.input] : null])
+}
+
+const isField = (x: unknown) => x === undefined || x === null || typeof x === 'string'
+/** A field `packed` may have left out: 0, the one before, else as saved. */
+function sameAs(x: unknown, before: Before | undefined, key: keyof Before): unknown {
+  if (x !== 0) return x
+  if (!before || before[key] === undefined) throw new Error('bad event')
+  return before[key]
+}
+
+/**
+ * An event from its record, checked enough that a damaged cache can't give
+ * wrong counts; `before` as `packed` had it, and moved on past this event. A
+ * call saved without its text or arguments gets them from `text` or
+ * `input`. Written out field by field: it runs once per event on every warm
+ * measurement.
+ */
+function unpacked(raw: unknown, before: Before | undefined, text?: (input: unknown) => string, input?: (text: string) => unknown): LogEvent {
+  if (!isArray(raw)) throw new Error('bad event')
+  const ts = sameAs(raw[1], before, 'ts')
+  if (typeof ts !== 'string') throw new Error('bad event')
+  if (before) before.ts = ts
+  if (raw[0] === 0 && typeof raw[2] === 'string' && raw.length === 3) return { kind: 'prompt', ts, text: raw[2] }
+  const msg = sameAs(raw[2 + (raw[0] === 1 ? 5 : 0)], before, 'msg')
+  if (!isField(msg)) throw new Error('bad event')
+  if (before && typeof msg === 'string') before.msg = msg
+  if (raw[0] === 1) {
+    // By index, not destructured: this runs for every usage event.
+    const model = raw[2], i = raw[3], w = raw[4], r = raw[5], o = raw[6], role = raw[8]
+    if (typeof model !== 'string' || typeof i !== 'number' || typeof w !== 'number' || typeof r !== 'number' || typeof o !== 'number' ||
+      !isField(role) || raw.length > 9) throw new Error('bad event')
+    const e: Usage = { kind: 'usage', ts, model, tokens: { input: i, cacheWrite: w, cacheRead: r, output: o } }
+    if (typeof msg === 'string') e.msg = msg
+    if (typeof role === 'string') e.role = role
+    return e
+  }
+  const name = raw[3], result = raw[5], hash = raw[6], saved = raw[7], args = raw[8]
+  const cwd = sameAs(raw[4], before, 'cwd')
+  if (raw[0] !== 2 || raw.length > 9 || !isField(name) || !isField(cwd) || !isField(result) || !isField(hash) || !isField(saved) ||
+    !(args === undefined || args === null || (isArray(args) && args.length === 1))) throw new Error('bad event')
+  if (before && typeof cwd === 'string') before.cwd = cwd
+  const call: Call = { kind: 'call', ts, text: '' }
+  if (typeof msg === 'string') call.msg = msg
+  if (typeof name === 'string') call.name = name
+  if (isArray(args)) call.input = args[0]
+  else if (input && typeof saved === 'string') call.input = input(saved)
+  if (typeof saved === 'string') call.text = saved
+  else if (text) call.text = text(call.input)
+  else throw new Error('bad event')
+  if (typeof cwd === 'string') call.cwd = cwd
+  if (typeof result === 'string') call.result = result
+  if (typeof hash === 'string') call.hash = hash
+  return call
+}
+
+const records = (raw: unknown): unknown[][] => {
+  if (!isArray(raw) || !raw.every(isArray)) throw new Error('bad records')
+  return raw
+}
+
+/** Claude's call text is its input as JSON: saved once, rebuilt on restore. So, most often, is Codex's. */
+const claudeText = (input: unknown) => JSON.stringify(input ?? {})
+const claudePacked = (e: LogEvent, before?: Before) => packed(e, before, false, true)
+const optional = (x: Json, key: string, type: 'string' | 'object') => x[key] === undefined || (type === 'object' ? isObject(x[key]) : typeof x[key] === type)
 
 interface ClaudeState {
-  streams: { id: string; subagent?: true; events: (LogEvent | Omit<Call, 'text'>)[] }[]
-  /** Usage events by the id their later lines update, and calls by tool-use id. */
-  usage: [string, ...Place][]
-  calls: [string, ...Place][]
   sessionId?: string
   unrecognised: number
 }
@@ -187,11 +321,24 @@ interface ClaudeState {
  * counted once, with the last usage seen. A tool's result fills in its call.
  */
 export class ClaudeLog implements LineParser {
-  private streams = new Map<string, { id: string; subagent?: true; events: LogEvent[] }>()
-  private usageById = new Map<string, Usage>()
-  private callById = new Map<string, Call>()
+  private streams: { id: string; subagent?: true; events: LogEvent[] }[] = []
+  private streamAt = new Map<string, number>()
+  /** Every event, in the order made, with its stream and the id later lines find it by. */
+  private made: LogEvent[] = []
+  private madeIn: number[] = []
+  private keys: (string | undefined)[] = []
+  /**
+   * Usage events by the id their later lines update, and calls by tool-use
+   * id: indexes into `made`. Built from `keys` when a restored log gets new
+   * lines: a warm read with nothing appended never needs them.
+   */
+  private usageById = new Map<string, number>()
+  private callById = new Map<string, number>()
+  private indexed = true
   /** The first sessionId logged: every stream of the file is that conversation's. */
   private sessionId: string | undefined
+  private saves = new Saves()
+  private savedStreams = 0
   unrecognised = 0
 
   constructor(readonly id: string) {}
@@ -206,6 +353,7 @@ export class ClaudeLog implements LineParser {
       this.unrecognised++
       return
     }
+    if (!this.indexed) this.index()
     if (this.sessionId === undefined && typeof raw.sessionId === 'string') this.sessionId = raw.sessionId
     const d = claudeEntry(raw)
     if (!d) {
@@ -220,13 +368,16 @@ export class ClaudeLog implements LineParser {
     if (d.type === 'user') {
       for (const b of list(d.message?.content)) {
         const use = prop(b, 'type') === 'tool_result' ? str(prop(b, 'tool_use_id')) : undefined
-        const call = use === undefined ? undefined : this.callById.get(use)
-        if (call) call.result = resultText(prop(b, 'content'))
+        const at = use === undefined ? undefined : this.callById.get(use)
+        if (at === undefined) continue
+        const call = this.made[at] as Call
+        call.result = callResult(call, resultText(prop(b, 'content')))
+        this.saves.touch(at)
       }
     }
     const said = claudePrompt(d)
     if (said !== null) {
-      this.stream(d).events.push({ kind: 'prompt', ts, text: said })
+      this.push(d, { kind: 'prompt', ts, text: keptPrompt(said) })
       return
     }
     if (d.type !== 'assistant' || !d.message) return
@@ -237,11 +388,10 @@ export class ClaudeLog implements LineParser {
       const u = m.usage
       const record = (id: string | undefined, ev: Usage) => {
         const seen = id ? this.usageById.get(id) : undefined
-        if (seen) seen.tokens = ev.tokens
-        else {
-          if (id) this.usageById.set(id, ev)
-          this.stream(d).events.push(ev)
-        }
+        if (seen !== undefined) {
+          (this.made[seen] as Usage).tokens = ev.tokens
+          this.saves.touch(seen)
+        } else this.push(d, ev, id || undefined)
       }
       record(key, { kind: 'usage', ts, model, tokens: claudeTokens(u), ...(key !== undefined ? { msg: key } : {}) })
       // The top-level usage adds up the reply's own iterations ("message") only. A server
@@ -258,23 +408,43 @@ export class ClaudeLog implements LineParser {
     }
     for (const b of list(m.content)) {
       if (prop(b, 'type') !== 'tool_use') continue
-      const input = prop(b, 'input')
+      const name = String(prop(b, 'name') ?? '')
+      const logged = prop(b, 'input')
+      const input = keptInput(name, logged)
       const call: Call = {
-        kind: 'call', ts, text: JSON.stringify(input ?? {}), ...(key !== undefined ? { msg: key } : {}), name: String(prop(b, 'name') ?? ''),
+        kind: 'call', ts, text: claudeText(input), ...(key !== undefined ? { msg: key } : {}), name,
         ...(input !== undefined ? { input } : {}), ...(d.cwd !== undefined ? { cwd: d.cwd } : {}),
+        ...(input !== logged ? { hash: callHash(claudeText(logged)) } : {}),
       }
-      const use = str(prop(b, 'id'))
-      if (use !== undefined) this.callById.set(use, call)
-      this.stream(d).events.push(call)
+      this.push(d, call, str(prop(b, 'id')))
     }
   }
 
-  private stream(d: ClaudeEntry) {
+  /** Add an event to its stream; `key`: the id later lines find it by. */
+  private push(d: ClaudeEntry, e: LogEvent, key?: string) {
     const inSubagentFile = /\/subagents\//.test(this.id)
-    const key = d.isSidechain && !inSubagentFile ? `${this.id}#${d.agentId ?? 'sidechain'}` : this.id
-    let s = this.streams.get(key)
-    if (!s) this.streams.set(key, (s = { id: key, ...(key !== this.id || inSubagentFile ? { subagent: true as const } : {}), events: [] }))
-    return s
+    const id = d.isSidechain && !inSubagentFile ? `${this.id}#${d.agentId ?? 'sidechain'}` : this.id
+    let s = this.streamAt.get(id)
+    if (s === undefined) {
+      this.streamAt.set(id, (s = this.streams.length))
+      this.streams.push({ id, ...(id !== this.id || inSubagentFile ? { subagent: true as const } : {}), events: [] })
+    }
+    this.add(s, e, key)
+  }
+
+  private add(s: number, e: LogEvent, key: string | undefined) {
+    this.streams[s].events.push(e)
+    const i = this.made.push(e) - 1
+    this.madeIn.push(s)
+    this.keys.push(key)
+    if (key !== undefined && this.indexed) (e.kind === 'usage' ? this.usageById : this.callById).set(key, i)
+  }
+
+  private index() {
+    this.keys.forEach((key, i) => {
+      if (key !== undefined) (this.made[i].kind === 'usage' ? this.usageById : this.callById).set(key, i)
+    })
+    this.indexed = true
   }
 
   /** The conversation the file belongs to: its first sessionId, else, for a subagent's file, its session's file. */
@@ -285,62 +455,57 @@ export class ClaudeLog implements LineParser {
   /** The file's streams. Subagent entries carry their parent's sessionId; without one, a subagent file (`<session>/subagents/agent-x.jsonl`) belongs to `<session>.jsonl`. */
   output(): LogStream[] {
     const session = this.session()
-    return [...this.streams.values()].filter((s) => s.events.length)
+    return this.streams.filter((s) => s.events.length)
       .map(({ id, subagent, events }) => ({ id, tool: 'claude' as const, session, ...(subagent ? { subagent } : {}), events }))
   }
 
-  save(): ClaudeState {
-    const streams = [...this.streams.values()]
-    const places = new Map<LogEvent, Place>()
-    streams.forEach((s, i) => s.events.forEach((e, j) => places.set(e, [i, j])))
-    const placed = <E extends LogEvent>(map: Map<string, E>) => [...map].map(([id, e]): [string, ...Place] => [id, ...places.get(e)!])
-    // A call's text is its input as JSON (a Write's whole content, twice): saved once, rebuilt on restore.
-    const saved = streams.map((s) => ({ ...s, events: s.events.map((e) => (e.kind === 'call' ? withoutText(e) : e)) }))
-    return {
-      streams: saved, usage: placed(this.usageById), calls: placed(this.callById),
-      ...(this.sessionId !== undefined ? { sessionId: this.sessionId } : {}), unrecognised: this.unrecognised,
+  save(whole: boolean): { state: ClaudeState; records: SavedRecord[] } {
+    const out: SavedRecord[] = []
+    for (let i = whole ? 0 : this.savedStreams; i < this.streams.length; i++) {
+      const { id, subagent } = this.streams[i]
+      out.push(subagent ? [id, 1] : [id])
     }
+    this.savedStreams = this.streams.length
+    const { updates, from, before } = this.saves.take(whole, this.made.length)
+    for (const i of updates) out.push([-1, i, claudePacked(this.made[i])])
+    for (let i = from; i < this.made.length; i++) {
+      const e = this.made[i]
+      const k = this.keys[i]
+      const event = claudePacked(e, before)
+      out.push(k === undefined ? [this.madeIn[i], event] : [this.madeIn[i], event, e.kind !== 'prompt' && k === e.msg ? 1 : k])
+    }
+    return { state: { ...(this.sessionId !== undefined ? { sessionId: this.sessionId } : {}), unrecognised: this.unrecognised }, records: out }
   }
 
-  static restore(id: string, raw: unknown): ClaudeLog {
+  static restore(id: string, raw: unknown, saved: unknown): ClaudeLog {
     const log = new ClaudeLog(id)
-    if (!isObject(raw) || !isArray(raw.streams) || !Number.isSafeInteger(raw.unrecognised)) throw new Error('not a Claude log state')
-    const streams = raw.streams.map((s) => {
-      if (!isObject(s) || typeof s.id !== 'string' || (s.subagent !== undefined && s.subagent !== true)) throw new Error('bad stream')
-      const events = list(s.events).map((e) => (isObject(e) && e.kind === 'call' && e.text === undefined ? { ...e, text: JSON.stringify(e.input ?? {}) } : e))
-      return { id: s.id, ...(s.subagent ? { subagent: true as const } : {}), events: savedEvents(isArray(s.events) ? events : s.events) }
-    })
-    for (const s of streams) log.streams.set(s.id, s)
-    const find = (entry: unknown, kind: LogEvent['kind']) => {
-      if (!isArray(entry) || entry.length !== 3 || typeof entry[0] !== 'string' || typeof entry[1] !== 'number' || typeof entry[2] !== 'number') {
-        throw new Error('bad place')
+    if (!isObject(raw) || !Number.isSafeInteger(raw.unrecognised) || !optional(raw, 'sessionId', 'string')) throw new Error('not a Claude log state')
+    log.indexed = false
+    const before: Before = {}
+    for (const r of records(saved)) {
+      if (typeof r[0] === 'string') {
+        if (r.length > 2 || (r[1] !== undefined && r[1] !== 1) || log.streamAt.has(r[0])) throw new Error('bad stream')
+        log.streamAt.set(r[0], log.streams.length)
+        log.streams.push({ id: r[0], ...(r[1] ? { subagent: true as const } : {}), events: [] })
+      } else if (r[0] === -1) {
+        const at = typeof r[1] === 'number' ? log.made[r[1]] : undefined
+        const e = unpacked(r[2], undefined, claudeText)
+        if (!at || at.kind !== e.kind || r.length !== 3) throw new Error('bad update')
+        Object.assign(at, e)
+      } else {
+        const e = unpacked(r[1], before, claudeText)
+        const key = r[2] === 1 && e.kind !== 'prompt' ? e.msg : r[2]
+        if (typeof r[0] !== 'number' || !log.streams[r[0]] || r.length > 3 || (r.length === 3 && (typeof key !== 'string' || e.kind === 'prompt'))) throw new Error('bad record')
+        log.add(r[0], e, key as string | undefined)
       }
-      const e = streams[entry[1]]?.events[entry[2]]
-      if (!e || e.kind !== kind) throw new Error('bad place')
-      return [entry[0], e] as const
     }
-    for (const entry of list(raw.usage)) log.usageById.set(...(find(entry, 'usage') as [string, Usage]))
-    for (const entry of list(raw.calls)) log.callById.set(...(find(entry, 'call') as [string, Call]))
-    if (raw.sessionId !== undefined && typeof raw.sessionId !== 'string') throw new Error('bad session')
-    log.sessionId = raw.sessionId
+    log.savedStreams = log.streams.length
+    log.saves.events = log.made.length
+    log.saves.before = before
+    log.sessionId = raw.sessionId as string | undefined
     log.unrecognised = raw.unrecognised as number
     return log
   }
-}
-
-const isTokens = (t: unknown): t is Tokens => isObject(t) && (['input', 'cacheWrite', 'cacheRead', 'output'] as const).every((k) => typeof t[k] === 'number')
-
-/** Events as a state saved them, checked enough that a damaged cache can't give wrong counts. */
-function savedEvents(raw: unknown): LogEvent[] {
-  if (!isArray(raw)) throw new Error('bad events')
-  for (const e of raw) {
-    const ok = isObject(e) && typeof e.ts === 'string' && (
-      (e.kind === 'prompt' && typeof e.text === 'string') ||
-      (e.kind === 'call' && typeof e.text === 'string' && (e.result === undefined || typeof e.result === 'string')) ||
-      (e.kind === 'usage' && typeof e.model === 'string' && isTokens(e.tokens)))
-    if (!ok) throw new Error('bad event')
-  }
-  return raw as LogEvent[]
 }
 
 /** One Claude Code log's text, whole: its streams, as `readStreams` gives them for the file. */
@@ -366,7 +531,6 @@ function codexLine(d: Json): CodexLine | null {
 }
 
 interface CodexState {
-  events: LogEvent[]
   model: string
   last: { input: number; cached: number; output: number }
   session: string
@@ -374,11 +538,22 @@ interface CodexState {
   thread?: string
   cwd?: string
   guardian?: { parent?: string }
-  /** Calls by call id, shells still running by session id, and each `write_stdin` call's polled sessions: event indexes. */
-  calls: [string, number][]
+  /** Shells still running, by session id: the index of the call that started each. */
   shells: [number, number][]
-  polls: [number, number[]][]
   unrecognised: number
+}
+
+/**
+ * A Codex call saves its arguments, its text rebuilt from them, when its text
+ * is them as compact JSON (as Codex logs `function_call` arguments); else its
+ * text, its arguments parsed back from it when they are what it parses to (a
+ * patch); else both.
+ */
+const sameValue = (a: unknown, b: unknown) => a === b || (typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b))
+const codexPacked = (e: LogEvent, before?: Before) => {
+  if (e.kind !== 'call') return packed(e, before, true, false)
+  if (typeof e.input === 'object' && e.input !== null && JSON.stringify(e.input) === e.text) return packed(e, before, false, true)
+  return packed(e, before, true, !sameValue(codexInput(e.text), e.input))
 }
 
 /**
@@ -395,9 +570,18 @@ export class CodexLog implements LineParser {
   private thread: string | undefined
   private cwd: string | undefined
   private guardian: LogStream['guardian']
-  private callById = new Map<string, Call>()
-  private shellSessions = new Map<number, Call>()
-  private shellPolls = new Map<LogEvent, number[]>()
+  /**
+   * Calls by call id, shells still running by session id, and each
+   * `write_stdin` call's polled sessions: event indexes. Calls by id are
+   * built from `keys` when a restored log gets new lines.
+   */
+  private callById = new Map<string, number>()
+  private shellSessions = new Map<number, number>()
+  private shellPolls = new Map<number, number[]>()
+  /** The call id each event was made under, by index: what its record carries. */
+  private keys: (string | undefined)[] = []
+  private indexed = true
+  private saves = new Saves()
   unrecognised = 0
 
   constructor(readonly id: string) {
@@ -414,6 +598,10 @@ export class CodexLog implements LineParser {
     if (!d) {
       this.unrecognised++
       return
+    }
+    if (!this.indexed) {
+      this.keys.forEach((key, i) => key !== undefined && this.callById.set(key, i))
+      this.indexed = true
     }
     const { ts, p } = d
     const events = this.events
@@ -441,10 +629,10 @@ export class CodexLog implements LineParser {
       this.model = String(p.model)
       this.cwd ??= str(p.cwd)
     }
-    else if (d.type === 'event_msg' && p.type === 'user_message') events.push({ kind: 'prompt', ts, text: str(p.message) ?? '' })
+    else if (d.type === 'event_msg' && p.type === 'user_message') events.push({ kind: 'prompt', ts, text: keptPrompt(str(p.message) ?? '') })
     // Newer Codex logs a person's prompt only as a completed UserMessage item.
     else if (d.type === 'event_msg' && p.type === 'item_completed' && at(p, 'item', 'type') === 'UserMessage') {
-      events.push({ kind: 'prompt', ts, text: list(at(p, 'item', 'content')).map((c) => str(prop(c, 'text')) ?? '').join('') })
+      events.push({ kind: 'prompt', ts, text: keptPrompt(list(at(p, 'item', 'content')).map((c) => str(prop(c, 'text')) ?? '').join('')) })
     }
     else if (d.type === 'event_msg' && p.type === 'token_count' && at(p, 'info', 'total_token_usage')) {
       const t = at(p, 'info', 'total_token_usage')
@@ -461,31 +649,45 @@ export class CodexLog implements LineParser {
       events.push({ kind: 'usage', ts, model: this.model, tokens: { input: step.input - cacheRead, cacheWrite: 0, cacheRead, output: step.output } })
     } else if (d.type === 'response_item' && /^(function_call|custom_tool_call|local_shell_call)$/.test(String(p.type))) {
       const raw = p.arguments ?? p.input ?? p.action ?? {}
-      const input = codexInput(raw)
-      const call: Call = { kind: 'call', ts, text: codexCallText(raw), name: String(p.name ?? p.type), ...(input !== undefined ? { input } : {}) }
+      const name = String(p.name ?? p.type)
+      const logged = codexInput(raw)
+      const input = keptInput(name, logged)
+      // The arguments as kept, in the form they were logged in: a JSON string stays one.
+      const text = codexCallText(input === logged ? raw : typeof raw === 'string' && typeof input !== 'string' ? JSON.stringify(input) : input)
+      const call: Call = { kind: 'call', ts, text, name, ...(input !== undefined ? { input } : {}), ...(input !== logged ? { hash: callHash(codexCallText(raw)) } : {}) }
+      const i = events.push(call) - 1
+      this.keys.length = events.length
       if (/(?:^|\.)write_stdin$/.test(String(p.name ?? '')) || /\btools\.write_stdin\s*\(/.test(call.text)) {
-        this.shellPolls.set(call, [...call.text.matchAll(/\bsession_id\\?["']?\s*:\s*(\d+)/g)].map((match) => Number(match[1])))
+        this.shellPolls.set(i, [...call.text.matchAll(/\bsession_id\\?["']?\s*:\s*(\d+)/g)].map((match) => Number(match[1])))
       }
-      if (typeof p.call_id === 'string') this.callById.set(p.call_id, call)
-      events.push(call)
+      if (typeof p.call_id === 'string') {
+        this.callById.set(p.call_id, i)
+        this.keys[i] = p.call_id
+      }
     } else if (d.type === 'response_item' && /_call_output$/.test(String(p.type))) {
-      const call = typeof p.call_id === 'string' ? this.callById.get(p.call_id) : undefined
-      if (call) {
+      const i = typeof p.call_id === 'string' ? this.callById.get(p.call_id) : undefined
+      if (i !== undefined) {
+        const call = events[i] as Call
         const shells = codexShellResults(p.output)
-        call.result = shells.length ? keptOutput(shells.map(({ output }) => output).join('\n')) : resultText(p.output)
+        call.result = callResult(call, shells.length ? shells.map(({ output }) => output).join('\n') : resultText(p.output))
+        this.saves.touch(i)
         // exec_command may return before it prints the run ID. Later write_stdin
         // calls carry that output; keep it on the launch event at its original time.
         // One call can batch several commands and polls, so each output goes to its
         // own shell session.
-        const polls = this.shellPolls.get(call) ?? []
-        shellOwners(call.text, shells, polls).forEach((polled, i) => {
-          const shell = shells[i]
+        const polls = this.shellPolls.get(i) ?? []
+        shellOwners(call.text, shells, polls).forEach((polled, n) => {
+          const shell = shells[n]
           if (polled === undefined) {
-            if (shell.sessionId !== undefined && !shell.finished) this.shellSessions.set(shell.sessionId, call)
+            if (shell.sessionId !== undefined && !shell.finished) this.shellSessions.set(shell.sessionId, i)
             return
           }
           const origin = this.shellSessions.get(polled)
-          if (origin && origin !== call) origin.result = keptOutput((origin.result ?? '') + '\n' + shell.output)
+          if (origin !== undefined && origin !== i) {
+            const started = events[origin] as Call
+            started.result = callResult(started, (started.result ?? '') + '\n' + shell.output)
+            this.saves.touch(origin)
+          }
           if (shell.finished) this.shellSessions.delete(polled)
         })
       }
@@ -498,21 +700,28 @@ export class CodexLog implements LineParser {
       ...(guardian ? { guardian } : {}), events }
   }
 
-  save(): CodexState {
-    const index = new Map<LogEvent, number>()
-    this.events.forEach((e, i) => index.set(e, i))
+  save(whole: boolean): { state: CodexState; records: SavedRecord[] } {
+    const out: SavedRecord[] = []
+    const { updates, from, before } = this.saves.take(whole, this.events.length)
+    for (const i of updates) out.push([-1, i, codexPacked(this.events[i])])
+    for (let i = from; i < this.events.length; i++) {
+      const k = this.keys[i]
+      const p = this.shellPolls.get(i)
+      const event = codexPacked(this.events[i], before)
+      out.push(p ? [0, event, k ?? null, p] : k !== undefined ? [0, event, k] : [0, event])
+    }
     return {
-      events: this.events, model: this.model, last: this.last, session: this.session, subagent: this.subagent,
-      ...(this.thread !== undefined ? { thread: this.thread } : {}), ...(this.cwd !== undefined ? { cwd: this.cwd } : {}),
-      ...(this.guardian ? { guardian: this.guardian } : {}),
-      calls: [...this.callById].map(([id, e]) => [id, index.get(e)!]),
-      shells: [...this.shellSessions].map(([id, e]) => [id, index.get(e)!]),
-      polls: [...this.shellPolls].map(([e, ids]) => [index.get(e)!, ids]),
-      unrecognised: this.unrecognised,
+      state: {
+        model: this.model, last: this.last, session: this.session, subagent: this.subagent,
+        ...(this.thread !== undefined ? { thread: this.thread } : {}), ...(this.cwd !== undefined ? { cwd: this.cwd } : {}),
+        ...(this.guardian ? { guardian: this.guardian } : {}),
+        shells: [...this.shellSessions], unrecognised: this.unrecognised,
+      },
+      records: out,
     }
   }
 
-  static restore(id: string, raw: unknown): CodexLog {
+  static restore(id: string, raw: unknown, saved: unknown): CodexLog {
     const log = new CodexLog(id)
     if (!isObject(raw) || typeof raw.model !== 'string' || typeof raw.session !== 'string' || typeof raw.subagent !== 'boolean' ||
       !Number.isSafeInteger(raw.unrecognised)) throw new Error('not a Codex log state')
@@ -521,29 +730,36 @@ export class CodexLog implements LineParser {
     if ((raw.thread !== undefined && typeof raw.thread !== 'string') || (raw.cwd !== undefined && typeof raw.cwd !== 'string')) throw new Error('bad thread')
     const guardian = raw.guardian
     if (guardian !== undefined && (!isObject(guardian) || (guardian.parent !== undefined && typeof guardian.parent !== 'string'))) throw new Error('bad guardian')
-    const events = savedEvents(raw.events)
-    const call = (i: unknown): Call => {
-      const e = typeof i === 'number' ? events[i] : undefined
-      if (!e || e.kind !== 'call') throw new Error('bad place')
-      return e
+    const events = log.events
+    const before: Before = {}
+    log.indexed = false
+    for (const r of records(saved)) {
+      if (r[0] === -1) {
+        const target = typeof r[1] === 'number' ? events[r[1]] : undefined
+        const e = unpacked(r[2], undefined, claudeText, codexInput)
+        if (!target || target.kind !== e.kind || r.length !== 3) throw new Error('bad update')
+        Object.assign(target, e)
+        continue
+      }
+      if (r[0] !== 0 || r.length > 4) throw new Error('bad record')
+      const i = events.push(unpacked(r[1], before, claudeText, codexInput)) - 1
+      log.keys.length = events.length
+      if (r[2] !== undefined && r[2] !== null) {
+        if (typeof r[2] !== 'string' || events[i].kind !== 'call') throw new Error('bad call id')
+        log.keys[i] = r[2]
+      }
+      if (r[3] !== undefined) {
+        if (!isArray(r[3]) || !r[3].every((x) => typeof x === 'number') || events[i].kind !== 'call') throw new Error('bad polls')
+        log.shellPolls.set(i, r[3] as number[])
+      }
     }
-    const pairs = (x: unknown) => list(x).map((pair) => {
-      if (!isArray(pair) || pair.length !== 2) throw new Error('bad pair')
-      return pair as [unknown, unknown]
-    })
-    for (const [key, i] of pairs(raw.calls)) {
-      if (typeof key !== 'string') throw new Error('bad call id')
-      log.callById.set(key, call(i))
+    for (const pair of list(raw.shells)) {
+      if (!isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'number' || typeof pair[1] !== 'number' || events[pair[1]]?.kind !== 'call') throw new Error('bad shell')
+      log.shellSessions.set(pair[0], pair[1])
     }
-    for (const [key, i] of pairs(raw.shells)) {
-      if (typeof key !== 'number') throw new Error('bad shell id')
-      log.shellSessions.set(key, call(i))
-    }
-    for (const [i, ids] of pairs(raw.polls)) {
-      if (!isArray(ids) || !ids.every((x) => typeof x === 'number')) throw new Error('bad polls')
-      log.shellPolls.set(call(i), ids as number[])
-    }
-    log.events = events
+    if (!isArray(raw.shells)) throw new Error('bad shells')
+    log.saves.events = events.length
+    log.saves.before = before
     log.model = raw.model
     log.last = { input: last.input, cached: last.cached, output: last.output }
     log.session = raw.session
@@ -634,33 +850,11 @@ function shellOwners(text: string, shells: { sessionId?: number }[], polls: numb
   return owners
 }
 
-/** A tool's output as text (a string, or a list of text blocks), as `keptOutput` keeps it. */
+/** A tool's output as text: a string, or a list of text blocks. What a call keeps of it is `callResult`'s. */
 function resultText(raw: unknown): string {
-  const text = typeof raw === 'string' ? raw
+  return typeof raw === 'string' ? raw
     : isArray(raw) ? raw.map((b) => (typeof b === 'string' ? b : str(prop(b, 'text')) ?? '')).join('\n')
       : JSON.stringify(raw ?? '')
-  return keptOutput(text)
-}
-
-/** How much of a call's output is kept whatever it says. */
-const OUTPUT_HEAD = 2000
-
-/**
- * A call's output, cut to its start, plus every later line that is one of
- * ReviewKit's own replies. A script may run other commands before
- * `reviewkit work` or `submit`, so a claim and its spec can come anywhere
- * in the output, and one spec line can be longer than the start.
- */
-export function keptOutput(text: string): string {
-  if (text.length <= OUTPUT_HEAD) return text
-  const kept: string[] = []
-  let at = 0
-  for (const line of text.split('\n')) {
-    if (REPLY_LINE.test(line)) kept.push(line)
-    else if (at < OUTPUT_HEAD) kept.push(line.slice(0, OUTPUT_HEAD - at))
-    at += line.length + 1
-  }
-  return kept.join('\n')
 }
 
 /**
@@ -680,18 +874,6 @@ function codexCallText(raw: unknown): string {
   if (isArray(command) && command.every((a) => typeof a === 'string')) return command.join(' ')
   return typeof raw === 'string' ? raw : JSON.stringify(raw)
 }
-
-export const RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`
-export const RUN_ID = String.raw`${RUN_STEM}-\d+`
-
-export const STAGE_NAMES = RUN_STAGES.join('|')
-
-/**
- * A line ReviewKit printed that the matchers read: `work` and `submit`'s JSON
- * reply, `stage spec`'s text form, and `run start`, `run resume` and
- * `stage`'s status lines.
- */
-const REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:`)
 
 // ---- finding the logs ----
 
@@ -809,9 +991,9 @@ interface LogFile {
 /** A Claude log's session file: `<session>.jsonl` for itself and for `<session>/subagents/*`. */
 const sessionFile = (path: string) => path.replace(/\/subagents\/[^/]*$/, '.jsonl')
 
-/** What a log cache file must have been written by: this code, and the reply lines it keeps. */
+/** What a log cache file must have been written by: this code, and the reply lines and file contents it keeps (log-reduce.ts). */
 export const logCache = (env: NodeJS.ProcessEnv = process.env): LogCache | null => {
-  const code = parserCode(`${REPLY_LINE.source}\u0000${OUTPUT_HEAD}`)
+  const code = parserCode(`${REPLY_LINE.source}\u0000${OUTPUT_HEAD}\u0000${FINISH_WINDOW}\u0000${[...CONTENT_READ].join('\u0000')}`)
   return code === null ? null : { dir: logCacheDir(env), code }
 }
 

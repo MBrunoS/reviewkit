@@ -13,6 +13,8 @@
  * s): with no log cache, with a warm cache and nothing appended, and after
  * --append-mb were appended across the logs. Pass several --bundle to compare
  * builds, e.g. the base commit's `dist/reviewkit.mjs` extracted with `git archive`.
+ * The TUI wants its measurement within `TUI_MS` (#168): the last lines say
+ * whether each bundle's warm one was.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
@@ -136,6 +138,9 @@ function measure(bundle: string, args: string[], cwd: string, env: NodeJS.Proces
 
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]
 
+/** How long the TUI's measurement may take, warm, before the progress screen feels it. */
+const TUI_MS = 300
+
 function main() {
   const { values } = parseArgs({ options: {
     bundle: { type: 'string', multiple: true }, mb: { type: 'string', default: '400' }, 'append-mb': { type: 'string', default: '4' },
@@ -208,6 +213,7 @@ function main() {
     const caches = [join(dir, 'log-cache'), join(dir, 'state.db.logs')]
     const clearCache = () => caches.forEach((c) => rmSync(c, { recursive: true, force: true }))
     const rows: string[] = []
+    const verdicts: string[] = []
     console.error(`${files.length} logs, ${(logBytes / 1024 / 1024).toFixed(0)} MB, in ${dir}`)
     for (const bundle of bundles) {
       for (const [label, args] of commands) {
@@ -225,6 +231,10 @@ function main() {
         const cell = (s: Sample[]) => `${(median(s.map((x) => x.wall)) / 1000).toFixed(2)} s, ${median(s.map((x) => x.rss)).toFixed(0)} MB`
         const cacheBytes = caches.filter(existsSync).length ? Number(spawnSync('du', ['-sb', ...caches.filter(existsSync)], { encoding: 'utf8' }).stdout.split('\t')[0]) : 0
         rows.push(`| ${bundle.replace(process.cwd() + '/', '')} | ${label} | ${cell(cold)} | ${cell(warm)} | ${cell(appended)} | ${(cacheBytes / 1024 / 1024).toFixed(0)} MB |`)
+        if (args.includes('--json') && args[0] === 'status') {
+          const ms = median(warm.map((x) => x.wall))
+          verdicts.push(`${bundle.replace(process.cwd() + '/', '')}: the TUI's measurement, warm, took ${ms.toFixed(0)} ms: ${ms < TUI_MS ? 'within' : 'over'} its ${TUI_MS} ms.`)
+        }
         console.error(rows[rows.length - 1])
       }
     }
@@ -235,6 +245,8 @@ function main() {
     console.log('| Bundle | Command | No cache | Warm cache, nothing appended | Warm cache, appended | Cache size |')
     console.log('| --- | --- | --- | --- | --- | --- |')
     rows.forEach((row) => console.log(row))
+    console.log('')
+    verdicts.forEach((line) => console.log(line))
   } finally {
     if (values.keep) console.error(`kept ${dir}`)
     else rmSync(dir, { recursive: true, force: true })

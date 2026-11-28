@@ -20,8 +20,8 @@
  *   stages, findings and files. Finished runs keep their stages, usage and
  *   findings, as history, unless `--history` is given: then they go too.
  *   The database itself is shared by every repo, so it stays;
- * - the host log cache (log-cache.ts), every repo's: it holds prompts and
- *   commands copied from the host logs, and deleting it only means the next
+ * - the host log cache (log-cache.ts), every repo's: it holds commands, paths
+ *   and ReviewKit's replies copied from the host logs, and deleting it only means the next
  *   measurement parses the logs again. Only the files it wrote go, by their
  *   names, then its folder if that is left empty.
  */
