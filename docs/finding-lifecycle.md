@@ -37,6 +37,8 @@ Decisions are accepted once the run's report is done, and also after the run fin
 
 `finding reopen` undoes the decision on a finding of a run, so it's open again, as if it had never been filed or dismissed: the next incremental run revalidates it, and a reopened dismissal stops counting toward a [suggested non-findings entry](#suggested-non-findings). It takes no `--reason` or `--kind`, and it's refused for a finding with no decision on that run. `finding status <pr>` names the run each decision is on.
 
+It works like an undo. When an earlier run of the PR holds a decision on the same finding (filed in run 1, then dismissed in run 2), reopening run 2's brings back run 1's, as before run 2 replaced it, and `finding reopen` says so: `the earlier decision stands: filed in run 42-1`, with the command that undoes that one too.
+
 ```sh
 reviewkit finding reopen 42-2 <finding-id>
 ```
@@ -50,8 +52,8 @@ Where an action came from is read from the environment of the command that recor
 | Origin | When |
 | --- | --- |
 | The TUI | The TUI records it, or runs the command with `REVIEWKIT_ORIGIN=tui` |
-| An agent | `REVIEWKIT_SESSION` or `REVIEWKIT_HEADLESS_RUN` is set (a review session), or a host's shell: `CLAUDECODE` for Claude Code; `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` or `CODEX_THREAD_ID` for Codex |
-| The CLI | Anything else: a person's shell |
+| An agent | `REVIEWKIT_HEADLESS_RUN` is set (a headless review), or a host's shell: `CLAUDECODE` for Claude Code; `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` or `CODEX_THREAD_ID` for Codex |
+| The CLI | Anything else: a person's shell. A `REVIEWKIT_SESSION` alone doesn't make it an agent, since `run start` tells you to set one in your own shell for Ultra; it's recorded as the session either way |
 
 It's a label, not authentication: anything that sets those variables changes it.
 

@@ -158,8 +158,12 @@ export const mergedMark = (finding: MergedLike): Mark | undefined =>
     }
     : undefined
 
-/** A merged finding's row id: unique even for a finding resolved and then raised again, which is listed twice. */
-export const mergedId = (finding: MergedLike, index: number): string => `${index}:${finding.lastRaised.id}:${finding.findingId}`
+/**
+ * A merged finding's row id: unique even for a finding resolved and then
+ * raised again, which is listed twice (once per run that last raised it), and
+ * the same across reloads, so the cursor follows the finding, not its place.
+ */
+export const mergedId = (finding: MergedLike): string => `${finding.track}:${finding.lastRaised.id}:${finding.findingId}`
 
 /** What a merged finding says in full: its details from the run that last raised it (or its snapshot), then where it came from and where it stands. */
 export function mergedDetails(finding: MergedLike): Detail[] {
@@ -196,7 +200,7 @@ export function mergedSections(findings: MergedLike[], width: number, { sources 
     const label = also && detail ? `${detail.category}: ${title}` : title
     const source = resolved ? resolvedText(finding) : raisedText(finding, true)
     return {
-      id: mergedId(finding, index),
+      id: mergedId(finding),
       title,
       location: at,
       search: [title, finding.rule, detail?.category, at?.path, detail?.evidence.text ?? finding.evidence, detail?.fix, source, finding.status],

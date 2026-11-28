@@ -52,19 +52,21 @@ const HOST_ENV: Record<Host, readonly string[]> = {
 
 /**
  * Where an action recorded by this process comes from, in this order: the
- * TUI's children (`REVIEWKIT_ORIGIN=tui`); a review session's coordinator or
- * headless run (`REVIEWKIT_SESSION`, `REVIEWKIT_HEADLESS_RUN`); a host's agent
- * shell (HOST_ENV); else a person's shell.
+ * TUI's children (`REVIEWKIT_ORIGIN=tui`); a headless run
+ * (`REVIEWKIT_HEADLESS_RUN`) or a host's agent shell (HOST_ENV); else a
+ * person's shell. `REVIEWKIT_SESSION` is kept as the session either way, but
+ * alone doesn't make an agent: a person sets it in their own shell for Ultra.
  */
 export function actionOrigin(env: NodeJS.ProcessEnv = process.env): ActionOrigin {
   if (env.REVIEWKIT_ORIGIN === 'tui') return { origin: 'tui' }
   const set = (name: string) => env[name] !== undefined && env[name] !== '' && env[name] !== '0'
   const host = (Object.keys(HOST_ENV) as Host[]).find((h) => HOST_ENV[h].some(set))
   const session = env.REVIEWKIT_SESSION?.trim() || undefined
-  if (session || set('REVIEWKIT_HEADLESS_RUN') || host) {
+  // A session id alone isn't an agent: run start tells a person to set one in their own shell for Ultra.
+  if (set('REVIEWKIT_HEADLESS_RUN') || host) {
     return { origin: 'agent', ...(host ? { host } : {}), ...(session ? { session } : {}) }
   }
-  return { origin: 'cli' }
+  return { origin: 'cli', ...(session ? { session } : {}) }
 }
 
 /** Record one action on `run`, and return its id. Call it inside the transaction that makes the change, so neither is kept without the other. */

@@ -139,8 +139,15 @@ export async function decideFindings(
   const { nonFindingSuggestions, recordDecision, reopenFindings } = await import('./lifecycle')
   if (action === 'reopen') {
     if (reason !== undefined || kind !== undefined) throw new Refused('finding reopen takes no --reason or --kind')
-    reopenFindings(db, run, ids, who)
-    return { recorded: `run ${run.id}: ${ids.length} finding${ids.length === 1 ? '' : 's'} reopened: open again, as if never decided`, suggestions: [] }
+    const reopened = reopenFindings(db, run, ids, who)
+    const open = reopened.filter((r) => !r.stands).map((r) => r.findingId)
+    const lines = [
+      ...(open.length ? [`run ${run.id}: ${open.length} finding${open.length === 1 ? '' : 's'} reopened: open again, as if never decided`] : []),
+      // Undoing a newer decision brings back the one it replaced, as an undo does: say so, and where to undo that one.
+      ...reopened.filter((r) => r.stands).map(({ findingId, stands }) =>
+        `run ${run.id}: ${findingId} reopened; the earlier decision stands: ${stands!.status}${stands!.dismissalKind ? ` (${stands!.dismissalKind})` : ''} in run ${stands!.run}${stands!.reason ? ` (${stands!.reason})` : ''}; \`reviewkit finding reopen ${stands!.run} ${stands!.findingId}\` undoes it too`),
+    ]
+    return { recorded: lines.join('\n'), suggestions: [] }
   }
   const decision = DECIDE[action]
   recordDecision(db, run, ids, decision, reason, kind, who)

@@ -50,7 +50,7 @@ export interface RunCommands {
   asking: boolean
 }
 
-export function useRunCommands({ source, run, setToast, copy, onChanged }: {
+export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }: {
   source: ReviewSource
   /** The run the commands act on; none, and there are no commands. */
   run?: RunSummary
@@ -58,6 +58,8 @@ export function useRunCommands({ source, run, setToast, copy, onChanged }: {
   copy: (text: string, name: string) => Copied
   /** After a command changed the run: reload what the screen shows. */
   onChanged: () => void
+  /** What the screen read last (a new object on each reload): finish's refusal is read again when it changes, as another process may have answered it. */
+  stamp?: unknown
 }): RunCommands {
   const [asking, setAsking] = useState<{ id: string; command: RunCommand }>()
   const [busy, setBusy] = useState(false)
@@ -70,9 +72,10 @@ export function useRunCommands({ source, run, setToast, copy, onChanged }: {
       return (error as Error).message
     }
   }
-  // Reading why finish would refuse reads the database and the workspace: once per run and state, and again when the palette opens.
+  // Reading why finish would refuse reads the database and the workspace: once per run and state, again when the palette
+  // opens, and after each reload, which another process's change (a check recorded in a shell) may have caused.
   const { active } = useShell()
-  const finishReason = useMemo(finishWhy, [run?.id, run?.state, active])
+  const finishReason = useMemo(finishWhy, [run?.id, run?.state, active, stamp])
   const why = (command: RunCommand): string | undefined => (!run ? 'no run' : command === 'cancel' ? cancelRefusal(run) : finishReason)
 
   const ask = (command: RunCommand) => {

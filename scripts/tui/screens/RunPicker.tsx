@@ -72,7 +72,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
   const at = found >= 0 ? found : Math.min(cursor.index, Math.max(0, shown.length - 1))
   const selected = shown[at]
   const setCursor = (index: number) => setCursorAt({ pr: shown[index]?.pr, index })
-  const runCommands = useRunCommands({ source, run: selected && goingRun(selected), setToast, copy, onChanged })
+  const runCommands = useRunCommands({ source, run: selected && goingRun(selected), setToast, copy, onChanged, stamp: selected })
 
   /** `c`: the selected review, what it reviewed and where it stands, then its runs. */
   const copyTarget = () => {

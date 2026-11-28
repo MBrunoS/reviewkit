@@ -611,3 +611,27 @@ describe('history and the review, kept in step', () => {
     app.unmount()
   })
 })
+
+describe('a reload under the cursor', () => {
+  it('keeps the selected finding selected when another process adds rows above it', async () => {
+    const review = codeReview()
+    const { source } = fixtureSource([{ id: '7-1', review }])
+    let mark = 0
+    source.changeMark = () => String(mark)
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} pollMs={20} />)
+    const { frame, press } = drive(app)
+    await settle()
+    const chosen = (text: string) => text.split('\n').find((line) => /›\s+[HML]\s/.test(line))
+    const moved = await press(KEY.down)
+    expect(chosen(moved)).toContain('A retry can save twice')
+    // A newer run (an agent's, another terminal's) raised a blocker: it sorts above the selected row.
+    review.findings.unshift({ ...review.findings[0], findingId: '99999999-1111-4111-8111-999999999999', title: 'Inserted above the cursor' })
+    mark++
+    for (let i = 0; i < 20 && !frame().includes('Inserted above'); i++) await settle()
+    expect(frame()).toContain('Inserted above')
+    expect(chosen(frame())).toContain('A retry can save twice')
+    // Moving goes on from the row drawn selected.
+    expect(chosen(await press(KEY.down))).toContain('Timeout error is swallowed')
+    app.unmount()
+  })
+})

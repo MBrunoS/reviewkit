@@ -62,12 +62,36 @@ describe('a run\'s manual checks and their results', () => {
     recordCheckResult(db, run, 'M2', 'pass', 'Fixed by a reload.', { origin: 'cli' })
     expect(checkResults(db, run)[1]).toMatchObject({ status: 'pass', note: 'Fixed by a reload.', by: { via: 'the CLI' } })
     expect(actionsOf(db, run, ['manual']).map(({ subject, detail }) => [subject, detail])).toEqual([
-      ['M2', { status: 'fail', note: 'The banner says Error.' }], ['M1', { status: 'pass' }], ['M2', { status: 'pass', note: 'Fixed by a reload.' }],
+      ['M2', { status: 'fail', note: 'The banner says Error.', replaced: { status: 'pass', notes: 'Fine.' } }],
+      ['M1', { status: 'pass', replaced: { status: 'pending', notes: '' } }],
+      ['M2', { status: 'pass', note: 'Fixed by a reload.', replaced: { status: 'pass', notes: 'Fine.' } }],
     ])
     // The run stays finished, and its files are untouched.
     expect(getRun(db, run.repo, run.id)!.state).toBe('finished')
     expect(readFileSync(join(ws, 'checklist.md'), 'utf8')).toBe(checklist)
-    expect(withRecorded(db, run, [CHECK('M2')])[0].result).toEqual({ status: 'pass', notes: 'Fixed by a reload.', checkedBy: 'via the CLI' })
+    expect(withRecorded(db, run, [CHECK('M2', { result: { status: 'pass', notes: 'Fine.' } })])[0].result).toEqual({ status: 'pass', notes: 'Fixed by a reload.', checkedBy: 'via the CLI' })
+  })
+
+  it('takes the newer of a recorded result and checklist.md: an edit of the check after it was recorded wins', () => {
+    const run = finished([CHECK('M1'), CHECK('M2')])
+    const ws = join(root, run.workspace)
+    mkdirSync(ws, { recursive: true })
+    const checklist = checklistMarkdown('Tasks', [CHECK('M1'), CHECK('M2')])
+    const edit = (id: string, result: string) => writeFileSync(join(ws, 'checklist.md'), readFileSync(join(ws, 'checklist.md'), 'utf8')
+      .replace(new RegExp(`(## ${id}[\\s\\S]*?)\\*\\*Result:\\*\\* \\w+`), `$1**Result:** ${result}`))
+    writeFileSync(join(ws, 'checklist.md'), checklist)
+    edit('M1', 'fail')
+    recordCheckResult(db, run, 'M1', 'pass', 'Works after the fix.', { origin: 'cli' })
+    recordCheckResult(db, run, 'M2', 'skip', 'No staging.', { origin: 'cli' })
+    // Recorded after the checklist said fail: the recorded pass stands.
+    expect(checkResults(db, run).map(({ id, status, from }) => [id, status, from])).toEqual([['M1', 'pass', 'recorded'], ['M2', 'skip', 'recorded']])
+    // M1's result edited in checklist.md since: that edit is newer, and wins; editing M1 leaves M2's recorded result alone.
+    edit('M1', 'skip')
+    expect(checkResults(db, run).map(({ id, status, from }) => [id, status, from])).toEqual([['M1', 'skip', 'checklist'], ['M2', 'skip', 'recorded']])
+    expect(withRecorded(db, run, [CHECK('M1', { result: { status: 'skip', notes: '' } })])[0].result).toEqual({ status: 'skip', notes: '' })
+    // Recording again makes the recorded one newer again.
+    recordCheckResult(db, run, 'M1', 'pass', 'Checked twice.', { origin: 'cli' })
+    expect(checkResults(db, run)[0]).toMatchObject({ status: 'pass', note: 'Checked twice.', from: 'recorded' })
   })
 
   it('refuses an unknown check, a fail without a note, a bad note, and a run without checks', () => {

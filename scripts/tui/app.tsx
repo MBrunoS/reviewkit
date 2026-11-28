@@ -203,16 +203,19 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     list()
     if (screen.name === 'run' && opened?.pr === screen.pr) load(screen.pr)
   }
+  // The mark last seen outlives the watch: a change made while Usage, Settings or the wizard was open shows on the way back.
+  const seen = useRef<{ source: ReviewSource; mark: string } | undefined>(undefined)
   useEffect(() => {
     if (!watched || !source.changeMark) return
-    let mark = source.changeMark()
-    const timer = setInterval(() => {
+    const check = () => {
       let now: string
       try { now = source.changeMark!() } catch { return }
-      if (now === mark) return
-      mark = now
-      refresh.current()
-    }, pollMs ?? POLL_MS)
+      const last = seen.current
+      seen.current = { source, mark: now }
+      if (last?.source === source && last.mark !== now) refresh.current()
+    }
+    check()
+    const timer = setInterval(check, pollMs ?? POLL_MS)
     return () => clearInterval(timer)
   }, [watched, source, pollMs])
 

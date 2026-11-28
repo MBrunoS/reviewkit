@@ -63,6 +63,31 @@ describe('the review, read again when the database changes', () => {
     }
   })
 
+  it('shows a change made while another screen was open, on the way back', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const source = openSource(root)
+    const app = render(<App source={source} initial={{ pr: run.pr }} size={{ columns: 60, rows: 30 }} pollMs={20} />)
+    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+    try {
+      await settle()
+      // Under 80 columns there's no sidebar, so esc goes back to the review.
+      app.stdin.write('u')
+      for (let i = 0; i < 20 && !frame().includes('usage'); i++) await settle()
+      expect(frame()).toContain('usage')
+      elsewhere((db, r) => recordDecision(db, r, [BLOCKER], 'dismissed', 'ADR 4', 'decided', { origin: 'cli' }), run.id)
+      // Long enough for several ticks while unwatched: none of them may take the change in.
+      for (let i = 0; i < 5; i++) await settle()
+      app.stdin.write('\u001B')
+      for (let i = 0; i < 20 && !frame().includes('[dism'); i++) await settle()
+      expect(frame()).not.toContain('reviewkit  usage')
+      // Cut to the width: `[dism…`.
+      expect(frame()).toContain('[dism')
+    } finally {
+      app.unmount()
+      source.close()
+    }
+  })
+
   it('reads nothing again while nothing changed', async () => {
     seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
     const source = openSource(root)

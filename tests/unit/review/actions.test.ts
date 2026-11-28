@@ -40,7 +40,7 @@ describe('where an action came from', () => {
     [{ CODEX_SANDBOX: 'seatbelt' }, { origin: 'agent', host: 'codex' }],
     [{ CODEX_SANDBOX_NETWORK_DISABLED: '1' }, { origin: 'agent', host: 'codex' }],
     [{ CODEX_THREAD_ID: 't' }, { origin: 'agent', host: 'codex' }],
-    [{ REVIEWKIT_SESSION: ' uuid ' }, { origin: 'agent', session: 'uuid' }],
+    [{ REVIEWKIT_SESSION: ' uuid ' }, { origin: 'cli', session: 'uuid' }],
     [{ REVIEWKIT_SESSION: 'uuid', CLAUDECODE: '1' }, { origin: 'agent', host: 'claude', session: 'uuid' }],
     [{ REVIEWKIT_HEADLESS_RUN: '42-1' }, { origin: 'agent' }],
   ])('%o reads as %o', (env, expected) => {

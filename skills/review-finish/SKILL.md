@@ -17,9 +17,11 @@ If review.json has presentation.trivial (or a legacy draft is a single Trivial l
 
 When the stage spec has `mode: headless`, use the `confirmedBy` and `humanResults` supplied by the human reviewer and recorded in `report-prose.json` before the stage began. Use their observations in steps 7.1 and 7.2 even when there is no checklist. Keep both fields through closeout.
 
+Run `"<cli>" manual R --json` first: its `checks` list each check's result now, and those with `"from": "recorded"` were recorded after the report with `reviewkit manual` or the TUI (`by.via` says from where). They count as supplied manual results.
+
 For an interactive draft with no `**Hand-off:** pending` line and no supplied manual results, go to step 7.3. Otherwise collect results even if the checklist was written without app preparation.
 
-**7.1 Collect the results.** Read the manual checks and results in `review.json` and any newer results in `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
+**7.1 Collect the results.** Take each check's result from `manual R --json` (it already reads `review.json`, `checklist.md` and the recorded results, the newer winning), then add what the reviewer said in this session. Where they disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
 
 With `purpose: "testing"` in the spec, merge results this way instead of the list below: each pass, fail or skip only sets that check's `result` in `manualChecks`, and a failed check stays a check, never a finding. There are no findings, dismissals or issue drafts. Then continue with `report R --final` and 7.3.
 

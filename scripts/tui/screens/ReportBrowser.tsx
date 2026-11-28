@@ -14,7 +14,7 @@
  * shows exactly what `reviewkit post|issue` would send, and sends that only
  * on `y`, with the token of the text on screen.
  */
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { checkoutFile, openInEditor } from '../editor'
 import { copiedMessage } from '../clipboard'
@@ -201,6 +201,8 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     if (memory) Object.assign(memory.cursors, now)
     return now
   })
+  /** Each tab's selected row, by its id: what the cursor follows across a reload. */
+  const selectedIds = useRef<Record<string, string>>({})
   const [expanded, setExpanded] = useState(false)
   const [filter, setFilter] = useState('')
   const [mode, setMode] = useState<Mode>({ name: 'browse' })
@@ -220,15 +222,24 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   const sections = sectionsOf(tabName, target, listInner, stagesRun)
   const inline = expanded && !split
   const saved = cursors[tabName] ?? 0
-  let built = layout(sections, { cursor: saved, expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined, foldable: !split })
-  // The filter may have left fewer items than the cursor's index: select the last.
-  const cursor = Math.min(saved, Math.max(0, built.items.length - 1))
-  if (cursor !== saved) built = layout(sections, { cursor, expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined, foldable: !split })
+  const build = (at: number) => layout(sections, { cursor: at, expanded: inline, width: listInner, filter, selectedBg: pane === 'list' ? C.selectedBg : undefined, foldable: !split })
+  let built = build(saved)
+  // The row last selected on this tab stays selected when the rows move under it: a reload that another process
+  // caused (a newer run, an agent's decision) mustn't leave the cursor, and the next f, d or U, on another finding.
+  const was = selectedIds.current[tabName]
+  const followed = was !== undefined && built.items[saved]?.id !== was ? built.items.findIndex((item) => item.id === was) : -1
+  // Else the filter may have left fewer items than the cursor's index: select the last.
+  const cursor = followed >= 0 ? followed : Math.min(saved, Math.max(0, built.items.length - 1))
+  if (cursor !== saved) built = build(cursor)
   const { rows, items, ranges } = built
   const selected = items[cursor]
+  if (selected) selectedIds.current[tabName] = selected.id
   const setCursor = (next: (current: number) => number) => {
     setDetailTop(0)
-    setCursors((all) => ({ ...all, [tabName]: Math.max(0, Math.min(next(Math.min(all[tabName] ?? 0, items.length - 1)), items.length - 1)) }))
+    // From the row drawn selected, which may not be the saved index any more (followed above), to the row it then follows.
+    const to = Math.max(0, Math.min(next(cursor), items.length - 1))
+    if (items[to]) selectedIds.current[tabName] = items[to].id
+    setCursors((all) => ({ ...all, [tabName]: to }))
   }
   const switchTo = (next: number) => {
     setDetailTop(0)
@@ -236,10 +247,10 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   }
 
   // The selected merged finding, on Findings.
-  const finding = tabName === 'Findings' ? target.findings.find((f, i) => mergedId(f, i) === selected?.id) : undefined
+  const finding = tabName === 'Findings' ? target.findings.find((f) => mergedId(f) === selected?.id) : undefined
   // On Runs, the selected run; elsewhere the screen's.
   const runOf = tabName === RUNS ? target.runs.find((run) => run.id === selected?.id) : commandRun
-  const runCommands = useRunCommands({ source, run: runOf, setToast: setMessage, copy, onChanged: onReload })
+  const runCommands = useRunCommands({ source, run: runOf, setToast: setMessage, copy, onChanged: onReload, stamp: target })
 
   const decide = (on: DecideOn, action: 'file' | 'dismiss' | 'reopen', reason?: string, kind?: string) => {
     setBusy(true)
@@ -344,7 +355,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       if (key.return) return setMode({ name: 'browse' })
       if (key.escape) { setFilter(''); return setMode({ name: 'browse' }) }
       const next = edited(filter, input, key)
-      if (next !== undefined) { setFilter(next); setCursors((all) => ({ ...all, [tabName]: 0 })) }
+      if (next !== undefined) { setFilter(next); delete selectedIds.current[tabName]; setCursors((all) => ({ ...all, [tabName]: 0 })) }
       return
     }
     if (mode.name === 'kind') {

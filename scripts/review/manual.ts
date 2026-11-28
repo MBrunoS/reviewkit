@@ -3,8 +3,9 @@
  * manual`, #158): pass, fail or skip, with a note, from the TUI, a shell or
  * an agent. A result is kept only in the run's action log (`run_actions`):
  * review.json, report.md and checklist.md are never edited, and a finished
- * run stays finished. Reading a check's result takes, newest first: the
- * latest recorded one, what checklist.md says, then what the report says.
+ * run stays finished, until `run finish` writes them into its final report.
+ * Reading a check's result takes the newer of the latest recorded one and
+ * what checklist.md says (recordedWins), then what the report says.
  *
  * Loaded by the TUI too: it must not import cli.ts.
  */
@@ -12,7 +13,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { toUSVString } from 'node:util'
 import { usageError, type Args } from './args'
-import { actionOrigin, latestBySubject, originText, recordAction, type ActionOrigin } from './actions'
+import { actionOrigin, latestBySubject, originText, recordAction, type ActionOrigin, type RunAction } from './actions'
 import { transaction, type Db } from './db'
 import { checklistResults, manualCheckProblems, type ManualCheck } from './manual-checklist'
 import { reportDone, reviewRecordOf, type Run } from './run-records'
@@ -31,7 +32,7 @@ export interface CheckResult {
   note: string
   /** `report`: the review says it; `checklist`: checklist.md does; `recorded`: `reviewkit manual` (or the TUI) recorded it; `none`: no result yet. */
   from: 'none' | 'report' | 'checklist' | 'recorded'
-  /** Who recorded it, and when: for a recorded result. */
+  /** Who recorded it, and when: for a recorded result, and one `run finish` then wrote into the report. */
   by?: { via: string; at: string }
 }
 
@@ -75,12 +76,36 @@ export function definedChecks(db: Db, run: Run): ManualCheck[] | undefined {
   return readChecks(db, run)?.withChecklist
 }
 
-/** `checks` with each one's latest recorded result in place of its own: what finish, the TUI and a post read. */
+type ResultLike = { status: string; notes?: string; note?: string } | undefined
+const sameResult = (a: ResultLike, b: ResultLike) =>
+  (a?.status ?? 'pending') === (b?.status ?? 'pending') && (a?.notes ?? a?.note ?? '') === (b?.notes ?? b?.note ?? '')
+
+/**
+ * Whether a recorded result is the check's result now, over what `check`
+ * (the report with checklist.md read in) says. The newer one wins: a result
+ * recorded after the last edit stands, and an edit of the check's result in
+ * checklist.md after it was recorded wins over it. The action keeps the
+ * result it replaced (`replaced`); the check's result differing from that
+ * means it was edited since. Actions from before `replaced` was kept win.
+ * A check whose result is already the recorded one (a finish wrote it into
+ * the report) reads as recorded.
+ */
+function recordedWins(check: ManualCheck, action: RunAction): boolean {
+  const replaced = action.detail.replaced as ResultLike
+  return replaced === undefined || sameResult(check.result, replaced) || sameResult(check.result, action.detail as ResultLike)
+}
+
+/**
+ * `checks` (the report's, with checklist.md read in) with each one's newer
+ * recorded result in place of its own (`recordedWins`): what `run finish`
+ * reads to decide whether a check still needs the reviewer, and what its
+ * final render writes into review.json, report.md and checklist.md.
+ */
 export function withRecorded(db: Db, run: Pick<Run, 'key'>, checks: ManualCheck[]): ManualCheck[] {
   const recorded = latestBySubject(db, run, ['manual'])
   return checks.map((check) => {
     const action = recorded.get(check.id)
-    if (!action) return check
+    if (!action || !recordedWins(check, action)) return check
     const status = action.detail.status as CheckResultStatus
     const note = typeof action.detail.note === 'string' ? action.detail.note : ''
     return { ...check, result: { status, notes: note, checkedBy: `via ${originText(action)}` } }
@@ -95,10 +120,12 @@ export function checkResults(db: Db, run: Run): CheckResult[] {
   return read.withChecklist.map((check, i): CheckResult => {
     const base = { id: check.id, title: check.title, risk: check.risk }
     const action = recorded.get(check.id)
-    if (action) {
+    if (action && recordedWins(check, action)) {
+      // Once `run finish` wrote it into the final report, the report says it too: it's no longer only recorded.
+      const inReport = sameResult(read.report[i].result, action.detail as ResultLike)
       return {
         ...base, status: action.detail.status as CheckResultStatus, note: typeof action.detail.note === 'string' ? action.detail.note : '',
-        from: 'recorded', by: { via: originText(action), at: action.at },
+        from: inReport ? 'report' : 'recorded', by: { via: originText(action), at: action.at },
       }
     }
     const result = check.result
@@ -130,7 +157,10 @@ export function recordCheckResult(db: Db, run: Run, checkId: string, status: Che
     const checks = definedChecks(db, { ...run, state: current.state })
     if (!checks?.length) throw new Refused(`run ${run.id} has no manual checks`)
     if (!checks.some((check) => check.id === checkId)) throw new Refused(`run ${run.id} has no manual check ${checkId}; its checks are ${checks.map((check) => check.id).join(', ')}`)
-    recordAction(db, run, 'manual', checkId, { status, ...(text ? { note: text } : {}) }, who)
+    // Keep the result this one replaces, so a later edit of checklist.md can be told apart and win (recordedWins).
+    const before = checks.find((check) => check.id === checkId)!.result
+    const replaced = { status: before?.status ?? 'pending', notes: before?.notes ?? '' }
+    recordAction(db, run, 'manual', checkId, { status, ...(text ? { note: text } : {}), replaced }, who)
     return checkResults(db, { ...run, state: current.state }).find((check) => check.id === checkId)!
   })
 }
@@ -140,7 +170,7 @@ const USAGE = 'usage: reviewkit manual <run> [--json] | manual <run> <check-id> 
 /** One check as a line: `M2  fail     [H] Login on Safari  (button does nothing)  via Codex`. */
 export function checkLine(check: CheckResult): string {
   const note = check.note ? `  (${check.note})` : ''
-  const from = check.from === 'recorded' ? `  via ${check.by!.via}` : check.from === 'checklist' ? '  from checklist.md' : ''
+  const from = check.by ? `  via ${check.by.via}` : check.from === 'checklist' ? '  from checklist.md' : ''
   return `${check.id}  ${check.status.padEnd(7)}  [${check.risk}] ${check.title}${note}${from}`
 }
 

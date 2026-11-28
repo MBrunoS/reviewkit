@@ -332,14 +332,25 @@ export function recordDecision(db: Db, run: Run, findingIds: string[], status: D
   })
 }
 
+/** A finding `finding reopen` undid the decision on, and the earlier decision that is in force again, if an earlier run holds one. */
+export interface Reopened {
+  findingId: string
+  /** The latest decision on the same finding in an earlier finished run of the target: undoing a newer one brings it back, as an undo does. */
+  stands?: { status: Decision; run: string; findingId: string; reason?: string; dismissalKind?: ReadDismissalKind }
+}
+
 /**
- * Undo the reviewer's decision on findings of a run (`finding reopen`): each
- * is open again, as if never filed or dismissed, so the next incremental run
- * revalidates it. Allowed when a decision is, and refused for a finding with
- * no decision on this run. The decision it undid stays in `run_actions`.
+ * Undo the reviewer's decision on findings of a run (`finding reopen`), the
+ * way an undo does: each loses this run's decision, so it's open again, unless
+ * an earlier run of the target holds a decision on the same finding (its
+ * track), which is then in force again, as before this run's replaced it
+ * (`stands`): that one is undone on its own run, with another reopen. Either
+ * way the next incremental run reads what's in force. Allowed when a decision
+ * is, and refused for a finding with no decision on this run. The decision
+ * it undid stays in `run_actions`.
  */
-export function reopenFindings(db: Db, run: Run, findingIds: string[], who: ActionOrigin = { origin: 'cli' }): void {
-  transaction(db, () => {
+export function reopenFindings(db: Db, run: Run, findingIds: string[], who: ActionOrigin = { origin: 'cli' }): Reopened[] {
+  return transaction(db, () => {
     const current = db.prepare('SELECT state, headless_lease_until FROM runs WHERE key = ?').get(run.key) as
       { state: Run['state']; headless_lease_until: number | null } | undefined
     if (!current || (current.state !== 'active' && current.state !== 'finished')) throw new Refused(`run ${run.id} is ${current?.state ?? 'missing'}`)
@@ -349,13 +360,29 @@ export function reopenFindings(db: Db, run: Run, findingIds: string[], who: Acti
     if (missing) {
       throw new Refused(`no decision on ${missing} in run ${run.id} to undo; \`reviewkit finding status ${run.pr > 0 ? run.pr : run.target}\` shows which run each decision is on`)
     }
+    const reopened: Reopened[] = []
     for (const id of new Set(findingIds)) {
       const row = decisions.get(id)!
       db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run.key, id)
       recordAction(db, run, 'reopen', id, {
         was: row.status, ...(row.reason ? { reason: row.reason } : {}), ...(row.dismissal_kind ? { dismissalKind: row.dismissal_kind } : {}),
       }, who)
+      const earlier = row.track === null ? undefined : db.prepare(`
+        SELECT s.*, r.id AS run_id FROM finding_status s JOIN runs r ON r.key = s.run
+        WHERE r.repo = ? AND r.pr = ? AND r.state = 'finished' AND r.seq < ? AND s.kind = 'decision' AND s.track = ?
+        ORDER BY r.seq DESC, s.id DESC LIMIT 1
+      `).get(run.repo, run.pr, run.seq, row.track) as StatusRow | undefined
+      reopened.push({
+        findingId: id,
+        ...(earlier ? {
+          stands: {
+            status: earlier.status as Decision, run: earlier.run_id, findingId: earlier.finding_id,
+            ...(earlier.reason ? { reason: earlier.reason } : {}), ...(kindOf(earlier) ? { dismissalKind: kindOf(earlier)! } : {}),
+          },
+        } : {}),
+      })
     }
+    return reopened
   })
 }
 

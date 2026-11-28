@@ -547,6 +547,29 @@ describe('reopening a finding (#158)', () => {
     ])
   })
 
+  it('undoes a newer decision the way an undo does: an earlier run\'s decision on the finding stands again, until it is reopened too', () => {
+    const first = start()
+    const raised = addFinding(db, repo, first.id, input())
+    reportDone(first)
+    recordDecision(db, first, [raised.findingId], 'filed', 'https://example.com/issues/1')
+    finish(first)
+    const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id })
+    const again = addFinding(db, repo, second.id, input())
+    reportDone(second)
+    recordDecision(db, second, [again.findingId], 'dismissed', 'Intended.', 'decided')
+    finish(second)
+    const decision = () => targetFindings(db, repo, 42).findings.find((f) => f.fingerprint)!.decision
+    expect(decision()).toMatchObject({ status: 'dismissed', run: '42-2' })
+    expect(reopenFindings(db, getRun(db, repo, second.id)!, [again.findingId])).toEqual([
+      { findingId: again.findingId, stands: { status: 'filed', run: '42-1', findingId: raised.findingId, reason: 'https://example.com/issues/1' } },
+    ])
+    expect(decision()).toMatchObject({ status: 'filed', run: '42-1', findingId: raised.findingId })
+    expect(reopenFindings(db, getRun(db, repo, first.id)!, [raised.findingId])).toEqual([{ findingId: raised.findingId }])
+    expect(decision()).toBeUndefined()
+    const third = start({ head: 'h3', base: 'h2', incremental: true, previous: second.id })
+    expect(baselineFindings(db, third).open).toEqual([expect.objectContaining({ findingId: again.findingId, status: 'still there' })])
+  })
+
   it('stops a reopened dismissal from counting toward a non-findings suggestion', () => {
     const runs = [42, 43].map((pr) => {
       const run = start({ pr })

@@ -545,7 +545,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     open,
     async decide(id, findingIds, decision, reason, kind) {
       const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind, { origin: 'tui' })
-      return [recorded, ...(suggestions.length ? ['Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry'] : [])]
+      return [...recorded.split('\n'), ...(suggestions.length ? ['Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry'] : [])]
     },
     async recordCheck(id, checkId, status, note) {
       const saved = recordCheckResult(db, finished(id), checkId, status, note, { origin: 'tui' })

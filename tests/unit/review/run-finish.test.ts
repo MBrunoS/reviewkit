@@ -7,7 +7,7 @@ import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { renderReport } from '../../../scripts/review/report'
 import { FINISH_REASON, finishRefusal, finishRun } from '../../../scripts/review/run-finish'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
-import { getRun, stagesOf, type Run } from '../../../scripts/review/run-records'
+import { getRun, reviewRecordOf, stagesOf, type Run } from '../../../scripts/review/run-records'
 import { Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { recordCheckResult } from '../../../scripts/review/manual'
 import { lastFinished, saveUsageCollection, usageCollectionOf } from '../../../scripts/review/history'
@@ -162,6 +162,12 @@ describe('run finish', () => {
     expect(refusalOf(unchecked)).toMatch(/^manual check M1 failed; your agent turns a failure into a finding/)
     recordCheckResult(db, unchecked, 'M1', 'pass', undefined, { origin: 'agent', host: 'codex' })
     expect(refusalOf(unchecked)).toBeUndefined()
+    // The final render writes the result finish counted, so the stored review and its files don't call M1 pending.
+    finish(unchecked)
+    expect(reviewRecordOf(db, unchecked.key)?.review?.manualChecks?.[0].result).toEqual({ status: 'pass', notes: '', checkedBy: 'via Codex' })
+    const ws = join(repoDir, unchecked.workspace)
+    expect((JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8')) as { manualChecks: { result: unknown }[] }).manualChecks[0].result).toMatchObject({ status: 'pass' })
+    if (existsSync(join(ws, 'checklist.md'))) expect(readFileSync(join(ws, 'checklist.md'), 'utf8')).toMatch(/\*\*Result:\*\* pass/)
 
     const failed = delivered({ prose: { trivial: summary, manualChecks: [{ ...CHECK, result: { status: 'fail', notes: 'Two tasks appeared.' } }] } })
     expect(refusalOf(failed)).toMatch(/^manual check M1 failed; your agent turns a failure into a finding/)

@@ -21,6 +21,7 @@ import { uncheckedOf } from './evidence'
 import { enabledLenses } from './ultra-lenses'
 import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingEntry, type ReadingFile } from './reading-guide'
 import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import { withRecorded } from './manual'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
 import { isStoredLevel } from './depth'
 import { codeSpan, escapeInline, sectionBody } from './markdown'
@@ -715,7 +716,7 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
     prose.focusReasons = reasons
   }
   const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, readingGuide, ...(exclusions ? { exclusions } : {}), ...(mechanical ? { mechanical } : {}), ...local }
-  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`)
+  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`, (list) => withRecorded(db, run, list))
   validateRenderInputs(record)
   // Validate the authored view before normalizing it: normalization must not hide
   // unreachable links, placeholders or other invalid prose from the authoring input.
@@ -744,17 +745,19 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
 /**
  * The run's manual checks with the reviewer's checklist results merged in, and
  * the checklist.md to publish (undefined without checks). Updates
- * `prose.manualChecks` with those results.
+ * `prose.manualChecks` with those results, then with the newer results
+ * recorded with `reviewkit manual` (#158), when `recorded` is given, so a
+ * finish that counted them doesn't publish the check as pending.
  */
-export function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | undefined, label: string): { checks: ManualCheck[]; checklist?: string } {
+export function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | undefined, label: string, recorded?: (checks: ManualCheck[]) => ManualCheck[]): { checks: ManualCheck[]; checklist?: string } {
   const previousChecklist = readIfThere(join(ws, 'checklist.md'))
   if (previousChecklist !== undefined && prose.manualChecks?.length) prose.manualChecks = checklistResults(prose.manualChecks, previousChecklist)
-  const checks = prose.manualChecks ?? []
-  if (checks.length && previousChecklist !== undefined && saved && 'prose' in saved &&
-      JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks)) {
-    const problems = checklistProblems(previousChecklist, checks)
+  if (checksDefinedAgain(prose.manualChecks, previousChecklist, saved)) {
+    const problems = checklistProblems(previousChecklist!, prose.manualChecks!)
     if (problems.length) throw new Error(problems.join('\n')) // Never erase reviewer results to repair an edited definition.
   }
+  if (recorded && prose.manualChecks?.length) prose.manualChecks = recorded(prose.manualChecks)
+  const checks = prose.manualChecks ?? []
   const fresh = () => checklistMarkdown(label, checks)
   const checklist = !checks.length ? undefined
     : previousChecklist === undefined ? fresh()
@@ -767,6 +770,10 @@ export function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | und
   }
   return { checks, checklist }
 }
+
+const checksDefinedAgain = (checks: ManualCheck[] | undefined, previousChecklist: string | undefined, saved: ReviewRecord | undefined): boolean =>
+  Boolean(checks?.length) && previousChecklist !== undefined && Boolean(saved) && 'prose' in saved! &&
+  JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks)
 
 /** The report a code review's profile selects (profiles.ts). It renders here; check-review, check-report, delivery and adapters check and deliver it. */
 export const CODE_REVIEW_REPORT: ReportView = {
