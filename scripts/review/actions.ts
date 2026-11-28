@@ -1,6 +1,7 @@
 /**
  * What a person did to a run after its report, and where it came from (#158):
- * filing, dismissing and reopening a finding, a manual check's result. Each
+ * filing, dismissing and reopening a finding, a manual check's result, a
+ * comment posted on the PR and an issue filed from a draft. Each
  * is a row of `run_actions`, kept with the run, so the TUI and `finding
  * status` can say "dismissed via Codex" whichever terminal or agent did it.
  *
@@ -24,7 +25,7 @@ export interface ActionOrigin {
   session?: string
 }
 
-export const ACTION_KINDS = ['file', 'dismiss', 'reopen', 'manual'] as const
+export const ACTION_KINDS = ['file', 'dismiss', 'reopen', 'manual', 'post', 'issue'] as const
 export type ActionKind = (typeof ACTION_KINDS)[number]
 
 export interface RunAction extends ActionOrigin {
@@ -66,10 +67,30 @@ export function actionOrigin(env: NodeJS.ProcessEnv = process.env): ActionOrigin
   return { origin: 'cli' }
 }
 
-/** Record one action on `run`. Call it inside the transaction that makes the change, so neither is kept without the other. */
-export function recordAction(db: Db, run: Pick<Run, 'key'>, kind: ActionKind, subject: string | null, detail: object, who: ActionOrigin): void {
-  db.prepare('INSERT INTO run_actions (run, kind, subject, detail, origin, host, session, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+/** Record one action on `run`, and return its id. Call it inside the transaction that makes the change, so neither is kept without the other. */
+export function recordAction(db: Db, run: Pick<Run, 'key'>, kind: ActionKind, subject: string | null, detail: object, who: ActionOrigin): number {
+  const result = db.prepare('INSERT INTO run_actions (run, kind, subject, detail, origin, host, session, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(run.key, kind, subject, JSON.stringify(detail), who.origin, who.host ?? null, who.session ?? null, new Date().toISOString())
+  return Number(result.lastInsertRowid)
+}
+
+/** Replace an action's detail: a post or issue claimed before it was sent gets its URL once GitHub answers (post.ts). */
+export function updateActionDetail(db: Db, id: number, detail: object): void {
+  db.prepare('UPDATE run_actions SET detail = ? WHERE id = ?').run(JSON.stringify(detail), id)
+}
+
+/** Delete an action: a post or issue claimed before it was sent, when sending it failed. */
+export function deleteAction(db: Db, id: number): void {
+  db.prepare('DELETE FROM run_actions WHERE id = ?').run(id)
+}
+
+/** The action of `kind`, in any run, whose detail carries this confirmation token (post.ts), if one does. */
+export function actionWithToken(db: Db, kind: 'post' | 'issue', token: string): RunAction | undefined {
+  const row = db.prepare(`
+    SELECT a.*, r.id AS run_id FROM run_actions a JOIN runs r ON r.key = a.run
+    WHERE a.kind = ? AND json_extract(a.detail, '$.token') = ? ORDER BY a.id LIMIT 1
+  `).get(kind, token) as ActionRow | undefined
+  return row && toAction(row)
 }
 
 interface ActionRow {
@@ -111,12 +132,18 @@ export function originText(who: Pick<ActionOrigin, 'origin' | 'host'>): string {
   return who.host === 'claude' ? 'Claude Code' : who.host === 'codex' ? 'Codex' : 'an agent'
 }
 
-/** One action in words, without its origin: "dismissed F2 (decided)", "reopened F2", "M1: pass". */
+/** One action in words, without its origin: "dismissed F2 (decided)", "reopened F2", "M1: pass", "posted the report (<url>)". */
 export function actionText(action: Pick<RunAction, 'kind' | 'subject' | 'detail'>): string {
   const subject = action.subject ?? ''
   const detail = action.detail
   if (action.kind === 'file') return `filed ${subject}${typeof detail.reason === 'string' ? ` (${detail.reason})` : ''}`
   if (action.kind === 'dismiss') return `dismissed ${subject}${typeof detail.dismissalKind === 'string' ? ` (${detail.dismissalKind})` : ''}`
   if (action.kind === 'reopen') return `reopened ${subject}`
+  if (action.kind === 'post' || action.kind === 'issue') {
+    const ids = Array.isArray(detail.findingIds) ? (detail.findingIds as string[]) : []
+    const what = action.kind === 'issue' ? `filed issue draft ${subject}` : ids.length ? `posted ${ids.join(', ')}` : 'posted the report'
+    const where = typeof detail.url === 'string' ? ` (${detail.url})` : detail.status === 'pending' ? ' (sending, or interrupted: check GitHub)' : ''
+    return `${what}${where}`
+  }
   return `${subject}: ${String(detail.status)}${typeof detail.note === 'string' && detail.note ? ` (${detail.note})` : ''}`
 }

@@ -9,14 +9,17 @@
  * `finding file|dismiss`, on the run where it is recorded (decideOn), and
  * `U` undoes it as `finding reopen` does, on the run that holds it; `c`
  * copies the selected row as Markdown, and `C` the whole tab; `x`, `F` and `R`
- * cancel, finish or hand back a run (run-commands.tsx).
+ * cancel, finish or hand back a run (run-commands.tsx). `p`, `P` and `i` post
+ * a finding or the review on the PR, or file an issue draft (#158): each
+ * shows exactly what `reviewkit post|issue` would send, and sends that only
+ * on `y`, with the token of the text on screen.
  */
 import { useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { checkoutFile, openInEditor } from '../editor'
 import { copiedMessage } from '../clipboard'
 import { findingCounts, layoutOf, mergedFindingMarkdown, mergedFindingsMarkdown, mergedTitle, safeText, subjectText, verdictOf, wrap, type Review } from '../model'
-import type { OpenedTarget, ReviewSource, RunSummary } from '../source'
+import type { OpenedTarget, ReviewSource, RunSummary, SendPreview, SendRequest } from '../source'
 import { ACCENT, C, MUTED, riskTone, TONE } from '../theme'
 import { useRunCommands } from '../run-commands'
 import { runLevelText, shortRun } from '../history'
@@ -42,6 +45,9 @@ export const ACTIONS = [
   { key: 'd', command: 'finding dismiss', does: 'dismiss it: contradicted, decided or not worth it' },
   { key: 'U', command: 'finding reopen', does: 'undo your decision on it: open again' },
   { key: 'm', command: 'manual', does: 'record a manual check\'s result: pass, fail or skip, with a note' },
+  { key: 'p', command: 'post', does: 'post the selected finding on the PR, once you saw exactly what it sends' },
+  { key: 'P', command: 'post', does: 'post the newest finished review on the PR, once you saw exactly what it sends' },
+  { key: 'i', command: 'issue', does: 'file the issue draft the selected finding links to, once you saw exactly what it files' },
   { key: 'r', command: 'status', does: 'history: pick another review, finished or still going' },
   { key: 's', command: 'settings', does: 'settings and doctor, read-only' },
 ] as const
@@ -76,6 +82,27 @@ type Mode =
   | { name: 'result'; run: string; check: string }
   | { name: 'note'; run: string; check: string; status: 'pass' | 'fail' | 'skip'; ask: string; text: string }
   | { name: 'reason'; on: DecideOn; action: 'file' | 'dismiss'; kind?: string; ask: string; text: string }
+  | { name: 'preview'; request: SendRequest; preview: SendPreview; top: number }
+
+/** A draft a finding links to: `issues/<name>.md` in its `draft` text. */
+const DRAFT = /issues\/([A-Za-z0-9_][\w.-]*\.md)/
+
+/** `text` cut into rows of at most `width` characters, every character kept: the preview shows exactly what is sent. */
+export function hardWrap(text: string, width: number): string[] {
+  const size = Math.max(1, width)
+  return text.split('\n').flatMap((line) => {
+    const chars = [...line]
+    if (!chars.length) return ['']
+    const rows: string[] = []
+    for (let i = 0; i < chars.length; i += size) rows.push(chars.slice(i, i + size).join(''))
+    return rows
+  })
+}
+
+/** The preview's title: where the text goes. */
+export function previewTitle(preview: SendPreview): string {
+  return preview.kind === 'post' ? `Post on PR #${preview.pr} in ${preview.repository}` : `File an issue in ${preview.repository}`
+}
 
 /** The body's rows from which the selected row's details get a pane under the list. */
 export const DETAIL_FROM = 22
@@ -277,6 +304,37 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   /** Why U can't undo a decision on the selected row, or undefined. */
   const unreopenable = tabName !== 'Findings' ? 'not a finding' : !finding ? 'select a finding' : !finding.decision ? 'no decision on it to undo' : undefined
   const startReopen = () => finding?.decision && setMode({ name: 'reopen', on: { run: finding.decision.run, findingId: finding.decision.findingId } })
+  /** Why the preview can't open: no way to send from this source, or the review isn't of a PR. */
+  const cannotSend = !source.preview || !source.send ? 'nothing can be sent from here' : undefined
+  const notPr = target.pr > 0 ? undefined : `${target.subject} isn't a PR: there's nothing to post on`
+  /** Why p can't post the selected finding, or undefined. */
+  const unpostable = cannotSend ?? notPr ?? (tabName !== 'Findings' ? 'not a finding' : !finding ? 'select a finding' : !finding.decideOn ? 'no finished run still has it to post it from' : undefined)
+  /** Why P can't post the review, or undefined. */
+  const reviewUnpostable = cannotSend ?? notPr ?? (!target.latest ? 'no finished run to post yet' : undefined)
+  const draftOf = finding?.detail?.draft ? DRAFT.exec(finding.detail.draft)?.[1] : undefined
+  /** Why i can't file the selected finding's draft, or undefined. */
+  const unfileable = cannotSend ?? (tabName !== 'Findings' ? 'not a finding' : !finding ? 'select a finding' : !draftOf ? 'it has no issue draft' : undefined)
+  const openPreview = (request: SendRequest) => {
+    if (!source.preview) return
+    setBusy(true)
+    setMessage({ text: request.kind === 'issue' ? 'preparing the issue, and asking GitHub for its label…' : 'preparing the comment…' })
+    source.preview(request)
+      .then((preview) => { setMessage(undefined); setMode({ name: 'preview', request, preview, top: 0 }) })
+      .catch((error: unknown) => setMessage({ text: `refused: ${(error as Error).message}`, tone: 'bad' }))
+      .finally(() => setBusy(false))
+  }
+  const startPost = () => finding?.decideOn && !unpostable && openPreview({ kind: 'post', run: finding.decideOn.run, findingIds: [finding.decideOn.findingId] })
+  const startPostReview = () => target.latest && !reviewUnpostable && openPreview({ kind: 'post', run: target.latest.run.id, findingIds: [] })
+  const startIssue = () => finding && draftOf && !unfileable && openPreview({ kind: 'issue', run: finding.lastRaised.id, draft: draftOf })
+  const send = (request: SendRequest, token: string) => {
+    if (!source.send) return
+    setBusy(true)
+    setMessage({ text: request.kind === 'issue' ? 'filing the issue…' : 'posting the comment…' })
+    source.send(request, token)
+      .then((lines) => { setMessage({ text: lines.join(' · '), tone: 'good' }); onReload() })
+      .catch((error: unknown) => setMessage({ text: `not sent: ${(error as Error).message}`, tone: 'bad' }))
+      .finally(() => setBusy(false))
+  }
 
   useInput((input, key) => {
     setMessage(undefined)
@@ -312,6 +370,20 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       }
       const next = edited(mode.text, input, key)
       if (next !== undefined) setMode({ ...mode, text: next })
+      return
+    }
+    if (mode.name === 'preview') {
+      if (key.escape || input === 'n' || input === 'q') { setMode({ name: 'browse' }); return setMessage({ text: 'nothing sent' }) }
+      if (input === 'y' && !key.ctrl && !key.meta) {
+        setMode({ name: 'browse' })
+        return send(mode.request, mode.preview.token)
+      }
+      const page = Math.max(1, Math.floor(bodyHeight / 2))
+      if (input === 'j' || key.downArrow) return setMode({ ...mode, top: mode.top + 1 })
+      if (input === 'k' || key.upArrow) return setMode({ ...mode, top: Math.max(0, mode.top - 1) })
+      if (key.pageDown || input === ' ') return setMode({ ...mode, top: mode.top + page })
+      if (key.pageUp) return setMode({ ...mode, top: Math.max(0, mode.top - page) })
+      if (input === 'g' || key.home) return setMode({ ...mode, top: 0 })
       return
     }
     if (mode.name === 'reopen') {
@@ -378,6 +450,23 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       if (busy) return setMessage({ text: 'still recording the last result' })
       return startCheck()
     }
+    // ctrl-p opens the command palette: it arrives as p with ctrl.
+    if (key.ctrl || key.meta) return
+    if (input === 'p' && tabName === 'Findings') {
+      if (unpostable) return setMessage({ text: `can't post here: ${unpostable}`, tone: 'warn' })
+      if (busy) return setMessage({ text: 'still busy with the last action' })
+      return startPost()
+    }
+    if (input === 'P') {
+      if (reviewUnpostable) return setMessage({ text: `can't post the review: ${reviewUnpostable}`, tone: 'warn' })
+      if (busy) return setMessage({ text: 'still busy with the last action' })
+      return startPostReview()
+    }
+    if (input === 'i' && tabName === 'Findings') {
+      if (unfileable) return setMessage({ text: `can't file an issue here: ${unfileable}`, tone: 'warn' })
+      if (busy) return setMessage({ text: 'still busy with the last action' })
+      return startIssue()
+    }
     if (input === 'U' && tabName === 'Findings') {
       if (unreopenable) return setMessage({ text: `can't reopen here: ${unreopenable}`, tone: 'warn' })
       if (busy) return setMessage({ text: 'still recording the last decision' })
@@ -405,6 +494,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   const statusLeft = (() => {
     if (runCommands.prompt) return runCommands.prompt
     if (mode.name === 'filter') return <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse>{' '}</Text><Text color={MUTED}>  enter keep · esc clear</Text></Text>
+    if (mode.name === 'preview') return <Text><Text bold>{mode.preview.kind === 'post' ? 'Post exactly this?' : 'File exactly this?'}</Text> y {mode.preview.kind === 'post' ? 'post' : 'file'}<Text color={MUTED}> · ↑/↓ scroll · esc cancel</Text></Text>
     if (mode.name === 'reopen') return <Text><Text bold>Reopen it?</Text> Undoes your decision in run {mode.on.run}<Text color={MUTED}> · y reopen · any key keeps it</Text></Text>
     if (mode.name === 'result') return <Text><Text bold>{mode.check} result:</Text> {RESULTS.map((r) => `${r.key} ${r.status}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
     if (mode.name === 'note') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
@@ -425,12 +515,15 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       { id: 'file', label: 'File this finding', key: 'f', ...(undecidable ? { reason: undecidable } : {}), run: startFile },
       { id: 'dismiss', label: 'Dismiss this finding', key: 'd', ...(undecidable ? { reason: undecidable } : {}), run: startDismiss },
       { id: 'reopen', label: 'Reopen this finding: undo your decision', key: 'U', ...(unreopenable ? { reason: unreopenable } : {}), run: startReopen },
+      { id: 'post', label: 'Post this finding on the PR', key: 'p', ...(unpostable ? { reason: unpostable } : {}), run: startPost },
+      { id: 'issue', label: 'File the issue draft this finding links to', key: 'i', ...(unfileable ? { reason: unfileable } : {}), run: startIssue },
     ] : [
       { id: 'copy-one', label: tabName === RUNS ? 'Copy this run' : 'Copy this row as Markdown', key: 'c', ...(selected ? {} : { reason: 'select a row' }), run: copyOne },
       { id: 'copy-all', label: `Copy the ${tabName.toLowerCase()} as Markdown`, key: 'C', ...(rows.length ? {} : { reason: 'nothing on this tab' }), run: copyAll },
       ...(tabName === 'Manual checks' || tabName === 'Hand-off' ? [{ id: 'check', label: 'Record this check\'s result', key: 'm', ...(uncheckable ? { reason: uncheckable } : {}), run: startCheck }] : []),
       ...(tabName === RUNS ? [{ id: 'stages', label: selected ? `Show the stages of run ${selected.id}` : 'Show the stages of the selected run', key: 'enter', ...(selected ? {} : { reason: 'select a run' }), run: () => selected && onStages(selected.id) }] : []),
     ]),
+    { id: 'post-review', label: 'Post the review on the PR', key: 'P', ...(reviewUnpostable ? { reason: reviewUnpostable } : {}), run: startPostReview },
     ...runCommands.commands,
     { id: 'filter', label: 'Filter the rows', key: '/', run: () => setMode({ name: 'filter' }) },
     { id: 'editor', label: 'Open path:line in the editor', key: 'e', ...(selected?.location ? {} : { reason: 'no path:line here' }), run: () => void openEditor() },
@@ -452,6 +545,22 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   const shift = verdictRow.length
   const listFocus: readonly [number, number] = [focus[0] === 0 ? 0 : focus[0] + shift, focus[1] + shift]
 
+  // The preview: where it goes and what it records, then the exact text, every character kept.
+  const previewRows: Row[] = mode.name !== 'preview' ? [] : [
+    ...(mode.preview.kind === 'issue' ? [
+      { key: 'title', node: <Text><Text bold>Title:</Text> {mode.preview.title}</Text> },
+      { key: 'label', node: <Text color={MUTED}>{mode.preview.label ? `Label: ${mode.preview.label}` : 'No label: the repository has no found-in-review label, and none is created'}</Text> },
+    ] : []),
+    ...(mode.preview.files.length ? [{ key: 'files', node: <Text color={MUTED}>Records {mode.preview.files.join(', ')} as filed</Text> }] : []),
+    { key: 'begin', node: <Text color={MUTED}>----- begin -----</Text> },
+    ...hardWrap(mode.preview.body.replace(/\n$/, ''), listInner).map((line, i): Row => ({ key: `body:${i}`, node: <Text>{line || ' '}</Text> })),
+    { key: 'end', node: <Text color={MUTED}>----- end -----</Text> },
+  ]
+  const previewRoom = Math.max(1, body.height - PANE_Y)
+  const previewMax = Math.max(0, previewRows.length - previewRoom)
+  const previewTop = mode.name === 'preview' ? Math.min(mode.top, previewMax) : 0
+  const previewMore = previewMax ? `${previewTop ? '↑ ' : ''}${previewTop < previewMax ? `↓ ${previewRows.length - previewRoom - previewTop} more` : ''}`.trim() : ''
+
   return (
     <Shell
       width={width}
@@ -459,7 +568,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       crumb={crumb}
       headerRight={headerRight}
       headerRightWidth={headerRightWidth}
-      mode={runCommands.asking || mode.name === 'reopen' ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' || mode.name === 'result' || mode.name === 'note' ? 'DECIDE' : 'BROWSE'}
+      mode={runCommands.asking || mode.name === 'reopen' || mode.name === 'preview' ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' || mode.name === 'result' || mode.name === 'note' ? 'DECIDE' : 'BROWSE'}
       keys={tabName === 'Findings' ? HELP.findings : tabName === RUNS ? HELP.runs : HELP.other}
       hide={hide}
       statusLeft={statusLeft}
@@ -468,7 +577,11 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       commands={commands}
       typing={mode.name !== 'browse' || runCommands.asking}
     >
-      <Box flexDirection="column" width={body.width} height={body.height}>
+      {mode.name === 'preview' ? (
+        <Pane title={previewTitle(mode.preview)} right={previewMore || undefined} width={body.width} height={body.height} focused={active}>
+          <Viewport rows={previewRows.slice(previewTop)} focus={[0, 0]} height={Math.min(previewRoom, Math.max(1, previewRows.length - previewTop))} width={listInner} />
+        </Pane>
+      ) : <Box flexDirection="column" width={body.width} height={body.height}>
         <Pane tabs={strip} active={tab} right={filter ? `/${filter}` : undefined} width={body.width} height={listHeight} focused={active && pane === 'list'}>
           <Viewport rows={allRows} focus={listFocus} height={bodyHeight} width={listInner} />
         </Pane>
@@ -477,7 +590,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
             <Viewport rows={detailShown.slice(top)} focus={[0, 0]} height={Math.min(detailRoom, Math.max(1, detailShown.length - top))} width={detailInner} />
           </Pane>
         ) : null}
-      </Box>
+      </Box>}
     </Shell>
   )
 }

@@ -113,15 +113,13 @@ In `--json`, `target` is the key, `pr` the run number (negative for a target tha
 
 ### Posting to the PR
 
-`--post` ends the PR comment with the earlier findings the run no longer raises, under `## Resolved since run <id>`, where the run is the PR's newest earlier finished review. Each line names the finding, its location and the run that last raised it. With nothing resolved, the comment has no such section. `reviewkit finding resolved <run>` prints the section, and the finish skill appends it to the rendered report:
+`reviewkit post <run>` prints the PR comment it would post, and `reviewkit post <run> --confirm <token>` posts it (#158). The comment is the report as `report <run> --show` prints it (a delivered run's rendered `review.json`, or a pre-v0.7 draft's `report.md`), without the reviewer's `Usage:` line, then the earlier findings the run no longer raises, under `## Resolved since run <id>`, where the run is the PR's newest earlier finished review, then the manual check results recorded since the report (`reviewkit manual`), under `## Checked by hand since the report`. Each resolved line names the finding, its location and the run that last raised it; with nothing resolved or recorded, those sections are left out. `reviewkit finding resolved <run>` prints the resolved section on its own. `reviewkit post <run> <finding-id>…` posts only those findings, each as the TUI copies it.
 
-```sh
-body=$(mktemp) && { reviewkit render <ws>/review.json && reviewkit finding resolved 42-2; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment 42 --body-file -
-```
+The preview ends with a short token: the first 10 hex digits of a SHA-256 of the host, repository, PR and exact body. `--confirm` builds the comment again and posts only when it still gives that token, so what's posted is exactly what was printed: a changed report, a new recorded result or another finding refuses it. A token that was used once is refused, with the comment's URL. The post is claimed in `run_actions` before it's sent, so two confirmations can't both post; a failed send deletes the claim, and one that never heard back from GitHub blocks the token until someone checks the PR. The comment goes through `gh api`, as a text cleaned of escape sequences, control and invisible characters, the same cleaning the TUI draws with. Posting records the findings the comment shows as filed (`PR comment <url>`), except those already decided; a QA run's comment files none.
 
-The body is built in a temporary file first, so a failed render or `finding resolved` posts nothing, and the reviewer's `Usage:` line is left out.
+`reviewkit issue <run>` lists a run's issue drafts (`issues/*.md`), and `reviewkit issue <run> <draft>` shows the issue it would file, with the `found-in-review` label only when the repository has one (it's never created), and a token the same way. `--confirm <token>` files it, appends `Filed: <url>` to the draft, and records the findings whose draft names it as filed there.
 
-The finish skill posts before the finish stage records statuses, so the section shows what finishing will record. `review.json` and `report.md` never carry it. A headless review posts nothing: its draft waits for a person's closeout, and that posts the same way.
+The token proves the text, not that a person read it: the skills show the preview and ask before confirming, and an agent must not confirm what it didn't show. Both work on a delivered run and after it finished. The finish skill posts before the finish stage records statuses, so the resolved section shows what finishing will record. `review.json` and `report.md` never carry it. A headless review posts nothing: its draft waits for a person's closeout, and that posts the same way.
 
 ## Already settled
 

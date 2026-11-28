@@ -1,6 +1,6 @@
 // The TUI's data source against a real state database: what it reads is what status and
 // finding status read, and f/d record decisions exactly as finding file|dismiss do.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
@@ -8,12 +8,13 @@ import { recordDecision, runStatus } from '../../../scripts/review/lifecycle'
 import { actionOrigin, actionsOf } from '../../../scripts/review/actions'
 import { openDb, openRepoDb } from '../../../scripts/review/db'
 import { getRun } from '../../../scripts/review/run-records'
+import { postPreview } from '../../../scripts/review/post'
 import { saveUsageCollection } from '../../../scripts/review/history'
 import { keptCommands, waitingMessage } from '../../../scripts/review/process-group'
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
 import { ACTIONS, countOf } from '../../../scripts/tui/screens/ReportBrowser'
 import { RUN_ACTIONS, RUN_LOCAL_ACTIONS } from '../../../scripts/tui/run-commands'
-import { initialRun, openSource } from '../../../scripts/tui/source'
+import { initialRun, openSource, type SendRequest } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
 import { makeRepo, seedActive, seedRun } from './seed'
 
@@ -241,6 +242,35 @@ describe('the TUI data source', () => {
       expect(source.openTarget(7).runs.at(-1)).toMatchObject({ id: going.id, state: 'abandoned' })
       await expect(source.act(first.id, 'cancel')).rejects.toThrow(/only an active, preparing or interrupted run can be cancelled/)
     } finally {
+      source.close()
+    }
+  })
+
+  it('previews a post as `post --json` does, sends it only with that token, and passes on the refusal, as the TUI (#158)', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    const expected = postPreview(db, getRun(db, run.repo, run.id)!, [BLOCKER])
+    db.close()
+    // A stand-in for gh on PATH, so nothing here reaches GitHub.
+    mkdirSync(join(dir, 'tools'))
+    writeFileSync(join(dir, 'tools', 'gh'), `#!/bin/sh\ncat > "${join(dir, 'gh.stdin')}"\necho '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-3"}'\n`, { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${join(dir, 'tools')}:${path}`
+    const source = openSource(root)
+    try {
+      const request: SendRequest = { kind: 'post', run: run.id, findingIds: [BLOCKER] }
+      const preview = await source.preview!(request)
+      expect(preview).toEqual({ kind: 'post', run: run.id, pr: 7, repository: 'example/tasks', body: expected.body, files: [BLOCKER], token: expected.token })
+      await expect(source.send!(request, '0000000000')).rejects.toThrow(/^the comment, or where it goes, changed since that token was printed/)
+      expect(await source.send!(request, preview.token)).toEqual([`run ${run.id}: posted on PR #7: https://github.com/example/tasks/pull/7#issuecomment-3`, `recorded ${BLOCKER} as filed`])
+      expect(JSON.parse(readFileSync(join(dir, 'gh.stdin'), 'utf8'))).toEqual({ body: expected.body })
+      // Recorded as the TUI's.
+      const check = openDb(process.env.REVIEWKIT_STATE_DB!)
+      try {
+        expect(actionsOf(check, getRun(check, run.repo, run.id)!, ['post'])[0]).toMatchObject({ origin: 'tui', detail: { status: 'sent', token: preview.token } })
+      } finally { check.close() }
+    } finally {
+      process.env.PATH = path
       source.close()
     }
   })

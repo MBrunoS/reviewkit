@@ -127,6 +127,10 @@ On the Findings tab, `f` records that you filed the selected finding, with an op
 
 On Manual checks (a code review's) or Hand-off (a QA run's), `m` records the selected check's result on the newest finished run: `p` pass, `f` fail or `s` skip, then a note, which a fail needs (what you saw). It's `reviewkit manual`, run through the same code, so the same rules refuse the same things. The check then shows its result and who recorded it (`Result  skip: no staging (via the TUI)`); a result recorded elsewhere, by an agent or in another terminal, shows the same way once the screen reads again. Nothing in the run's files changes ([After the review](the-report.md#after-the-review)).
 
+## Posting and filing issues
+
+`p` on Findings posts the selected finding on the PR, from the newest finished run that has it; `P`, on any tab, posts the newest finished review whole; `i` on a finding whose details name an issue draft files that draft. Each first shows exactly what would be sent, as `reviewkit post` or `reviewkit issue` prints it: where it goes, which findings it records as filed, an issue's title and label, then the text between `----- begin -----` and `----- end -----`, every character kept (`↑`/`↓` scroll). `y` sends that text, with that preview's token, so a text that changed since is refused rather than sent; `esc` sends nothing. It runs `reviewkit post` or `reviewkit issue` in a child process, so it posts or files as the CLI does, once, and the screen reads the result again ([Posting to the PR](finding-lifecycle.md#posting-to-the-pr)). A review that isn't of a PR has nothing to post on, and the keys and the palette say so.
+
 ## Run commands
 
 A review offers what can be done to a run, as keys, in the palette and in `?`. On Runs they act on the selected run; on the other tabs on the review's run still going (else the run whose stages are open); in history on the selected review's run still going.

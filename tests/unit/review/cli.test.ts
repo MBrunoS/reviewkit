@@ -21,6 +21,8 @@ import { getRun, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord } fro
 import { cancelRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { recordSpans } from '../../../scripts/review/timings'
 import { usageOf } from '../../../scripts/review/history'
+import { seedRun } from '../tui/seed'
+import { codeReview } from '../tui/fixtures'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -190,7 +192,7 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual',
+      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
       'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
@@ -1463,6 +1465,57 @@ describe('a run, through the CLI', () => {
     expect(JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8')).manualChecks[0]).not.toHaveProperty('result')
   })
 
+  it('posts a review and files an issue draft only with the token of the text it printed, once, through gh (#158)', () => {
+    const r = seedRun(env.REVIEWKIT_STATE_DB!, repo, { ...codeReview(), findings: codeReview().findings.map((f, i) => i === 1 ? { ...f, draft: 'Draft: `issues/retry.md`' } : f) })
+    mkdirSync(join(repo, 'tools'))
+    // A stand-in for gh: it logs each call and its stdin, and answers as GitHub's API would.
+    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\nprintf '%s ' "$@" >> "${join(repo, 'gh.log')}"\necho >> "${join(repo, 'gh.log')}"\ncase "$*" in *--input*) cat > "${join(repo, 'gh.stdin')}";; esac\ncase "$*" in *labels*) echo '{}';; */issues\\ *) echo '{"html_url":"https://github.com/example/tasks/issues/41"}';; *) echo '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-9"}';; esac\n`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+    const preview = run('post', r.id)
+    expect(preview.status, preview.stderr).toBe(0)
+    const json = JSON.parse(run('post', r.id, '--json').stdout)
+    expect(preview.stdout).toBe([
+      `reviewkit post ${r.id} would post this comment on PR #7 in example/tasks:`, '----- begin -----', json.body.trimEnd(), '----- end -----',
+      `Posting records ${json.files.join(', ')} as filed (PR comment).`, `To post exactly this, run: reviewkit post ${r.id} --confirm ${json.token}`, '',
+    ].join('\n'))
+    // Previewing sends nothing.
+    expect(existsSync(join(repo, 'gh.log'))).toBe(false)
+    const wrong = run('post', r.id, '--confirm', '0000000000')
+    expect(wrong.status).toBe(1)
+    expect(wrong.stderr).toContain('reviewkit post refused: the comment, or where it goes, changed since that token was printed, or the token is wrong')
+    expect(run('post', r.id, '--confirm', '').status).toBe(2)
+    expect(existsSync(join(repo, 'gh.log'))).toBe(false)
+    env.CODEX_THREAD_ID = 'thread'
+    const posted = run('post', r.id, '--confirm', json.token)
+    expect(posted.status, posted.stderr).toBe(0)
+    expect(posted.stdout).toBe(`run ${r.id}: posted on PR #7: https://github.com/example/tasks/pull/7#issuecomment-9\nrecorded ${json.files.join(', ')} as filed\n`)
+    expect(readFileSync(join(repo, 'gh.log'), 'utf8')).toBe('api --hostname github.com --method POST repos/example/tasks/issues/7/comments --input - \n')
+    expect(JSON.parse(readFileSync(join(repo, 'gh.stdin'), 'utf8'))).toEqual({ body: json.body })
+    const again = run('post', r.id, '--confirm', json.token)
+    expect(again.status).toBe(1)
+    expect(again.stderr).toContain('already posted with this token: https://github.com/example/tasks/pull/7#issuecomment-9')
+    const { db } = openState()
+    try {
+      const decisions = db.prepare("SELECT s.status, s.reason, a.host FROM finding_status s JOIN run_actions a ON a.run = s.run AND a.subject = s.finding_id AND a.kind = 'file' WHERE s.run = ? AND s.kind = 'decision'").all(r.key)
+      expect(decisions).toHaveLength(json.files.length)
+      expect(new Set(decisions.map((d) => JSON.stringify(d)))).toEqual(new Set([JSON.stringify({ status: 'filed', reason: 'PR comment https://github.com/example/tasks/pull/7#issuecomment-9', host: 'codex' })]))
+    } finally { db.close() }
+    // An issue draft: listed, previewed with the label the repository has, filed once.
+    mkdirSync(join(repo, r.workspace, 'issues'), { recursive: true })
+    writeFileSync(join(repo, r.workspace, 'issues', 'retry.md'), '# Retries save twice\n\nRetry a save offline.\n')
+    const findingId = codeReview().findings[1].findingId
+    expect(run('issue', r.id).stdout).toBe(`run ${r.id}: 1 issue draft, 1 not filed\n  retry.md  Retries save twice  (${findingId})\n`)
+    const issue = JSON.parse(run('issue', r.id, 'retry.md', '--json').stdout)
+    expect(issue).toMatchObject({ title: 'Retries save twice', body: 'Retry a save offline.\n', label: 'found-in-review', files: [findingId] })
+    expect(run('issue', r.id, '--confirm', issue.token).status).toBe(2)
+    const filed = run('issue', r.id, 'retry.md', '--confirm', issue.token)
+    expect(filed.status, filed.stderr).toBe(0)
+    expect(filed.stdout).toBe(`run ${r.id}: filed issues/retry.md: https://github.com/example/tasks/issues/41\nrecorded ${findingId} as filed\n`)
+    expect(JSON.parse(readFileSync(join(repo, 'gh.stdin'), 'utf8'))).toEqual({ title: 'Retries save twice', body: 'Retry a save offline.\n', labels: ['found-in-review'] })
+    expect(readFileSync(join(repo, r.workspace, 'issues', 'retry.md'), 'utf8')).toMatch(/\nFiled: https:\/\/github.com\/example\/tasks\/issues\/41\n$/)
+    expect(run('issue', r.id).stdout).toContain('filed: https://github.com/example/tasks/issues/41')
+  })
+
   it('refuses a dismissal without a valid --kind, and a contradicted one that cites no path:line', () => {
     const r = seed()
     const { findingId } = JSON.parse(addFinding(r.id).stdout)
@@ -1932,6 +1985,8 @@ require('node:module').syncBuiltinESMExports()
   })
 
   it.each(['standard', 'trivial'])('resumes a pre-upgrade %s Markdown draft with no handoff', (kind) => {
+    // Its review names no repository: posting it goes to the origin's.
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
     const head = taskCommit(12)
     const { id, workspace } = seed({ base: head, head, skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
     intent(id)
@@ -1947,17 +2002,20 @@ require('node:module').syncBuiltinESMExports()
     step('stage', 'done', id, 'report')
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
-    // Exercise the legacy posting command from the finish skill with an authorized-post stub.
-    const skill = readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')
-    const posting = skill.split('For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:')[1]
-      .split('```bash\n')[1].split('```')[0].trim().replaceAll('<ws>', join(repo, workspace))
-      .replaceAll('"<cli>"', `"${process.execPath}" --disable-warning=ExperimentalWarning "${bundle}"`).replace(/ R; \}/, ` ${id}; }`)
-    const posted = join(repo, 'posted-comment.md')
-    const shell = `gh() { [ "$*" = 'pr comment N --body-file -' ] || return 1; cat > "$POSTED_BODY"; }; ${posting}`
+    // The finish skill posts a legacy draft with `reviewkit post`, as any other: its report.md, without the Usage line.
+    expect(readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')).toContain('A legacy draft (Markdown-only or an older JSON export) posts its saved report.md the same way.')
+    const posted = join(repo, 'posted-comment.json')
+    mkdirSync(join(repo, 'tools'), { recursive: true })
+    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\ncat > "${posted}"\necho '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-2"}'\n`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
     write(id, 'report.md', markdown + '\nUsage: private cost details\n')
-    const post = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', shell], { cwd: repo, env: { ...env, POSTED_BODY: posted }, encoding: 'utf8' })
+    const shown = run('post', id, '--json')
+    expect(shown.status, shown.stderr).toBe(0)
+    const preview = JSON.parse(shown.stdout)
+    expect(preview).toMatchObject({ repository: 'example/tasks', body: markdown })
+    const post = run('post', id, '--confirm', preview.token)
     expect(post.status, post.stderr).toBe(0)
-    expect(readFileSync(posted, 'utf8')).toBe(markdown + '\n')
+    expect(JSON.parse(readFileSync(posted, 'utf8'))).toEqual({ body: markdown })
     write(id, 'report.md', markdown)
     step('cleanup', '--trim', id, '--keep-review')
     step('check', 'report', id, '--final')

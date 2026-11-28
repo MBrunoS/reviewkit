@@ -12,17 +12,11 @@ If human results are missing after you claimed the draft, mark the run waiting w
 
 A review that needed nothing more from the reviewer finishes when its report is delivered, so "post it" can come after its run finished. Posting needs no open run. For the PR's newest finished code review R (from `reviewkit status N --json`; a QA run posts the same way), with the reviewer's explicit yes after they see exactly what will be sent:
 
-1. Show the body: `reviewkit report R --show`, then `reviewkit finding resolved R`, which prints a `## Resolved since run …` section or nothing. Ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer and isn't posted.
-2. On yes:
+1. Run `reviewkit post R`. It prints the comment exactly as it would be posted: the report as `report R --show` prints it, without its `Usage:` line, then a `## Resolved since run …` section when it resolves earlier findings, then the manual check results recorded since. Show it as printed, and ask "Post this as a comment on #N?". `reviewkit post R <finding-id>…` posts only those findings, when that's what they asked for.
+2. On yes to that exact text, run the command it ended with: `reviewkit post R --confirm <token>`. It posts once, and records the findings the comment shows as filed (`PR comment <url>`). If they want other wording, say ReviewKit posts its own text: offer the findings on their own, or a new review. A token that no longer matches the text is refused: preview again and ask again. Never post with `gh` yourself.
 
-   ```bash
-   body=$(mktemp) && { reviewkit report R --show && reviewkit finding resolved R; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment N --body-file -
-   ```
-
-3. For a code review, record the findings the comment shows as filed: `reviewkit finding file R ID… --reason "PR comment"` (`reviewkit finding status R` lists their IDs). Filing works on a finished run.
-
-Unfiled issue drafts of a finished run are offered the same way as in closeout: one at a time, with `gh issue create` only after a yes, then `reviewkit finding file R ID --reason <url>`.
+Unfiled issue drafts of a finished run are offered the same way as in closeout, one at a time: `reviewkit issue R` lists them, `reviewkit issue R <draft>` shows the issue it would file, and only after a yes to that text `reviewkit issue R <draft> --confirm <token>` files it and records the findings that link to it as filed.
 
 ## Results for a run that already finished
 
-A delivered run left waiting a week (`retention.unfinishedDays`), or whose PR closed, is finished with what it left undone: `reviewkit status N` shows its finish reason ("finished as stale (…); left undone: hand-off pending"). When the reviewer brings manual check results for one, record each with `reviewkit manual R <M#> --result pass|fail|skip --note "<what they saw>"` (a fail needs the note); `reviewkit manual R` lists the checks. Other answers can't change it any more: say so in one line with that reason, then offer what still helps: a review of the new commits (`run start N`), which rechecks the run's open findings, or posting their results with the report ("Post a finished review" above, the results added under the report only after they approve the exact text).
+A delivered run left waiting a week (`retention.unfinishedDays`), or whose PR closed, is finished with what it left undone: `reviewkit status N` shows its finish reason ("finished as stale (…); left undone: hand-off pending"). When the reviewer brings manual check results for one, record each with `reviewkit manual R <M#> --result pass|fail|skip --note "<what they saw>"` (a fail needs the note); `reviewkit manual R` lists the checks. Other answers can't change it any more: say so in one line with that reason, then offer what still helps: a review of the new commits (`run start N`), which rechecks the run's open findings, or posting the report with their recorded results under it (`reviewkit post R`, "Post a finished review" above, only after they approve the exact text it prints).

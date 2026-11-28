@@ -33,7 +33,7 @@ interface Form {
   row?: HelpRow
 }
 
-/** One row of `reviewkit help` for several forms of a command: `finding file|dismiss|reopen`. */
+/** One row of `reviewkit help` for several forms of a command (`finding file|dismiss|reopen`), or for several commands (`post|issue`). */
 interface HelpRow { name: string; summary: string }
 
 interface CommandBase {
@@ -43,6 +43,8 @@ interface CommandBase {
   details?: readonly string[]
   options?: NonNullable<ParseArgsConfig['options']>
   load: () => Promise<{ main: (args: Args) => void | Promise<void> }>
+  /** The one row `reviewkit help` gives this command and the others that name the same row: `post|issue`. */
+  row?: HelpRow
 }
 
 type Command = CommandBase & ({ audience: Audience; forms?: never } | { audience?: never; forms: Record<string, Form> })
@@ -166,6 +168,10 @@ export const CHECK_COMMANDS: Record<string, Command> = {
  */
 /** `reviewkit help`'s one row for the reviewer's decisions on a finding. */
 const DECISION_ROW: HelpRow = { name: 'finding file|dismiss|reopen', summary: 'record that you filed or dismissed a finding, and why, or undo it' }
+/** `reviewkit help`'s one row for a finished review's two views. */
+const SHOW_ROW: HelpRow = { name: 'report --show|--html', summary: 'print a finished review, even after cleanup, or write it as a web page' }
+/** `reviewkit help`'s one row for sending a review's text to GitHub. */
+const SEND_ROW: HelpRow = { name: 'post|issue', summary: 'show what a PR comment or an issue would say; --confirm <token> sends it' }
 
 export const COMMANDS: Record<string, Command | CommandGroup> = {
   run: {
@@ -218,11 +224,13 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
       usage: 'report <run> --show',
       summary: 'print a finished review, even after cleanup',
       audience: 'user',
+      row: SHOW_ROW,
     },
     'report --html': {
       usage: 'report <run|pr> --html [--open] [--out <file>]',
       summary: 'write a review as a self-contained web page; --open shows it',
       audience: 'user',
+      row: SHOW_ROW,
     },
   }, {
     options: { final: flag, show: flag, 'verification-input': flag, host: value, html: flag, open: flag, out: value },
@@ -247,6 +255,22 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     audience: 'user',
     options: { result: value, note: value, json: flag },
     load: () => import('./manual'),
+  },
+  post: {
+    usage: 'post <run> [<finding-id>…] [--confirm <token>] [--json]',
+    summary: 'show the review, or chosen findings, as the PR comment it would post; --confirm <token> posts exactly that',
+    audience: 'user',
+    row: SEND_ROW,
+    options: { confirm: value, json: flag },
+    load: async () => ({ main: (await import('./post')).postMain }),
+  },
+  issue: {
+    usage: 'issue <run> [<draft>] [--confirm <token>] [--json]',
+    summary: "list a run's issue drafts, or show one as the issue it would file; --confirm <token> files exactly that",
+    audience: 'user',
+    row: SEND_ROW,
+    options: { confirm: value, json: flag },
+    load: async () => ({ main: (await import('./post')).issueMain }),
   },
   check: {
     usage: 'check <config|review|report|trace> [options]',
@@ -430,7 +454,7 @@ export interface CommandEntry {
 
 function entriesOf(name: string, command: Command): CommandEntry[] {
   if (command.forms) return Object.entries(command.forms).map(([form, { usage, summary, audience, row }]) => ({ name: form, usage, summary, audience, ...(row ? { row } : {}) }))
-  return [{ name, usage: command.usage, summary: command.summary, audience: command.audience }]
+  return [{ name, usage: command.usage, summary: command.summary, audience: command.audience, ...(command.row ? { row: command.row } : {}) }]
 }
 
 /**
@@ -456,7 +480,7 @@ export function helpText({ audience = 'user', all = false }: { audience?: Audien
   // A shared row (`finding file|dismiss|reopen`) doesn't widen the column: its summary follows it after two spaces.
   const list = (rows: [name: string, summary: string, shared: boolean][]) => {
     const width = Math.max(...rows.filter(([, , shared]) => !shared).map(([name]) => name.length)) + 2
-    return rows.map(([name, summary]) => `  ${name.padEnd(width)}${name.length >= width ? '  ' : ''}${summary}`)
+    return rows.map(([name, summary]) => `  ${name.length + 2 > width ? `${name}  ` : name.padEnd(width)}${summary}`)
   }
   // Forms that share a row are listed once, at the first of them.
   const user = list(of('user').flatMap((entry, i, all): [string, string, boolean][] =>

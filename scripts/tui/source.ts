@@ -124,6 +124,27 @@ export interface OpenedTarget {
 /** A run command the review screen runs as a person would type it (`audience: 'user'`). */
 export type RunCommand = 'cancel' | 'finish'
 
+/** Text the review screen sends to GitHub (#158): the whole report or chosen findings as a PR comment (`post`), or an issue draft (`issue`). */
+export type SendRequest =
+  | { kind: 'post'; run: string; findingIds: string[] }
+  | { kind: 'issue'; run: string; draft: string }
+
+/** What `post|issue … --json` prints before sending: the exact text, the token that sends exactly it, and where it goes. */
+export interface SendPreview {
+  kind: 'post' | 'issue'
+  run: string
+  repository: string
+  /** A post's PR. */
+  pr?: number
+  /** An issue's title and the label it gets (null: none). */
+  title?: string
+  label?: string | null
+  body: string
+  /** The findings sending it records as filed. */
+  files: string[]
+  token: string
+}
+
 export interface ReviewSource {
   /** The checkout that `path:line` locations resolve in. */
   root: string
@@ -159,6 +180,14 @@ export interface ReviewSource {
   finishRefusal(id: string): string | undefined
   /** `reviewkit run cancel|finish <id>` in a child process; resolves to what it printed, rejects with its refusal. */
   act(id: string, command: RunCommand): Promise<string[]>
+  /**
+   * `reviewkit post|issue … --json` in a child process (#158): the exact text it
+   * would send, and its token. Read-only, but an issue's preview asks GitHub
+   * for its label. Absent where nothing can be sent (a fixture may stub it).
+   */
+  preview?(request: SendRequest): Promise<SendPreview>
+  /** `reviewkit post|issue … --confirm <token>` in a child process: sends exactly what that preview showed, or rejects with its refusal. */
+  send?(request: SendRequest, token: string): Promise<string[]>
   /**
    * This repository's tokens, run outcomes and finding fates over all its
    * reviews (overview.ts), for the Usage screen. Absent where the source has
@@ -350,16 +379,43 @@ export const ACT_TIMEOUT_MS = 2 * 60_000
  * without a session's variables, as the person's own command, and is left to
  * finish if the TUI exits first.
  */
-export function actInChild(root: string, id: string, command: RunCommand, { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<string[]> {
-  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'run', command, id],
-    { cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: 'tui' }, timeoutMs, killOnExit: false, label: `run ${command}` }).then(({ code, stdout, stderr, error, stopped }) => {
-    if (stopped) throw new Error(`reviewkit run ${command} ${stopped}`)
-    const said = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
+export function actInChild(root: string, id: string, command: RunCommand, options: { bundle?: string; timeoutMs?: number } = {}): Promise<string[]> {
+  return cliInChild(root, ['run', command, id], options).then(said)
+}
+
+const said = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
+
+/**
+ * A user command (`args`, after `reviewkit`) in a child process, as a person
+ * would type it, with the TUI as its origin: resolves to what it printed,
+ * rejects with the first line of its refusal. Left to finish if the TUI exits.
+ */
+export function cliInChild(root: string, args: string[], { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<string> {
+  const name = args.slice(0, args[0] === 'run' ? 2 : 1).join(' ')
+  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args],
+    { cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: 'tui' }, timeoutMs, killOnExit: false, label: name }).then(({ code, stdout, stderr, error, stopped }) => {
+    if (stopped) throw new Error(`reviewkit ${name} ${stopped}`)
     if (code !== 0) {
-      const why = said(stderr)[0] ?? error?.message.split('\n')[0] ?? `reviewkit run ${command} exited with ${code ?? 'a signal'}`
-      throw new Error(why.replace(/^reviewkit run \w+ refused: /, '').replace(/^reviewkit: /, ''))
+      const why = said(stderr)[0] ?? error?.message.split('\n')[0] ?? `reviewkit ${name} exited with ${code ?? 'a signal'}`
+      throw new Error(why.replace(/^reviewkit (?:run )?\w+ refused: /, '').replace(/^reviewkit: /, ''))
     }
-    return said(stdout)
+    return stdout
+  })
+}
+
+/** The arguments of `post|issue` for a request: what to type after `reviewkit`. */
+export function sendArgs(request: SendRequest): string[] {
+  return request.kind === 'post' ? ['post', request.run, ...request.findingIds] : ['issue', request.run, request.draft]
+}
+
+/** `post|issue … --json` in a child: the exact text it would send, and its token. */
+export function previewInChild(root: string, request: SendRequest, options: { bundle?: string; timeoutMs?: number } = {}): Promise<SendPreview> {
+  return cliInChild(root, [...sendArgs(request), '--json'], options).then((stdout) => {
+    const json = JSON.parse(stdout) as SendPreview
+    return {
+      kind: json.kind, run: json.run, repository: json.repository, body: json.body, files: json.files, token: json.token,
+      ...(json.pr !== undefined ? { pr: json.pr } : {}), ...(json.title !== undefined ? { title: json.title, label: json.label ?? null } : {}),
+    }
   })
 }
 
@@ -535,6 +591,8 @@ export function openSource(root = repoRoot()): ReviewSource {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
+    preview: async (request) => previewInChild(root, { ...request, run: known(request.run).id }),
+    send: async (request, token) => cliInChild(root, [...sendArgs({ ...request, run: known(request.run).id }), '--confirm', token]).then(said),
     overview: () => repoOverview(db, repo),
     // Changes when another connection commits, never for this one's own writes: those reload as they happen.
     changeMark: () => String((db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version),
@@ -620,6 +678,22 @@ export function safeSource(source: ReviewSource): ReviewSource {
         (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
       )
     },
+    ...(source.preview ? {
+      preview: (request: SendRequest) => source.preview!(request).then(
+        (preview) => {
+          // post and issue send safeText's text, so drawing it changes nothing: what the person sees is what is sent.
+          if (safeText(preview.body) !== preview.body || safeText(preview.title ?? '') !== (preview.title ?? '')) throw new Error('the text to send has characters a terminal can\'t show: preview it with reviewkit post or issue in a shell')
+          return sanitize(preview)
+        },
+        (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
+      ),
+    } : {}),
+    ...(source.send ? {
+      send: (request: SendRequest, token: string) => source.send!(request, token).then(
+        (lines) => sanitize(lines),
+        (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
+      ),
+    } : {}),
     ...(source.overview ? { overview: () => clean(() => source.overview!()) } : {}),
     ...(source.changeMark ? { changeMark: () => source.changeMark!() } : {}),
     close: () => source.close(),

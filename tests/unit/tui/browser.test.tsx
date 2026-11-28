@@ -11,7 +11,7 @@ const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
 function open(review: ReturnType<typeof codeReview>, size: Size) {
-  const { source, decisions, checked } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
+  const { source, decisions, checked, previewed, sent } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
   const app = render(<App source={source} initial={{ pr: 7 }} size={size} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
@@ -21,7 +21,7 @@ function open(review: ReturnType<typeof codeReview>, size: Size) {
     }
     return frame()
   }
-  return { app, frame, press, decisions, checked }
+  return { app, frame, press, decisions, checked, previewed, sent }
 }
 
 /** Every line of a frame fits the width, and the frame the height. */
@@ -120,6 +120,47 @@ describe('report browser actions', () => {
     expect(decisions.at(-1)).toEqual({ id: '7-1', findingIds: ['22222222-1111-4111-8111-222222222222'], decision: 'reopen', reason: undefined, kind: undefined })
     expect(after).toContain('run 7-1: 1 finding reopened')
     expect(after).not.toContain('[dismissed')
+    app.unmount()
+  })
+
+  it('posts a finding or the review only after showing exactly what it sends, and y sends that (#158)', async () => {
+    const { app, press, previewed, sent } = open(codeReview(), size)
+    await settle()
+    const shown = await press('p')
+    expect(previewed).toEqual([{ kind: 'post', run: '7-1', findingIds: ['22222222-1111-4111-8111-222222222222'] }])
+    expect(shown).toContain('Post on PR #7 in example/tasks')
+    expect(shown).toContain('----- begin -----')
+    expect(shown).toContain('- 22222222-1111-4111-8111-222222222222')
+    expect(shown).toContain('Post exactly this? y post')
+    fits(shown, size)
+    expect(shown).toMatchSnapshot('100x30 post preview')
+    // esc sends nothing.
+    expect(await press(KEY.escape)).toContain('nothing sent')
+    expect(sent).toEqual([])
+    // P: the whole review, from any tab; y sends it with the token of the text on screen.
+    await press('2', 'P')
+    expect(previewed.at(-1)).toEqual({ kind: 'post', run: '7-1', findingIds: [] })
+    const after = await press('y')
+    expect(sent).toEqual([{ request: { kind: 'post', run: '7-1', findingIds: [] }, token: 'tok-2' }])
+    expect(after).toContain('posted on PR #7')
+    // i: only on a finding that links a draft.
+    expect(await press('1', 'i')).toContain("can't file an issue here: it has no issue draft")
+    app.unmount()
+  })
+
+  it('files the issue draft a finding links to, after showing it (#158)', async () => {
+    const review = codeReview()
+    review.findings[0].draft = 'Draft: `issues/tenant.md`'
+    const { app, press, previewed, sent } = open(review, size)
+    await settle()
+    const shown = await press('i')
+    expect(previewed).toEqual([{ kind: 'issue', run: '7-1', draft: 'tenant.md' }])
+    expect(shown).toContain('File an issue in example/tasks')
+    expect(shown).toContain('Title: Issue from tenant.md')
+    expect(shown).toContain('No label')
+    expect(shown).toContain('File exactly this? y file')
+    await press('y')
+    expect(sent).toEqual([{ request: { kind: 'issue', run: '7-1', draft: 'tenant.md' }, token: 'tok-1' }])
     app.unmount()
   })
 

@@ -46,9 +46,9 @@ Run `"<cli>" report R --final`, then `"<cli>" check review R` for a structured d
 
 **7.3 Close out.** Do these in order. Anything posted to GitHub is visible to the whole team, so it happens only after the reviewer says yes in this session, having seen exactly what will be sent.
 
-1. **Issue drafts.** A testing run has none: skip this step. If `issues/` has drafts, always offer to file them; no flag is needed. Go one at a time: show the title and first lines, and ask.
-   - Check the label first: `gh label list --search found-in-review`. Add `--label found-in-review` only if it exists. If it doesn't, tell the reviewer, and don't create it.
-   - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Put the URL in the finding’s `details[ID].draft` prose field or in the legacy Markdown finding, and append `Filed: <url>` as the draft's last line. When the draft came from a finding, record it: `"<cli>" finding file R ID --reason <url>`.
+1. **Issue drafts.** A testing run has none: skip this step. If `issues/` has drafts (`"<cli>" issue R` lists them), always offer to file them; no flag is needed. Go one at a time:
+   - Run `"<cli>" issue R <draft>`. It prints the exact title and body it would file, says whether it adds the `found-in-review` label (only when the repository has it: it is never created), and ends with a `--confirm <token>` command. Show the reviewer the title and body as printed, and ask.
+   - On yes to that exact text, run the printed `"<cli>" issue R <draft> --confirm <token>`. It files the issue, appends `Filed: <url>` to the draft, and records the findings that link to the draft as filed there. Put the URL in the finding’s `details[ID].draft` prose field or in the legacy Markdown finding. If the reviewer wants other wording, change the draft, preview it again and confirm the new token: a token only files the text it was printed with.
    - A declined draft stays next to the report until the PR closes, then goes with it.
 2. **What the review cost.** Run once:
 
@@ -61,21 +61,7 @@ For a requested same-head benchmark, compare the completed findings against the 
 
 Rerun `"<cli>" report R --final` after updating the prose. For a structured draft, also rerun `"<cli>" check review R`.
 
-3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): run `"<cli>" finding resolved R`. When an earlier run of the PR raised findings this run no longer raises, it prints a `## Resolved since run …` section, else nothing; the comment ends with it. Show the report and that section, and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes, for a v0.7 structured draft or a v0.8 testing draft:
-
-   ```bash
-   body=$(mktemp) && { "<cli>" render "<ws>/review.json" && "<cli>" finding resolved R; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment N --body-file -
-   ```
-
-   For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:
-
-   ```bash
-   body=$(mktemp) && { cat "<ws>/report.md" && "<cli>" finding resolved R; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment N --body-file -
-   ```
-
-   Both build the body in a temporary file first, so nothing is posted when either command fails.
-
-   For a testing run (`purpose: "testing"`), stop here: it has no findings to record. Otherwise, record the findings the posted report shows as filed: `"<cli>" finding file R ID… --reason "PR comment"`. `"<cli>" finding status R` lists the run's finding IDs.
+3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): run `"<cli>" post R`. It prints the comment exactly as it would be posted: the report without its `Usage:` line (that line is for the reviewer), then a `## Resolved since run …` section when an earlier run of the PR raised findings this run no longer raises, then any manual check results recorded since the report. It ends with a `--confirm <token>` command. Show the comment as printed and ask "Post this as a comment on #N?". On yes to that exact text, run the printed `"<cli>" post R --confirm <token>`. It posts once, and records the findings the comment shows as filed (`PR comment <url>`); a testing run has none. A legacy draft (Markdown-only or an older JSON export) posts its saved report.md the same way. A token that no longer matches the text is refused: preview again and ask again. Never post with `gh` yourself.
 
 4. **Trim the workspace:**
 

@@ -21014,9 +21014,9 @@ var init_logs = __esm({
             if (call) call.result = resultText(prop(b, "content"));
           }
         }
-        const said = claudePrompt(d);
-        if (said !== null) {
-          this.stream(d).events.push({ kind: "prompt", ts, text: said });
+        const said2 = claudePrompt(d);
+        if (said2 !== null) {
+          this.stream(d).events.push({ kind: "prompt", ts, text: said2 });
           return;
         }
         if (d.type !== "assistant" || !d.message) return;
@@ -23212,7 +23212,8 @@ function actionOrigin(env3 = process.env) {
   return { origin: "cli" };
 }
 function recordAction(db, run3, kind, subject, detail, who2) {
-  db.prepare("INSERT INTO run_actions (run, kind, subject, detail, origin, host, session, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(run3.key, kind, subject, JSON.stringify(detail), who2.origin, who2.host ?? null, who2.session ?? null, (/* @__PURE__ */ new Date()).toISOString());
+  const result = db.prepare("INSERT INTO run_actions (run, kind, subject, detail, origin, host, session, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(run3.key, kind, subject, JSON.stringify(detail), who2.origin, who2.host ?? null, who2.session ?? null, (/* @__PURE__ */ new Date()).toISOString());
+  return Number(result.lastInsertRowid);
 }
 function actionsOf(db, run3, kinds = ACTION_KINDS) {
   return allRows(db.prepare(`
@@ -23236,6 +23237,12 @@ function actionText(action) {
   if (action.kind === "file") return `filed ${subject}${typeof detail.reason === "string" ? ` (${detail.reason})` : ""}`;
   if (action.kind === "dismiss") return `dismissed ${subject}${typeof detail.dismissalKind === "string" ? ` (${detail.dismissalKind})` : ""}`;
   if (action.kind === "reopen") return `reopened ${subject}`;
+  if (action.kind === "post" || action.kind === "issue") {
+    const ids = Array.isArray(detail.findingIds) ? detail.findingIds : [];
+    const what = action.kind === "issue" ? `filed issue draft ${subject}` : ids.length ? `posted ${ids.join(", ")}` : "posted the report";
+    const where = typeof detail.url === "string" ? ` (${detail.url})` : detail.status === "pending" ? " (sending, or interrupted: check GitHub)" : "";
+    return `${what}${where}`;
+  }
   return `${subject}: ${String(detail.status)}${typeof detail.note === "string" && detail.note ? ` (${detail.note})` : ""}`;
 }
 var ACTION_KINDS, HOST_ENV, toAction;
@@ -23243,7 +23250,7 @@ var init_actions = __esm({
   "scripts/review/actions.ts"() {
     "use strict";
     init_db();
-    ACTION_KINDS = ["file", "dismiss", "reopen", "manual"];
+    ACTION_KINDS = ["file", "dismiss", "reopen", "manual", "post", "issue"];
     HOST_ENV = {
       claude: ["CLAUDECODE"],
       codex: ["CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID"]
@@ -35271,6 +35278,31 @@ function copiedMessage(what, result, as = "") {
 init_profiles();
 init_reading_guide();
 init_testing_report();
+
+// scripts/review/finding-text.ts
+var lineOf = (line) => typeof line === "number" && Number.isInteger(line) && line > 0 ? line : 1;
+function locationOf(finding) {
+  return "path" in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
+}
+var locationText = (at3) => at3 ? `${at3.path}:${at3.line ?? 1}` : "";
+var titleOf2 = (finding) => finding.title ?? finding.rule;
+function findingText(finding) {
+  const at3 = locationOf(finding);
+  const lines = [`- **${titleOf2(finding)}** (${finding.category}, risk ${finding.risk})${at3 ? ` \`${locationText(at3)}\`` : ""}`];
+  lines.push(`  - Evidence (${finding.evidence.kind}): ${finding.evidence.text}`);
+  if (finding.what) lines.push(`  - Check: ${finding.what}`);
+  if (finding.reason) lines.push(`  - Why: ${finding.reason}`);
+  if (finding.fix) lines.push(`  - Fix: ${finding.fix}`);
+  return lines.join("\n");
+}
+
+// scripts/review/safe-text.ts
+var ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g;
+var CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
+var FORMAT = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+var safeText = (text2) => text2.replace(ESCAPE_SEQUENCE, "").replace(CONTROL, "").replace(FORMAT, "");
+
+// scripts/tui/model.ts
 var SECTIONS = [
   { name: "Blockers", categories: ["Blocker"] },
   { name: "Should fix", categories: ["Should fix"] },
@@ -35278,12 +35310,6 @@ var SECTIONS = [
 ];
 var GROUPS = READING_GROUPS;
 var layoutOf = (review) => reviewReportProfile(review).view.layout;
-var lineOf = (line) => typeof line === "number" && Number.isInteger(line) && line > 0 ? line : 1;
-function locationOf(finding) {
-  return "path" in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
-}
-var locationText = (at3) => at3 ? `${at3.path}:${at3.line ?? 1}` : "";
-var titleOf2 = (finding) => finding.title ?? finding.rule;
 var disputed = (finding) => "verification" in finding && finding.verification?.outcome === "disputed";
 function verdictOf2(review) {
   const outcome = reviewReportProfile(review).view.outcome?.(review);
@@ -35355,10 +35381,6 @@ function matches(query, ...texts) {
   const q = query.trim().toLowerCase();
   return !q || texts.some((text2) => text2?.toLowerCase().includes(q));
 }
-var ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g;
-var CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
-var FORMAT = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
-var safeText = (text2) => text2.replace(ESCAPE_SEQUENCE, "").replace(CONTROL, "").replace(FORMAT, "");
 function sanitize(value) {
   if (typeof value === "string") return safeText(value);
   if (Array.isArray(value)) return value.map(sanitize);
@@ -35367,14 +35389,9 @@ function sanitize(value) {
   return value;
 }
 function findingMarkdown(finding, mark) {
-  const at3 = locationOf(finding);
-  const lines = [`- **${titleOf2(finding)}** (${finding.category}, risk ${finding.risk})${at3 ? ` \`${locationText(at3)}\`` : ""}`];
-  lines.push(`  - Evidence (${finding.evidence.kind}): ${finding.evidence.text}`);
-  if (finding.what) lines.push(`  - Check: ${finding.what}`);
-  if (finding.reason) lines.push(`  - Why: ${finding.reason}`);
-  if (finding.fix) lines.push(`  - Fix: ${finding.fix}`);
-  if (mark) lines.push(`  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ""}${mark.reason ? `: ${mark.reason}` : ""}`);
-  return lines.join("\n");
+  const text2 = findingText(finding);
+  return mark ? `${text2}
+  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ""}${mark.reason ? `: ${mark.reason}` : ""}` : text2;
 }
 function labelOf(name) {
   if (COMMAND_NAMES.has(name) || /^[A-Z]/.test(name)) return name;
@@ -35858,19 +35875,41 @@ function cliBundle(from = dirname3(fileURLToPath2(import.meta.url))) {
   return file;
 }
 var ACT_TIMEOUT_MS = 2 * 6e4;
-function actInChild(root, id, command, { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS } = {}) {
+function actInChild(root, id, command, options = {}) {
+  return cliInChild(root, ["run", command, id], options).then(said);
+}
+var said = (text2) => text2.split("\n").map((line) => line.trim()).filter(Boolean);
+function cliInChild(root, args, { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS } = {}) {
+  const name = args.slice(0, args[0] === "run" ? 2 : 1).join(" ");
   return runGroup(
     process.execPath,
-    ["--disable-warning=ExperimentalWarning", bundle, "run", command, id],
-    { cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: "tui" }, timeoutMs, killOnExit: false, label: `run ${command}` }
+    ["--disable-warning=ExperimentalWarning", bundle, ...args],
+    { cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: "tui" }, timeoutMs, killOnExit: false, label: name }
   ).then(({ code, stdout, stderr, error, stopped }) => {
-    if (stopped) throw new Error(`reviewkit run ${command} ${stopped}`);
-    const said = (text2) => text2.split("\n").map((line) => line.trim()).filter(Boolean);
+    if (stopped) throw new Error(`reviewkit ${name} ${stopped}`);
     if (code !== 0) {
-      const why = said(stderr)[0] ?? error?.message.split("\n")[0] ?? `reviewkit run ${command} exited with ${code ?? "a signal"}`;
-      throw new Error(why.replace(/^reviewkit run \w+ refused: /, "").replace(/^reviewkit: /, ""));
+      const why = said(stderr)[0] ?? error?.message.split("\n")[0] ?? `reviewkit ${name} exited with ${code ?? "a signal"}`;
+      throw new Error(why.replace(/^reviewkit (?:run )?\w+ refused: /, "").replace(/^reviewkit: /, ""));
     }
-    return said(stdout);
+    return stdout;
+  });
+}
+function sendArgs(request) {
+  return request.kind === "post" ? ["post", request.run, ...request.findingIds] : ["issue", request.run, request.draft];
+}
+function previewInChild(root, request, options = {}) {
+  return cliInChild(root, [...sendArgs(request), "--json"], options).then((stdout) => {
+    const json = JSON.parse(stdout);
+    return {
+      kind: json.kind,
+      run: json.run,
+      repository: json.repository,
+      body: json.body,
+      files: json.files,
+      token: json.token,
+      ...json.pr !== void 0 ? { pr: json.pr } : {},
+      ...json.title !== void 0 ? { title: json.title, label: json.label ?? null } : {}
+    };
   });
 }
 var MEASURE_TIMEOUT_MS = 5 * 6e4;
@@ -35885,8 +35924,8 @@ function measureInChild(root, id, active, signal, { bundle = cliBundle(), timeou
     try {
       out = JSON.parse(stdout);
     } catch {
-      const said = stderr.split("\n").find((line) => line.trim())?.trim();
-      const why = error?.message.split("\n")[0] ?? `reviewkit status exited with ${code ?? "a signal"} and printed no JSON${said ? `: ${said}` : ""}`;
+      const said2 = stderr.split("\n").find((line) => line.trim())?.trim();
+      const why = error?.message.split("\n")[0] ?? `reviewkit status exited with ${code ?? "a signal"} and printed no JSON${said2 ? `: ${said2}` : ""}`;
       throw new Error(`tokens not measured: ${why}`);
     }
     const gaps = out.collection?.gaps ?? [];
@@ -36048,6 +36087,8 @@ function openSource(root = repoRoot()) {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
+    preview: async (request) => previewInChild(root, { ...request, run: known(request.run).id }),
+    send: async (request, token) => cliInChild(root, [...sendArgs({ ...request, run: known(request.run).id }), "--confirm", token]).then(said),
     overview: () => repoOverview(db, repo),
     // Changes when another connection commits, never for this one's own writes: those reload as they happen.
     changeMark: () => String(db.prepare("PRAGMA data_version").get().data_version),
@@ -36127,6 +36168,25 @@ function safeSource(source) {
         }
       );
     },
+    ...source.preview ? {
+      preview: (request) => source.preview(request).then(
+        (preview) => {
+          if (safeText(preview.body) !== preview.body || safeText(preview.title ?? "") !== (preview.title ?? "")) throw new Error("the text to send has characters a terminal can't show: preview it with reviewkit post or issue in a shell");
+          return sanitize(preview);
+        },
+        (error) => {
+          throw new Error(safeText(error instanceof Error ? error.message : String(error)));
+        }
+      )
+    } : {},
+    ...source.send ? {
+      send: (request, token) => source.send(request, token).then(
+        (lines) => sanitize(lines),
+        (error) => {
+          throw new Error(safeText(error instanceof Error ? error.message : String(error)));
+        }
+      )
+    } : {},
     ...source.overview ? { overview: () => clean2(() => source.overview()) } : {},
     ...source.changeMark ? { changeMark: () => source.changeMark() } : {},
     close: () => source.close()
@@ -36424,6 +36484,8 @@ var KEYS = [
   { keys: "d", does: "finding dismiss: contradicted, decided or not worth it", on: ["report"] },
   { keys: "U", does: "finding reopen: undo your decision on it, so it is open again; asks first", on: ["report"] },
   { keys: "m", does: "manual: on Manual checks or Hand-off, record the selected check's result (pass, fail or skip) and a note", on: ["report"] },
+  { keys: "p / P", does: "post: the selected finding, or the newest finished review, on the PR; shows exactly what it sends, and y sends that", on: ["report"] },
+  { keys: "i", does: "issue: file the issue draft the selected finding links to; shows exactly what it files, and y files that", on: ["report"] },
   { keys: "x", does: "run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first", on: ["history", "report", "progress"] },
   { keys: "F", does: "run finish: finish a delivered run that needs nothing more from you; asks first, and says why when it can't", on: ["history", "report", "progress"] },
   { keys: "R", does: "resume: copy and show the line that hands the run back to your agent", on: ["history", "report", "progress"] },
@@ -36465,7 +36527,7 @@ function helpRows(width, screen, hide = []) {
   const keys = KEYS.filter((key) => key.on.includes(screen) && !hide.includes(key.keys));
   const keyWidth = Math.max(...keys.map(({ keys: k }) => k.length)) + 2;
   const cli = {
-    report: ["  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit run cancel|finish <run>", "  Shell: reviewkit finding, run cancel|finish"],
+    report: ["  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run cancel|finish <run>", "  Shell: reviewkit finding, post, issue, run cancel|finish"],
     history: ["  The same list from a shell: reviewkit status", "  Shell: reviewkit status"],
     progress: ["  The same from a shell: reviewkit status <run>, reviewkit run cancel|finish <run>", "  Shell: reviewkit status, run cancel|finish"],
     settings: ["  The same from a shell: reviewkit settings, reviewkit doctor", "  Shell: reviewkit settings, doctor"],
@@ -36698,8 +36760,8 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
       toast.text
     ] });
     const gone = hasNav ? hide ?? [] : [...hide ?? [], "tab"];
-    const said = hasNav ? keys.map((entry) => entry === "esc back" ? "esc sidebar" : entry) : keys;
-    const fitted = keysFit(said.filter((entry) => !gone.includes(entry.split(" ")[0])).slice(0, STATUS_KEYS), width - mode.length - 3 - (statusRight ? statusRight.length + 1 : 0), hasNav ? hide : [...hide ?? [], "tab"]);
+    const said2 = hasNav ? keys.map((entry) => entry === "esc back" ? "esc sidebar" : entry) : keys;
+    const fitted = keysFit(said2.filter((entry) => !gone.includes(entry.split(" ")[0])).slice(0, STATUS_KEYS), width - mode.length - 3 - (statusRight ? statusRight.length + 1 : 0), hasNav ? hide : [...hide ?? [], "tab"]);
     if (typing) fitted.splice(0, fitted.length, ...fitted.filter((entry) => entry !== "? help" && entry !== "q quit"));
     return /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Text, { children: fitted.map((entry, i) => {
       const space = entry.indexOf(" ");
@@ -37938,6 +38000,20 @@ var RESULTS2 = [
   { key: "f", status: "fail", ask: "What you saw (required)" },
   { key: "s", status: "skip", ask: "Why you skipped it (optional)" }
 ];
+var DRAFT = /issues\/([A-Za-z0-9_][\w.-]*\.md)/;
+function hardWrap(text2, width) {
+  const size = Math.max(1, width);
+  return text2.split("\n").flatMap((line) => {
+    const chars = [...line];
+    if (!chars.length) return [""];
+    const rows = [];
+    for (let i = 0; i < chars.length; i += size) rows.push(chars.slice(i, i + size).join(""));
+    return rows;
+  });
+}
+function previewTitle(preview) {
+  return preview.kind === "post" ? `Post on PR #${preview.pr} in ${preview.repository}` : `File an issue in ${preview.repository}`;
+}
 var DETAIL_FROM = 22;
 function tabsOf(review) {
   if (!review) return ["Report"];
@@ -38078,6 +38154,33 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
   const startCheck = () => checkId && checkRun && setMode({ name: "result", run: checkRun, check: checkId });
   const unreopenable = tabName !== "Findings" ? "not a finding" : !finding ? "select a finding" : !finding.decision ? "no decision on it to undo" : void 0;
   const startReopen = () => finding?.decision && setMode({ name: "reopen", on: { run: finding.decision.run, findingId: finding.decision.findingId } });
+  const cannotSend = !source.preview || !source.send ? "nothing can be sent from here" : void 0;
+  const notPr = target.pr > 0 ? void 0 : `${target.subject} isn't a PR: there's nothing to post on`;
+  const unpostable = cannotSend ?? notPr ?? (tabName !== "Findings" ? "not a finding" : !finding ? "select a finding" : !finding.decideOn ? "no finished run still has it to post it from" : void 0);
+  const reviewUnpostable = cannotSend ?? notPr ?? (!target.latest ? "no finished run to post yet" : void 0);
+  const draftOf = finding?.detail?.draft ? DRAFT.exec(finding.detail.draft)?.[1] : void 0;
+  const unfileable = cannotSend ?? (tabName !== "Findings" ? "not a finding" : !finding ? "select a finding" : !draftOf ? "it has no issue draft" : void 0);
+  const openPreview = (request) => {
+    if (!source.preview) return;
+    setBusy(true);
+    setMessage({ text: request.kind === "issue" ? "preparing the issue, and asking GitHub for its label\u2026" : "preparing the comment\u2026" });
+    source.preview(request).then((preview) => {
+      setMessage(void 0);
+      setMode({ name: "preview", request, preview, top: 0 });
+    }).catch((error) => setMessage({ text: `refused: ${error.message}`, tone: "bad" })).finally(() => setBusy(false));
+  };
+  const startPost = () => finding?.decideOn && !unpostable && openPreview({ kind: "post", run: finding.decideOn.run, findingIds: [finding.decideOn.findingId] });
+  const startPostReview = () => target.latest && !reviewUnpostable && openPreview({ kind: "post", run: target.latest.run.id, findingIds: [] });
+  const startIssue = () => finding && draftOf && !unfileable && openPreview({ kind: "issue", run: finding.lastRaised.id, draft: draftOf });
+  const send = (request, token) => {
+    if (!source.send) return;
+    setBusy(true);
+    setMessage({ text: request.kind === "issue" ? "filing the issue\u2026" : "posting the comment\u2026" });
+    source.send(request, token).then((lines) => {
+      setMessage({ text: lines.join(" \xB7 "), tone: "good" });
+      onReload();
+    }).catch((error) => setMessage({ text: `not sent: ${error.message}`, tone: "bad" })).finally(() => setBusy(false));
+  };
   use_input_default((input, key) => {
     setMessage(void 0);
     if (mode.name === "help") return;
@@ -38116,6 +38219,23 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       }
       const next = edited(mode.text, input, key);
       if (next !== void 0) setMode({ ...mode, text: next });
+      return;
+    }
+    if (mode.name === "preview") {
+      if (key.escape || input === "n" || input === "q") {
+        setMode({ name: "browse" });
+        return setMessage({ text: "nothing sent" });
+      }
+      if (input === "y" && !key.ctrl && !key.meta) {
+        setMode({ name: "browse" });
+        return send(mode.request, mode.preview.token);
+      }
+      const page = Math.max(1, Math.floor(bodyHeight / 2));
+      if (input === "j" || key.downArrow) return setMode({ ...mode, top: mode.top + 1 });
+      if (input === "k" || key.upArrow) return setMode({ ...mode, top: Math.max(0, mode.top - 1) });
+      if (key.pageDown || input === " ") return setMode({ ...mode, top: mode.top + page });
+      if (key.pageUp) return setMode({ ...mode, top: Math.max(0, mode.top - page) });
+      if (input === "g" || key.home) return setMode({ ...mode, top: 0 });
       return;
     }
     if (mode.name === "reopen") {
@@ -38176,6 +38296,22 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       if (busy) return setMessage({ text: "still recording the last result" });
       return startCheck();
     }
+    if (key.ctrl || key.meta) return;
+    if (input === "p" && tabName === "Findings") {
+      if (unpostable) return setMessage({ text: `can't post here: ${unpostable}`, tone: "warn" });
+      if (busy) return setMessage({ text: "still busy with the last action" });
+      return startPost();
+    }
+    if (input === "P") {
+      if (reviewUnpostable) return setMessage({ text: `can't post the review: ${reviewUnpostable}`, tone: "warn" });
+      if (busy) return setMessage({ text: "still busy with the last action" });
+      return startPostReview();
+    }
+    if (input === "i" && tabName === "Findings") {
+      if (unfileable) return setMessage({ text: `can't file an issue here: ${unfileable}`, tone: "warn" });
+      if (busy) return setMessage({ text: "still busy with the last action" });
+      return startIssue();
+    }
     if (input === "U" && tabName === "Findings") {
       if (unreopenable) return setMessage({ text: `can't reopen here: ${unreopenable}`, tone: "warn" });
       if (busy) return setMessage({ text: "still recording the last decision" });
@@ -38201,6 +38337,12 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       filter,
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { inverse: true, children: " " }),
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "  enter keep \xB7 esc clear" })
+    ] });
+    if (mode.name === "preview") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: mode.preview.kind === "post" ? "Post exactly this?" : "File exactly this?" }),
+      " y ",
+      mode.preview.kind === "post" ? "post" : "file",
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: " \xB7 \u2191/\u2193 scroll \xB7 esc cancel" })
     ] });
     if (mode.name === "reopen") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Reopen it?" }),
@@ -38253,13 +38395,16 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       { id: "copy-all", label: "Copy all findings as Markdown", key: "C", run: copyAll },
       { id: "file", label: "File this finding", key: "f", ...undecidable ? { reason: undecidable } : {}, run: startFile },
       { id: "dismiss", label: "Dismiss this finding", key: "d", ...undecidable ? { reason: undecidable } : {}, run: startDismiss },
-      { id: "reopen", label: "Reopen this finding: undo your decision", key: "U", ...unreopenable ? { reason: unreopenable } : {}, run: startReopen }
+      { id: "reopen", label: "Reopen this finding: undo your decision", key: "U", ...unreopenable ? { reason: unreopenable } : {}, run: startReopen },
+      { id: "post", label: "Post this finding on the PR", key: "p", ...unpostable ? { reason: unpostable } : {}, run: startPost },
+      { id: "issue", label: "File the issue draft this finding links to", key: "i", ...unfileable ? { reason: unfileable } : {}, run: startIssue }
     ] : [
       { id: "copy-one", label: tabName === RUNS ? "Copy this run" : "Copy this row as Markdown", key: "c", ...selected ? {} : { reason: "select a row" }, run: copyOne },
       { id: "copy-all", label: `Copy the ${tabName.toLowerCase()} as Markdown`, key: "C", ...rows.length ? {} : { reason: "nothing on this tab" }, run: copyAll },
       ...tabName === "Manual checks" || tabName === "Hand-off" ? [{ id: "check", label: "Record this check's result", key: "m", ...uncheckable ? { reason: uncheckable } : {}, run: startCheck }] : [],
       ...tabName === RUNS ? [{ id: "stages", label: selected ? `Show the stages of run ${selected.id}` : "Show the stages of the selected run", key: "enter", ...selected ? {} : { reason: "select a run" }, run: () => selected && onStages(selected.id) }] : []
     ],
+    { id: "post-review", label: "Post the review on the PR", key: "P", ...reviewUnpostable ? { reason: reviewUnpostable } : {}, run: startPostReview },
     ...runCommands.commands,
     { id: "filter", label: "Filter the rows", key: "/", run: () => setMode({ name: "filter" }) },
     { id: "editor", label: "Open path:line in the editor", key: "e", ...selected?.location ? {} : { reason: "no path:line here" }, run: () => void openEditor() }
@@ -38284,6 +38429,28 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
   const allRows2 = [...verdictRow, ...listRows];
   const shift = verdictRow.length;
   const listFocus = [focus[0] === 0 ? 0 : focus[0] + shift, focus[1] + shift];
+  const previewRows = mode.name !== "preview" ? [] : [
+    ...mode.preview.kind === "issue" ? [
+      { key: "title", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Title:" }),
+        " ",
+        mode.preview.title
+      ] }) },
+      { key: "label", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: mode.preview.label ? `Label: ${mode.preview.label}` : "No label: the repository has no found-in-review label, and none is created" }) }
+    ] : [],
+    ...mode.preview.files.length ? [{ key: "files", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: MUTED, children: [
+      "Records ",
+      mode.preview.files.join(", "),
+      " as filed"
+    ] }) }] : [],
+    { key: "begin", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "----- begin -----" }) },
+    ...hardWrap(mode.preview.body.replace(/\n$/, ""), listInner).map((line, i) => ({ key: `body:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: line || " " }) })),
+    { key: "end", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "----- end -----" }) }
+  ];
+  const previewRoom = Math.max(1, body.height - PANE_Y);
+  const previewMax = Math.max(0, previewRows.length - previewRoom);
+  const previewTop = mode.name === "preview" ? Math.min(mode.top, previewMax) : 0;
+  const previewMore = previewMax ? `${previewTop ? "\u2191 " : ""}${previewTop < previewMax ? `\u2193 ${previewRows.length - previewRoom - previewTop} more` : ""}`.trim() : "";
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
     Shell,
     {
@@ -38292,7 +38459,7 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       crumb,
       headerRight,
       headerRightWidth,
-      mode: runCommands.asking || mode.name === "reopen" ? "CONFIRM" : mode.name === "filter" ? "FILTER" : mode.name === "kind" || mode.name === "reason" || mode.name === "result" || mode.name === "note" ? "DECIDE" : "BROWSE",
+      mode: runCommands.asking || mode.name === "reopen" || mode.name === "preview" ? "CONFIRM" : mode.name === "filter" ? "FILTER" : mode.name === "kind" || mode.name === "reason" || mode.name === "result" || mode.name === "note" ? "DECIDE" : "BROWSE",
       keys: tabName === "Findings" ? HELP.findings : tabName === RUNS ? HELP.runs : HELP.other,
       hide,
       statusLeft,
@@ -38300,7 +38467,7 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       toast: message,
       commands: commands2,
       typing: mode.name !== "browse" || runCommands.asking,
-      children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
+      children: mode.name === "preview" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: previewTitle(mode.preview), right: previewMore || void 0, width: body.width, height: body.height, focused: active, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: previewRows.slice(previewTop), focus: [0, 0], height: Math.min(previewRoom, Math.max(1, previewRows.length - previewTop)), width: listInner }) }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
         /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { tabs: strip, active: tab, right: filter ? `/${filter}` : void 0, width: body.width, height: listHeight, focused: active && pane === "list", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: allRows2, focus: listFocus, height: bodyHeight, width: listInner }) }),
         split ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: finding ? mergedTitle(finding) : tabName === RUNS && selected ? `Run ${selected.id}` : "Details", right: more || void 0, width: body.width, height: detailHeight, focused: active && pane === "detail", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: detailShown.slice(top), focus: [0, 0], height: Math.min(detailRoom, Math.max(1, detailShown.length - top)), width: detailInner }) }) : null
       ] })
@@ -41144,7 +41311,7 @@ function previewEnv(root, objects) {
 }
 var PREVIEW_TIMEOUT_MS = 5 * 6e4;
 var MAX_OUTPUT = 64 * 1024 * 1024;
-function previewInChild(root, input, signal, bundle = tuiBundle(), timeoutMs = PREVIEW_TIMEOUT_MS) {
+function previewInChild2(root, input, signal, bundle = tuiBundle(), timeoutMs = PREVIEW_TIMEOUT_MS) {
   if (signal?.aborted) return Promise.reject(new Error("the preview was stopped"));
   let objects;
   let env3;
@@ -41187,7 +41354,7 @@ function runCli(root, argv, signal, bundle = cliBundle(), timeoutMs = START_TIME
 function openStarter(root) {
   return {
     runsApp: () => projectRunsApp(root),
-    preview: (input, signal) => previewInChild(root, input, signal),
+    preview: (input, signal) => previewInChild2(root, input, signal),
     start: (argv, signal) => runCli(root, argv, signal),
     targets: (signal) => readTargets(root, signal)
   };

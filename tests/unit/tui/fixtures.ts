@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { findingCounts, type Mark, type Review } from '../../../scripts/tui/model'
-import type { Decision, MergedFinding, OpenedRun, ReviewSource, RunCommand, RunSummary, TargetSummary } from '../../../scripts/tui/source'
+import type { Decision, MergedFinding, OpenedRun, ReviewSource, RunCommand, RunSummary, SendRequest, TargetSummary } from '../../../scripts/tui/source'
 
 const fixtures = join(__dirname, '..', '..', 'fixtures', 'reviews-v0.8')
 export const codeReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'code-review.json'), 'utf8'))
@@ -58,6 +58,8 @@ export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals =
   const decisions: { id: string; findingIds: string[]; decision: Decision; reason?: string; kind?: string }[] = []
   const acted: { id: string; command: RunCommand }[] = []
   const checked: { id: string; checkId: string; status: string; note?: string }[] = []
+  const previewed: SendRequest[] = []
+  const sent: { request: SendRequest; token: string }[] = []
   const marks = new Map<string, Map<string, Mark>>()
   const prOf = (run: FixtureRun) => Number(run.id.split('-')[0]) || (run.review.subject.pullRequest ?? -1)
   const summary = (run: FixtureRun): RunSummary => {
@@ -162,9 +164,26 @@ export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals =
       acted.push({ id, command })
       return [`run ${id}: ${command === 'cancel' ? 'cancelled' : 'finished'}`]
     },
+    // What post|issue --json would print: a body made from the request, so a test can tell what was previewed.
+    async preview(request) {
+      previewed.push(request)
+      const run = runs.find((r) => r.id === request.run)
+      if (!run) throw new Error(`no run ${request.run}`)
+      const body = request.kind === 'post'
+        ? `## Review of PR #${prOf(run)}\n\n${(request.findingIds.length ? request.findingIds : run.review.findings.map((f) => f.findingId)).map((id) => `- ${id}`).join('\n')}\n`
+        : `Steps for ${request.draft}.\n`
+      return {
+        kind: request.kind, run: run.id, repository: 'example/tasks', body, files: request.kind === 'post' ? request.findingIds : [], token: `tok-${previewed.length}`,
+        ...(request.kind === 'post' ? { pr: prOf(run) } : { title: `Issue from ${request.draft}`, label: null }),
+      }
+    },
+    async send(request, token) {
+      sent.push({ request, token })
+      return request.kind === 'post' ? [`run ${request.run}: posted on PR #7: https://github.com/example/tasks/pull/7#issuecomment-1`] : [`run ${request.run}: filed issues/${request.draft}: https://github.com/example/tasks/issues/41`]
+    },
     close() {},
   }
-  return { source, decisions, acted, checked }
+  return { source, decisions, acted, checked, previewed, sent }
 }
 
 /**
