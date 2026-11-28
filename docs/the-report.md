@@ -63,6 +63,7 @@ Blockers and Should fix items follow the verdict, any recommendations, and cavea
 | What this PR does | yes | At most five bullets, in product terms |
 | How it's built | yes | The change map: each logical change, linked to the code at the reviewed commit, and what explains it (an acceptance criterion, a decision) |
 | Reading guide | every regular report, immediately after the verdict | Every changed file exactly once under Read closely, Skim or Safe to skip, with its opening location and evidence; the headline counts added + removed lines needing close attention. A file that takes lines away is Read closely until explain's Removed behaviour table accounts for each removal: a Replaced, Mechanical or Dropped on purpose row whose first (base) cell links the file at, or within two lines of, the removed lines. When every removal is covered, the file moves to Skim (or Safe to skip, for docs and generated files). A row with a gap or an unknown verdict that names the file anywhere keeps it Read closely |
+| Failed manual checks | when any | Each manual check whose result is a fail, with its note, right after the reading guide. The verdict counts them ("**1 manual check failed**; no asks"), so a report never says "nothing blocks" over one (#158) |
 | Blockers, Should fix, Test improvements, Follow-ups | when any | The findings |
 | Mechanical changes | when the diff has a rename | Written by the renderer from `mechanical.md`: each rename with its count of places and files, renames that cross a boundary and why, the hunks that are not part of a rename, and old names still at the head with their locations. Lists are cut at 10 locations. Routing counted each rename as one change ([How it works](how-it-works.md#review-depth-and-budget)) |
 | Verified | when any | What the PR's tests, the revert check or a probe proved |
@@ -113,8 +114,8 @@ It checks the shape, not whether the evidence is convincing. That part is still 
 
 ## After the review
 
-- **Issue drafts** for Follow-ups are offered one at a time. Each is filed only on your yes; declined drafts stay next to the report.
-- **`--post`** offers to post the report as a PR comment, after showing it to you. When an earlier review of the PR raised findings this one no longer does, the comment ends with them, under **Resolved since run …** ([finding-lifecycle.md](finding-lifecycle.md#posting-to-the-pr)).
+- **Issue drafts** for Follow-ups are offered one at a time. Each is filed only on your yes to the issue `reviewkit issue <run> <draft>` shows; declined drafts stay next to the report.
+- **`--post`** offers to post the report as a PR comment, after showing it to you. When an earlier review of the PR raised findings this one no longer does, the comment ends with them, under **Resolved since run …** ([finding-lifecycle.md](finding-lifecycle.md#posting-to-the-pr)). Later, `reviewkit post <run>` (or `P` in the TUI) shows the same comment, `reviewkit post <run> <finding-id>…` (or `p`) chosen findings, and only `--confirm` with the token the preview printed posts that exact text, once.
 - **What it cost** goes on the report's last line, `Usage: …`: how the review compares with your usual one at the same level, whether the PR was big enough to explain the cost, and the stages that read the most. It's never posted to the PR. See "What a review costs" below.
 
   ```
@@ -122,6 +123,7 @@ It checks the shape, not whether the evidence is convincing. That part is still 
   ```
 
   The first review at a level has nothing to compare with, so it says it sets the baseline.
+- **Manual checks you did later** are recorded with `reviewkit manual <run> <check> --result pass|fail|skip [--note <text>]`, or `m` on the TUI's Manual checks tab, on a delivered run or a finished one. `reviewkit manual <run>` lists each check with its result now and where it comes from: the report, `checklist.md`, or a recorded result with who recorded it (the TUI, the CLI or an agent's session). A recorded result is kept only in the state database: the run's `review.json`, `report.md` and `checklist.md` stay as they were, and a finished run stays finished. A delivered run's `run finish` writes the results into its final report, so the stored review doesn't call a check pending that finish counted as done. The newer result wins: one recorded after `checklist.md` last changed that check stands, and editing that check's result in `checklist.md` afterwards wins over it. A fail needs a note, what you saw. No result keeps a run open (#158). A recorded fail stays a result, not a finding: the report lists it under Failed manual checks, the verdict counts it (never "nothing blocks" over it), and the next incremental review carries it into its own checks. Only when finish runs in your agent (a pending hand-off) does the finish skill turn supplied fails, from the chat or recorded, into findings.
 - **The workspace is trimmed** to `report.md`, `review.json` and any unfiled drafts. The next review in the repository removes the workspaces of PRs that have closed.
 
 ## The review in a terminal

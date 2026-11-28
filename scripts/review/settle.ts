@@ -10,8 +10,11 @@
  *   done, and only closeout is left, a run that needs no person is finished
  *   at once (the non-interactive part of closeout: final report, usage,
  *   finding statuses), through `run finish`'s path. One that does is marked
- *   waiting for the reviewer, with what it waits for: "hand-off pending",
- *   "2 issue drafts", "post requested".
+ *   waiting for the reviewer, with what it waits for: "hand-off pending", or
+ *   closeout in the agent for an older report. A person's later tasks
+ *   (manual check results, issue drafts, a requested post) don't make a run
+ *   wait (#158): `closeout` and the TUI list them, and `reviewkit manual`,
+ *   `issue` and `post` do them on the finished run.
  * - **In a sweep** (`sweepRuns`), at `run start`, `reviewkit cleanup` and in
  *   `doctor`'s listing: a delivered run left idle is settled the same way,
  *   and a run that waited or sat idle past the cutoff, or whose PR closed or
@@ -21,7 +24,7 @@
  *
  * Nothing here posts, files issues or trims a workspace.
  */
-import { closeoutLeft, finishBlocker, POST_WAIT } from './finish-refusal'
+import { closeoutLeft, finishBlocker } from './finish-refusal'
 import { finishRun, type FinishOptions } from './run-finish'
 import { DEFAULT_UNFINISHED_DAYS } from './settings'
 import { short } from './target'
@@ -31,7 +34,6 @@ import { abandonRun, markDeliveredWaiting, Refused } from './run-lifecycle'
 
 /** The reason the finish stage records when the run finished as soon as it was delivered. */
 export const AUTO_FINISH_REASON = 'finished on delivery: nothing needed the reviewer'
-export { POST_WAIT }
 /** What a delivered run waits for when its finish was refused: the agent's closeout. */
 const CLOSEOUT_IN_AGENT = 'closeout in your agent'
 
@@ -72,7 +74,6 @@ export function settleDelivery(db: Db, repo: number, id: string, { usage }: Pick
     const after = markDeliveredWaiting(db, run.key, reason)
     return after && { run: after, outcome: 'waiting', reason }
   }
-  if (run.config?.post) return wait(POST_WAIT)
   const blocker = finishBlocker(db, run)
   if (blocker) return blocker.waiting ? wait(blocker.waiting) : undefined
   try {
@@ -184,7 +185,7 @@ function settleStale(db: Db, repo: number, run: Run, why: string, dryRun: boolea
   if (!delivered) return abandon(why)
   // Nothing needs a person, or the run has been waited on long enough: finish it with what it left undone.
   const blocker = closeoutLeft(db, run) ? finishBlocker(db, run) : { message: '', waiting: undefined }
-  const left = run.config?.post ? POST_WAIT : !blocker ? undefined : blocker.waiting ?? leftUndone(db, run)
+  const left = !blocker ? undefined : blocker.waiting ?? leftUndone(db, run)
   const reason = left ? `finished as stale (${why}); left undone: ${left}` : `finished as stale (${why}): nothing needed the reviewer`
   if (dryRun) return { run, outcome: 'finished', reason }
   try {
@@ -205,7 +206,7 @@ function leftUndone(db: Db, run: Run): string {
 /** A run that isn't stale: settled on delivery when only closeout is left of it, unless it already waits for that. */
 function settleIdle(db: Db, repo: number, run: Run, dryRun: boolean, usage: FinishOptions['usage']): Settled | undefined {
   if (!closeoutLeft(db, run)) return undefined
-  const waiting = run.config?.post ? POST_WAIT : finishBlocker(db, run)?.waiting
+  const waiting = finishBlocker(db, run)?.waiting
   if (run.waitingFor === 'reviewer' && waiting !== undefined && run.waitingReason === waiting) return undefined
   // A finish the final render refused waits for the agent: trying again each sweep would only refuse again.
   if (run.waitingFor === 'reviewer' && waiting === undefined && run.waitingReason?.startsWith(CLOSEOUT_IN_AGENT)) return undefined

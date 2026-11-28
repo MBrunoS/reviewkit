@@ -5,13 +5,16 @@
  */
 import type { Review } from '../review/check-review'
 import type { TargetFinding } from '../review/lifecycle'
-import type { ManualCheck } from '../review/manual-checklist'
+import { failedChecks, failedText, type ManualCheck } from '../review/manual-checklist'
 import { reviewReportProfile } from '../review/profiles'
 import { READING_GROUPS } from '../review/reading-guide'
 import { outcomeOf, OUTCOME_WORDS, type Outcome, type TestingCase } from '../review/testing-report'
+import { findingText, lineOf, locationOf, locationText, titleOf, type ReviewFinding } from '../review/finding-text'
+import { safeText } from '../review/safe-text'
 
 export type { Review }
-export type ReviewFinding = Review['findings'][number]
+export type { ReviewFinding }
+export { lineOf, locationOf, locationText, safeText, titleOf }
 export type GuideEntry = NonNullable<Review['readingGuide']>[number]
 
 /** The reviewer's decision on a finding, as `finding status` reports it. */
@@ -19,6 +22,8 @@ export interface Mark {
   decision: 'filed' | 'dismissed'
   kind?: string
   reason?: string
+  /** Who recorded it and when (actions.ts): absent for decisions recorded before #158. */
+  by?: { via: string; at: string }
 }
 
 export const SECTIONS = [
@@ -42,18 +47,6 @@ export function sectionOf(finding: ReviewFinding): SectionName {
   return SECTIONS.find((section) => (section.categories as readonly string[]).includes(finding.category))!.name
 }
 
-/** A 1-based line number, or 1 for anything that isn't one. */
-export const lineOf = (line: unknown): number => (typeof line === 'number' && Number.isInteger(line) && line > 0 ? line : 1)
-
-/** Where a finding points, when it points at code (a scope finding doesn't). */
-export function locationOf(finding: ReviewFinding): { path: string; line: number } | undefined {
-  return 'path' in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : undefined
-}
-
-export const locationText = (at: { path: string; line?: number } | undefined): string => (at ? `${at.path}:${at.line ?? 1}` : '')
-
-export const titleOf = (finding: ReviewFinding): string => finding.title ?? finding.rule
-
 export const disputed = (finding: ReviewFinding): boolean =>
   'verification' in finding && finding.verification?.outcome === 'disputed'
 
@@ -68,6 +61,9 @@ export function verdictOf(review: Review): { text: string; tone: Tone } {
   const also = (counts['Test improvement'] ?? 0) + (counts['Follow-up'] ?? 0)
   const tally = `${counts.Blocker} blocker${counts.Blocker === 1 ? '' : 's'} · ${counts['Should fix']} should fix · ${also} also noted · risk ${review.verdict.risk}`
   if (review.verdict.blocking) return { text: `Request changes · ${tally}`, tone: 'bad' }
+  // A failed manual check is an outcome nothing turns into a finding on its own (#158): never "Nothing blocks" over it.
+  const failed = failedChecks(review.manualChecks).length
+  if (failed) return { text: `${failedText(failed).replace(/^./, (c) => c.toUpperCase())} · ${tally}`, tone: 'bad' }
   if (counts['Should fix']) return { text: `Ask before approving · ${tally}`, tone: 'warn' }
   return { text: `Nothing blocks · ${tally}`, tone: 'good' }
 }
@@ -137,20 +133,6 @@ export function matches(query: string, ...texts: (string | undefined)[]): boolea
   return !q || texts.some((text) => text?.toLowerCase().includes(q))
 }
 
-/** Whole escape sequences: CSI (colours, cursor moves, clears), OSC (hyperlinks, clipboard, titles), DCS/SOS/PM/APC strings, and two-byte escapes. */
-const ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g
-/** Every C0 and C1 control character but newline and tab, and DEL: what's left of a sequence, or a lone control. */
-const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g
-/** Invisible format characters (Unicode Cf) that reorder or hide text: bidi overrides and isolates, zero-width characters, the BOM. */
-const FORMAT = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g
-
-/**
- * Text from a review, the state database, a path or an error, made safe to
- * draw: escape sequences, control characters and invisible format characters removed, so review text can't
- * colour, hide, link, clear or write to the clipboard of the reader's terminal.
- */
-export const safeText = (text: string): string => text.replace(ESCAPE_SEQUENCE, '').replace(CONTROL, '').replace(FORMAT, '')
-
 /** safeText on every string in `value`: objects, arrays and maps, keys included. */
 export function sanitize<T>(value: T): T {
   if (typeof value === 'string') return safeText(value) as T
@@ -162,14 +144,8 @@ export function sanitize<T>(value: T): T {
 
 /** One finding as Markdown: its title, risk and place, then its evidence, why and fix. What `c` copies on Findings. */
 export function findingMarkdown(finding: ReviewFinding, mark?: Mark): string {
-  const at = locationOf(finding)
-  const lines = [`- **${titleOf(finding)}** (${finding.category}, risk ${finding.risk})${at ? ` \`${locationText(at)}\`` : ''}`]
-  lines.push(`  - Evidence (${finding.evidence.kind}): ${finding.evidence.text}`)
-  if (finding.what) lines.push(`  - Check: ${finding.what}`)
-  if (finding.reason) lines.push(`  - Why: ${finding.reason}`)
-  if (finding.fix) lines.push(`  - Fix: ${finding.fix}`)
-  if (mark) lines.push(`  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ''}${mark.reason ? `: ${mark.reason}` : ''}`)
-  return lines.join('\n')
+  const text = findingText(finding)
+  return mark ? `${text}\n  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ''}${mark.reason ? `: ${mark.reason}` : ''}` : text
 }
 
 /** Every finding as Markdown: the verdict, then Blockers, Should fix and Also noted. What `C` copies on Findings. */
@@ -239,7 +215,7 @@ export const resolvedText = (finding: MergedLike): string => (finding.resolvedBy
 /**
  * What a run still going waits for you for, in words, or undefined while it
  * works (#153): its estimate's confirmation, closeout once it is delivered
- * ("2 issue drafts"; "closeout" when the CLI recorded no reason), or your
+ * ("hand-off pending"; "closeout" when the CLI recorded no reason), or your
  * answer to a question the agent asked mid-review.
  */
 export function waitsForYou(run: { state: string; waitingFor?: string; waitingReason?: string; deliveredAt?: string }): string | undefined {

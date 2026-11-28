@@ -253,7 +253,7 @@ interface StartOptions {
   beforeNewRun?: () => void
   /** A testing run (testing.ts): plan, execute and hand-off, with no code review. */
   testing?: boolean
-  /** `--post`: the reviewer asked to post the review, so it waits for closeout once delivered (#153). */
+  /** `--post`: the reviewer asked to post the review, a task on the run until `reviewkit post` sends it (#158). */
   post?: boolean
   /** When setup began (`Date.now()`), for its span: run start's argument parsing. Default: now. */
   startedAt?: number

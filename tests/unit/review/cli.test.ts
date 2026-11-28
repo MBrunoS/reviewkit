@@ -20,6 +20,8 @@ import { getRun, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord } fro
 import { cancelRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { recordSpans } from '../../../scripts/review/timings'
 import { usageOf } from '../../../scripts/review/history'
+import { seedRun } from '../tui/seed'
+import { codeReview } from '../tui/fixtures'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -39,6 +41,8 @@ beforeEach(() => {
   mkdirSync(tmp)
   env = { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(repo, 'state.db'), REVIEWKIT_CONFIG_DIR: join(repo, 'config'),
     CLAUDE_CONFIG_DIR: join(repo, 'claude'), CODEX_HOME: join(repo, 'codex') }
+  // Where an action came from reads the host's variables (actions.ts): run as a person's shell, whatever runs the tests.
+  for (const name of ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'CODEX_THREAD_ID', 'REVIEWKIT_ORIGIN', 'REVIEWKIT_SESSION', 'REVIEWKIT_HEADLESS_RUN']) delete env[name]
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
@@ -160,7 +164,8 @@ describe('the bundled CLI', () => {
     const byName = (text: string, name: string) => text.split('\n').some((line) => line.startsWith(`  ${name}  `))
     const byUsage = (text: string, usage: string) => text.split('\n').includes(`  ${usage.split(' [')[0].split(' |')[0]}`)
     for (const entry of COMMAND_REGISTRY) {
-      expect(byName(help.stdout, entry.name), entry.name).toBe(entry.audience === 'user')
+      // Forms that share a row (finding file|dismiss|reopen) are listed by it.
+      expect(byName(help.stdout, entry.row?.name ?? entry.name), entry.name).toBe(entry.audience === 'user')
       expect(byUsage(agent, entry.usage), entry.name).toBe(entry.audience === 'agent')
     }
     expect(run('root').stdout).toBe(clone + '\n')
@@ -186,8 +191,8 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding status',
-      'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
+      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
+      'guide agent', 'guide run', 'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
       'run wait', 'run resume', 'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',
@@ -221,7 +226,7 @@ describe('the bundled CLI', () => {
   it('prints the help of one form of a command that takes a verb', () => {
     expect(run('help', 'finding', 'file').stdout).toBe('usage: reviewkit finding file <run> <finding-id>… [--reason <text>]\n  record that you filed a finding, and where\n')
     const finding = run('finding', '--help').stdout
-    for (const verb of ['add', 'update', 'remove', 'file', 'dismiss', 'status']) expect(finding).toContain(`usage: reviewkit finding ${verb} `)
+    for (const verb of ['add', 'update', 'remove', 'file', 'dismiss', 'reopen', 'status']) expect(finding).toContain(`usage: reviewkit finding ${verb} `)
     expect(run('help', 'status').stdout).toContain('usage: reviewkit status <pr|run> --record')
     expect(run('help', 'agent', 'stage', 'begin').stdout).toBe(run('help', 'stage', 'begin').stdout)
     expect(run('help', 'agent', 'work').stdout).toMatch(/^usage: reviewkit work <run>/)
@@ -1308,6 +1313,164 @@ describe('a run, through the CLI', () => {
     }
   })
 
+  it('reopens a decided finding, and says where each decision came from (#158)', () => {
+    const r = seed()
+    const { findingId } = JSON.parse(addFinding(r.id).stdout)
+    const { db } = openState()
+    try {
+      for (const stage of ['plan', 'explain', 'audit'] as const) {
+        stageStep(db, r.key, 'begin', stage)
+        stageStep(db, r.key, 'done', stage)
+      }
+      for (const stage of ['execute', 'nearby'] as const) stageStep(db, r.key, 'skip', stage, 'off')
+      stageStep(db, r.key, 'begin', 'report')
+      stageStep(db, r.key, 'done', 'report')
+    } finally { db.close() }
+    const none = run('finding', 'reopen', r.id, findingId)
+    expect(none.status).toBe(1)
+    expect(none.stderr).toContain(`no decision on ${findingId} in run ${r.id} to undo`)
+    expect(run('finding', 'reopen', r.id, findingId, '--reason', 'x').status).toBe(2)
+    expect(run('finding', 'reopen', r.id).status).toBe(2)
+    step('finding', 'dismiss', r.id, findingId, '--kind', 'not-worth-it')
+    expect(run('finding', 'status', r.id).stdout).toContain(`${findingId}  unknown, dismissed (not-worth-it)`)
+    expect(run('finding', 'status', r.id).stdout).toMatch(/dismissed \(not-worth-it\).*  via the CLI\n/)
+    // From an agent's shell, it says which host.
+    env.CLAUDECODE = '1'
+    expect(run('finding', 'file', r.id, findingId, '--reason', 'https://example.com/1').status).toBe(0)
+    expect(run('finding', 'status', r.id).stdout).toMatch(/filed.*\(https:\/\/example.com\/1\)  via Claude Code\n/)
+    const reopened = run('finding', 'reopen', r.id, findingId)
+    expect(reopened.status, reopened.stderr).toBe(0)
+    expect(reopened.stdout).toBe(`run ${r.id}: 1 finding reopened: open again, as if never decided
+`)
+    // status <run> lists what was done to the run, oldest first, with where each came from (#158).
+    const lines = run('status', r.id).stdout.split('\n')
+    expect(lines.filter((line) => / via /.test(line)).map((line) => line.replace(/^  \d{4}-\d\d-\d\d \d\d:\d\d  /, ''))).toEqual([
+      `dismissed ${findingId} (not-worth-it)  via the CLI`,
+      `filed ${findingId} (https://example.com/1)  via Claude Code`,
+      `reopened ${findingId}  via Claude Code`,
+    ])
+    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].actions.map((a: { kind: string; via: string }) => [a.kind, a.via])).toEqual([['dismiss', 'the CLI'], ['file', 'Claude Code'], ['reopen', 'Claude Code']])
+    const status = JSON.parse(run('finding', 'status', r.id, '--json').stdout)
+    expect(status.findings[0]).toMatchObject({ findingId, decision: null })
+    expect(status.findings[0]).not.toHaveProperty('decidedBy')
+  })
+
+  it('lists a run\'s manual checks and records a result, as JSON too, and refuses what it must (#158)', () => {
+    const r = seed()
+    const check = {
+      id: 'M1', title: 'Offline retry', risk: 'H', kind: 'web', startingState: 'Signed in.', steps: ['Save offline'], expected: 'One task.',
+      breakCondition: { notApplicable: 'No other path.' },
+    }
+    const ws = join(repo, r.workspace)
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'report-prose.json'), JSON.stringify({ trivial: 'Trivial.', manualChecks: [check] }))
+    const early = run('manual', r.id, 'M1', '--result', 'pass')
+    expect(early.status).toBe(1)
+    expect(early.stderr).toContain('has no completed report yet')
+    const { db } = openState()
+    try {
+      for (const stage of ['plan', 'explain', 'audit'] as const) {
+        stageStep(db, r.key, 'begin', stage)
+        stageStep(db, r.key, 'done', stage)
+      }
+      for (const stage of ['execute', 'nearby'] as const) stageStep(db, r.key, 'skip', stage, 'off')
+      stageStep(db, r.key, 'begin', 'report')
+      stageStep(db, r.key, 'done', 'report')
+    } finally { db.close() }
+    expect(run('manual', r.id).stdout).toBe(`run ${r.id}: 1 manual check, 1 without a result\nM1  pending  [H] Offline retry\n`)
+    expect(run('manual', r.id, 'M1').status).toBe(2)
+    expect(run('manual', r.id, '--result', 'pass').status).toBe(2)
+    const bad = run('manual', r.id, 'M1', '--result', 'maybe')
+    expect(bad.status).toBe(2)
+    expect(bad.stderr).toContain('unknown --result maybe: use one of pass, fail, skip')
+    const noNote = run('manual', r.id, 'M1', '--result', 'fail')
+    expect(noNote.status).toBe(1)
+    expect(noNote.stderr).toContain('a fail needs --note')
+    expect(run('manual', r.id, 'M9', '--result', 'pass').stderr).toContain(`run ${r.id} has no manual check M9; its checks are M1`)
+    env.CODEX_THREAD_ID = 'thread'
+    const recorded = run('manual', r.id, 'M1', '--result', 'fail', '--note', 'Two tasks.')
+    expect(recorded.status, recorded.stderr).toBe(0)
+    expect(recorded.stdout).toBe(`run ${r.id}: M1 recorded as fail (Two tasks.)\n`)
+    expect(run('manual', r.id).stdout).toContain('M1  fail     [H] Offline retry  (Two tasks.)  via Codex\n')
+    const listed = JSON.parse(run('manual', r.id, '--json').stdout)
+    expect(listed).toMatchObject({ run: r.id, checks: [{ id: 'M1', status: 'fail', note: 'Two tasks.', from: 'recorded', by: { via: 'Codex' } }] })
+    // Never in the run's files.
+    expect(JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8')).manualChecks[0]).not.toHaveProperty('result')
+  })
+
+  it('prints the guide, and the prompt that hands a run to your agent, and closeout and run finish point to it (#158)', () => {
+    const guide = run('guide', 'agent')
+    expect(guide.status, guide.stderr).toBe(0)
+    expect(guide.stdout).toMatch(/^ReviewKit \S+: discussing a review in your agent \(reviewkit guide agent\)\n/)
+    expect(run('guide', 'agent', 'extra').status).toBe(2)
+    expect(run('guide').status).toBe(2)
+    const r = seedRun(env.REVIEWKIT_STATE_DB!, repo, codeReview())
+    const prompt = run('guide', 'run', r.id)
+    expect(prompt.status, prompt.stderr).toBe(0)
+    expect(prompt.stdout).toMatch(new RegExp(`^ReviewKit run ${r.id}: PR #7 in a local repository with no origin, checked out at `))
+    expect(prompt.stdout.trimEnd().split('\n').at(-1)).toBe("Use the ReviewKit skill. If you don't have it, run `reviewkit guide agent` first.")
+    expect(run('guide', 'run', r.id, '--with-report').stdout).toContain("The report, for a session that can't run reviewkit:")
+    const closeout = run('closeout', r.id)
+    expect(closeout.status, closeout.stderr).toBe(0)
+    expect(closeout.stdout.trimEnd().split('\n').at(-1)).toBe(`Discuss it in Claude or Codex: \`reviewkit guide run ${r.id}\` prints a prompt to paste.`)
+    const active = seed()
+    const early = run('guide', 'run', active.id)
+    expect(early.status).toBe(1)
+    expect(early.stderr).toContain(`run ${active.id} has no report yet`)
+  })
+
+  it('posts a review and files an issue draft only with the token of the text it printed, once, through gh (#158)', () => {
+    const r = seedRun(env.REVIEWKIT_STATE_DB!, repo, { ...codeReview(), findings: codeReview().findings.map((f, i) => i === 1 ? { ...f, draft: 'Draft: `issues/retry.md`' } : f) })
+    mkdirSync(join(repo, 'tools'))
+    // A stand-in for gh: it logs each call and its stdin, and answers as GitHub's API would. This repository has no
+    // origin, so the PR's repository is the one \`gh pr view\` finds (not logged: it sends nothing).
+    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\nif [ "$1" = pr ]; then echo '{"url":"https://github.com/example/tasks/pull/7"}'; exit 0; fi\nprintf '%s ' "$@" >> "${join(repo, 'gh.log')}"\necho >> "${join(repo, 'gh.log')}"\ncase "$*" in *--input*) cat > "${join(repo, 'gh.stdin')}";; esac\ncase "$*" in *labels*) echo '{}';; */issues\\ *) echo '{"html_url":"https://github.com/example/tasks/issues/41"}';; *) echo '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-9"}';; esac\n`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+    const preview = run('post', r.id)
+    expect(preview.status, preview.stderr).toBe(0)
+    const json = JSON.parse(run('post', r.id, '--json').stdout)
+    expect(preview.stdout).toBe([
+      `reviewkit post ${r.id} would post this comment on PR #7 in example/tasks:`, `----- begin ${json.token} -----`, json.body.trimEnd(), `----- end ${json.token} -----`,
+      `Posting records ${json.files.join(', ')} as filed (PR comment).`, `To post exactly this, run: reviewkit post ${r.id} --confirm ${json.token}`, '',
+    ].join('\n'))
+    // Previewing sends nothing.
+    expect(existsSync(join(repo, 'gh.log'))).toBe(false)
+    const wrong = run('post', r.id, '--confirm', '0000000000')
+    expect(wrong.status).toBe(1)
+    expect(wrong.stderr).toContain('reviewkit post refused: the comment, where it goes or what it records changed since that token was printed, or the token is wrong')
+    expect(run('post', r.id, '--confirm', '').status).toBe(2)
+    expect(existsSync(join(repo, 'gh.log'))).toBe(false)
+    env.CODEX_THREAD_ID = 'thread'
+    const posted = run('post', r.id, '--confirm', json.token)
+    expect(posted.status, posted.stderr).toBe(0)
+    expect(posted.stdout).toBe(`run ${r.id}: posted on PR #7: https://github.com/example/tasks/pull/7#issuecomment-9\nrecorded ${json.files.join(', ')} as filed\n`)
+    expect(readFileSync(join(repo, 'gh.log'), 'utf8')).toBe('api --hostname github.com --method POST repos/example/tasks/issues/7/comments --input - \n')
+    expect(JSON.parse(readFileSync(join(repo, 'gh.stdin'), 'utf8'))).toEqual({ body: json.body })
+    const again = run('post', r.id, '--confirm', json.token)
+    expect(again.status).toBe(1)
+    expect(again.stderr).toContain('already posted with this token: https://github.com/example/tasks/pull/7#issuecomment-9')
+    const { db } = openState()
+    try {
+      const decisions = db.prepare("SELECT s.status, s.reason, a.host FROM finding_status s JOIN run_actions a ON a.run = s.run AND a.subject = s.finding_id AND a.kind = 'file' WHERE s.run = ? AND s.kind = 'decision'").all(r.key)
+      expect(decisions).toHaveLength(json.files.length)
+      expect(new Set(decisions.map((d) => JSON.stringify(d)))).toEqual(new Set([JSON.stringify({ status: 'filed', reason: 'PR comment https://github.com/example/tasks/pull/7#issuecomment-9', host: 'codex' })]))
+    } finally { db.close() }
+    // An issue draft: listed, previewed with the label the repository has, filed once.
+    mkdirSync(join(repo, r.workspace, 'issues'), { recursive: true })
+    writeFileSync(join(repo, r.workspace, 'issues', 'retry.md'), '# Retries save twice\n\nRetry a save offline.\n')
+    const findingId = codeReview().findings[1].findingId
+    expect(run('issue', r.id).stdout).toBe(`run ${r.id}: 1 issue draft, 1 not filed\n  retry.md  Retries save twice  (${findingId})\n`)
+    const issue = JSON.parse(run('issue', r.id, 'retry.md', '--json').stdout)
+    expect(issue).toMatchObject({ title: 'Retries save twice', body: 'Retry a save offline.\n', label: 'found-in-review', files: [findingId] })
+    expect(run('issue', r.id, '--confirm', issue.token).status).toBe(2)
+    const filed = run('issue', r.id, 'retry.md', '--confirm', issue.token)
+    expect(filed.status, filed.stderr).toBe(0)
+    expect(filed.stdout).toBe(`run ${r.id}: filed issues/retry.md: https://github.com/example/tasks/issues/41\nrecorded ${findingId} as filed\n`)
+    expect(JSON.parse(readFileSync(join(repo, 'gh.stdin'), 'utf8'))).toEqual({ title: 'Retries save twice', body: 'Retry a save offline.\n', labels: ['found-in-review'] })
+    expect(readFileSync(join(repo, r.workspace, 'issues', 'retry.md'), 'utf8')).toMatch(/\nFiled: https:\/\/github.com\/example\/tasks\/issues\/41\n$/)
+    expect(run('issue', r.id).stdout).toContain('filed: https://github.com/example/tasks/issues/41')
+  })
+
   it('refuses a dismissal without a valid --kind, and a contradicted one that cites no path:line', () => {
     const r = seed()
     const { findingId } = JSON.parse(addFinding(r.id).stdout)
@@ -1773,6 +1936,8 @@ require('node:module').syncBuiltinESMExports()
   })
 
   it.each(['standard', 'trivial'])('resumes a pre-upgrade %s Markdown draft with no handoff', (kind) => {
+    // Its review names no repository: posting it goes to the origin's.
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
     const head = taskCommit(12)
     const { id, workspace } = seed({ base: head, head, skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
     intent(id)
@@ -1788,17 +1953,21 @@ require('node:module').syncBuiltinESMExports()
     step('stage', 'done', id, 'report')
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
-    // Exercise the legacy posting command from the finish skill with an authorized-post stub.
-    const skill = readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')
-    const posting = skill.split('For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:')[1]
-      .split('```bash\n')[1].split('```')[0].trim().replaceAll('<ws>', join(repo, workspace))
-      .replaceAll('"<cli>"', `"${process.execPath}" --disable-warning=ExperimentalWarning "${bundle}"`).replace(/ R; \}/, ` ${id}; }`)
-    const posted = join(repo, 'posted-comment.md')
-    const shell = `gh() { [ "$*" = 'pr comment N --body-file -' ] || return 1; cat > "$POSTED_BODY"; }; ${posting}`
+    // The finish skill posts a legacy draft with `reviewkit post`, as any other: its report.md, without the Usage line.
+    expect(readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')).toContain('A legacy draft (Markdown-only or an older JSON export) posts its saved report.md the same way.')
+    const posted = join(repo, 'posted-comment.json')
+    mkdirSync(join(repo, 'tools'), { recursive: true })
+    // A review that names no repository goes to the PR's, as \`gh pr view\` finds it.
+    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\nif [ "$1" = pr ]; then echo '{"url":"https://github.com/example/tasks/pull/7"}'; exit 0; fi\ncat > "${posted}"\necho '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-2"}'\n`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
     write(id, 'report.md', markdown + '\nUsage: private cost details\n')
-    const post = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', shell], { cwd: repo, env: { ...env, POSTED_BODY: posted }, encoding: 'utf8' })
+    const shown = run('post', id, '--json')
+    expect(shown.status, shown.stderr).toBe(0)
+    const preview = JSON.parse(shown.stdout)
+    expect(preview).toMatchObject({ repository: 'example/tasks', body: markdown })
+    const post = run('post', id, '--confirm', preview.token)
     expect(post.status, post.stderr).toBe(0)
-    expect(readFileSync(posted, 'utf8')).toBe(markdown + '\n')
+    expect(JSON.parse(readFileSync(posted, 'utf8'))).toEqual({ body: markdown })
     write(id, 'report.md', markdown)
     step('cleanup', '--trim', id, '--keep-review')
     step('check', 'report', id, '--final')
@@ -4461,13 +4630,19 @@ describe('a Lite review, through the bundle', () => {
     step('stage', 'done', '7-1', 'plan')
     step('stage', 'begin', '7-1', 'report')
     const earlier = json(addFinding('7-1'))
-    const prose = JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [earlier.findingId]: details } })
+    const check = {
+      id: 'M1', title: 'Saving twice keeps one task', risk: 'H', kind: 'web', startingState: 'A task list with one task.',
+      steps: ['Press save twice.'], expected: 'One task.', breakCondition: { notApplicable: 'Nothing to break.' },
+    }
+    const prose = JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [earlier.findingId]: details }, manualChecks: [check] })
     write('7-1', 'report-prose.json', prose)
     step('report', '7-1')
     step('stage', 'done', '7-1', 'report')
     step('stage', 'begin', '7-1', 'finish')
     step('report', '7-1', '--final')
     step('stage', 'done', '7-1', 'finish')
+    // A check that failed after the run finished stays a result: the next review checks it again (#158).
+    step('manual', '7-1', 'M1', '--result', 'fail', '--note', 'two tasks')
 
     writeFileSync(join(repo, 'src', 'note.ts'), 'export const note = 1\n')
     git('add', 'src')
@@ -4482,6 +4657,8 @@ describe('a Lite review, through the bundle', () => {
     expect(claim.spec.previousRun).toBe('7-1')
     expect(claim.spec.previousWorkspace).toEqual(expect.any(String))
     expect(claim.spec.baselineFindings.open).toEqual([expect.objectContaining({ findingId: earlier.findingId, path: finding.path })])
+    expect(claim.spec.baselineFailedChecks).toEqual([{ id: 'M1', title: 'Saving twice keeps one task', risk: 'H', note: 'two tasks' }])
+    expect(claim.spec.instructions.join('\n')).toMatch(/baselineFailedChecks lists manual checks that failed in run 7-1/)
     expect(readFileSync(claim.spec.skillPath, 'utf8')).toContain('references/incremental.md')
 
     // Carried forward, the finding is still there after closeout, not resolved.
@@ -4855,17 +5032,19 @@ describe('work and submit, through the bundle', () => {
     const report = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
     expect(report).toMatchObject({ submitted: 'plan', status: 'claimed', began: 'report' })
     expect(report.spec.verification).toBeDefined()
-    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
-    // An issue draft to offer: closeout needs the reviewer, so the delivered run waits instead of finishing (#153).
-    mkdirSync(join(repo, r.workspace, 'issues'))
-    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\n')
+    // A pending hand-off line: closeout needs the reviewer's results, so the delivered run waits instead of finishing (#153).
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review.","header":"**Hand-off:** pending, 1 check for the reviewer"}')
     step('report', r.id)
     const waiting = json(submit(r.id, 'report', report.attempt, '--host', 'claude'))
-    expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: '1 issue draft', message: expect.stringContaining(`run resume ${r.id}`) })
-    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0]).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: '1 issue draft', waitingSince: expect.any(String) })
+    expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: 'hand-off pending', message: expect.stringContaining(`run resume ${r.id}`) })
+    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0]).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: 'hand-off pending', waitingSince: expect.any(String) })
     expect(stageOf(r.id, 'finish').state).toBe('pending')
+    // Held for the reviewer, closeout says the run waits for your agent, never that it doesn't wait (#158).
+    const heldLine = run('closeout', r.id).stdout
+    expect(heldLine).toContain('Waiting for you: hand-off pending: give your agent the checklist results, and it finishes the run with them.')
+    expect(heldLine).not.toContain("doesn't wait")
     // Unowned, the wait only says what closeout needs: work goes on without a resume.
-    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\nFiled: https://github.com/example/tasks/issues/1\n')
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
     const held = json(work(r.id))
     expect(held).toMatchObject({ status: 'held', ready: ['finish'], running: [], held: [{ stage: 'finish', reason: expect.stringContaining('waits for the reviewer') }] })
     // A plain claim leaves finish to the reviewer; only a claim by name begins it.
@@ -4877,6 +5056,37 @@ describe('work and submit, through the bundle', () => {
     step('cleanup', '--trim', r.id, '--keep-review')
     expect(json(submit(r.id, 'finish', finish.attempt, '--host', 'claude'))).toMatchObject({ submitted: 'finish', status: 'finished', message: expect.stringMatching(new RegExp(`^run ${r.id} is finished\\. Next: `)) })
     expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
+  })
+
+  it('finishes a delivered run with an issue draft at once, and closeout says it waits for you (#158)', () => {
+    const head = taskCommit(13)
+    const r = seed({ base: head, head })
+    meta(r, 10)
+    intent(r.id)
+    const plan = json(work(r.id, '--stage', 'plan'))
+    write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
+    step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'trivial')
+    const report = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
+    mkdirSync(join(repo, r.workspace, 'issues'))
+    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\n')
+    step('report', r.id)
+    // The draft is the person's to file later: it doesn't keep the run open.
+    expect(json(submit(r.id, 'report', report.attempt, '--host', 'claude'))).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true })
+    const closeout = run('closeout', r.id).stdout
+    expect(closeout).toContain(`Waiting for you: 1 issue draft. \`reviewkit issue ${r.id}\` does it; the run doesn't wait for them.`)
+    expect(closeout.trimEnd().split('\n').at(-1)).toBe(`Discuss it in Claude or Codex: \`reviewkit guide run ${r.id}\` prints a prompt to paste.`)
+    // A draft you don't want filed is declined: nothing is sent, and it's no longer a task.
+    write(r.id, 'issues/other.md', 'Another typo\n\nA second one.\n')
+    expect(run('closeout', r.id).stdout).toContain('Waiting for you: 2 issue drafts.')
+    expect(run('issue', r.id, 'other.md', '--decline').stdout).toContain(`run ${r.id}: declined issues/other.md`)
+    expect(run('issue', r.id).stdout).toMatch(/other\.md .*declined/)
+    expect(run('closeout', r.id).stdout).toContain('Waiting for you: 1 issue draft.')
+    const bare = run('issue', r.id, '--decline')
+    expect(bare.status).toBe(2)
+    expect(bare.stderr).toContain('--decline needs a draft')
+    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\nFiled: https://github.com/example/tasks/issues/1\n')
+    expect(run('closeout', r.id).stdout).not.toContain('Waiting for you')
   })
 
   it('lets only one of two simultaneous claims begin a stage', async () => {

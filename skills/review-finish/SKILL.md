@@ -17,9 +17,11 @@ If review.json has presentation.trivial (or a legacy draft is a single Trivial l
 
 When the stage spec has `mode: headless`, use the `confirmedBy` and `humanResults` supplied by the human reviewer and recorded in `report-prose.json` before the stage began. Use their observations in steps 7.1 and 7.2 even when there is no checklist. Keep both fields through closeout.
 
+Run `"<cli>" manual R --json` first: its `checks` list each check's result now, and those with `"from": "recorded"` were recorded after the report with `reviewkit manual` or the TUI (`by.via` says from where). They count as supplied manual results. Finish runs only for a pending hand-off, a headless draft or an older report: a run whose only open tasks are manual checks, issue drafts or a requested post finished on delivery, and those are done on the finished run (#158).
+
 For an interactive draft with no `**Hand-off:** pending` line and no supplied manual results, go to step 7.3. Otherwise collect results even if the checklist was written without app preparation.
 
-**7.1 Collect the results.** Read the manual checks and results in `review.json` and any newer results in `checklist.md`, then add what the reviewer said in this session. Where the two disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
+**7.1 Collect the results.** Take each check's result from `manual R --json` (it already reads `review.json`, `checklist.md` and the recorded results, the newer winning), then add what the reviewer said in this session. Where they disagree, the chat wins, because it's newer. A check with no result counts as **not done**. Before merging, ask the reviewer once about any H-risk check left undone; then take their answer as it is.
 
 With `purpose: "testing"` in the spec, merge results this way instead of the list below: each pass, fail or skip only sets that check's `result` in `manualChecks`, and a failed check stays a check, never a finding. There are no findings, dismissals or issue drafts. Then continue with `report R --final` and 7.3.
 
@@ -46,10 +48,10 @@ Run `"<cli>" report R --final`, then `"<cli>" check review R` for a structured d
 
 **7.3 Close out.** Do these in order. Anything posted to GitHub is visible to the whole team, so it happens only after the reviewer says yes in this session, having seen exactly what will be sent.
 
-1. **Issue drafts.** A testing run has none: skip this step. If `issues/` has drafts, always offer to file them; no flag is needed. Go one at a time: show the title and first lines, and ask.
-   - Check the label first: `gh label list --search found-in-review`. Add `--label found-in-review` only if it exists. If it doesn't, tell the reviewer, and don't create it.
-   - On yes: `gh issue create --title "<title from line 1>" --body-file <the rest of the file>`. Put the URL in the finding’s `details[ID].draft` prose field or in the legacy Markdown finding, and append `Filed: <url>` as the draft's last line. When the draft came from a finding, record it: `"<cli>" finding file R ID --reason <url>`.
-   - A declined draft stays next to the report until the PR closes, then goes with it.
+1. **Issue drafts.** A testing run has none: skip this step. If `issues/` has drafts (`"<cli>" issue R` lists them), always offer to file them; no flag is needed. Go one at a time:
+   - Run `"<cli>" issue R <draft>`. It prints the exact title and body it would file, says whether it adds the `found-in-review` label (only when the repository has it: it is never created), and ends with a `--confirm <token>` command. Show the reviewer the title and body as printed, and ask.
+   - On yes to that exact text, run the printed `"<cli>" issue R <draft> --confirm <token>`. It files the issue, appends `Filed: <url>` to the draft, and records the findings that link to the draft as filed there. Put the URL in the finding’s `details[ID].draft` prose field or in the legacy Markdown finding. A legacy draft (Markdown-only or an older JSON export) links no findings to its drafts, so for it run `"<cli>" finding file R <ID> --reason <url>` for each finding the draft covers. If the confirm says GitHub may have received it (a timeout or lost answer), confirm the same token again: it looks for the issue first and files only if it isn't there. If the reviewer wants other wording, change the draft, preview it again and confirm the new token: a token only files the text it was printed with.
+   - On no, run `"<cli>" issue R <draft> --decline`: it sends nothing and records the decline, so closeout and the TUI stop listing the draft as waiting for the reviewer. The draft stays next to the report until the PR closes, then goes with it.
 2. **What the review cost.** Run once:
 
    ```bash
@@ -61,21 +63,7 @@ For a requested same-head benchmark, compare the completed findings against the 
 
 Rerun `"<cli>" report R --final` after updating the prose. For a structured draft, also rerun `"<cli>" check review R`.
 
-3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): run `"<cli>" finding resolved R`. When an earlier run of the PR raised findings this run no longer raises, it prints a `## Resolved since run …` section, else nothing; the comment ends with it. Show the report and that section, and ask "Post this as a comment on #N?". The `Usage:` line is for the reviewer, so it isn't posted. On yes, for a v0.7 structured draft or a v0.8 testing draft:
-
-   ```bash
-   body=$(mktemp) && { "<cli>" render "<ws>/review.json" && "<cli>" finding resolved R; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment N --body-file -
-   ```
-
-   For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:
-
-   ```bash
-   body=$(mktemp) && { cat "<ws>/report.md" && "<cli>" finding resolved R; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment N --body-file -
-   ```
-
-   Both build the body in a temporary file first, so nothing is posted when either command fails.
-
-   For a testing run (`purpose: "testing"`), stop here: it has no findings to record. Otherwise, record the findings the posted report shows as filed: `"<cli>" finding file R ID… --reason "PR comment"`. `"<cli>" finding status R` lists the run's finding IDs.
+3. **`--post`** (only if passed, and only for a PR: a stage spec without `pr` reviewed a commit or range, so say there's no PR to post on and skip this step): run `"<cli>" post R`. It prints the comment exactly as it would be posted: the report without its `Usage:` line (that line is for the reviewer), then a `## Resolved since run …` section when an earlier run of the PR raised findings this run no longer raises, with any manual check results recorded since the report rendered into it. It ends with a `--confirm <token>` command. Show the comment as printed and ask "Post this as a comment on #N?". On yes to that exact text, run the printed `"<cli>" post R --confirm <token>`; on no, run `"<cli>" post R --decline`, which sends nothing and stops the requested post being listed as waiting. It posts once, and records the findings the comment shows as filed (`PR comment <url>`); a testing run has none. A legacy draft (Markdown-only or an older JSON export) posts its saved report.md the same way. A token that no longer matches the text, or the findings it records, is refused: preview again and ask again. If the confirm says GitHub may have received it, confirm the same token again: it looks for the comment first and posts only if it isn't there. Never post with `gh` yourself.
 
 4. **Trim the workspace:**
 

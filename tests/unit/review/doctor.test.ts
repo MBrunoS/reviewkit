@@ -94,3 +94,34 @@ describe('render', () => {
     expect(render(diagnose(probe())).split('\n').at(-1)).toMatch(/^Ready\. Run \/review <N>/)
   })
 })
+
+describe('the reviewkit skill (#158)', () => {
+  const withSkills = (skills: ReturnType<NonNullable<Probe['skills']>>) => byName(diagnose({ ...probe(), skills: () => skills }))
+
+  it('is ok when it is this installation\'s for a host, a note when it is nowhere, and a warning when another version\'s', () => {
+    expect(withSkills([
+      { host: 'claude', path: '/home/me/.claude/skills/reviewkit', state: 'current' },
+      { host: 'codex', path: '/home/me/.agents/skills/reviewkit', state: 'current' },
+    ]).skill).toMatchObject({ status: 'ok', detail: "reviewkit skill for Claude Code and Codex, this version's" })
+    expect(withSkills([
+      { host: 'claude', path: '/plugin/skills/reviewkit', state: 'current', plugin: true },
+      { host: 'codex', path: '/home/me/.agents/skills/reviewkit', state: 'missing' },
+    ]).skill).toMatchObject({ status: 'ok', detail: "reviewkit skill for Claude Code (in the plugin), this version's; not installed for Codex" })
+    const missing = withSkills([
+      { host: 'claude', path: '/home/me/.claude/skills/reviewkit', state: 'missing' },
+      { host: 'codex', path: '/home/me/.agents/skills/reviewkit', state: 'missing' },
+    ]).skill
+    expect(missing).toMatchObject({ status: 'note' })
+    expect(missing.detail).toContain('reviewkit guide agent')
+    const stale = withSkills([
+      { host: 'claude', path: '/home/me/.claude/skills/reviewkit', state: 'current' },
+      { host: 'codex', path: '/home/me/.agents/skills/reviewkit', state: 'stale' },
+    ]).skill
+    expect(stale).toMatchObject({ status: 'warn', detail: "the reviewkit skill for Codex isn't this installation's: /home/me/.agents/skills/reviewkit" })
+    expect(stale.fix).toMatch(/install\.sh/)
+  })
+
+  it('is not checked without a probe for it', () => {
+    expect(byName(diagnose(probe())).skill).toBeUndefined()
+  })
+})

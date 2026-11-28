@@ -72,7 +72,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
   const at = found >= 0 ? found : Math.min(cursor.index, Math.max(0, shown.length - 1))
   const selected = shown[at]
   const setCursor = (index: number) => setCursorAt({ pr: shown[index]?.pr, index })
-  const runCommands = useRunCommands({ source, run: selected && goingRun(selected), setToast, copy, onChanged })
+  const runCommands = useRunCommands({ source, run: selected && goingRun(selected), setToast, copy, onChanged, stamp: selected })
 
   /** `c`: the selected review, what it reviewed and where it stands, then its runs. */
   const copyTarget = () => {
@@ -203,12 +203,16 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
 /** `3 runs`. */
 const runsText = (target: TargetSummary): string => `${target.runs.length} run${target.runs.length === 1 ? '' : 's'}`
 
-/** One run of a target's timeline: `run 3 · standard · finished · abc1234 · 2 findings · Nov 20 10:00`. */
+/**
+ * One run of a target's timeline: `run 3 · standard · finished · abc1234 · 2 findings · Nov 20 10:00`, then
+ * the newest thing a person did to it and through what (`posted the report via Codex`, #158).
+ */
 function runLine(run: RunSummary): string {
   return [
     `run ${runSeq(run.id)}`, runLevelText(run), runState(run), run.head.slice(0, 7),
     ...(run.codeFindings && run.state === 'finished' ? [`${run.findings} finding${run.findings === 1 ? '' : 's'}`] : []),
     runDate(run.finishedAt ?? run.createdAt),
+    ...(run.lastAction ? [`${run.lastAction.text} via ${run.lastAction.via}`] : []),
   ].join(' · ')
 }
 

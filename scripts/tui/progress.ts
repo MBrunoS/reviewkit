@@ -75,7 +75,7 @@ export interface RunProgress {
   /** Active only: analyzing (a stage running), ready (one may begin), waiting (for a person), draft (a headless draft). */
   activity?: 'analyzing' | 'ready' | 'waiting' | 'draft'
   waitingFor?: string
-  /** What it waits for, in words ("2 issue drafts"), when the CLI recorded it (#153). */
+  /** What it waits for, in words ("hand-off pending"), when the CLI recorded it (#153). */
   waitingReason?: string
   /**
    * Active and interactive, with no agent session holding it and no stage ever
