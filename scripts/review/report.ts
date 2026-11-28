@@ -205,15 +205,6 @@ function readProse(ws: string): Prose {
   return prose
 }
 
-export function requireHumanConfirmation(ws: string, prose = readProse(ws)): void {
-  if (typeof prose.confirmedBy !== 'string' || !prose.confirmedBy.trim()) {
-    throw new Error('finishing a headless review requires the human reviewer’s identity (confirmedBy)')
-  }
-  if (typeof prose.humanResults !== 'string' || !prose.humanResults.trim()) {
-    throw new Error('finishing a headless review requires the human reviewer’s results (humanResults)')
-  }
-}
-
 const excerpt = (text: string) => text.trim().replace(/\s+/g, ' ')
 
 export function checkCitations(root: string, head: string, findings: Finding[]): Map<string, string> {
@@ -527,7 +518,6 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
           !stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
         throw new Error('finishing a headless review requires a published Phase A draft')
       }
-      requireHumanConfirmation(ws, prose)
     }
     return runReportProfile(run).view.renderRun(db, run, ws, { subject, title, prose, final: values.final === true, verificationInput: host })
   })
@@ -641,7 +631,8 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
     reviewId: run.id,
     ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
     phase: values.final ? 'final' : 'draft',
-    mode: values.final ? 'interactive' : run.mode,
+    // A headless run finished without a person's confirmation stays headless (#158).
+    mode: values.final && (run.mode === 'interactive' || prose.confirmedBy?.trim()) ? 'interactive' : run.mode,
     confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
     subject: {
       repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,

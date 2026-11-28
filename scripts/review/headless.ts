@@ -323,7 +323,7 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
   const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID()) } : startReview(db, repo, root, pr, {
     ...options, headless: true, expectedHead: selection.expectedHead,
     // Like run start: a head after a finished review gets the new commits only. A headless
-    // draft isn't finished until a person confirms it, so it is never a baseline.
+    // draft, or a headless run finished without a person's confirmation, is never a baseline (lastFinished).
     sinceLast: !options.full,
     beforeNewRun: selection.watch ? undefined : () => requireHost(options.host),
   })

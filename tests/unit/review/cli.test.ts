@@ -913,16 +913,14 @@ ${commands}
     expect(multiStage.stderr).toContain('usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>]')
     expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
     const draft = ['report.md', 'review.json'].map((file) => artifact('7-1', file))
+    expect(draft).toHaveLength(2)
     const prose = { trivial: 'Trivial: fixture' }
-    for (const [partial, missing] of [
-      [{ humanResults: 'Checked the save flow.' }, 'confirmedBy'],
-      [{ confirmedBy: 'reviewer' }, 'humanResults'],
-    ] as const) {
-      write('7-1', 'report-prose.json', JSON.stringify({ ...prose, ...partial }))
-      expect(run('report', '7-1', '--final').stderr).toContain(missing)
-      expect(['report.md', 'review.json'].map((file) => artifact('7-1', file))).toEqual(draft)
-      expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
-    }
+    // Without a person (#158), the final review stays mode: headless, naming no one.
+    write('7-1', 'report-prose.json', JSON.stringify(prose))
+    step('report', '7-1', '--final')
+    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ phase: 'final', mode: 'headless' })
+    expect(JSON.parse(artifact('7-1', 'review.json'))).not.toHaveProperty('confirmedBy')
+    expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
     write('7-1', 'report-prose.json', JSON.stringify({ ...prose, confirmedBy: 'reviewer', humanResults: 'Checked the save flow.' }))
     step('stage', 'begin', '7-1', 'finish')
     step('report', '7-1', '--final')
@@ -1017,7 +1015,7 @@ ${commands}
     expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launches)
     const repeat = run('review', '7', '--headless', '--host', 'codex', '--head', head, '--json')
     expect(repeat.status, repeat.stderr).toBe(0)
-    expect(JSON.parse(repeat.stdout)).toEqual({ status: 'reviewed', head })
+    expect(JSON.parse(repeat.stdout)).toEqual({ status: 'reviewed', run: '7-1', head })
     expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launches)
     const nextHead = taskCommit(3)
     publish(nextHead)

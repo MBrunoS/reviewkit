@@ -89,7 +89,7 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 | `settled` | Optional list of points not raised again, each `{"what": "…", "thread": "<link>"}` or `{"what": "…", "nonFinding": "<heading>"}`: the renderer lists them under Also noted. A thread must be one `comments.md` lists, and a heading one `non-findings.md` has |
 | `usage` | Optional last line from `reviewkit status <run> --verbose --line` |
 | `confirmedBy`, `models`, `provenance` | Optional structured attribution for the export |
-| `humanResults` | The reviewer's observations as text. Finishing a headless draft requires this field and `confirmedBy`. The coordinator uses the observations when updating the findings and report prose. |
+| `humanResults` | Optional: the reviewer's observations as text. A headless draft finishes without it (#158); with `confirmedBy`, its final review says a person confirmed it. |
 | `trivial` | For the trivial fast path, the single `Trivial: …` line instead of the regular report prose |
 
 `reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Each structured render saves the review, including verifier decisions, and the inputs needed to reproduce the Markdown. Phase B updates the findings and prose, then reruns the renderer with `--final`. Finish checks that the saved inputs match the final artifacts. Both workspace copies survive trim. From v0.7, review.json carries all report content; the saved Markdown is exactly `reviewkit render review.json`, independent of the database. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.

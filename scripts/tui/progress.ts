@@ -230,7 +230,7 @@ function stateLine(progress: RunProgress, now: number): { text: string; tone: To
       return { text: `Preparing the workspace · ${elapsed}`, tone: 'accent' }
     case 'active':
       if (progress.unclaimed) return { text: `Not started: nothing runs this review · ${elapsed}`, tone: 'warn' }
-      if (progress.activity === 'draft') return { text: `Headless draft ready; finish it from an agent session · ${elapsed}`, tone: 'accent' }
+      if (progress.activity === 'draft') return { text: `Headless draft ready: F finishes it · ${elapsed}`, tone: 'accent' }
       if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}; x cancels it · ${elapsed}`, tone: 'warn' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}`, tone: 'warn' }

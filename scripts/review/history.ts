@@ -13,11 +13,15 @@ import { toRun, type Run, type RunConfig, type RunRow } from './run-records'
 
 /**
  * The finished run a `--since-last` run builds on: the PR's newest finished
- * run. The caller checks that its merge base still matches and its head is an
+ * run. A headless run finished without a person's confirmation (its final
+ * review keeps `mode: headless`, #158) is no baseline: no one confirmed it.
+ * The caller checks that its merge base still matches and its head is an
  * ancestor of the new head.
  */
 export function lastFinished(db: Db, repo: number, pr: number): Run | undefined {
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr) as RunRow | undefined
+  // Before #158 a headless run finished only once a person confirmed it: one without a stored review counts as confirmed.
+  const unconfirmed = "mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = runs.key), '$.review.mode') IS 'headless'"
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND NOT (${unconfirmed}) ORDER BY seq DESC LIMIT 1`).get(repo, pr) as RunRow | undefined
   return row && toRun(row)
 }
 

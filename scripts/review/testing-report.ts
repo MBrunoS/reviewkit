@@ -234,7 +234,7 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
     purpose: 'testing',
     reviewId: run.id,
     phase: final ? 'final' : 'draft',
-    mode: final ? 'interactive' : run.mode,
+    mode: final && (run.mode === 'interactive' || prose.confirmedBy?.trim()) ? 'interactive' : run.mode,
     confirmedBy: run.mode === 'headless' && !final ? undefined : prose.confirmedBy,
     subject: {
       repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,

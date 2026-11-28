@@ -11103,7 +11103,7 @@ var init_run_lifecycle = __esm({
     Refused = class extends Error {
     };
     WAIT_REASONS = { confirmation: "confirm the estimate" };
-    HEADLESS_DRAFT_WAIT = "the headless draft needs your results";
+    HEADLESS_DRAFT_WAIT = "the headless draft is ready to finish";
   }
 });
 
@@ -15291,7 +15291,8 @@ var init_usage_format = __esm({
 
 // scripts/review/history.ts
 function lastFinished(db, repo, pr) {
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
+  const unconfirmed = "mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = runs.key), '$.review.mode') IS 'headless'";
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND NOT (${unconfirmed}) ORDER BY seq DESC LIMIT 1`).get(repo, pr);
   return row && toRun(row);
 }
 function usageCollectionOf(db, run3) {
@@ -16033,8 +16034,7 @@ __export(report_exports, {
   publish: () => publish,
   renderRecord: () => renderRecord,
   renderReport: () => renderReport,
-  renderReview: () => renderReview,
-  requireHumanConfirmation: () => requireHumanConfirmation
+  renderReview: () => renderReview
 });
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { existsSync as existsSync16, readFileSync as readFileSync17, renameSync as renameSync3, rmSync as rmSync2, writeFileSync as writeFileSync6 } from "node:fs";
@@ -16114,14 +16114,6 @@ function readProse(ws) {
   }
   if (prose.trivial && !isTrivialReport(prose.trivial)) throw new Error("the trivial report must be one Trivial: line");
   return prose;
-}
-function requireHumanConfirmation(ws, prose = readProse(ws)) {
-  if (typeof prose.confirmedBy !== "string" || !prose.confirmedBy.trim()) {
-    throw new Error("finishing a headless review requires the human reviewer\u2019s identity (confirmedBy)");
-  }
-  if (typeof prose.humanResults !== "string" || !prose.humanResults.trim()) {
-    throw new Error("finishing a headless review requires the human reviewer\u2019s results (humanResults)");
-  }
 }
 function checkCitations(root, head, findings) {
   const files = /* @__PURE__ */ new Map();
@@ -16386,7 +16378,6 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
       if (process.env.REVIEWKIT_HEADLESS_RUN === id || run3.headlessLeaseUntil !== void 0 || !stagesOf(db, run3.key).some((stage) => stage.stage === "report" && stage.state === "done")) {
         throw new Error("finishing a headless review requires a published Phase A draft");
       }
-      requireHumanConfirmation(ws, prose);
     }
     return runReportProfile(run3).view.renderRun(db, run3, ws, { subject, title, prose, final: values2.final === true, verificationInput: host });
   });
@@ -16487,7 +16478,8 @@ function renderCodeReviewRun(db, run3, ws, { subject, title, prose, final, verif
     reviewId: run3.id,
     ...run3.incremental && run3.previous ? { supersedes: run3.previous } : {},
     phase: values2.final ? "final" : "draft",
-    mode: values2.final ? "interactive" : run3.mode,
+    // A headless run finished without a person's confirmation stays headless (#158).
+    mode: values2.final && (run3.mode === "interactive" || prose.confirmedBy?.trim()) ? "interactive" : run3.mode,
     confirmedBy: run3.mode === "headless" && !values2.final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
@@ -16848,7 +16840,7 @@ function renderTestingRun(db, run3, ws, { subject, title, prose, final, verifica
     purpose: "testing",
     reviewId: run3.id,
     phase: final ? "final" : "draft",
-    mode: final ? "interactive" : run3.mode,
+    mode: final && (run3.mode === "interactive" || prose.confirmedBy?.trim()) ? "interactive" : run3.mode,
     confirmedBy: run3.mode === "headless" && !final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
@@ -18346,8 +18338,8 @@ function runReviewProblems(db, run3, review, final = false) {
   if (review.level !== void 0 && review.level !== run3.level) problems.push(`review.json level ${review.level} differs from the run's level ${run3.level}`);
   if (run3.mode === "headless") {
     if (review.phase === "draft" && review.mode !== "headless") problems.push("a headless draft must declare mode: headless");
-    if (review.phase === "final" && (review.mode !== "interactive" || !review.confirmedBy?.trim())) {
-      problems.push("a final review of a headless run requires confirmedBy and mode: interactive");
+    if (review.phase === "final" && review.mode === "interactive" && !review.confirmedBy?.trim()) {
+      problems.push("a final review of a headless run marked interactive requires confirmedBy");
     }
   }
   const ws = join20(run3.root, run3.workspace);
@@ -24946,7 +24938,7 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
     headless: true,
     expectedHead: selection.expectedHead,
     // Like run start: a head after a finished review gets the new commits only. A headless
-    // draft isn't finished until a person confirms it, so it is never a baseline.
+    // draft, or a headless run finished without a person's confirmation, is never a baseline (lastFinished).
     sinceLast: !options.full,
     beforeNewRun: selection.watch ? void 0 : () => requireHost(options.host)
   });

@@ -324,8 +324,8 @@ export class Refused extends Error {}
 
 /** What a wait the CLI starts on its own waits for, in words (#153). A reviewer wait the skill marks names no reason: it asks in the session. */
 const WAIT_REASONS: Partial<Record<WaitingFor, string>> = { confirmation: 'confirm the estimate' }
-/** A published headless draft's wait: finish needs the reviewer's results and identity. */
-export const HEADLESS_DRAFT_WAIT = 'the headless draft needs your results'
+/** A published headless draft's wait: a person reads it, then finishes it (`run finish`, the TUI's F), or the sweep does (#158). */
+export const HEADLESS_DRAFT_WAIT = 'the headless draft is ready to finish'
 
 
 /** Published headless drafts can show finish as ready after the coordinator is released. A level that always confirms waits for that confirmation too. */

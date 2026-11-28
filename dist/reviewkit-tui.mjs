@@ -22026,7 +22026,8 @@ var init_run_records = __esm({
 
 // scripts/review/history.ts
 function lastFinished(db, repo, pr) {
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
+  const unconfirmed = "mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = runs.key), '$.review.mode') IS 'headless'";
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND NOT (${unconfirmed}) ORDER BY seq DESC LIMIT 1`).get(repo, pr);
   return row && toRun(row);
 }
 function usageCollectionOf(db, run3) {
@@ -24779,7 +24780,8 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
     reviewId: run3.id,
     ...run3.incremental && run3.previous ? { supersedes: run3.previous } : {},
     phase: values.final ? "final" : "draft",
-    mode: values.final ? "interactive" : run3.mode,
+    // A headless run finished without a person's confirmation stays headless (#158).
+    mode: values.final && (run3.mode === "interactive" || prose.confirmedBy?.trim()) ? "interactive" : run3.mode,
     confirmedBy: run3.mode === "headless" && !values.final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
@@ -25162,7 +25164,7 @@ function renderTestingRun(db, run3, ws, { subject, title: title3, prose, final, 
     purpose: "testing",
     reviewId: run3.id,
     phase: final ? "final" : "draft",
-    mode: final ? "interactive" : run3.mode,
+    mode: final && (run3.mode === "interactive" || prose.confirmedBy?.trim()) ? "interactive" : run3.mode,
     confirmedBy: run3.mode === "headless" && !final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
@@ -25761,8 +25763,8 @@ function runReviewProblems(db, run3, review, final = false) {
   if (review.level !== void 0 && review.level !== run3.level) problems.push(`review.json level ${review.level} differs from the run's level ${run3.level}`);
   if (run3.mode === "headless") {
     if (review.phase === "draft" && review.mode !== "headless") problems.push("a headless draft must declare mode: headless");
-    if (review.phase === "final" && (review.mode !== "interactive" || !review.confirmedBy?.trim())) {
-      problems.push("a final review of a headless run requires confirmedBy and mode: interactive");
+    if (review.phase === "final" && review.mode === "interactive" && !review.confirmedBy?.trim()) {
+      problems.push("a final review of a headless run marked interactive requires confirmedBy");
     }
   }
   const ws = join16(run3.root, run3.workspace);
@@ -39732,7 +39734,7 @@ function stateLine(progress, now2) {
       return { text: `Preparing the workspace \xB7 ${elapsed2}`, tone: "accent" };
     case "active":
       if (progress.unclaimed) return { text: `Not started: nothing runs this review \xB7 ${elapsed2}`, tone: "warn" };
-      if (progress.activity === "draft") return { text: `Headless draft ready; finish it from an agent session \xB7 ${elapsed2}`, tone: "accent" };
+      if (progress.activity === "draft") return { text: `Headless draft ready: F finishes it \xB7 ${elapsed2}`, tone: "accent" };
       if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed2} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}`, tone: "warn" };
       if (progress.activity === "waiting") return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ""}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };

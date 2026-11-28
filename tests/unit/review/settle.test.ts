@@ -291,13 +291,20 @@ describe('the sweep', () => {
     expect(staleReason(db, now(busy))).toBeUndefined()
   })
 
-  it('abandons a headless draft nobody finished, and leaves a launcher’s claim alone', () => {
+  it('finishes a stale headless draft without a person, as no baseline, and leaves a launcher’s claim alone (#158)', () => {
     const draft = delivered({ mode: 'headless', coordinatorSession: SESSION })
     publishHeadlessReview(db, draft.key, () => undefined, SESSION)
-    expect(now(draft)).toMatchObject({ waitingFor: 'reviewer', waitingReason: 'the headless draft needs your results' })
+    expect(now(draft)).toMatchObject({ waitingFor: 'reviewer', waitingReason: 'the headless draft is ready to finish' })
+    // A draft waits for a person to read it: not finished on the next sweep.
     expect(sweep()).toEqual([])
-    expect(sweep({ now: later(DEFAULT_UNFINISHED_DAYS) })).toMatchObject([{ run: { id: draft.id }, outcome: 'abandoned' }])
-    expect(now(draft).disposition).toBe('stale')
+    expect(finishRefusal(db, now(draft))).toBeUndefined()
+    expect(sweep({ now: later(DEFAULT_UNFINISHED_DAYS) })).toMatchObject([{ run: { id: draft.id }, outcome: 'finished', reason: expect.stringMatching(/^finished as stale/) }])
+    expect(now(draft).state).toBe('finished')
+    const review = JSON.parse(readFileSync(join(repoDir, draft.workspace, 'review.json'), 'utf8'))
+    expect(review).toMatchObject({ phase: 'final', mode: 'headless' })
+    expect(review).not.toHaveProperty('confirmedBy')
+    // No one confirmed it: the next review of the PR doesn't build on it.
+    expect(lastFinished(db, repo, draft.pr)).toBeUndefined()
     const leased = delivered({ mode: 'headless', coordinatorSession: SESSION })
     expect(sweep({ now: later(30) })).toEqual([])
     expect(now(leased).state).toBe('active')

@@ -259,8 +259,9 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
   if (review.level !== undefined && review.level !== run.level) problems.push(`review.json level ${review.level} differs from the run's level ${run.level}`)
   if (run.mode === 'headless') {
     if (review.phase === 'draft' && review.mode !== 'headless') problems.push('a headless draft must declare mode: headless')
-    if (review.phase === 'final' && (review.mode !== 'interactive' || !review.confirmedBy?.trim())) {
-      problems.push('a final review of a headless run requires confirmedBy and mode: interactive')
+    // Finished without a person (#158), a headless run's final review stays mode: headless; one a person confirmed names them.
+    if (review.phase === 'final' && review.mode === 'interactive' && !review.confirmedBy?.trim()) {
+      problems.push('a final review of a headless run marked interactive requires confirmedBy')
     }
   }
   const ws = join(run.root, run.workspace)
