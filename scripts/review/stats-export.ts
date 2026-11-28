@@ -23,10 +23,11 @@ import {
   type Decision, type Lifecycle, type NonFindingSuggestion, type ReadDismissalKind, type Status,
 } from './lifecycle'
 import { LEVELS } from './depth'
-import { levelTraits } from './profiles'
+import { levelHasStage, levelTraits } from './profiles'
 import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type RouteRecord } from './lite-misses'
 import { SCOPE_RULE, type Scope } from './scope'
-import { stageYield, type StageYield } from './stage-yield'
+import { byStage, stageYield, type StageYield } from './stage-yield'
+import { SKIP_KINDS, skipKind, type SkipKind } from './skip-reasons'
 import { stageOutputsOf, type StageOutputs } from './stage-outputs'
 import { runTimings, spansOf, sumKnown, type RunTimings } from './timings'
 import type { Db } from './db'
@@ -552,6 +553,56 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2)
 }
 
+/** One stage's final state across finished reviews, as `status --verbose` and the TUI's Usage screen count it. */
+export interface StageOutcome {
+  stage: string
+  /** Reviews where it ran: neither skipped nor still pending. A failed stage that was retried counts by its final state. */
+  ran: number
+  done: number
+  /** Left failed. */
+  failed: number
+  /** Still pending in a finished review: never started. */
+  pending: number
+  /** Skipped, leaving out skips of a stage the level never has (as stage yield does). */
+  skipped: number
+  /** Each review that left it failed, with the reason recorded. */
+  failures: { run: string; reason: string | null }[]
+  /** Skips by kind (skip-reasons.ts), then by the reason recorded, most first. */
+  skips: { kind: SkipKind; reason: string | null; runs: string[] }[]
+}
+
+/** Each stage's final state over `runs`, in workflow order (byStage). */
+export function stageOutcomes(runs: StatsRun[]): StageOutcome[] {
+  const stages = new Map<string, StageOutcome>()
+  for (const run of runs) {
+    for (const { stage, state, reason } of run.stages) {
+      if (state === 'skipped' && !levelHasStage(run.level, stage)) continue
+      const entry = stages.get(stage) ?? { stage, ran: 0, done: 0, failed: 0, pending: 0, skipped: 0, failures: [], skips: [] }
+      stages.set(stage, entry)
+      if (state === 'pending') entry.pending++
+      else if (state === 'skipped') {
+        entry.skipped++
+        const kind = skipKind(reason)
+        const skip = entry.skips.find((s) => s.kind === kind && s.reason === reason)
+        if (skip) skip.runs.push(run.id)
+        else entry.skips.push({ kind, reason, runs: [run.id] })
+      } else {
+        entry.ran++
+        if (state === 'done') entry.done++
+        if (state === 'failed') {
+          entry.failed++
+          entry.failures.push({ run: run.id, reason })
+        }
+      }
+    }
+  }
+  const kindOrder = (kind: SkipKind) => SKIP_KINDS.indexOf(kind)
+  return [...stages.values()].sort((a, b) => byStage(a.stage, b.stage)).map((entry) => ({
+    ...entry,
+    skips: entry.skips.sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind) || b.runs.length - a.runs.length || (a.reason ?? '').localeCompare(b.reason ?? '')),
+  }))
+}
+
 export const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n)
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
@@ -591,19 +642,9 @@ export function statsSummary(doc: StatsExport): string[] {
     lines.push(`Most tokens, over ${plural(withUsage, 'review')} with recorded usage:`, `  stages: ${top(stageTotals)}`, `  models: ${top(modelTotals)}`)
   } else lines.push('No usage recorded. reviewkit status <run> --verbose --record saves it while host logs are available.')
 
-  const ran = new Map<string, { ran: number; failed: number }>()
-  for (const run of doc.runs) {
-    for (const { stage, state } of run.stages) {
-      if (state === 'pending' || state === 'skipped') continue
-      const entry = ran.get(stage) ?? { ran: 0, failed: 0 }
-      entry.ran++
-      if (state === 'failed') entry.failed++
-      ran.set(stage, entry)
-    }
-  }
-  const failed = [...ran].filter(([, { failed: n }]) => n)
+  const failed = stageOutcomes(doc.runs).filter(({ failed: n }) => n)
   lines.push(failed.length
-    ? `Stages left failed: ${failed.map(([stage, { ran: n, failed: f }]) => `${stage} ${f} of ${n} (${Math.round(100 * f / n)}%)`).join(', ')}`
+    ? `Stages left failed: ${failed.map(({ stage, ran: n, failed: f }) => `${stage} ${f} of ${n} (${Math.round(100 * f / n)}%)`).join(', ')}`
     : 'Stages left failed: none. A failed stage that was retried is not counted.')
 
   const { runs: tracked, byRule, byModel } = doc.findingOutcomes

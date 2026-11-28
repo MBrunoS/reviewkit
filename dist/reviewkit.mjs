@@ -1326,7 +1326,7 @@ function skipKind(reason) {
   if (reason === TRIVIAL) return "trivial";
   return "other";
 }
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL;
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
@@ -1342,6 +1342,7 @@ var init_skip_reasons = __esm({
     BUDGET_SPENT = "review budget spent";
     BUDGET_FINISHED = "reviewer finished at the review budget";
     TRIVIAL = "trivial";
+    SKIP_KINDS = ["on-demand", "no-leads", "budget", "settings", "headless", "trivial", "other"];
   }
 });
 
@@ -18721,6 +18722,36 @@ function median2(values2) {
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
 }
+function stageOutcomes(runs) {
+  const stages = /* @__PURE__ */ new Map();
+  for (const run3 of runs) {
+    for (const { stage, state, reason } of run3.stages) {
+      if (state === "skipped" && !levelHasStage(run3.level, stage)) continue;
+      const entry = stages.get(stage) ?? { stage, ran: 0, done: 0, failed: 0, pending: 0, skipped: 0, failures: [], skips: [] };
+      stages.set(stage, entry);
+      if (state === "pending") entry.pending++;
+      else if (state === "skipped") {
+        entry.skipped++;
+        const kind = skipKind(reason);
+        const skip = entry.skips.find((s) => s.kind === kind && s.reason === reason);
+        if (skip) skip.runs.push(run3.id);
+        else entry.skips.push({ kind, reason, runs: [run3.id] });
+      } else {
+        entry.ran++;
+        if (state === "done") entry.done++;
+        if (state === "failed") {
+          entry.failed++;
+          entry.failures.push({ run: run3.id, reason });
+        }
+      }
+    }
+  }
+  const kindOrder = (kind) => SKIP_KINDS.indexOf(kind);
+  return [...stages.values()].sort((a2, b3) => byStage2(a2.stage, b3.stage)).map((entry) => ({
+    ...entry,
+    skips: entry.skips.sort((a2, b3) => kindOrder(a2.kind) - kindOrder(b3.kind) || b3.runs.length - a2.runs.length || (a2.reason ?? "").localeCompare(b3.reason ?? ""))
+  }));
+}
 function statsSummary(doc) {
   const where = !doc.filters.allRepos ? doc.repositories[0] : `${doc.repositories.length} ${doc.repositories.length === 1 ? "repository" : "repositories"}`;
   const window = [doc.filters.pr !== null && `PR #${doc.filters.pr}`, doc.filters.since && `finished since ${doc.filters.since}`].filter(Boolean).join(", ");
@@ -18756,18 +18787,8 @@ function statsSummary(doc) {
   if (withUsage) {
     lines.push(`Most tokens, over ${plural3(withUsage, "review")} with recorded usage:`, `  stages: ${top(stageTotals)}`, `  models: ${top(modelTotals)}`);
   } else lines.push("No usage recorded. reviewkit status <run> --verbose --record saves it while host logs are available.");
-  const ran = /* @__PURE__ */ new Map();
-  for (const run3 of doc.runs) {
-    for (const { stage, state } of run3.stages) {
-      if (state === "pending" || state === "skipped") continue;
-      const entry = ran.get(stage) ?? { ran: 0, failed: 0 };
-      entry.ran++;
-      if (state === "failed") entry.failed++;
-      ran.set(stage, entry);
-    }
-  }
-  const failed = [...ran].filter(([, { failed: n3 }]) => n3);
-  lines.push(failed.length ? `Stages left failed: ${failed.map(([stage, { ran: n3, failed: f2 }]) => `${stage} ${f2} of ${n3} (${Math.round(100 * f2 / n3)}%)`).join(", ")}` : "Stages left failed: none. A failed stage that was retried is not counted.");
+  const failed = stageOutcomes(doc.runs).filter(({ failed: n3 }) => n3);
+  lines.push(failed.length ? `Stages left failed: ${failed.map(({ stage, ran: n3, failed: f2 }) => `${stage} ${f2} of ${n3} (${Math.round(100 * f2 / n3)}%)`).join(", ")}` : "Stages left failed: none. A failed stage that was retried is not counted.");
   const { runs: tracked, byRule, byModel } = doc.findingOutcomes;
   lines.push("", `Finding outcomes from ${plural3(tracked.tracked, "run")} with statuses` + (tracked.untracked ? ` and ${plural3(tracked.untracked, "older run")} without (counted as unknown)` : "") + ". Counts per PR finding, not a quality score.");
   if (!byRule.length) lines.push("No findings recorded.");
@@ -18864,6 +18885,7 @@ var init_stats_export = __esm({
     init_lite_misses();
     init_scope();
     init_stage_yield();
+    init_skip_reasons();
     init_stage_outputs();
     init_timings();
     init_run_records();

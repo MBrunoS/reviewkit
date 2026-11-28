@@ -75,7 +75,12 @@ const usage = (rows: UsageRow[]): UsageCollection => {
 
 describe('repoOverview', () => {
   it('counts nothing for a repository without runs', () => {
-    expect(repoOverview(db, repo)).toEqual({
+    const { yield: stageYield, outcomes, stages, lite, ...counts } = repoOverview(db, repo)
+    // The rest is the stats export's, as `status --json` has it.
+    const { generatedAt: _at, ...doc } = statsExport(db, { repo })
+    expect({ stageYield, findingOutcomes: outcomes, lite }).toEqual({ stageYield: doc.stageYield, findingOutcomes: doc.findingOutcomes, lite: doc.lite })
+    expect(stages).toEqual({ reviews: 0, rows: [] })
+    expect(counts).toEqual({
       repository: 'example.com/o/r',
       runs: {
         total: {

@@ -1,18 +1,29 @@
 /**
- * Usage (#154): counts over every review in this repository, in three tabs.
+ * Usage (#154, #167): counts over every review in this repository, in seven tabs.
  * Tokens: the input tokens finished runs used, over every level by stage, then
  * per level by stage, each with its share and a bar. Runs: every run by how it
  * stands now (finished, going, interrupted, abandoned and why), then per level.
  * Findings: what became of them (filed, dismissed by kind, resolved, open,
- * unknown). All of it is `repoOverview` (overview.ts), the numbers
- * `reviewkit status --verbose` and the analytics page show. `c` copies the
+ * unknown). Yield: accepted findings per 1k input tokens by level and stage,
+ * with their tokens and time (stage-yield.ts). Rules: per rule and per source
+ * model, findings filed, dismissed (the rate, and by kind) and resolved
+ * (findingStats). Stages: each stage's final state, what was left failed and
+ * why, and its skips by kind and reason (stageOutcomes). Lite: routed and
+ * overridden shares, Lite reviews a deeper one followed, and what Lite missed
+ * (lite-misses.ts). All of it is `repoOverview` (overview.ts): the numbers
+ * `reviewkit status --verbose` and `--json` print. Where a tab's rows say more
+ * than fits, a line under them spells out the selected one. `c` copies the
  * selected row, `C` the tab. It reads once when it opens and changes nothing.
  */
 import { useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
+import { LEVELS } from '../../review/depth'
+import { CATEGORIES } from '../../review/findings'
 import { inLevelOrder } from '../../review/profiles'
 import type { RepoOverview, RunCounts, TokenCount } from '../../review/overview'
+import { UNATTRIBUTED, type YieldRow } from '../../review/stage-yield'
 import { formatTokens } from '../../review/usage-format'
+import { duration } from '../progress'
 import { copiedMessage } from '../clipboard'
 import { safeText, truncate } from '../model'
 import type { ReviewSource } from '../source'
@@ -22,11 +33,11 @@ import { Pane, PANE_X, PANE_Y } from '../components/Pane'
 import { Shell, shellBody, useShell, type Toast } from '../components/Shell'
 import { Viewport, type Row } from '../components/Viewport'
 
-export const USAGE_TABS = ['Tokens', 'Runs', 'Findings'] as const
+export const USAGE_TABS = ['Tokens', 'Runs', 'Findings', 'Yield', 'Rules', 'Stages', 'Lite'] as const
 type TabName = (typeof USAGE_TABS)[number]
 
 /** Where to look for more: the dim line at the foot of every tab. */
-export const USAGE_MORE = 'More: reviewkit status --verbose · analytics page: reviewkit status --open'
+export const USAGE_MORE = 'More: reviewkit status --verbose · every number: status --json or --csv'
 const USAGE_MORE_SHORT = 'More: reviewkit status --verbose'
 
 /** A selectable row: a name, its count, its share of what it is part of, and the line `c` copies. */
@@ -40,7 +51,11 @@ interface Line {
   share?: number
   /** After the bar where there is room: runs, calls. */
   extra?: string
+  /** Draw the share even on a total (depth 0) and at 100%: a rate, not a part of a whole. */
+  rate?: boolean
   color?: string
+  /** On a tab with `details`, the selected row spelled out, after its label; `C` copies it too. */
+  detail?: string
   copy: string
 }
 type Entry = Line | { kind: 'heading'; text: string } | { kind: 'gap' }
@@ -49,12 +64,21 @@ interface TabView {
   /** Muted lines over the rows: what the tab counts. */
   notes: { text: string; color?: string }[]
   entries: Entry[]
+  /** A line under the rows spells out the selected one (its `detail`, else its `copy`). */
+  details?: boolean
+  /** The widest the text after the bar gets; 30 unless the tab says. */
+  extraMax?: number
 }
 
 const count = (n: number) => n.toLocaleString('en-US')
 const plural = (n: number, word: string) => `${count(n)} ${word}${n === 1 ? '' : 's'}`
 const percent = (share: number | undefined) => (share === undefined ? '' : `${Math.round(share * 100)}%`)
 const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0)
+/** Whether a row draws its share as a percentage: a part of something, or a rate. */
+const showsShare = (line: Line) => line.share !== undefined && (line.depth > 0 || line.share < 1 || !!line.rate)
+/** Summed time, or that it wasn't recorded: never 0s for a time no run recorded. */
+const took = (ms: number | null | undefined) => (ms === null || ms === undefined ? 'not recorded' : duration(ms))
+const per1k = (rate: number | null) => (rate === null ? '-' : rate.toFixed(3))
 
 function tokensTab(overview: RepoOverview): TabView {
   const { tokens } = overview
@@ -166,7 +190,189 @@ function findingsTab(overview: RepoOverview): TabView {
   }
 }
 
-const VIEWS: Record<TabName, (overview: RepoOverview) => TabView> = { Tokens: tokensTab, Runs: runsTab, Findings: findingsTab }
+/** A row of the stage yield: accepted findings per 1k input tokens, then what it raised, its tokens and its time. */
+function yieldLine(label: string, of: string, row: Omit<YieldRow, 'stage'> & { stage?: string }, depth: number): Line {
+  const input = row.inputTokens === null
+    ? (row.stage === UNATTRIBUTED ? 'no tokens: no stage recorded' : 'input tokens not recorded')
+    : `${formatTokens(row.inputTokens)} input`
+  const detail = `${row.acceptedPer1kInputTokens === null ? 'no rate' : `${per1k(row.acceptedPer1kInputTokens)} accepted per 1k input tokens`}`
+    + ` · ${plural(row.findings, 'finding')}: ${count(row.accepted)} accepted, ${count(row.dismissed)} dismissed, ${count(row.open)} open`
+    + ` · ${input} · time ${took(row.timeMs)} · scripts ${took(row.scriptMs)} · ${plural(row.runs, 'run')}`
+  return {
+    kind: 'row', label, depth, value: per1k(row.acceptedPer1kInputTokens),
+    extra: `${count(row.accepted)} of ${count(row.findings)} accepted · ${input} · time ${took(row.timeMs)}`,
+    detail, copy: `${of}: ${detail}`,
+  }
+}
+
+function yieldTab(overview: RepoOverview): TabView {
+  const { runs, levels } = overview.yield
+  const left = [runs.noUsage ? `${plural(runs.noUsage, 'run')} without a usage record` : '', runs.noStatuses ? `${plural(runs.noStatuses, 'run')} without finding statuses` : ''].filter(Boolean)
+  const notes: TabView['notes'] = [
+    { text: `Accepted findings per 1k input tokens, over ${plural(runs.measured, 'run')} with usage and statuses` },
+    ...(left.length ? [{ text: `Left out: ${left.join(', ')}`, color: TONE.warn }] : []),
+    { text: 'Accepted: filed or resolved, not dismissed. A finding two stages raised counts in both.', color: MUTED },
+  ]
+  if (!levels.length) {
+    return { notes, entries: [{ kind: 'row', label: 'Nothing measured yet', depth: 0, value: '', copy: 'Yield: no finished run has both a usage record and finding statuses yet' }] }
+  }
+  const entries: Entry[] = []
+  for (const { level, levelLabel, total, stages } of inLevelOrder(levels)) {
+    if (entries.length) entries.push({ kind: 'gap' })
+    entries.push(yieldLine(levelLabel, `Yield, ${level}, all stages`, total, 0))
+    // Rows with only time or skips (`status --json` has them) have nothing this tab shows.
+    for (const row of stages.filter((r) => r.inputTokens !== null || r.findings > 0)) entries.push(yieldLine(row.stage, `Yield, ${level}, ${row.stage}`, row, 1))
+  }
+  return { notes, entries, details: true, extraMax: 48 }
+}
+
+const KIND_LABELS = [['contradicted', 'contradicted'], ['decided', 'decided'], ['not-worth-it', 'not worth it'], ['unknown', 'untyped']] as const
+
+function rulesTab(overview: RepoOverview): TabView {
+  const { runs, byRule, byModel } = overview.outcomes
+  const notes: TabView['notes'] = [
+    { text: `Each finding once per PR, by its latest decision, over ${plural(runs.tracked, 'run')} with statuses` },
+    ...(runs.untracked ? [{ text: `${plural(runs.untracked, 'older run')} without statuses: their findings are unknown, out of the rate`, color: TONE.warn }] : []),
+    { text: '%: dismissed of the findings with statuses.', color: MUTED },
+  ]
+  if (!byRule.length) return { notes, entries: [{ kind: 'row', label: 'No findings yet', depth: 0, value: '', copy: 'Rules: no findings recorded yet' }] }
+  type Counts = Omit<(typeof byRule)[number], 'rule'>
+  const line = (name: string, of: string, counts: Counts): Line => {
+    const kinds = KIND_LABELS.filter(([kind]) => counts.dismissedByKind[kind]).map(([kind, label]) => `${label} ${count(counts.dismissedByKind[kind])}`)
+    const rate = counts.findings ? share(counts.dismissed, counts.findings) : undefined
+    const detail = `${plural(counts.findings, 'finding')} with statuses: ${count(counts.filed)} filed, ${count(counts.dismissed)} dismissed`
+      + `${kinds.length ? ` (${kinds.join(', ')})` : ''}, ${count(counts.resolved)} resolved`
+      + ` · ${rate === undefined ? 'no dismissal rate' : `dismissal rate ${percent(rate)}`}${counts.unknown ? ` · ${count(counts.unknown)} unknown, from before statuses` : ''}`
+    return {
+      kind: 'row', label: name, depth: 1, value: count(counts.findings), share: rate, rate: true,
+      extra: `${count(counts.filed)} filed · ${count(counts.dismissed)} dismissed · ${count(counts.resolved)} resolved${counts.unknown ? ` · ${count(counts.unknown)} unknown` : ''}`,
+      detail, copy: `${of}: ${detail}`,
+    }
+  }
+  return {
+    notes,
+    entries: [
+      { kind: 'heading', text: 'By rule' },
+      ...byRule.map(({ rule, ...counts }) => line(rule, `Rule ${rule}`, counts)),
+      { kind: 'gap' },
+      { kind: 'heading', text: 'By source model' },
+      ...byModel.map(({ model, ...counts }) => line(model, `Model ${model}`, counts)),
+    ],
+    details: true,
+    extraMax: 48,
+  }
+}
+
+const reasonOf = (reason: string | null) => reason ?? 'no reason recorded'
+
+function stagesTab(overview: RepoOverview): TabView {
+  const { reviews, rows } = overview.stages
+  const notes: TabView['notes'] = [
+    { text: `Each stage's final state in ${plural(reviews, 'finished review')}` },
+    { text: 'A stage retried counts by its final state. %: left failed of the reviews it ran in.', color: MUTED },
+  ]
+  if (!rows.length) return { notes, entries: [{ kind: 'row', label: 'No finished review yet', depth: 0, value: '', copy: 'Stages: no finished review yet' }] }
+  const entries: Entry[] = []
+  for (const row of rows) {
+    const states: [number, string][] = [[row.done, 'done'], [row.failed, 'left failed'], [row.skipped, 'skipped'], [row.pending, 'never started']]
+    const parts = states.filter(([n]) => n).map(([n, state]) => `${count(n)} ${state}`)
+    const failedShare = row.ran ? share(row.failed, row.ran) : undefined
+    const summary = `ran in ${plural(row.ran, 'review')} · ${parts.join(' · ')}`
+    entries.push({
+      kind: 'row', label: row.stage, depth: 0, value: count(row.ran), share: failedShare, rate: true, color: row.failed ? TONE.warn : undefined,
+      extra: parts.join(' · '), detail: summary, copy: `Stage ${row.stage}: ${summary}${failedShare === undefined ? '' : ` (${percent(failedShare)} left failed)`}`,
+    })
+    if (row.failed) {
+      const reasons = new Map<string, string[]>()
+      for (const { run, reason } of row.failures) reasons.set(reasonOf(reason), [...reasons.get(reasonOf(reason)) ?? [], run])
+      const detail = [...reasons].map(([reason, runs]) => `${reason} (${runs.join(', ')})`).join('; ')
+      entries.push({
+        kind: 'row', label: 'left failed', depth: 1, value: count(row.failed), color: TONE.warn, extra: [...reasons.keys()].join('; '),
+        detail, copy: `Stage ${row.stage}, left failed ${count(row.failed)} of ${count(row.ran)}: ${detail}`,
+      })
+    }
+    for (const kind of new Set(row.skips.map((skip) => skip.kind))) {
+      const skips = row.skips.filter((skip) => skip.kind === kind)
+      const n = skips.reduce((sum, skip) => sum + skip.runs.length, 0)
+      const detail = skips.map((skip) => `${reasonOf(skip.reason)} (${skip.runs.join(', ')})`).join('; ')
+      entries.push({
+        kind: 'row', label: `skipped: ${kind}`, depth: 1, value: count(n), extra: skips.map((skip) => reasonOf(skip.reason)).join('; '),
+        detail, copy: `Stage ${row.stage}, skipped (${kind}) ${count(n)}: ${detail}`,
+      })
+    }
+  }
+  return { notes, entries, details: true, extraMax: 48 }
+}
+
+const misses = (n: number) => `${count(n)} ${n === 1 ? 'miss' : 'misses'}`
+
+function liteTab(overview: RepoOverview): TabView {
+  const { runs, routed, overridden, liteRuns, fastApproval, escalations: up } = overview.lite
+  const notes: TabView['notes'] = [
+    { text: `How each review's level was chosen, over ${plural(runs.recorded, 'review')} that recorded it` },
+    ...(runs.unrecorded ? [{ text: `${plural(runs.unrecorded, 'older review')} from before routing was recorded, left out`, color: TONE.warn }] : []),
+    { text: 'A Lite miss: a Blocker or Should fix a deeper review raised on lines Lite covered.', color: MUTED },
+  ]
+  if (!runs.recorded) return { notes, entries: [{ kind: 'row', label: 'No routing recorded yet', depth: 0, value: '', copy: 'Lite: no review recorded how its level was chosen yet' }] }
+  const levels = (how: 'Routed' | 'Overridden', counts: typeof routed): Line[] => [
+    { kind: 'row', label: how, depth: 0, value: count(counts.total), share: share(counts.total, runs.recorded), copy: `Lite, ${how.toLowerCase()}: ${count(counts.total)} of ${count(runs.recorded)} reviews` },
+    ...LEVELS.map((level): Line => {
+      const n = counts[level]
+      return {
+        kind: 'row', label: level, depth: 1, value: count(n), share: share(n, counts.total),
+        copy: `Lite, ${how.toLowerCase()}, ${level}: ${count(n)} of ${count(counts.total)}${counts.total ? ` (${percent(share(n, counts.total))})` : ''}`,
+      }
+    }),
+  ]
+  const covered = CATEGORIES.map((category) => `${category} ${count(up.onCovered[category])}`).join(', ')
+  const ready = fastApproval ? fastApproval.ready + fastApproval.closerLook : 0
+  const entries: Entry[] = [
+    ...levels('Routed', routed),
+    ...levels('Overridden', overridden),
+    { kind: 'gap' },
+    { kind: 'row', label: 'Lite reviews', depth: 0, value: count(liteRuns.total), copy: `Lite reviews: ${count(liteRuns.total)}, ${count(liteRuns.suggested)} suggesting a deeper level` },
+    { kind: 'row', label: 'suggested deeper', depth: 1, value: count(liteRuns.suggested), share: share(liteRuns.suggested, liteRuns.total), copy: `Lite reviews suggesting a deeper level: ${count(liteRuns.suggested)} of ${count(liteRuns.total)}` },
+    {
+      kind: 'row', label: 'followed deeper', depth: 1, value: count(up.total), share: share(up.total, liteRuns.total), extra: `${count(up.suggested)} as suggested · ${count(up.sameHead)} same head`,
+      copy: `Lite reviews followed by a full, deeper review: ${count(up.total)} (${count(up.suggested)} suggested by Lite, ${count(up.sameHead)} on the same head)`,
+    },
+    {
+      kind: 'row', label: 'Lite misses', depth: 1, value: count(up.misses), color: up.misses ? TONE.warn : undefined, extra: up.total ? covered : undefined,
+      detail: `${count(up.misses)} · Blockers and Should fixes on lines Lite covered · every finding there: ${covered}`,
+      copy: `Lite misses (Blocker or Should fix on lines Lite covered): ${count(up.misses)} · findings on covered lines: ${covered}`,
+    },
+  ]
+  if (fastApproval) {
+    entries.push(
+      { kind: 'gap' },
+      { kind: 'row', label: 'Fast approval', depth: 0, value: count(ready), copy: `Fast approval: ${count(fastApproval.ready)} ready, ${count(fastApproval.closerLook)} closer look` },
+      { kind: 'row', label: 'ready', depth: 1, value: count(fastApproval.ready), share: share(fastApproval.ready, ready), copy: `Fast approval, ready: ${count(fastApproval.ready)} of ${count(ready)}` },
+      { kind: 'row', label: 'closer look', depth: 1, value: count(fastApproval.closerLook), share: share(fastApproval.closerLook, ready), copy: `Fast approval, closer look: ${count(fastApproval.closerLook)} of ${count(ready)}` },
+      {
+        kind: 'row', label: 'misses after ready', depth: 1, value: count(fastApproval.readyMisses), color: fastApproval.readyMisses ? TONE.warn : undefined,
+        extra: `across ${plural(fastApproval.readyEscalations, 'deeper review')}`,
+        copy: `Lite misses after a ready verdict: ${count(fastApproval.readyMisses)} across ${plural(fastApproval.readyEscalations, 'deeper review')}`,
+      },
+    )
+  }
+  if (up.items.length) {
+    entries.push({ kind: 'gap' }, { kind: 'heading', text: 'Followed by a deeper review' })
+    for (const item of up.items) {
+      const onCovered = CATEGORIES.map((category) => `${category} ${count(item.onCovered[category])}`).join(', ')
+      const about = `${item.level} · ${item.sameHead ? 'same head' : 'later head'} · ${item.suggested ? 'suggested by Lite' : 'not suggested'}`
+      entries.push({
+        kind: 'row', label: `${item.lite} → ${item.run}`, depth: 0, value: count(item.misses), color: item.misses ? TONE.warn : undefined, extra: about,
+        detail: `${misses(item.misses)} · ${about} · on covered lines: ${onCovered}`,
+        copy: `Lite ${item.lite} followed by ${item.run}: ${misses(item.misses)} · ${about} · on covered lines: ${onCovered}`,
+      })
+    }
+  }
+  return { notes, entries, details: true, extraMax: 48 }
+}
+
+const VIEWS: Record<TabName, (overview: RepoOverview) => TabView> = {
+  Tokens: tokensTab, Runs: runsTab, Findings: findingsTab, Yield: yieldTab, Rules: rulesTab, Stages: stagesTab, Lite: liteTab,
+}
 
 /** A tab as plain text: what `C` copies. */
 function tabText(tab: TabName, view: TabView, repository: string): string {
@@ -174,7 +380,8 @@ function tabText(tab: TabName, view: TabView, repository: string): string {
   for (const entry of view.entries) {
     if (entry.kind === 'gap') lines.push('')
     else if (entry.kind === 'heading') lines.push(entry.text)
-    else lines.push(`${'  '.repeat(entry.depth)}${entry.label}: ${entry.value}${entry.share !== undefined && (entry.depth || entry.share < 1) ? ` (${percent(entry.share)})` : ''}${entry.extra ? ` · ${entry.extra}` : ''}`.trimEnd())
+    else if (view.details && entry.detail) lines.push(`${'  '.repeat(entry.depth)}${entry.label}: ${entry.detail}`)
+    else lines.push(`${'  '.repeat(entry.depth)}${entry.label}: ${entry.value}${showsShare(entry) ? ` (${percent(entry.share)})` : ''}${entry.extra ? ` · ${entry.extra}` : ''}`.trimEnd())
   }
   return `${lines.join('\n').replace(/\n{3,}/g, '\n\n')}\n`
 }
@@ -239,7 +446,7 @@ export function Usage({ source, width, height, onBack, onPick, onSettings }: {
     if (input === 's' && onSettings) return onSettings()
     if (input === 'l' || key.rightArrow || input === ']') return switchTo(tab + 1)
     if (input === 'h' || key.leftArrow || input === '[') return switchTo(tab - 1)
-    if (/^[1-3]$/.test(input)) return switchTo(Number(input) - 1)
+    if (/^[1-9]$/.test(input) && Number(input) <= USAGE_TABS.length) return switchTo(Number(input) - 1)
     if (input === 'j' || key.downArrow) return move(at + 1)
     if (input === 'k' || key.upArrow) return move(at - 1)
     if (input === 'g' || key.home) return move(0)
@@ -252,17 +459,20 @@ export function Usage({ source, width, height, onBack, onPick, onSettings }: {
   const body = shellBody(width, height, hasNav)
   const inner = body.width - PANE_X
   const room = body.height - PANE_Y
-  // What goes when the rows are few: the foot line first, then the notes.
+  // What goes when the rows are few: the foot line first, then the selected row's details, then the notes.
   const foot = room >= 12
+  const details = !!view.details && room >= 10
   const notes = room >= 8 ? view.notes : []
-  const rowsHeight = Math.max(1, room - (notes.length ? notes.length + 1 : 0) - (foot ? 2 : 0))
+  const rowsHeight = Math.max(1, room - (notes.length ? notes.length + 1 : 0) - (foot ? 2 : 0) - (details ? 2 : 0))
 
   // Columns: a cursor, the name, the count, its share, a bar where there is room, then what else it says.
   const labelWidth = Math.min(22, Math.max(8, ...lines.map((line) => line.label.length + 2 * line.depth))) + 2
   const valueWidth = Math.max(5, ...lines.map((line) => line.value.length)) + 1
-  const pctWidth = 6
-  const extraWidth = inner >= 72 ? Math.min(30, Math.max(0, ...lines.map((line) => (line.extra ?? '').length))) + 2 : 0
-  const barWidth = Math.min(30, inner - 2 - labelWidth - valueWidth - pctWidth - extraWidth - 1)
+  // A tab whose rows have no share draws neither percentages nor bars, and gives their room to the rest.
+  const shares = lines.some((line) => line.share !== undefined)
+  const pctWidth = shares ? 6 : 0
+  const extraWidth = inner >= 72 ? Math.min(view.extraMax ?? 30, Math.max(0, ...lines.map((line) => (line.extra ?? '').length))) + 2 : 0
+  const barWidth = shares ? Math.min(30, inner - 2 - labelWidth - valueWidth - pctWidth - extraWidth - 1) : 0
   const rows: Row[] = []
   let focusRow = 0
   for (const [i, entry] of view.entries.entries()) {
@@ -282,7 +492,7 @@ export function Usage({ source, width, height, onBack, onPick, onSettings }: {
           <Text color={here && !filled ? ACCENT : undefined} bold={here}>{here ? `${GLYPH.cursor} ` : '  '}</Text>
           <Text bold={here || !entry.depth} color={filled ? undefined : entry.color}>{truncate(label, labelWidth - 1).padEnd(labelWidth)}</Text>
           <Text bold={!entry.depth}>{entry.value.padStart(valueWidth)}</Text>
-          <Text color={filled ? undefined : MUTED}>{percent(entry.depth || (entry.share ?? 1) < 1 ? entry.share : undefined).padStart(pctWidth)}</Text>
+          {pctWidth ? <Text color={filled ? undefined : MUTED}>{percent(showsShare(entry) ? entry.share : undefined).padStart(pctWidth)}</Text> : null}
           {barWidth >= 6 ? <Text color={filled ? undefined : entry.depth ? MUTED : ACCENT}>{` ${'█'.repeat(bar)}${' '.repeat(Math.max(0, barWidth - bar))}`}</Text> : null}
           {extraWidth ? <Text color={filled ? undefined : MUTED}>{`  ${truncate(entry.extra ?? '', extraWidth - 2)}`}</Text> : null}
         </Text>
@@ -312,6 +522,7 @@ export function Usage({ source, width, height, onBack, onPick, onSettings }: {
             {notes.map((note, i) => <Text key={`n:${i}`} color={note.color ?? MUTED} wrap="truncate-end">{note.text}</Text>)}
             {notes.length ? <Text> </Text> : null}
             <Viewport rows={rows} focus={[focusRow, focusRow]} height={rowsHeight} width={inner} />
+            {details ? <Box flexDirection="column" flexShrink={0}><Text> </Text><Text wrap="truncate-end">{!lines[at] ? ' ' : lines[at].detail ? `${lines[at].label}: ${lines[at].detail}` : lines[at].copy}</Text></Box> : null}
             {foot ? <Box flexDirection="column" flexShrink={0}><Text> </Text><Text color={MUTED} dimColor wrap="truncate-end">{inner >= USAGE_MORE.length ? USAGE_MORE : USAGE_MORE_SHORT}</Text></Box> : null}
           </Box>
         )}
