@@ -17,6 +17,8 @@ export interface ShellCommand {
   heredocs?: string[]
   /** Where each body sits in the line: from its first character to the start of its delimiter line. */
   bodies?: [number, number][]
+  /** Where each of `words` sits in the line, quotes included. */
+  spans: [number, number][]
 }
 
 /**
@@ -26,9 +28,13 @@ export interface ShellCommand {
 export function shellCommands(line: string): ShellCommand[] {
   const out: ShellCommand[] = []
   let words: string[] = []
+  let spans: [number, number][] = []
   let reads: string[] = []
   let writes: string[] = []
   let word: string | null = null
+  // Where the word being read started, and where the character being read is.
+  let from = 0
+  let at = 0
   let redirect: 'in' | 'out' | 'heredoc' | 'skip' | null = null
   // Each pending heredoc's delimiter, and the index its command takes in `out`.
   const heredocs: { delimiter: string; owner: number }[] = []
@@ -37,20 +43,36 @@ export function shellCommands(line: string): ShellCommand[] {
     if (redirect === 'in') reads.push(word)
     else if (redirect === 'out') writes.push(word)
     else if (redirect === 'heredoc') heredocs.push({ delimiter: word, owner: out.length })
-    else if (redirect === null) words.push(word)
+    else if (redirect === null) {
+      words.push(word)
+      spans.push([from, at])
+    }
     redirect = null
     word = null
   }
   const endCommand = () => {
     endWord()
-    if (words.length || reads.length || writes.length) out.push({ words, reads, writes })
+    if (words.length || reads.length || writes.length) out.push({ words, reads, writes, spans })
     words = []
+    spans = []
     reads = []
     writes = []
   }
   for (let i = 0; i < line.length; i++) {
     const c = line[i]
-    if (c === '#' && word === null) {
+    at = i
+    if (word === null) from = i
+    if (c === '$' && line[i + 1] === '(' && line[i + 2] === '(') {
+      // Arithmetic, `$((1 << 2))`: one word, and its `<<` no heredoc.
+      let depth = 0
+      let j = i + 1
+      for (; j < line.length; j++) {
+        if (line[j] === '(') depth++
+        else if (line[j] === ')' && --depth === 0) break
+      }
+      word = (word ?? '') + line.slice(i, j + 1)
+      i = j
+    } else if (c === '#' && word === null) {
       // A comment, to the end of the line: the shell runs the next line, whatever quote or heredoc the comment holds.
       const j = line.indexOf('\n', i)
       i = (j < 0 ? line.length : j) - 1
@@ -136,17 +158,37 @@ export function shellCommands(line: string): ShellCommand[] {
       redirect = c === '<' ? 'in' : 'out'
     } else word = (word ?? '') + c
   }
+  at = line.length
   endCommand()
   return out
 }
 
 const PREFIXES = ['sudo', 'command', 'env', 'exec', 'time', 'nice', '!', '{', 'if', 'then', 'else', 'elif', 'while', 'until', 'do']
 
+/** Wrappers that run the command after their own options (and, for `timeout`, its duration), and the options that take a value. */
+const WRAPPERS: Record<string, { value: RegExp; operand?: true }> = {
+  timeout: { value: /^-[sk]$/, operand: true },
+  nohup: { value: /^$/ },
+  xargs: { value: /^-[IndPLEsa]$/ },
+}
+
 /** The program a simple command runs, past variable assignments, wrappers and shell keywords. */
 export function programOf(words: string[]): { program: string; args: string[] } {
   let i = 0
-  while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i]) || PREFIXES.includes(words[i]))) i++
+  for (;;) {
+    while (i < words.length && (/^[A-Za-z_]\w*=/.test(words[i]) || PREFIXES.includes(words[i]))) i++
+    const wrapper = WRAPPERS[basename(words[i] ?? '')]
+    if (!wrapper) break
+    i++
+    while (words[i]?.startsWith('-')) i += wrapper.value.test(words[i]) ? 2 : 1
+    if (wrapper.operand) i++
+  }
   return { program: basename(words[i] ?? ''), args: words.slice(i + 1) }
+}
+
+/** The index in `words` of the program `programOf` finds. */
+export function programAt(words: string[]): number {
+  return words.length - programOf(words).args.length - 1
 }
 
 /** The files a simple command writes: its redirects, and `tee`'s files. */

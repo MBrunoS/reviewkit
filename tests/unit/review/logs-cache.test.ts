@@ -10,7 +10,7 @@ import { ensureRepo, openDb } from '../../../scripts/review/db'
 import { LOG_CHUNK, logCacheDir, logCacheFiles, logReads, MAX_SEGMENTS, PARSER_SOURCES, parserCode, pruneLogCache, readLog, removeLogCache, type LogCache } from '../../../scripts/review/log-cache'
 import { ClaudeLog, CodexLog, logCache, parseClaudeLog, parseCodexLog, readLogs, type LogStream } from '../../../scripts/review/logs'
 import { summarize } from '../../../scripts/review/attribution'
-import { checkTrace, noPolling, outsideWorkspace, readTrace, specModes, subagentPlan, traceOf } from '../../../scripts/review/trace-check'
+import { checkTrace, noPolling, outsideWorkspace, programOf, readTrace, shellCommands, specModes, subagentPlan, traceOf } from '../../../scripts/review/trace-check'
 import { repoKey } from '../../../scripts/review/repo'
 import { startRun } from '../../../scripts/review/run-lifecycle'
 import { collectUsage, UNRECOGNISED_IN_LOGS, UNRECOGNISED_IN_REVIEW } from '../../../scripts/review/usage'
@@ -724,5 +724,92 @@ describe('a repository’s logs', () => {
     expect(collectUsage(db, run).summary).toEqual(second.summary)
     expect(second.summary!.total.tokens.cacheRead).toBeGreaterThan(first.summary!.total.tokens.cacheRead)
     db.close()
+  })
+})
+
+describe('what a call keeps (#168 review)', () => {
+  let n = 0
+  const row = (type: string, payload: unknown) => ({ timestamp: `2026-11-10T12:00:${String(n++).padStart(2, '0')}.000Z`, type, payload })
+  const exec = (id: string, cmd: string, output: string) => [
+    row('response_item', { type: 'function_call', name: 'exec_command', call_id: id, arguments: JSON.stringify({ cmd }) }),
+    row('response_item', { type: 'function_call_output', call_id: id, output: `Wall time: 0.1 seconds\nProcess exited with code 0\nOutput:\n${output}` }),
+    row('event_msg', { type: 'token_count', info: { total_token_usage: { input_tokens: 100 * n, cached_input_tokens: 0, output_tokens: n } } }),
+  ]
+  const claim = '{"run":"7-1","began":"explain","attempt":"a","status":"claimed","spec":{"execution":{"mode":"subagent","model":"inherit"}}}'
+  /** A Codex review that starts, then claims explain through `cmd`: the claim must still move the review to explain. */
+  const claimedThrough = (cmd: string) => {
+    n = 0
+    const path = join(dir, `rollout-${Math.random().toString(36).slice(2)}.jsonl`)
+    writeFileSync(path, jsonl([
+      row('session_meta', { id: 't1', cwd: '/repo' }), row('turn_context', { cwd: '/repo', model: 'gpt-5-codex' }),
+      row('event_msg', { type: 'user_message', message: '$review-pr 7' }),
+      ...exec('c0', 'reviewkit run start 7', '→ run 7-1, workspace .review/pr-7/runs/1'),
+      ...exec('c1', cmd, claim),
+    ]))
+    const { streams } = read(path, 'codex')
+    expect(streams).toStrictEqual(whole(path, 'codex'))
+    return streams
+  }
+
+  it.each([
+    ['a script a heredoc writes, run after', "cat > /tmp/go.sh <<'EOF'\nreviewkit work 7-1 --host codex\nEOF\nbash /tmp/go.sh"],
+    ['a heredoc a wrapped shell runs', "timeout 600 bash <<'EOF' > /tmp/out.log\nreviewkit work 7-1 --host codex\nEOF"],
+    ['a shift in arithmetic, not a heredoc', 'echo $((1<<2)) > /tmp/n.txt\nreviewkit work 7-1 --host codex'],
+  ])('keeps a CLI command in %s, so attribution and check trace still see the claim', (_what, cmd) => {
+    const streams = claimedThrough(cmd)
+    expect(summarize(streams, 7)!.rows.map((r) => r.stage)).toContain('explain')
+    expect(specModes(readTrace(streams, 7, '/repo')!)).toEqual({ explain: 'subagent' })
+  })
+
+  it('reads arithmetic as a word and runs past timeout, nohup and xargs to the program', () => {
+    expect(shellCommands('echo $((1 << 2)) > n.txt').map((c) => [c.words, c.writes, c.heredocs])).toEqual([[['echo', '$((1 << 2))'], ['n.txt'], undefined]])
+    expect(['timeout -k 5 600 bash -c x', 'nohup bash x', 'xargs -n 1 rm', 'timeout 10 nohup sleep 5'].map((line) => programOf(shellCommands(line)[0].words).program))
+      .toEqual(['bash', 'bash', 'rm', 'sleep'])
+  })
+
+  it('keeps no written content from a Codex shell patch, a spawn message, printf or echo into a file, or a heredoc fed to another program', () => {
+    n = 0
+    const path = join(dir, 'rollout-secret.jsonl')
+    const patch = '*** Begin Patch\n*** Add File: /repo/src/a.ts\n+SECRET-PATCH\n*** End Patch'
+    const call = (id: string, name: string, args: unknown) => row('response_item', { type: 'function_call', name, call_id: id, arguments: JSON.stringify(args) })
+    writeFileSync(path, jsonl([
+      row('session_meta', { id: 't1', cwd: '/repo' }),
+      call('c1', 'shell', { command: ['apply_patch', patch] }),
+      call('c2', 'shell', { command: ['bash', '-lc', `apply_patch <<'EOF'\n${patch}\nEOF`] }),
+      call('c3', 'spawn_agent', { message: 'SECRET-SPAWN context\nRun `reviewkit stage spec 7-1 explain` first.' }),
+      call('c4', 'exec_command', { cmd: "printf '%s\\n' 'SECRET-PRINTF' > notes.md; echo SECRET-ECHO >> log.txt" }),
+      call('c5', 'exec_command', { cmd: "cat <<'EOF' | tee notes.md\nSECRET-TEE\nEOF" }),
+      call('c6', 'exec_command', { cmd: "python3 - <<'EOF'\nopen('f', 'w').write('SECRET-PYTHON')\nEOF" }),
+      call('c7', 'exec_command', { cmd: "printf '## What the diff does\\nIt retries.\\n' > .review/pr-7/runs/1/explain.md" }),
+    ]))
+    const [stream] = read(path, 'codex').streams
+    expect([stream]).toStrictEqual(whole(path, 'codex'))
+    expect(cached()).not.toMatch(/SECRET-/)
+    // What the rules read is kept: the patch's files, the spawn's command, where each write goes, and the paraphrase.
+    for (const e of stream.events.slice(0, 2)) expect(e.kind === 'call' && e.text).toContain('*** Add File: /repo/src/a.ts')
+    const { calls } = traceOf([{ stream, events: stream.events, main: true }], '/repo')
+    expect(calls.slice(3).map((c) => c.writes)).toEqual([['notes.md', 'log.txt'], ['notes.md'], [], ['.review/pr-7/runs/1/explain.md']])
+    expect(cached()).toContain('reviewkit stage spec 7-1 explain')
+    expect(calls[6].command).toContain('It retries.')
+  })
+
+  it('keeps the start of the output of calls that run the CLI, the older review/context.ts included, and not of a shell reading "$f"', () => {
+    n = 0
+    const path = join(dir, 'rollout-out.jsonl')
+    const long = `PR #7 has no commits since the last completed review (abc).\n${'x'.repeat(2500)}`
+    writeFileSync(path, jsonl([
+      row('session_meta', { id: 't1', cwd: '/repo' }),
+      ...exec('c1', 'cat "$f"', 'SECRET-FILE\n'.repeat(300)),
+      ...exec('c2', 'node review/context.ts 7 --since-last', long),
+      ...exec('c3', '"$cli" work 7-1 --host codex', `${'y'.repeat(2500)}\n${claim}`),
+    ]))
+    const [stream] = read(path, 'codex').streams
+    const results = stream.events.flatMap((e) => (e.kind === 'call' ? [e.result ?? ''] : []))
+    expect(results[0]).toBe('')
+    expect(results[1]).toMatch(/^PR #7 has no commits since the last completed review \(abc\)\.\nx+$/)
+    expect(results[1]).toHaveLength(2000)
+    expect(results[2]).toBe(`${'y'.repeat(2000)}\n${claim}`)
+    // A legacy start that built nothing starts no review.
+    expect(summarize([stream], 7)).toBeNull()
   })
 })

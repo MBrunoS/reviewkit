@@ -355,7 +355,8 @@ describe('one headless session per stage (#91)', () => {
     const [stream] = parseClaudeLog([line(ws, 0), line('/repo', 1)].join('\n'), 'main.jsonl')
     const trace = traceOf([{ stream, events: stream.events, main: true }], '/repo', '/elsewhere')
     expect(trace.calls.map((c) => c.targets)).toEqual([[`${ws}/out.json`], ['/repo/out.json']])
-    expect(outsideWorkspace(trace, ws).map((v) => v.detail)).toEqual([`the session wrote /repo/out.json, outside the workspace ${ws}: printf x > out.json`])
+    // The command as the parsers keep it: what printf writes into a file no rule reads is left out (#168).
+    expect(outsideWorkspace(trace, ws).map((v) => v.detail)).toEqual([`the session wrote /repo/out.json, outside the workspace ${ws}: printf  > out.json`])
   })
 
   it('reads every stage session as a coordinator log and keeps every rule', () => {

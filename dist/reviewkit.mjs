@@ -13331,9 +13331,12 @@ import { basename as basename2 } from "node:path";
 function shellCommands(line) {
   const out = [];
   let words = [];
+  let spans = [];
   let reads = [];
   let writes = [];
   let word2 = null;
+  let from = 0;
+  let at3 = 0;
   let redirect = null;
   const heredocs = [];
   const endWord = () => {
@@ -13341,20 +13344,35 @@ function shellCommands(line) {
     if (redirect === "in") reads.push(word2);
     else if (redirect === "out") writes.push(word2);
     else if (redirect === "heredoc") heredocs.push({ delimiter: word2, owner: out.length });
-    else if (redirect === null) words.push(word2);
+    else if (redirect === null) {
+      words.push(word2);
+      spans.push([from, at3]);
+    }
     redirect = null;
     word2 = null;
   };
   const endCommand = () => {
     endWord();
-    if (words.length || reads.length || writes.length) out.push({ words, reads, writes });
+    if (words.length || reads.length || writes.length) out.push({ words, reads, writes, spans });
     words = [];
+    spans = [];
     reads = [];
     writes = [];
   };
   for (let i2 = 0; i2 < line.length; i2++) {
     const c3 = line[i2];
-    if (c3 === "#" && word2 === null) {
+    at3 = i2;
+    if (word2 === null) from = i2;
+    if (c3 === "$" && line[i2 + 1] === "(" && line[i2 + 2] === "(") {
+      let depth = 0;
+      let j2 = i2 + 1;
+      for (; j2 < line.length; j2++) {
+        if (line[j2] === "(") depth++;
+        else if (line[j2] === ")" && --depth === 0) break;
+      }
+      word2 = (word2 ?? "") + line.slice(i2, j2 + 1);
+      i2 = j2;
+    } else if (c3 === "#" && word2 === null) {
       const j2 = line.indexOf("\n", i2);
       i2 = (j2 < 0 ? line.length : j2) - 1;
     } else if (c3 === "$" && line[i2 + 1] === "'") {
@@ -13436,13 +13454,24 @@ function shellCommands(line) {
       redirect = c3 === "<" ? "in" : "out";
     } else word2 = (word2 ?? "") + c3;
   }
+  at3 = line.length;
   endCommand();
   return out;
 }
 function programOf(words) {
   let i2 = 0;
-  while (i2 < words.length && (/^[A-Za-z_]\w*=/.test(words[i2]) || PREFIXES.includes(words[i2]))) i2++;
+  for (; ; ) {
+    while (i2 < words.length && (/^[A-Za-z_]\w*=/.test(words[i2]) || PREFIXES.includes(words[i2]))) i2++;
+    const wrapper = WRAPPERS[basename2(words[i2] ?? "")];
+    if (!wrapper) break;
+    i2++;
+    while (words[i2]?.startsWith("-")) i2 += wrapper.value.test(words[i2]) ? 2 : 1;
+    if (wrapper.operand) i2++;
+  }
   return { program: basename2(words[i2] ?? ""), args: words.slice(i2 + 1) };
+}
+function programAt(words) {
+  return words.length - programOf(words).args.length - 1;
 }
 function writesOf({ words, writes }) {
   const { program, args } = programOf(words);
@@ -13490,11 +13519,16 @@ function shellLine(input) {
   if (/^(ba|z|da)?sh$/.test(basename2(c3[0])) && /^-\w*c$/.test(c3[1] ?? "")) return c3.slice(2).join(" ");
   return c3.map((a2) => /[\s'"]/.test(a2) ? `'${a2.replace(/'/g, `'\\''`)}'` : a2).join(" ");
 }
-var PREFIXES, jsString, EXEC_CMD, APPLY_PATCH, unescapeLines, patchFiles;
+var PREFIXES, WRAPPERS, jsString, EXEC_CMD, APPLY_PATCH, unescapeLines, patchFiles;
 var init_shell = __esm({
   "scripts/review/shell.ts"() {
     "use strict";
     PREFIXES = ["sudo", "command", "env", "exec", "time", "nice", "!", "{", "if", "then", "else", "elif", "while", "until", "do"];
+    WRAPPERS = {
+      timeout: { value: /^-[sk]$/, operand: true },
+      nohup: { value: /^$/ },
+      xargs: { value: /^-[IndPLEsa]$/ }
+    };
     jsString = (text4, at3, cut = false) => jsLiteral(text4, at3, cut)?.value;
     EXEC_CMD = /\btools\.exec_command\s*\(\s*\{[^]*?\bcmd["']?\s*:\s*/g;
     APPLY_PATCH = /\btools\.apply_patch\s*\(\s*/g;
@@ -13538,18 +13572,32 @@ function keptPrompt(text4) {
   }
   return pieces.map(([from, to]) => (from > 0 ? "\n" : "") + text4.slice(from, to)).join("");
 }
+function markerLines(text4) {
+  const lines = text4.split("\n");
+  const last = lines.pop();
+  return lines.filter((line) => MARKER.test(line)).map((line) => `${line}
+`).join("") + (MARKER.test(last) ? last : "");
+}
 function keptCommand(line) {
-  if (!line.includes("<<")) return line;
-  const cuts = [];
+  if (!line.includes("<<") && !/\b(?:printf|echo)\b/.test(line)) return line;
+  const edits = [];
   for (const cmd of shellCommands(line)) {
-    if (!cmd.bodies) continue;
-    if (/^(?:ba|z|da|k)?sh$/.test(programOf(cmd.words).program)) continue;
     const written = writesOf(cmd);
-    if (!written.length || written.some(readByRule)) continue;
-    cuts.push(...cmd.bodies);
+    const read2 = written.some(readByRule);
+    const { program } = programOf(cmd.words);
+    for (const [from, to] of cmd.bodies ?? []) {
+      const body = line.slice(from, to);
+      const kept = read2 ? body : SHELL.test(program) ? keptCommand(body) : body.includes("*** Begin Patch") ? keptPatch(body) : markerLines(body);
+      if (kept !== body) edits.push({ from, to, text: kept });
+    }
+    if ((program === "printf" || program === "echo") && written.length && !read2) {
+      cmd.spans.slice(programAt(cmd.words) + 1).forEach(([from, to], i2) => {
+        if (!MARKER.test(cmd.words[programAt(cmd.words) + 1 + i2])) edits.push({ from, to, text: "" });
+      });
+    }
   }
   let out = line;
-  for (const [from, to] of cuts.sort((a2, b3) => b3[0] - a2[0])) out = out.slice(0, from) + out.slice(to);
+  for (const { from, to, text: text4 } of edits.sort((a2, b3) => b3.from - a2.from)) out = out.slice(0, from) + text4 + out.slice(to);
   return out;
 }
 function keptPatch(patch) {
@@ -13560,7 +13608,7 @@ function keptPatch(patch) {
   for (const line of patch.split("\n")) {
     const head = /^\*\*\* (?:(?:Add|Update|Delete) File|(Move to)): (.+?)\r?$/.exec(line);
     if (head) keep = (head[1] ? keep : false) || readByRule(head[2]);
-    if (keep || line.startsWith("*** ")) out.push(line);
+    if (keep || line === "" || line.startsWith("*** ")) out.push(line);
     else changed = true;
   }
   return changed ? out.join("\n") : patch;
@@ -13599,15 +13647,19 @@ function keptInput(name, input) {
   }
   if (typeof args.command === "string") set("command", keptCommand(args.command));
   else if (Array.isArray(args.command) && args.command.every((a2) => typeof a2 === "string")) {
-    const kept = args.command.map((a2, i2) => i2 < 2 ? a2 : keptCommand(a2));
-    if (kept.some((a2, i2) => a2 !== args.command[i2])) set("command", kept);
+    const command = args.command;
+    const shell = SHELL.test(basename3(command[0] ?? "")) && /^-\w*c$/.test(command[1] ?? "");
+    const kept = command.map((a2, i2) => i2 === 0 ? a2 : shell && i2 >= 2 ? keptCommand(a2) : keptPatch(a2));
+    if (kept.some((a2, i2) => a2 !== command[i2])) set("command", kept);
   }
   if (typeof args.cmd === "string") set("cmd", keptCommand(args.cmd));
   if (typeof args.input === "string") set("input", keptPatch(args.input));
-  if (SPAWN.test(name) && typeof args.prompt === "string") set("prompt", args.prompt.split("\n").filter((line) => MARKER.test(line)).join("\n"));
+  if (SPAWN.test(name)) {
+    for (const key of SPAWNED) if (typeof args[key] === "string") set(key, args[key].split("\n").filter((line) => MARKER.test(line)).join("\n"));
+  }
   return out ?? input;
 }
-var RUN_STEM, RUN_ID, STAGE_NAMES, CLI, REPLY_LINE, NO_REPLY, OUTPUT_HEAD, CLI_CALL, HEADLESS_LAUNCH, finishPrompt, FINISH_WINDOW, CONTENT_READ, readByRule, WRITERS, WRITTEN, SPAWN, MARKER, callHash;
+var RUN_STEM, RUN_ID, STAGE_NAMES, CLI, REPLY_LINE, NO_REPLY, OUTPUT_HEAD, CLI_CALL, HEADLESS_LAUNCH, finishPrompt, FINISH_WINDOW, CONTENT_READ, readByRule, WRITERS, WRITTEN, SPAWN, SPAWNED, MARKER, SHELL, callHash;
 var init_log_reduce = __esm({
   "scripts/review/log-reduce.ts"() {
     "use strict";
@@ -13621,7 +13673,7 @@ var init_log_reduce = __esm({
     REPLY_LINE = new RegExp(String.raw`^\s*\{"run":"${RUN_ID}"|^(?:${STAGE_NAMES}): (?:subagent|inline) \(|→ (?:joined )?run ${RUN_ID}, workspace|\brun ${RUN_ID}: resumed|reviewkit stage refused:|: (?:${STAGE_NAMES}) skipped \(run ${RUN_ID}`);
     NO_REPLY = /\{"run":"|: (?:subagent|inline) \(|→ |: resumed|stage refused:| skipped \(run /;
     OUTPUT_HEAD = 2e3;
-    CLI_CALL = new RegExp(String.raw`${CLI}\s`);
+    CLI_CALL = new RegExp(String.raw`reviewkit(?:\\?["'])?\s|\$\{?[A-Za-z_]\w*\}?(?:\\?["'])?\s+(?:run|context|stage|work|submit|check(?:-report)?)\b|review/context\.ts\s`);
     HEADLESS_LAUNCH = /^Run ReviewKit headless Phase A (?:stage ([a-z]+) )?for existing run ((\d+)-\d+) of PR #\3(?: \(created ([^)\s]+)\))?\./;
     finishPrompt = (pr) => new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`);
     FINISH_WINDOW = 160;
@@ -13630,7 +13682,9 @@ var init_log_reduce = __esm({
     WRITERS = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
     WRITTEN = ["content", "old_string", "new_string", "edits", "new_source"];
     SPAWN = /^(?:Task|Agent|spawn_agent)$/;
+    SPAWNED = ["prompt", "message"];
     MARKER = new RegExp(String.raw`${CLI}\s|\.review/|skills/review-|review/context\.ts|check(?:-|\s+)report|cleanup`);
+    SHELL = /^(?:ba|z|da|k)?sh$/;
     callHash = (text4) => createHash7("sha256").update(text4).digest("base64url").slice(0, 22);
   }
 });
