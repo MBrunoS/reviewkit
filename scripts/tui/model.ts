@@ -215,14 +215,14 @@ export const resolvedText = (finding: MergedLike): string => (finding.resolvedBy
 /**
  * What a run still going waits for you for, in words, or undefined while it
  * works (#153): its estimate's confirmation, closeout once it is delivered
- * ("hand-off pending"; "closeout" when the CLI recorded no reason), or your
- * answer to a question the agent asked mid-review.
+ * (why it couldn't finish; "closeout" when the CLI recorded no reason), or
+ * an answer a run from before #158 waits for.
  */
 export function waitsForYou(run: { state: string; waitingFor?: string; waitingReason?: string; deliveredAt?: string }): string | undefined {
   if (run.state !== 'active') return undefined
   if (run.waitingFor === 'confirmation') return run.waitingReason ?? 'confirm the estimate'
   if (run.deliveredAt) return run.waitingReason ?? 'closeout'
-  if (run.waitingFor) return run.waitingReason ?? 'your answer, in the agent session'
+  if (run.waitingFor) return run.waitingReason ?? 'your answer'
   return undefined
 }
 

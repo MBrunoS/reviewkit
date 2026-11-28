@@ -244,11 +244,11 @@ describe('run start on a PR, by level', () => {
     await pinned('pr-overrides')
   })
 
-  it('waits for confirmation on Ultra, with and without a session', async () => {
+  it('waits for confirmation on Ultra, which nothing gives until #161: only cancelling or replacing it', async () => {
     setPr(commit('Save one task', { 'src/task.ts': edit(BASE_FILES['src/task.ts'], [3]) }))
     start('7', '--ultra', '--host', 'claude')
     record('7-1')
-    start('7', '--ultra', '--replace', '--session', '00000000-0000-4000-8000-000000000001')
+    start('7', '--ultra', '--replace')
     record('7-2')
     await pinned('pr-ultra')
   })
@@ -388,7 +388,6 @@ describe('run start on a PR, across runs', () => {
     start('7', '--host', 'claude')
     start('7')
     start('7', '--join')
-    start('7', '--join', '--session', '00000000-0000-4000-8000-000000000002')
     start('7', '--replace')
     record('7-2')
     start('7', '--replace-run', '7-2', '--standard')

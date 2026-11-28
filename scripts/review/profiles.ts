@@ -211,9 +211,10 @@ export interface ReportView {
 
 // Shared parts.
 
+// Finish has no skill (#158): `run finish`, delivery and the sweep close a run out, never a session.
 const SKILLS: PerStage<string> = {
   plan: 'review-plan', explain: 'review-explain', 'second-explain': 'review-second-explain', audit: 'review-audit', execute: 'review-execute',
-  nearby: 'review-nearby', lenses: 'review-lenses', report: 'review-report', handoff: 'review-handoff', finish: 'review-finish',
+  nearby: 'review-nearby', lenses: 'review-lenses', report: 'review-report', handoff: 'review-handoff', finish: '',
 }
 // A function, not a constant: mechanical.ts and this module import each other through report.ts,
 // so MECHANICAL_FILE may not exist yet while this module loads. Profiles are built on first use.

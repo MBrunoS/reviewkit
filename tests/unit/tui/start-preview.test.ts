@@ -17,8 +17,8 @@ import { ensureRepo, openDb } from '../../../scripts/review/db'
 import { getRun } from '../../../scripts/review/run-records'
 import { runEstimateOf } from '../../../scripts/review/history'
 import { describeTarget } from '../../../scripts/review/target'
-import { startArgv, startedRun, type TargetChoice } from '../../../scripts/tui/start'
-import { previewEnv, previewInChild, runCli, type PreviewInput, type StartPreview } from '../../../scripts/tui/start-preview'
+import { startArgv, type TargetChoice } from '../../../scripts/tui/start'
+import { previewEnv, previewInChild, type PreviewInput, type StartPreview } from '../../../scripts/tui/start-preview'
 import { measureInChild } from '../../../scripts/tui/source'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
 import { codeReview } from './fixtures'
@@ -268,30 +268,6 @@ describe('the preview and run start, side by side', () => {
   }, 60_000)
 })
 
-describe('the run the wizard starts', () => {
-  it('belongs to no session, even with REVIEWKIT_SESSION set in the shell, so an agent can resume it', async () => {
-    repo.git('checkout', '-q', '-b', 'task')
-    repo.commit('Save tasks', { 'src/task.ts': edit(TASK, [1]) })
-    process.env.REVIEWKIT_SESSION = '11111111-1111-4111-8111-111111111111'
-    process.env.REVIEWKIT_HEADLESS_RUN = 'x-1'
-    expect(previewEnv(repo.root, dir).REVIEWKIT_SESSION).toBeUndefined()
-    const outcome = await runCli(repo.root, startArgv({ target: { kind: 'commit', rev: 'HEAD' }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] }))
-    expect(outcome.code, outcome.stderr).toBe(0)
-    const id = startedRun(outcome.stdout)!.id
-    const db = openDb(join(dir, 'state.db'))
-    try {
-      expect(getRun(db, ensureRepo(db, repoKey(repo.root)), id)!.coordinatorSession).toBeUndefined()
-    } finally {
-      db.close()
-    }
-    // What the review skill runs when asked to resume it, from its own session.
-    const resumed = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', cli, 'run', 'resume', id, '--session', '22222222-2222-4222-8222-222222222222'],
-      { cwd: repo.root, encoding: 'utf8', env: { ...process.env, REVIEWKIT_SESSION: '22222222-2222-4222-8222-222222222222' } })
-    expect(resumed.status, resumed.stderr).toBe(0)
-    expect(resumed.stdout).toContain(`run ${id}: resumed`)
-  }, 60_000)
-})
-
 /** A stand-in `name` that never answers, first on PATH; `hanging()` lists the sleeps it left running. */
 function hangingTool(name: string, base: number, { ignoreTerm = false } = {}) {
   const seconds = base + (process.pid % 1000)
@@ -326,105 +302,6 @@ describe('leaving the wizard while it previews', () => {
     const timedOut = previewInChild(repo.root, input, undefined, undefined, 2_000)
     await expect(timedOut).rejects.toThrow('the preview timed out after 2 s')
     expect(await until(() => hanging().length === 0)).toBe(true)
-  }, 60_000)
-})
-
-describe('stopping the wizard\'s run start', () => {
-  it.skipIf(process.platform === 'win32')('stops run start and the gh it waits on, on an explicit abort and on timeout', async () => {
-    // run start for PR 7 asks gh about it, and gh never answers.
-    const hanging = hangingTool('gh', 6000)
-    const argv = startArgv({ target: { kind: 'pr', pr: 7 }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] })
-
-    const abort = new AbortController()
-    const stopped = runCli(repo.root, argv, abort.signal, cli)
-    expect(await until(() => hanging().length === 1)).toBe(true)
-    abort.abort()
-    const outcome = await stopped
-    expect(outcome.code).not.toBe(0)
-    expect(outcome.stderr).toContain('reviewkit run start was stopped')
-    expect(await until(() => hanging().length === 0)).toBe(true)
-
-    const timedOut = await runCli(repo.root, argv, undefined, cli, 2_000)
-    expect(timedOut.code).not.toBe(0)
-    expect(timedOut.stderr).toContain('reviewkit run start timed out after 2 s')
-    expect(await until(() => hanging().length === 0)).toBe(true)
-  }, 60_000)
-})
-
-/**
- * The TUI's side of run start, in a stand-in TUI process (run-start-driver.ts) in its own
- * process group, as a terminal's foreground job is. Every process it starts carries
- * RK_MARK in its environment, so `survivors()` finds any left behind, whatever its group.
- */
-describe('the TUI closing while run start runs', () => {
-  const driver = join(__dirname, 'run-start-driver.ts')
-  const tsx = join(clone, 'node_modules', '.bin', 'tsx')
-  let unmark: () => void
-  beforeEach(() => { unmark = useEnv({ RK_MARK: dir }) })
-  afterEach(() => unmark())
-  const survivors = () => readdirSync('/proc').filter((pid) => /^\d+$/.test(pid) && pid !== String(process.pid)).filter((pid) => {
-    try {
-      return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`RK_MARK=${dir}`)
-    } catch {
-      return false
-    }
-  })
-  const tui = (argv: string[], ...rest: string[]) => {
-    const child = spawn(tsx, [driver, repo.root, cli, JSON.stringify(argv), ...rest], { cwd: repo.root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
-    let stdout = ''
-    child.stdout!.on('data', (chunk) => { stdout += chunk })
-    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string }>((resolve) => child.on('close', (code, signal) => resolve({ code, signal, stdout })))
-    return { child, closed }
-  }
-  const runs = () => {
-    const db = openDb(join(dir, 'state.db'))
-    try {
-      return db.prepare('SELECT state FROM runs').all()
-    } finally {
-      db.close()
-    }
-  }
-  const commitArgv = () => {
-    repo.git('checkout', '-q', '-b', 'task')
-    repo.commit('Save tasks', { 'src/task.ts': edit(TASK, [1]) })
-    return startArgv({ target: { kind: 'commit', rev: 'HEAD' }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] })
-  }
-
-  it.skipIf(process.platform !== 'linux')('waits for run start to finish, and leaves nothing running', async () => {
-    const { closed } = tui(commitArgv())
-    const done = await closed
-    expect(done.code).toBe(0)
-    expect(startedRun((JSON.parse(done.stdout) as { stdout: string }).stdout)).toBeDefined()
-    expect(runs()).toEqual([{ state: 'active' }])
-    expect(await until(() => survivors().length === 0)).toBe(true)
-  }, 60_000)
-
-  it.skipIf(process.platform !== 'linux')('lets run start finish writing the run when the TUI exits first', async () => {
-    // A slow git keeps run start going well past the TUI's exit.
-    const argv = commitArgv()
-    const slow = join(dir, 'slow')
-    mkdirSync(slow)
-    const git = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
-    writeFileSync(join(slow, 'git'), `#!/bin/sh\nsleep 0.25\nexec '${git}' "$@"\n`, { mode: 0o755 })
-    process.env.PATH = `${slow}:${process.env.PATH}`
-    const { closed } = tui(argv, 'exit', '800')
-    expect((await closed).code).toBe(0)
-    expect(survivors().length).toBeGreaterThan(0)
-    expect(await until(() => survivors().length === 0, 45_000)).toBe(true)
-    expect(runs()).toEqual([{ state: 'active' }])
-  }, 90_000)
-
-  for (const ignoreTerm of [false, true]) it.skipIf(process.platform !== 'linux')(`stops run start and the gh it waits on when the TUI gets ctrl-c, then dies of it${ignoreTerm ? ', even a gh that ignores SIGTERM' : ''}`, async () => {
-    const hanging = hangingTool('gh', ignoreTerm ? 3000 : 4000, { ignoreTerm })
-    const { child, closed } = tui(startArgv({ target: { kind: 'pr', pr: 7 }, level: 'auto', purpose: 'review', full: false, existing: 'refuse', exclude: [] }))
-    expect(await until(() => hanging().length === 1)).toBe(true)
-    // The terminal's ctrl-c goes to its foreground group: the TUI's, which run start is not in.
-    process.kill(-child.pid!, 'SIGINT')
-    // tsx runs the driver in a child node and exits 128 + 2 when that child dies of SIGINT.
-    const died = await closed
-    expect(died.signal === 'SIGINT' || died.code === 130, JSON.stringify(died)).toBe(true)
-    expect(await until(() => survivors().length === 0)).toBe(true)
-    expect(hanging()).toEqual([])
   }, 60_000)
 })
 

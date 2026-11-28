@@ -60,10 +60,9 @@ export function main({ positionals, values }: Args): void {
     usageError('--model requires a known model ID and is only for stage done')
   }
   if (action === 'spec') {
-    if (values.session !== undefined) usageError('--session is for stage lifecycle commands')
     return spec({ positionals: positionals.slice(1), values })
   }
-  const session = sessionArg(values)
+  const session = sessionArg()
   if (values.json || values.host) usageError('--json and --host are only for stage spec')
   const reason = typeof values.reason === 'string' ? values.reason.trim() : undefined
   const usage = 'usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>], stage done <run> <stage> [--model <id>] [--attempt <id>], or stage skip <run> <stage>… --reason <why>'
@@ -340,7 +339,7 @@ export function listRuns({ positionals }: Args): void {
   try {
     const runs = finishedRuns(db, repo)
     if (!runs.length) {
-      console.log('no finished review runs in this repository yet.\nStart one with /review <N> in Claude Code or $review <N> in Codex; `reviewkit doctor` checks the setup first.')
+      console.log('no finished review runs in this repository yet.\nStart one with `reviewkit review <N> --headless`; `reviewkit doctor` checks the setup first.')
       return
     }
     console.log('RUN\tPR\tHEAD\tLEVEL\tFINISHED\tFINDINGS')

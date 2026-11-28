@@ -366,17 +366,6 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
           width={width}
           height={height}
           onBack={back(() => { list(); setStack([{ name: 'picker' }]) })}
-          onStarted={(id) => {
-            list()
-            let pr: number | undefined
-            try { pr = source.progress(id).run.pr } catch { /* not readable yet: history lists it */ }
-            const target = pr === undefined ? undefined : load(pr)
-            // In place of the wizard, and once: a review already on the stack (another target's) goes, so the sidebar's Review and esc find this one.
-            const instead = (next: Screen) => setStack((all) => [...all.slice(0, -1).filter((s) => s.name !== next.name), next])
-            if (pr === undefined || !target) return instead({ name: 'picker' })
-            lastReview.current = pr
-            instead({ name: 'run', pr, tab: STAGES, run: id })
-          }}
         />
       )
     }

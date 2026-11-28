@@ -54,7 +54,7 @@ When the budget is spent and optional work remains:
 
 | Mode | What happens |
 | --- | --- |
-| Interactive | `next --json` returns no ready stages and `budget.decisionRequired: true`. The coordinator asks once: continue with `reviewkit budget <run> --continue <tokens>`, or finish with `reviewkit budget <run> --finish`. A new budget asks again only when it is spent too |
+| Interactive | `next --json` returns no ready stages and `budget.decisionRequired: true`. No session asks any more (#158): the run waits for a person to continue with `reviewkit budget <run> --continue <tokens>`, or finish with `reviewkit budget <run> --finish`; the TUI's Stages shows both. A new budget asks again only when it is spent too |
 | Headless | `next` applies `budget.headless` and never waits. `skip-optional` skips nearby and execute with the reason and token counts. `continue` keeps going and records the overrun |
 
 `reviewkit budget <run>` shows the status. `--finish` also works before the budget is spent, when the reviewer wants to stop optional work early.

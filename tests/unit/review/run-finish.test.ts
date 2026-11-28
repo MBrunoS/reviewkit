@@ -82,7 +82,8 @@ describe('run finish', () => {
   it('is a user command, so the TUI may offer it', () => {
     expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run finish')).toMatchObject({ audience: 'user', usage: 'run finish <run>' })
     expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run cancel')).toMatchObject({ audience: 'user' })
-    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')).toMatchObject({ audience: 'agent' })
+    // Nothing hands a run back to an agent session any more (#158).
+    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')).toBeUndefined()
   })
 
   it('finishes a delivered run that needs no one: final report, finding statuses, finish done with its reason, and it becomes the baseline', () => {
@@ -127,13 +128,14 @@ describe('run finish', () => {
 
   it('refuses, in one line, while the review is not delivered or something runs or waits', () => {
     const early = delivered({ report: false })
-    expect(refusalOf(early)).toBe(`run ${early.id} has no finished report yet; resume it in your agent, or cancel it`)
+    expect(refusalOf(early)).toBe(`run ${early.id} has no finished report yet; cancel it with \`reviewkit run cancel ${early.id}\``)
     const confirming = delivered({ report: false, coordinatorSession: SESSION, waitingFor: 'confirmation' })
     expect(refusalOf(confirming)).toMatch(/waiting for its estimate to be confirmed/)
+    // A pending hand-off no longer keeps a run open (#158): only one still running does.
     const handoff = delivered({ handoff: 'pending' })
-    expect(refusalOf(handoff)).toBe(`run ${handoff.id}'s hand-off is pending; it needs the reviewer, so finish it in your agent`)
+    expect(refusalOf(handoff)).toBeUndefined()
     stageStep(db, handoff.key, 'begin', 'handoff')
-    expect(refusalOf(handoff)).toBe(`handoff is still running in run ${handoff.id}; let the session finish it, or cancel the run`)
+    expect(refusalOf(handoff)).toBe(`handoff is still running in run ${handoff.id}; let it finish, or cancel the run`)
     const begun = delivered()
     stageStep(db, begun.key, 'begin', 'finish')
     expect(refusalOf(begun)).toMatch(/finish is still running/)
@@ -143,19 +145,30 @@ describe('run finish', () => {
     // A lease that ran out means the launcher stopped: nothing will publish, so waiting is the wrong advice.
     const lapsed = delivered()
     db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, lapsed.key)
-    expect(refusalOf(lapsed)).toBe(`run ${lapsed.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it`)
+    expect(refusalOf(lapsed)).toBe(`run ${lapsed.id}'s headless launcher stopped before it published its draft, so the run was interrupted; cancel it with \`reviewkit run cancel ${lapsed.id}\``)
     const cancelled = delivered()
     db.prepare("UPDATE runs SET state = 'abandoned', disposition = 'cancelled' WHERE key = ?").run(cancelled.key)
     expect(refusalOf(cancelled)).toBe(`run ${cancelled.id} is abandoned (cancelled); only an active run can be finished`)
   })
 
-  it('refuses only while the reviewer must answer in the session: a pending hand-off line or an unreadable report (#158)', () => {
+  it('finishes what a session would have waited on, saying what was left undone (#158)', () => {
     const pendingLine = delivered({ prose: { trivial: 'Trivial: sets the value to 1.', header: '**Hand-off:** pending, 1 check for the reviewer' } })
-    expect(refusalOf(pendingLine)).toBe(`run ${pendingLine.id}'s hand-off is pending; give your agent the checklist results`)
+    expect(refusalOf(pendingLine)).toBeUndefined()
+    const { undone } = finish(pendingLine)
+    expect(undone).toBe('hand-off pending')
+    expect(stagesOf(db, pendingLine.key).find(({ stage }) => stage === 'finish')).toMatchObject({ state: 'done', reason: `${FINISH_REASON}; left undone: hand-off pending` })
+    expect(readFileSync(join(repoDir, pendingLine.workspace, 'report-prose.json'), 'utf8')).toContain("**Hand-off:** not done: the run was finished before the reviewer's results came in")
 
+    const handoff = delivered({ handoff: 'pending' })
+    expect(finish(handoff).undone).toBe('handoff pending')
+    expect(stagesOf(db, handoff.key).find(({ stage }) => stage === 'handoff')).toMatchObject({ state: 'skipped' })
+
+    // An unreadable report can't be finished: the final render says why.
     const unreadable = delivered()
     writeFileSync(join(repoDir, unreadable.workspace, 'report-prose.json'), '{')
-    expect(refusalOf(unreadable)).toMatch(/report-prose.json can't be read, so ReviewKit can't tell whether it still needs you/)
+    expect(refusalOf(unreadable)).toBeUndefined()
+    expect(() => finish(unreadable)).toThrow(/the final report doesn't render/)
+    expect(getRun(db, repo, unreadable.id)!.state).toBe('active')
   })
 
   it('finishes with the person’s later tasks open: a check without a result, a failed check, an unfiled draft (#158)', () => {

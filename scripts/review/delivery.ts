@@ -5,7 +5,7 @@ import { usageError, type Args } from './args'
 import { checkRunReview, completeSpec, reviewProblems, subjectLabel, type Review } from './check-review'
 import { reviewReportProfile } from './profiles'
 import { renderReview } from './report'
-import { finishBlocker, openTasks, tasksText } from './finish-refusal'
+import { openTasks, tasksText } from './finish-refusal'
 import { openRun } from './run-context'
 import { parseRunId } from './runs'
 import type { Db } from './db'
@@ -109,10 +109,8 @@ function withRecordedOf(id: string, review: Review): Review {
 
 /**
  * "Waiting for you: 1 manual check (M2) · post requested", with the commands
- * that do them, or undefined when the run asks nothing more. A run still held
- * for the reviewer (a pending hand-off) says that first: it does wait, for
- * your agent to finish it with your results. Failed checks aren't tasks:
- * closeout lists them with the verdict.
+ * that do them, or undefined when the run asks nothing more. Failed checks
+ * aren't tasks: closeout lists them with the verdict.
  */
 export function waitingLine(id: string): string | undefined {
   const { db, run } = openRun(id)
@@ -124,14 +122,6 @@ export function waitingLine(id: string): string | undefined {
       ...(tasks.drafts.length ? [`\`reviewkit issue ${id}\``] : []),
       ...(tasks.post ? [`\`reviewkit post ${id}\``] : []),
     ]
-    const held = run.state === 'active' ? finishBlocker(db, run)?.waiting : undefined
-    if (held) {
-      const answer = /hand-off/.test(held)
-        ? `give your agent the checklist results, and it finishes the run with them${tasks.checks.length ? ` (results you record with \`reviewkit manual ${id}\` count; the hand-off stays pending until your agent merges them)` : ''}`
-        : 'your agent finishes the run'
-      const rest = [...(tasks.drafts.length ? [`\`reviewkit issue ${id}\``] : []), ...(tasks.post ? [`\`reviewkit post ${id}\``] : [])]
-      return `Waiting for you: ${held}: ${answer}.${rest.length ? ` Also open: ${tasksText({ ...tasks, checks: [] })}, ${rest.join(', ')} ${rest.length === 1 ? 'does it' : 'do them'}.` : ''}`
-    }
     if (!text) return undefined
     return `Waiting for you: ${text}. ${how.join(', ')} ${how.length === 1 ? 'does it' : 'do them'}; the run doesn't wait for them.`
   } finally { db.close() }

@@ -6,11 +6,11 @@ import { join } from 'node:path'
 import { FINISH_USAGE, finishRefusal } from '../../../scripts/review/run-finish'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { renderReport } from '../../../scripts/review/report'
-import { AUTO_FINISH_REASON, closeoutLeft, describeSettled, IDLE_GRACE_MS, OWNED_GRACE_MS, settleDelivery, staleReason, sweepRuns } from '../../../scripts/review/settle'
+import { AUTO_FINISH_REASON, closeoutLeft, describeSettled, settleDelivery, staleReason, sweepRuns } from '../../../scripts/review/settle'
 import { DEFAULT_UNFINISHED_DAYS, mergeSettings, unfinishedDays } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, runDetails, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
-import { publishHeadlessReview, resumeRun, stageStep, startRun, waitForReviewer, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { publishHeadlessReview, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { lastFinished } from '../../../scripts/review/history'
 import { failedChecksText, openTasks, POST_WAIT, tasksText } from '../../../scripts/review/finish-refusal'
 import { actionsOf, recordAction } from '../../../scripts/review/actions'
@@ -19,8 +19,8 @@ import { declineSend } from '../../../scripts/review/post'
 const SESSION = '11111111-2222-3333-4444-555555555555'
 const DAY = 86_400_000
 const later = (days: number) => Date.now() + days * DAY
-/** Past the sweep's grace period for a run nobody is at work on. */
-const idle = () => Date.now() + IDLE_GRACE_MS + 60_000
+/** A minute on: the sweep has no grace period any more (#158), so this is any later sweep. */
+const idle = () => Date.now() + 60_000
 const CHECK = {
   id: 'M1', title: 'Offline retry', risk: 'H', kind: 'web', startingState: 'Editor signed in with an unsaved task.',
   steps: ['Set Network to Offline', 'Save the task', 'Restore Online'], expected: 'One task appears after the retry.',
@@ -103,7 +103,7 @@ describe('settling a delivered run', () => {
     const run = delivered({ coordinatorSession: SESSION })
     expect(closeoutLeft(db, run)).toBe(true)
     const settled = settleDelivery(db, repo, run.id, { usage: null })
-    expect(settled).toMatchObject({ outcome: 'finished', reason: 'nothing needed the reviewer' })
+    expect(settled).toMatchObject({ outcome: 'finished', reason: 'delivered' })
     expect(now(run)).toMatchObject({ state: 'finished', coordinatorSession: undefined, waitingFor: undefined })
     expect(stage(run, 'finish')).toMatchObject({ state: 'done', reason: AUTO_FINISH_REASON })
     expect((db.prepare('SELECT findings_tracked_at FROM runs WHERE key = ?').get(run.key) as { findings_tracked_at: string | null }).findings_tracked_at).not.toBeNull()
@@ -112,11 +112,19 @@ describe('settling a delivered run', () => {
     expect(JSON.parse(readFileSync(join(repoDir, run.workspace, 'review.json'), 'utf8')).phase).toBe('final')
   })
 
-  it('marks a run that needs the reviewer in the session waiting, with what for, and keeps its coordinator', () => {
+  it('finishes a run with a pending hand-off line, saying it was not done: no session waits for it (#158)', () => {
     const handoff = delivered({ coordinatorSession: SESSION, prose: handoffPending(), handoff: 'done' })
-    expect(settleDelivery(db, repo, handoff.id, { usage: null })).toMatchObject({ outcome: 'waiting', reason: 'hand-off pending' })
-    expect(now(handoff)).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: 'hand-off pending', coordinatorSession: SESSION, waitingSince: expect.any(String) })
-    expect(runDetails(db, now(handoff), stagesOf(db, handoff.key))).toMatchObject({ activity: 'waiting', waitingFor: 'reviewer', waitingReason: 'hand-off pending' })
+    expect(settleDelivery(db, repo, handoff.id, { usage: null })).toMatchObject({ outcome: 'finished', reason: 'left undone: hand-off pending' })
+    expect(now(handoff)).toMatchObject({ state: 'finished', waitingFor: undefined })
+    expect(stage(handoff, 'finish')).toMatchObject({ reason: `${AUTO_FINISH_REASON}; left undone: hand-off pending` })
+    expect(JSON.parse(readFileSync(join(repoDir, handoff.workspace, 'review.json'), 'utf8')).presentation.header).toMatch(/^\*\*Hand-off:\*\* not done/m)
+  })
+
+  it('waits, saying why, when the final report does not render', () => {
+    const run = delivered()
+    rmSync(join(repoDir, run.workspace, 'intent.md'))
+    expect(settleDelivery(db, repo, run.id, { usage: null })).toMatchObject({ outcome: 'waiting', reason: expect.stringMatching(/^the final report does not render: /) })
+    expect(runDetails(db, now(run), stagesOf(db, run.key))).toMatchObject({ activity: 'waiting', waitingFor: 'reviewer' })
   })
 
   it('finishes a run whose only open tasks are the person’s later ones: drafts, checks without a result, a failed check, a requested post (#158)', () => {
@@ -125,7 +133,7 @@ describe('settling a delivered run', () => {
     const failed = delivered({ prose: { summary: summary(), manualChecks: [{ ...CHECK, result: { status: 'fail', notes: 'the value stays 0' } }] } })
     const post = delivered({ post: true })
     for (const run of [drafts, checks, failed, post]) {
-      expect(settleDelivery(db, repo, run.id, { usage: null })).toMatchObject({ outcome: 'finished', reason: 'nothing needed the reviewer' })
+      expect(settleDelivery(db, repo, run.id, { usage: null })).toMatchObject({ outcome: 'finished', reason: 'delivered' })
       expect(now(run).state).toBe('finished')
     }
     // They stay the person's tasks, listed on the finished run.
@@ -193,30 +201,20 @@ describe('settling a delivered run', () => {
     settleDelivery(db, repo, done.id, { usage: null })
     expect(settleDelivery(db, repo, done.id, { usage: null })).toBeUndefined()
   })
-
-  it('keeps a reviewer wait’s reason and start when the coordinator marks it again', () => {
-    const run = delivered({ coordinatorSession: SESSION, prose: handoffPending(), handoff: 'done' })
-    const first = settleDelivery(db, repo, run.id, { usage: null })!.run
-    const again = waitForReviewer(db, run.key, SESSION, 'reviewer')
-    expect(again).toMatchObject({ waitingReason: 'hand-off pending', waitingSince: first.waitingSince })
-  })
 })
 
 describe('the sweep', () => {
-  it('finishes a delivered run left idle, as today’s stuck runs are, and marks one that needs you waiting', () => {
+  it('finishes a delivered run left over at once, with what it left undone: no grace period (#158)', () => {
     const left = delivered()
     const drafts = delivered({ drafts: 1 })
     const handoff = delivered({ prose: handoffPending(), handoff: 'done' })
-    // Just delivered: the session may still be at it.
-    expect(sweep()).toEqual([])
-    const settled = sweep({ now: idle() })
+    const settled = sweep()
     expect(settled.map(({ run, outcome, reason }) => [run.id, outcome, reason])).toEqual([
-      [left.id, 'finished', 'nothing needed the reviewer'],
-      [drafts.id, 'finished', 'nothing needed the reviewer'],
-      [handoff.id, 'waiting', 'hand-off pending'],
+      [left.id, 'finished', 'delivered'],
+      [drafts.id, 'finished', 'delivered'],
+      [handoff.id, 'finished', 'left undone: hand-off pending'],
     ])
     expect(now(left).state).toBe('finished')
-    // Already waiting for the same thing: not listed again.
     expect(sweep({ now: idle() })).toEqual([])
   })
 
@@ -224,8 +222,7 @@ describe('the sweep', () => {
     const run = delivered({ drafts: 2 })
     // Recorded before #158: waiting for its drafts.
     db.prepare("UPDATE runs SET waiting_for = 'reviewer', waiting_reason = '2 issue drafts', waiting_since = ? WHERE key = ?").run(new Date().toISOString(), run.key)
-    expect(sweep()).toEqual([])
-    expect(sweep({ now: idle() })).toMatchObject([{ run: { id: run.id }, outcome: 'finished', reason: 'nothing needed the reviewer' }])
+    expect(sweep()).toMatchObject([{ run: { id: run.id }, outcome: 'finished', reason: 'delivered' }])
     expect(now(run).state).toBe('finished')
   })
 
@@ -248,7 +245,8 @@ describe('the sweep', () => {
 
   it('finishes a stale delivered run with what it left undone', () => {
     const run = delivered({ prose: { ...handoffPending(), summary: summary() }, handoff: 'done', drafts: 1 })
-    settleDelivery(db, repo, run.id, { usage: null })
+    // Recorded before #158: waiting for the hand-off in a session.
+    db.prepare("UPDATE runs SET waiting_for = 'reviewer', waiting_reason = 'hand-off pending', waiting_since = ? WHERE key = ?").run(new Date().toISOString(), run.key)
     const settled = sweep({ now: later(DEFAULT_UNFINISHED_DAYS) })
     expect(settled).toMatchObject([{ outcome: 'finished', reason: `finished as stale (it waited ${DEFAULT_UNFINISHED_DAYS} days for the reviewer); left undone: hand-off pending` }])
     expect(now(run).state).toBe('finished')
@@ -260,6 +258,7 @@ describe('the sweep', () => {
   it('finishes a stale run with a pending hand-off: skipped, and the report says it was not done', () => {
     const run = delivered({ prose: handoffPending(), handoff: 'pending' })
     stageStep(db, run.key, 'begin', 'handoff')
+    // Still running: not delivered, and not stale yet.
     expect(sweep()).toEqual([])
     const settled = sweep({ now: later(DEFAULT_UNFINISHED_DAYS) })
     expect(settled).toMatchObject([{ outcome: 'finished', reason: expect.stringContaining('left undone: handoff running') }])
@@ -274,15 +273,14 @@ describe('the sweep', () => {
   it('settles a run of a closed PR at once, and of a moved PR when nothing of it runs', () => {
     const closed = delivered({ report: false })
     const moved = delivered({ prose: handoffPending(), handoff: 'done' })
+    db.prepare("UPDATE runs SET waiting_for = NULL WHERE key = ?").run(moved.key)
     const busy = delivered({ report: false })
     stageStep(db, busy.key, 'begin', 'report')
     const kept = delivered({ report: false })
     const open = new Map([[moved.pr, 'f'.repeat(40)], [busy.pr, 'f'.repeat(40)], [kept.pr, head]])
-    // Within the grace period a session may still be at work: nothing is stale yet.
-    expect(staleReason(db, closed, { open })).toBeUndefined()
-    expect(sweep({ open })).toEqual([])
-    expect(staleReason(db, closed, { open, now: idle() })).toBe(`PR #${closed.pr} is closed`)
-    const settled = sweep({ open, now: idle() })
+    // No grace period (#158): no session may still be at work on it.
+    expect(staleReason(db, closed, { open })).toBe(`PR #${closed.pr} is closed`)
+    const settled = sweep({ open })
     expect(settled.map(({ run, outcome, reason }) => [run.id, outcome, reason])).toEqual([
       [closed.id, 'abandoned', `PR #${closed.pr} is closed`],
       [moved.id, 'finished', `finished as stale (PR #${moved.pr} moved on to ffffffffffff); left undone: hand-off pending`],
@@ -293,13 +291,20 @@ describe('the sweep', () => {
     expect(staleReason(db, now(busy))).toBeUndefined()
   })
 
-  it('abandons a headless draft nobody finished, and leaves a launcher’s claim alone', () => {
+  it('finishes a stale headless draft without a person, as no baseline, and leaves a launcher’s claim alone (#158)', () => {
     const draft = delivered({ mode: 'headless', coordinatorSession: SESSION })
     publishHeadlessReview(db, draft.key, () => undefined, SESSION)
-    expect(now(draft)).toMatchObject({ waitingFor: 'reviewer', waitingReason: 'the headless draft needs your results' })
+    expect(now(draft)).toMatchObject({ waitingFor: 'reviewer', waitingReason: 'the headless draft is ready to finish' })
+    // A draft waits for a person to read it: not finished on the next sweep.
     expect(sweep()).toEqual([])
-    expect(sweep({ now: later(DEFAULT_UNFINISHED_DAYS) })).toMatchObject([{ run: { id: draft.id }, outcome: 'abandoned' }])
-    expect(now(draft).disposition).toBe('stale')
+    expect(finishRefusal(db, now(draft))).toBeUndefined()
+    expect(sweep({ now: later(DEFAULT_UNFINISHED_DAYS) })).toMatchObject([{ run: { id: draft.id }, outcome: 'finished', reason: expect.stringMatching(/^finished as stale/) }])
+    expect(now(draft).state).toBe('finished')
+    const review = JSON.parse(readFileSync(join(repoDir, draft.workspace, 'review.json'), 'utf8'))
+    expect(review).toMatchObject({ phase: 'final', mode: 'headless' })
+    expect(review).not.toHaveProperty('confirmedBy')
+    // No one confirmed it: the next review of the PR doesn't build on it.
+    expect(lastFinished(db, repo, draft.pr)).toBeUndefined()
     const leased = delivered({ mode: 'headless', coordinatorSession: SESSION })
     expect(sweep({ now: later(30) })).toEqual([])
     expect(now(leased).state).toBe('active')
@@ -310,22 +315,16 @@ describe('the sweep', () => {
     const confirm = delivered({ coordinatorSession: SESSION, waitingFor: 'confirmation' })
     const settled = sweep({ dryRun: true, now: later(DEFAULT_UNFINISHED_DAYS) })
     expect(settled.map((item) => describeSettled(item, true))).toEqual([
-      `run ${left.id}: would finish: finished as stale (nothing happened to it for ${DEFAULT_UNFINISHED_DAYS} days): nothing needed the reviewer`,
+      `run ${left.id}: would finish: finished as stale (nothing happened to it for ${DEFAULT_UNFINISHED_DAYS} days)`,
       `run ${confirm.id}: would abandon as stale: its estimate waited ${DEFAULT_UNFINISHED_DAYS} days for confirmation`,
     ])
     expect(now(left).state).toBe('active')
     expect(now(confirm).state).toBe('active')
-    expect(sweep({ dryRun: true, now: later(1) }).map((item) => describeSettled(item, true))).toEqual([`run ${left.id}: would finish: nothing needed the reviewer`])
+    expect(sweep({ dryRun: true, now: later(1) }).map((item) => describeSettled(item, true))).toEqual([`run ${left.id}: would finish: delivered`])
   })
 })
 
 describe('the sweep, around a session still at work', () => {
-  it('leaves a delivered run its session owns, and isn’t waiting on, for longer', () => {
-    const run = delivered({ coordinatorSession: SESSION })
-    expect(sweep({ now: idle() })).toEqual([])
-    expect(sweep({ now: Date.now() + OWNED_GRACE_MS + 60_000 })).toMatchObject([{ run: { id: run.id }, outcome: 'finished' }])
-  })
-
   it('never settles a closed or moved PR’s run while a stage of it runs, short of the day cutoff', () => {
     const run = delivered({ report: false })
     stageStep(db, run.key, 'begin', 'report')
@@ -338,7 +337,7 @@ describe('the sweep, around a session still at work', () => {
     const run = delivered()
     rmSync(join(repoDir, run.workspace, 'intent.md'))
     const first = sweep({ now: idle() })
-    expect(first).toMatchObject([{ outcome: 'waiting', reason: expect.stringMatching(/^closeout in your agent/) }])
+    expect(first).toMatchObject([{ outcome: 'waiting', reason: expect.stringMatching(/^the final report does not render/) }])
     expect(sweep({ now: idle() })).toEqual([])
     expect(sweep({ now: idle(), dryRun: true })).toEqual([])
   })
@@ -353,29 +352,6 @@ describe('the sweep, around a session still at work', () => {
     expect(settled).toMatchObject([{ run: { id: fine.id }, outcome: 'finished' }])
     expect(errors).toEqual([expect.stringMatching(new RegExp(`^${broken.id}: `))])
     expect(now(broken).state).toBe('active')
-  })
-
-  it('lets a run waiting for the reviewer’s answer keep it coming when its PR moves, till the day cutoff', () => {
-    const run = delivered({ prose: handoffPending(), handoff: 'done' })
-    settleDelivery(db, repo, run.id, { usage: null })
-    const moved = new Map([[run.pr, 'f'.repeat(40)]])
-    expect(sweep({ open: moved, now: idle() })).toEqual([])
-    expect(sweep({ open: moved, now: later(DEFAULT_UNFINISHED_DAYS) })).toMatchObject([{ outcome: 'finished' }])
-  })
-
-  it('records what a reviewer wait is for, as run wait --why gives it', () => {
-    const run = delivered({ report: false, coordinatorSession: SESSION })
-    expect(waitForReviewer(db, run.key, SESSION, 'reviewer', 'choose the hand-off preparation')).toMatchObject({ waitingFor: 'reviewer', waitingReason: 'choose the hand-off preparation' })
-    expect(waitForReviewer(db, run.key, SESSION, 'reviewer')).toMatchObject({ waitingReason: 'choose the hand-off preparation' })
-  })
-
-  it('counts a resume as activity, so a session that took its run back keeps it', () => {
-    const run = delivered({ coordinatorSession: SESSION, prose: handoffPending(), handoff: 'done' })
-    settleDelivery(db, repo, run.id, { usage: null })
-    db.prepare("UPDATE runs SET waiting_since = ?").run(new Date(Date.now() - 2 * DAY).toISOString())
-    resumeRun(db, run.key, SESSION)
-    expect(sweep({ now: Date.now() + 60_000 })).toEqual([])
-    expect(now(run)).toMatchObject({ state: 'active', waitingFor: undefined })
   })
 
   it('lets run finish finish a run started with --post: the post is a task on the finished run (#158)', () => {

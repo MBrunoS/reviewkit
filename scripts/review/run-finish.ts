@@ -1,27 +1,27 @@
 /**
- * Finish a delivered review from the command line (#153, #154):
+ * Finish a delivered review from the command line (#153, #154, #158):
  *
  *   reviewkit run finish <run>
  *
- * A run only becomes `finished` when its `finish` stage is done, and the
- * review session does that at closeout. When the session stops after the
- * report, the run stays active for good. When nothing still needs the
- * reviewer, closeout has no questions to ask, so a person can close it here:
- * this records the finding statuses, the usage the host logs still show and
+ * A run only becomes `finished` when its `finish` stage is done. No session
+ * closes a run out any more (#158): delivery finishes an interactive review
+ * at once, and a person finishes a headless draft here, or with the TUI's F.
+ * This records the finding statuses, the usage the host logs still show and
  * the final report, then marks finish done through the same stage steps a
- * session uses.
+ * session used.
  *
  * It refuses, with one line saying why, unless the run's report is done, no
- * stage is running, no headless launcher holds it, and nothing waits for the
- * reviewer in the session: a pending hand-off, an older report, or a headless
- * draft without the reviewer's results. A person's later tasks (manual check
- * results, issue drafts, a requested post) don't keep it open (#158). It
- * never posts, files issues or trims the workspace.
+ * stage is running and no headless launcher holds it. Anything else it
+ * finishes with what was left undone, said in the stage's reason: a
+ * hand-off not done is skipped, and a pending hand-off line says it wasn't
+ * done. A person's later tasks (manual check results, issue drafts, a
+ * requested post) don't keep it open (#158). It never posts, files issues or
+ * trims the workspace.
  */
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { usageError, type Args } from './args'
-import { deliveryBlocker, finishRefusal } from './finish-refusal'
+import { finishRefusal, leftUndone } from './finish-refusal'
 import { handOffLine } from './delivery'
 import { renderReport } from './report'
 import { openRun } from './run-context'
@@ -41,22 +41,16 @@ import { timed } from './timings'
 export const FINISH_USAGE = 'run finish <run>'
 
 /** The reason the finish stage records, which `reviewkit status` shows next to it. */
-export const FINISH_REASON = 'finished from the command line: nothing needed the reviewer'
+export const FINISH_REASON = 'finished from the command line'
 
 /** What `finishRun` does beyond run finish's defaults. */
 export interface FinishOptions {
   /** The host-log collection to record (closeoutUsage by default); null records none. */
   usage?: UsageCollection | null
-  /** The reason the finish stage records, which status shows. FINISH_REASON by default. */
+  /** The reason the finish stage records, which status shows: FINISH_REASON by default, followed by what was left undone. */
   reason?: string
-  /**
-   * Finish a delivered review that went stale with what it left undone (#153):
-   * running stages are failed, a hand-off not done is skipped, a pending
-   * hand-off line in the prose says it wasn't done, and manual checks without
-   * a result and unfiled issue drafts stay as the report lists them. Only the
-   * state checks apply: it must be an active, interactive run whose report is done.
-   */
-  limits?: boolean
+  /** A run settled as stale (#153): its running stages are failed first, so it can finish. */
+  stale?: boolean
 }
 
 /** What `finishRun` recorded. */
@@ -64,6 +58,8 @@ export interface FinishResult {
   run: Run
   /** Whether a usage collection from the host logs was saved; false when the logs had none to attribute, or the record already stored was kept. */
   usageRecorded: boolean
+  /** What finishing left undone, in words, or undefined. */
+  undone?: string
 }
 
 export { finishRefusal }
@@ -79,51 +75,48 @@ export function closeoutUsage(db: Db, run: Run): UsageCollection | undefined {
 }
 
 /**
- * Finish run `id` when nothing needs the reviewer. Throws `Refused` with
- * finishRefusal's reason, or with what the final render or checks found, and
- * then changes nothing in the database.
+ * Finish run `id`. Throws `Refused` with finishRefusal's reason, or with what
+ * the final render or checks found, and then changes nothing in the database.
  *
- * Everything happens in one write transaction: the checks, the final render
- * (`report --final`), the usage record, and the finish stage's begin and done
- * steps, which record the finding statuses and finish the run. A session that
- * still owns the run is taken over, as nothing of its is running: its next
- * step hears that the run is finished. Its reviewer wait, if any, ends.
+ * Everything happens in one write transaction: the checks, settling what is
+ * left undone, the final render (`report --final`), the usage record, and the
+ * finish stage's begin and done steps, which record the finding statuses and
+ * finish the run. Its reviewer wait, if any, ends.
  *
  * `usage` is the host-log collection to record (closeoutUsage by default);
  * it's read before the lock because parsing logs takes a while.
  */
-export function finishRun(db: Db, repo: number, id: string, { usage, reason = FINISH_REASON, limits = false }: FinishOptions = {}): FinishResult {
+export function finishRun(db: Db, repo: number, id: string, { usage, reason = FINISH_REASON, stale = false }: FinishOptions = {}): FinishResult {
   const before = getRun(db, repo, id)
   if (!before) throw new Refused(`no run ${id} in this repository`)
-  const blocker = (run: Run) => limits
-    ? run.mode !== 'interactive' ? `run ${run.id} is a headless draft; finishing it needs the reviewer's results` : deliveryBlocker(db, run)?.message
-    : finishRefusal(db, run)
-  // With limits, a stage still running is failed under the lock: check the rest first.
-  const early = limits ? (stagesOf(db, before.key).some(({ state }) => state === 'running') ? undefined : blocker(before)) : blocker(before)
+  // A stale run's running stages are failed under the lock: check the rest first.
+  const early = stale && stagesOf(db, before.key).some(({ state }) => state === 'running') ? undefined : finishRefusal(db, before)
   if (early) throw new Refused(early)
   const collected = usage === undefined ? closeoutUsage(db, before) : usage ?? undefined
   return transaction(db, () => {
     const run = getRun(db, repo, id)
     if (!run) throw new Refused(`run ${id} was removed`)
-    if (limits && run.state === 'active' && run.headlessLeaseUntil === undefined) interruptStages(db, run.key, 'The run was settled as stale')
-    const why = blocker(run)
+    // What was left undone, as it stood: a stage still running when the run went stale says so.
+    const undone = leftUndone(db, run)
+    if (stale && run.state === 'active' && run.headlessLeaseUntil === undefined) interruptStages(db, run.key, 'The run was settled as stale')
+    const why = finishRefusal(db, run)
     if (why) throw new Refused(why)
     releaseForCloseout(db, run.key)
     // The final render publishes files the database's rollback can't take back: put them back as they were if anything after it refuses.
     const ws = join(run.root, run.workspace)
     const published = snapshot(ws)
     try {
-      if (limits) settleUndone(db, run, ws)
+      settleUndone(db, run, ws)
       try {
         renderReport(db, repo, id, { final: true })
       } catch (error) {
-        throw new Refused(`the final report doesn't render: ${(error as Error).message.split('\n')[0]}; finish it in your agent`)
+        throw new Refused(`the final report doesn't render: ${(error as Error).message.split('\n')[0]}`)
       }
       stageStep(db, run.key, 'begin', 'finish')
       // recordCollection keeps a stored record that the new collection would make worse (preferStored): then nothing new was saved.
       const usageRecorded = Boolean(collected?.summary) && recordCollection(db, run, collected!, { diffBytes: diffBytesOf(run) }) === collected
-      const after = completeStage(db, getRun(db, repo, id)!, run.root, 'finish', { reason })
-      return { run: after, usageRecorded }
+      const after = completeStage(db, getRun(db, repo, id)!, run.root, 'finish', { reason: undone ? `${reason}; left undone: ${undone}` : reason })
+      return { run: after, usageRecorded, undone }
     } catch (error) {
       restore(ws, published)
       throw error
@@ -132,23 +125,23 @@ export function finishRun(db: Db, repo: number, id: string, { usage, reason = FI
 }
 
 /**
- * What a stale finish leaves undone, made final (#153): a hand-off stage not
+ * What a finish leaves undone, made final (#153, #158): a hand-off stage not
  * done is skipped, and the prose's pending hand-off line says it wasn't done.
  * Called under the write lock, after `snapshot`, which puts the prose back if
  * the finish refuses.
  */
 function settleUndone(db: Db, run: Run, ws: string): void {
   const handoff = stagesOf(db, run.key).find(({ stage }) => stage === 'handoff')
-  if (handoff && (handoff.state === 'pending' || handoff.state === 'failed')) stageStep(db, run.key, 'skip', 'handoff', 'not done before the run was settled as stale')
+  if (handoff && (handoff.state === 'pending' || handoff.state === 'failed')) stageStep(db, run.key, 'skip', 'handoff', 'not done before the run was finished')
   const file = join(ws, 'report-prose.json')
   let prose: Record<string, unknown>
   try { prose = JSON.parse(readFileSync(file, 'utf8')) } catch { return } // A Markdown report, or unreadable: the render says why.
   if (typeof prose.header !== 'string' || !/^\*\*Hand-off:\*\* pending/m.test(prose.header)) return
-  prose.header = prose.header.replace(/^\*\*Hand-off:\*\* pending.*$/m, '**Hand-off:** not done: the run was settled as stale before the reviewer\'s results came in')
+  prose.header = prose.header.replace(/^\*\*Hand-off:\*\* pending.*$/m, '**Hand-off:** not done: the run was finished before the reviewer\'s results came in')
   writeFileSync(file, JSON.stringify(prose, null, 2) + '\n')
 }
 
-/** The files `report --final` publishes (report.ts publish), and the prose a stale finish may edit. */
+/** The files `report --final` publishes (report.ts publish), and the prose a finish may edit. */
 const FINAL_FILES = ['report.md', 'review.json', 'checklist.md', 'report-prose.json'] as const
 
 /** Each final file's contents, or null when the workspace doesn't have it. */
@@ -179,8 +172,8 @@ export function main({ positionals }: Args): void {
   if (positionals.length !== 1 || !parseRunId(id)) usageError(`usage: reviewkit ${FINISH_USAGE}`)
   const { db, repo } = openRun(id)
   try {
-    const { usageRecorded } = finishRun(db, repo, id)
-    console.log(`run ${id}: finished. Finding statuses ${usageRecorded ? 'and usage ' : ''}recorded; \`reviewkit report ${id} --show\` prints the report`)
+    const { usageRecorded, undone } = finishRun(db, repo, id)
+    console.log(`run ${id}: finished${undone ? ` (left undone: ${undone})` : ''}. Finding statuses ${usageRecorded ? 'and usage ' : ''}recorded; \`reviewkit report ${id} --show\` prints the report`)
     console.log(handOffLine(id))
   } catch (error) {
     if (!(error instanceof Refused)) throw error

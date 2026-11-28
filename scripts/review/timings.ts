@@ -137,15 +137,6 @@ export function endAttempts(db: Db, key: number, stage: string | undefined, at: 
   }
 }
 
-/** An adopted stage keeps its open attempt span, under the attempt id that took it over. */
-export function adoptAttempt(db: Db, key: number, stage: string, attempt: string): void {
-  try {
-    db.prepare("UPDATE run_timings SET attempt = ? WHERE run = ? AND name = 'stage' AND stage = ? AND ended_at IS NULL").run(attempt, key, stage)
-  } catch {
-    // As recordSpans: never refuses the step.
-  }
-}
-
 interface SpanRow { name: string; stage: string | null; attempt: string | null; started_at: string; ended_at: string | null; outcome: string | null }
 
 /** A run's spans, oldest first. */

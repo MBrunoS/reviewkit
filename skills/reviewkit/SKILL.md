@@ -1,6 +1,6 @@
 ---
 name: reviewkit
-description: Use when the person pastes a ReviewKit run prompt ("ReviewKit run 42-3 …"), or asks about a ReviewKit review that already finished, its findings, manual checks or issue drafts - explain or re-check a finding, draft or soften wording, post the review or a finding on the PR, dismiss or reopen a finding, record a manual check's result, file an issue draft. Not for starting, resuming or finishing a review, nor for a run still waiting on its hand-off - the review skill runs those.
+description: Use when the person pastes a ReviewKit run prompt ("ReviewKit run 42-3 …"), or asks about a ReviewKit review that already finished, its findings, manual checks or issue drafts - explain or re-check a finding, draft or soften wording, post the review or a finding on the PR, dismiss or reopen a finding, record a manual check's result, file an issue draft, or a published headless draft waiting to be finished. Not for starting or re-running a review - the review skill runs those.
 ---
 
 # Discussing a ReviewKit review

@@ -1,13 +1,12 @@
 /**
  * Coarse coordinator operations: one call to claim a stage, one to submit it.
  *
- *   reviewkit work <run> --host claude|codex [--stage <stage> [--adopt]]
+ *   reviewkit work <run> --host claude|codex [--stage <stage>]
  *     → claims a stage: begins it under a new attempt id and returns its spec
  *       with the evidence ledger, or says why nothing was claimed.
  *       Without --stage it claims only pending stages other than finish.
  *       Finish (which waits for the reviewer) and failed stages (which wait
- *       for their blocker) are claimed only by name. --adopt takes over a
- *       stage already running with no attempt the coordinator knows
+ *       for their blocker) are claimed only by name
  *   reviewkit submit <run> <stage> --attempt <id> [--model <id>] [--inline-reason <why>] (--host claude|codex | --no-claim)
  *     → validates the stage's output and completes it only if that attempt is
  *       still current, then claims the next stage as a plain `work` would.
@@ -45,11 +44,11 @@ import { evidenceOf, listEvidence, repoGit } from './evidence'
 import { openRun } from './run-context'
 import { kindOf, prOf } from './target'
 import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow } from './runs'
-import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
+import { completeStage, guardPinned, runDetails } from './stage'
 import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, nearbyNotNeeded, runsInSubagent, secondExplainBlocker, specContext, type SpecContext } from './stage-spec'
 import { transaction, type Db } from './db'
 import { getRun, stagesOf, type Run } from './run-records'
-import { adoptStage, assertCoordinator, coordinatorWait, checkAdopt, checkStep, Refused, stageStep } from './run-lifecycle'
+import { assertCoordinator, coordinatorWait, checkStep, Refused, stageStep } from './run-lifecycle'
 import type { Host } from './settings'
 import { knownModel } from './verification'
 import { revertLaunchFor } from './revert-job'
@@ -75,7 +74,7 @@ export interface WorkResult {
   status: WorkStatus
   began?: Stage
   attempt?: string
-  /** A running stage taken over (`--adopt`), or a claim delivered again to a repeated submission. */
+  /** A claim delivered again to a repeated submission. */
   adopted?: true
   resent?: true
   /** The command that completes this attempt. */
@@ -88,7 +87,7 @@ export interface WorkResult {
   /** Ready stages that could not be claimed, and why. */
   unavailable?: { stage: Stage; reason: string }[]
   waitingFor?: string
-  /** What the run waits for, in words, when the CLI recorded it ("hand-off pending"). */
+  /** What the run waits for, in words, when the CLI recorded it ("the headless draft is ready to finish"). */
   waitingReason?: string
   /** The submission finished the run: delivered, and nothing needed the reviewer (#153). */
   finishedOnDelivery?: true
@@ -110,8 +109,6 @@ export interface ClaimOptions {
   session?: string
   /** Claim this stage by name, including finish or a failed stage, or refuse. */
   stage?: Stage
-  /** With `stage`: take it over while it runs, under a new attempt. */
-  adopt?: boolean
   /** The submitted attempt this claim follows, recorded so a repeated submission gets the same claim. */
   claimedBy?: string
   /** How the budget checkpoint measures usage. Tests replace it; the CLI reads the host logs. */
@@ -119,6 +116,9 @@ export interface ClaimOptions {
 }
 
 const quote = (path: string) => JSON.stringify(path)
+
+/** Why work never hands out finish (#158): no session closes a run out. */
+export const FINISH_HELD = 'finish is not a session\'s stage: delivery finishes the run, or `reviewkit run finish <run>` does'
 
 /**
  * Where a run stands for claiming, from its stages. Pure. `claimable` are the
@@ -128,7 +128,7 @@ export function standing(run: Pick<Run, 'state'>, stages: StageRow[]): { status:
   const next = nextStages(run.state, stages)
   const row = (stage: Stage) => stages.find((s) => s.stage === stage)!
   const held: Held[] = next.ready.flatMap((stage): Held[] =>
-    stage === 'finish' ? [{ stage, reason: 'finish waits for the reviewer: claim it by name when closeout can begin' }]
+    stage === 'finish' ? [{ stage, reason: FINISH_HELD }]
       : row(stage).state === 'failed' ? [{ stage, reason: `failed: ${row(stage).reason ?? 'no reason recorded'}. Claim it by name once the blocker is resolved` }]
       : [])
   const claimable = next.ready.filter((stage) => !held.some((h) => h.stage === stage))
@@ -223,7 +223,7 @@ function budgetOf(db: Db, run: Run, measure?: Measure): { budget: BudgetStatus; 
  * next stage. A stage that can't be built or begun is listed as unavailable.
  */
 export function claim(db: Db, repo: number, _root: string, id: string, options: ClaimOptions): WorkResult {
-  const { host, session, stage: wanted, claimedBy, adopt, measure } = options
+  const { host, session, stage: wanted, claimedBy, measure } = options
   const first = getRun(db, repo, id)
   if (!first) throw new Refused(`run ${id} was removed`)
   const stop = closed(db, first, session)
@@ -234,7 +234,6 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     const { running } = standing(first, stagesOf(db, first.key))
     return { run: first.id, ...withBudget, status: 'decision', ready: [], running, message: describeBudget(budget, first.id) }
   }
-  if (adopt) return { ...adoptClaim(db, repo, first, wanted!, host, session), ...withBudget }
 
   const unavailable: { stage: Stage; reason: string }[] = []
   // Stages another claim began first: not broken, just taken.
@@ -249,7 +248,7 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     const { run, stage, ctx } = next
     let spec: ReturnType<typeof buildSpec>
     try {
-      if (stage === 'finish') guardFinish(run, 'begin')
+      if (stage === 'finish') throw new Refused(FINISH_HELD)
       spec = prepare(db, repo, run, stage, host, false, ctx)
     } catch (error) {
       skip(stage, error)
@@ -349,20 +348,6 @@ export function nextClaim(db: Db, repo: number, id: string, host: Host, session:
 }
 
 /**
- * Take over a running stage under a new attempt and return its claim. The
- * guards of beginning it apply: the finish guard here, ownership and the
- * headless lease in adoptStage, the budget checkpoint in claim().
- */
-function adoptClaim(db: Db, repo: number, run: Run, stage: Stage, host: Host, session: string | undefined): WorkResult {
-  checkAdopt(db, run.key, stage, session)
-  if (stage === 'finish') guardFinish(run, 'begin')
-  const spec = prepare(db, repo, run, stage, host, true)
-  const attempt = randomUUID()
-  adoptStage(db, run.key, stage, session, attempt)
-  return claimed(db, run, stage, attempt, host, spec, { adopted: true })
-}
-
-/**
  * The claim a submission of `attempt` made, delivered again while that stage
  * still runs under it, for the run's current coordinator only. Undefined when
  * there is none: the caller reports where the run stands.
@@ -434,12 +419,8 @@ function pinnedNext(db: Db, run: Run, pinned: Stage[]): Stage | undefined {
   return pinned.find((stage) => !['done', 'skipped'].includes(rows.find((row) => row.stage === stage)?.state ?? ''))
 }
 
-/** The coordinator's session. The budget checkpoint reads it from the environment. */
-function sessionOf(values: Args['values']): string | undefined {
-  const session = sessionArg(values)
-  if (session !== undefined) process.env.REVIEWKIT_SESSION = session
-  return session
-}
+/** The session claiming the run: the headless launcher's, from the environment. */
+const sessionOf = (): string | undefined => sessionArg()
 
 /** Stages a spec can route to a subagent: only they can have run inline against it. */
 export const SUBAGENT_STAGES: readonly Stage[] = ['explain', 'nearby']
@@ -461,12 +442,12 @@ export function delivery({ run, outcome, reason }: Settled, host?: Host): Omit<W
   if (outcome === 'finished') {
     return {
       status: 'finished', finishedOnDelivery: true, ready: [], running: [],
-      message: `run ${run.id} is delivered and needed nothing more from the reviewer, so it is finished: final report, usage and finding statuses recorded. ${afterFinish(run.target)}`,
+      message: `run ${run.id} is delivered, so it is finished${reason.startsWith('left undone') ? ` (${reason})` : ''}: final report, usage and finding statuses recorded. ${afterFinish(run.target)}`,
     }
   }
   return {
     status: 'waiting', waitingFor: 'reviewer', waitingReason: reason, ready: [], running: [],
-    message: `run ${run.id}'s report is delivered; closeout waits for the reviewer: ${reason}. When they answer, run \`run resume ${run.id}\`, then claim finish with \`work ${run.id} --host ${host ?? '<host>'} --stage finish\``,
+    message: `run ${run.id}'s report is delivered; closeout waits for the reviewer: ${reason}. Nothing in this session finishes it: stop here`,
   }
 }
 
@@ -495,21 +476,19 @@ export function withRevertCheck<T extends Pick<WorkResult, 'status'>>(db: Db, re
 }
 
 export function main({ positionals, values }: Args): void {
-  const usage = 'usage: reviewkit work <run> --host claude|codex [--stage <stage> [--adopt]]'
+  const usage = 'usage: reviewkit work <run> --host claude|codex [--stage <stage>]'
   if (positionals.length !== 1) usageError(usage)
   const stage = values.stage
   if (stage !== undefined && (typeof stage !== 'string' || !isStage(stage))) usageError(`not a stage: ${stage}`)
-  const adopt = values.adopt === true
-  if (adopt && stage === undefined) usageError('--adopt needs --stage: the running stage to take over')
   const host = hostArg(values.host)
-  const session = sessionOf(values)
+  const session = sessionOf()
   const { db, repo, root, run } = openRun(positionals[0])
   try {
     // A headless stage session claims its own stages, by name, and no other.
     const pinned = pinnedStages(run)
     const wanted = (stage as Stage | undefined) ?? (pinned ? pinnedNext(db, run, pinned) ?? pinned[pinned.length - 1] : undefined)
     if (wanted !== undefined) guardPinned(run, wanted, 'begin')
-    print(withRevertCheck(db, repo, positionals[0], claim(db, repo, root, positionals[0], { host, session, stage: wanted, adopt })))
+    print(withRevertCheck(db, repo, positionals[0], claim(db, repo, root, positionals[0], { host, session, stage: wanted })))
   } catch (error) {
     if (!(error instanceof Refused)) throw error
     console.error(`reviewkit work refused: ${error.message}`)
@@ -531,7 +510,7 @@ export function submit({ positionals, values }: Args): void {
   const noClaim = values['no-claim'] === true
   if (noClaim && values.host !== undefined) usageError('--no-claim claims nothing, so it takes no --host')
   const host = noClaim ? undefined : hostArg(values.host)
-  const session = sessionOf(values)
+  const session = sessionOf()
   const { db, repo, run, root } = openRun(id)
   try {
     try { guardPinned(run, stage, 'done') } catch (error) {

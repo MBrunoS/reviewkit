@@ -54,18 +54,18 @@ describe('a delivered run in the TUI', () => {
   })
 
   it('says it waits for you, and for what, never that it runs', () => {
-    const waiting = progress({ activity: 'waiting', waitingFor: 'reviewer', waitingReason: '2 issue drafts' })
-    expect(runLine(waiting, Date.now())).toEqual({ text: 'Delivered in 20m 00s · waiting for you: 2 issue drafts', tone: 'warn' })
-    expect(deliveredLines(waiting)).toEqual([expect.stringContaining('Closeout needs you for 2 issue drafts')])
+    const waiting = progress({ activity: 'waiting', waitingFor: 'reviewer', waitingReason: 'the final report does not render: no intent.md' })
+    expect(runLine(waiting, Date.now())).toEqual({ text: 'Delivered in 20m 00s · waiting for you: the final report does not render: no intent.md', tone: 'warn' })
+    expect(deliveredLines(waiting)).toEqual(["Closeout couldn't finish it: the final report does not render: no intent.md. F tries again; x cancels it, keeping its work."])
     // Delivered before the CLI settled it: closeout is left, and F may finish it.
     expect(runLine(progress(), Date.now()).text).toBe('Delivered in 20m 00s · waiting for you: closeout')
-    expect(deliveredLines(progress())).toEqual([expect.stringContaining('F finishes it if nothing needs you')])
+    expect(deliveredLines(progress())).toEqual(['Only closeout is left: F finishes it.'])
     // More than closeout left (a hand-off to run): not delivered, so the line says what runs.
     const handoff = progress({ run: { ...progress().run, deliveredAt: undefined }, stages: [stage('report', 'done', 10, 20), stage('handoff', 'running', 20)] })
     expect(runLine(handoff, Date.parse(T(25))).text).toBe('Running handoff · 25m 00s')
     expect(deliveredLines(handoff)).toEqual([])
     const confirm = progress({ run: { ...progress().run, deliveredAt: undefined }, activity: 'waiting', waitingFor: 'confirmation', waitingReason: 'confirm the estimate', stages: [stage('plan', 'pending')] })
-    expect(runLine(confirm, Date.parse(T(5))).text).toBe('Waiting for you: confirm the estimate, in the agent session · 5m 00s')
+    expect(runLine(confirm, Date.parse(T(5))).text).toBe('Waiting for you: confirm the estimate; x cancels it · 5m 00s')
   })
 
   it('reads a stale run as expired', () => {
@@ -78,7 +78,7 @@ describe('a delivered run in the TUI', () => {
     expect(waitsForYou({ state: 'active', deliveredAt: T(20) })).toBe('closeout')
     expect(waitsForYou({ state: 'active' })).toBeUndefined()
     // A question asked mid-review is no closeout.
-    expect(waitsForYou({ state: 'active', waitingFor: 'reviewer' })).toBe('your answer, in the agent session')
+    expect(waitsForYou({ state: 'active', waitingFor: 'reviewer' })).toBe('your answer')
     expect(waitsForYou({ state: 'finished', deliveredAt: T(20) })).toBeUndefined()
     expect(runState({ state: 'active', deliveredAt: T(20) })).toBe('waiting for you')
     expect(runState({ state: 'active', waitingFor: 'confirmation' })).toBe('waiting for you')

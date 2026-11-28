@@ -263,7 +263,7 @@ export function openDb(path: string): Db {
         `)
         if (version < RUN_SETUP_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_pid INTEGER')
         if (version < SETUP_SCOPE_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_scope TEXT')
-        // Stages begun before attempts have none: a new begin binds one, and work --adopt takes over a running one.
+        // Stages begun before attempts have none: a new begin binds one.
         if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec(`
           ALTER TABLE stages ADD COLUMN attempt TEXT;
           ALTER TABLE stages ADD COLUMN claimed_by TEXT;

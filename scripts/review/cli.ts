@@ -72,9 +72,9 @@ const END_ROW: HelpRow = { name: 'run cancel|finish', summary: 'cancel a run and
 
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
-    usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…`,
-    summary: 'start a review of a PR, a commit, a range or uncommitted work',
-    audience: 'user',
+    usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…`,
+    summary: 'set up a run of a PR, a commit, a range or uncommitted work; until #161 nothing runs it but the headless launcher',
+    audience: 'agent',
     details: [
       'Which review fits which change: docs/choosing-a-review.md',
       '',
@@ -101,10 +101,10 @@ export const RUN_COMMANDS: Record<string, Command> = {
       'Once the report is delivered (with none, a run that needs nothing more from you finishes then):',
       '  --post                        you asked to post it on the PR: closeout lists the post until it is sent',
       '',
-      'Set by the review skills:',
-      '  --host claude|codex, --session <uuid>',
+      'Set by the headless launcher:',
+      '  --host claude|codex',
     ],
-    options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, post: flag, host: value, exclude: values, session: value },
+    options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, post: flag, host: value, exclude: values },
     load: () => import('./run-start'),
   },
   cancel: {
@@ -120,20 +120,6 @@ export const RUN_COMMANDS: Record<string, Command> = {
     audience: 'user',
     row: END_ROW,
     load: () => import('./run-finish'),
-  },
-  wait: {
-    usage: 'run wait <run> [--session <uuid>] --reason confirmation|reviewer [--why <what for>]',
-    summary: 'record a wait for confirmation or reviewer input, and what it waits for',
-    audience: 'agent',
-    options: { session: value, reason: value, why: value },
-    load: async () => ({ main: (await import('./run-start')).wait }),
-  },
-  resume: {
-    usage: 'run resume <run> [--session <uuid>] [--recover <previous-session|unowned>]',
-    summary: 'resume a waiting run or recover ownership',
-    audience: 'agent',
-    options: { session: value, recover: value },
-    load: async () => ({ main: (await import('./run-start')).resume }),
   },
 }
 
@@ -181,7 +167,7 @@ const SEND_ROW: HelpRow = { name: 'post|issue', summary: 'show what a PR comment
 
 export const COMMANDS: Record<string, Command | CommandGroup> = {
   run: {
-    usage: 'run <start|cancel|finish|wait|resume> [options]',
+    usage: 'run <start|cancel|finish> [options]',
     summary: 'start or manage a review run',
     subcommands: RUN_COMMANDS,
   },
@@ -341,17 +327,17 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     load: () => import('./cleanup'),
   },
   work: {
-    usage: 'work <run> --host claude|codex [--stage <stage> [--adopt]] [--session <uuid>]',
+    usage: 'work <run> --host claude|codex [--stage <stage>]',
     summary: 'claim a ready stage: begin it and return its spec and evidence, or why none can begin',
     audience: 'agent',
-    options: { host: value, stage: value, adopt: flag, session: value },
+    options: { host: value, stage: value },
     load: () => import('./work'),
   },
   submit: {
-    usage: 'submit <run> <stage> --attempt <id> [--model <id>] [--inline-reason <why>] (--host claude|codex | --no-claim) [--session <uuid>]',
+    usage: 'submit <run> <stage> --attempt <id> [--model <id>] [--inline-reason <why>] (--host claude|codex | --no-claim)',
     summary: "check a claimed stage's output, complete it, and claim the next",
     audience: 'agent',
-    options: { attempt: value, model: value, 'inline-reason': value, host: value, 'no-claim': flag, session: value },
+    options: { attempt: value, model: value, 'inline-reason': value, host: value, 'no-claim': flag },
     load: async () => ({ main: (await import('./work')).submit }),
   },
   next: {
@@ -368,7 +354,7 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     'stage done': { usage: 'stage done <run> <stage> [--model <id>] [--attempt <id>]', summary: 'complete a stage once its output is written', audience: 'agent' },
     'stage skip': { usage: 'stage skip <run> <stage>… --reason <why>', summary: 'skip stages, saying why', audience: 'agent' },
   }, {
-    options: { reason: value, json: flag, host: value, model: value, session: value, attempt: value },
+    options: { reason: value, json: flag, host: value, model: value, attempt: value },
     load: () => import('./stage'),
   }),
   evidence: withForms({
@@ -499,7 +485,7 @@ export function helpText({ audience = 'user', all = false }: { audience?: Audien
     'usage: reviewkit <command> [args]',
     ...(audience === 'agent' && !all ? ['', ...plumbing] : [
       // One line, right above the list, so every command a person types still fits one 24-line screen.
-      'Run /review <N> in Claude Code or $review <N> in Codex. Which fits: docs/choosing-a-review.md',
+      'Review a PR: reviewkit review <N> --headless. Which fits: docs/choosing-a-review.md',
       ...user,
       ...(all ? ['', ...plumbing] : []),
     ]),
