@@ -193,7 +193,7 @@ describe('the bundled CLI', () => {
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
       'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
-      'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
+      'guide agent', 'guide run', 'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
       'run wait', 'run resume', 'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',
@@ -1463,6 +1463,27 @@ describe('a run, through the CLI', () => {
     expect(listed).toMatchObject({ run: r.id, checks: [{ id: 'M1', status: 'fail', note: 'Two tasks.', from: 'recorded', by: { via: 'Codex' } }] })
     // Never in the run's files.
     expect(JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8')).manualChecks[0]).not.toHaveProperty('result')
+  })
+
+  it('prints the guide, and the prompt that hands a run to your agent, and closeout and run finish point to it (#158)', () => {
+    const guide = run('guide', 'agent')
+    expect(guide.status, guide.stderr).toBe(0)
+    expect(guide.stdout).toMatch(/^ReviewKit \S+: discussing a review in your agent \(reviewkit guide agent\)\n/)
+    expect(run('guide', 'agent', 'extra').status).toBe(2)
+    expect(run('guide').status).toBe(2)
+    const r = seedRun(env.REVIEWKIT_STATE_DB!, repo, codeReview())
+    const prompt = run('guide', 'run', r.id)
+    expect(prompt.status, prompt.stderr).toBe(0)
+    expect(prompt.stdout).toMatch(new RegExp(`^ReviewKit run ${r.id}: PR #7 in a local repository with no origin, checked out at `))
+    expect(prompt.stdout.trimEnd().split('\n').at(-1)).toBe("Use the ReviewKit skill. If you don't have it, run `reviewkit guide agent` first.")
+    expect(run('guide', 'run', r.id, '--with-report').stdout).toContain("The report, for a session that can't run reviewkit:")
+    const closeout = run('closeout', r.id)
+    expect(closeout.status, closeout.stderr).toBe(0)
+    expect(closeout.stdout.trimEnd().split('\n').at(-1)).toBe(`Discuss it in Claude or Codex: \`reviewkit guide run ${r.id}\` prints a prompt to paste.`)
+    const active = seed()
+    const early = run('guide', 'run', active.id)
+    expect(early.status).toBe(1)
+    expect(early.stderr).toContain(`run ${active.id} has no report yet`)
   })
 
   it('posts a review and files an issue draft only with the token of the text it printed, once, through gh (#158)', () => {

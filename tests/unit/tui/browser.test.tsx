@@ -245,6 +245,48 @@ describe('copying findings', () => {
   })
 })
 
+describe('handing the review to your agent (#158)', () => {
+  it('copies the prompt with a, offers it with the report in the palette, and says what to do with it', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const asked: { id: string; withReport?: boolean }[] = []
+    const withPrompt = { ...source, agentPrompt: (id: string, withReport?: boolean) => { asked.push({ id, withReport }); return `ReviewKit run ${id}: PR #7\nUse the ReviewKit skill.${withReport ? '\n\nthe report' : ''}` } }
+    const copied: { text: string; name: string }[] = []
+    const app = render(<App source={withPrompt} initial={{ pr: 7 }} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return copied.length === 1 ? { program: 'wl-copy' } : { file: `/tmp/${name}` } }} />)
+    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+    await settle()
+    app.stdin.write('a')
+    await settle()
+    expect(frame()).toContain('Copied. Paste it into Claude or Codex.')
+    expect(copied[0]).toEqual({ text: 'ReviewKit run 7-1: PR #7\nUse the ReviewKit skill.', name: 'reviewkit-7-1-prompt.txt' })
+    for (const key of [':', ...'with the report', KEY.enter]) { app.stdin.write(key); await settle() }
+    expect(asked.at(-1)).toEqual({ id: '7-1', withReport: true })
+    expect(copied[1].text).toContain('the report')
+    expect(copied[1].name).toBe('reviewkit-7-1-prompt-with-report.txt')
+    expect(frame()).toContain('Copied via OSC 52. Paste it into Claude or Codex')
+    app.unmount()
+  })
+
+  it('says why it can\'t: nothing to point at, or no agent on PATH for A', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const bare = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    await settle()
+    bare.stdin.write('a')
+    await settle()
+    expect(stripVTControlCharacters(bare.lastFrame() ?? '')).toContain("can't hand it to your agent: there is no installation to point an agent at")
+    bare.unmount()
+    const path = process.env.PATH
+    process.env.PATH = '/nonexistent-reviewkit-path'
+    try {
+      const app = render(<App source={{ ...source, agentPrompt: () => 'prompt' }} initial={{ pr: 7 }} size={SIZES[0]} />)
+      await settle()
+      app.stdin.write('A')
+      await settle()
+      expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('neither claude nor codex is on PATH: a copies the prompt to paste')
+      app.unmount()
+    } finally { process.env.PATH = path }
+  })
+})
+
 describe('copying the other tabs', () => {
   it('copies the selected row with c and the whole tab with C on the reading guide and the hand-off, and the palette runs the same', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])

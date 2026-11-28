@@ -12,13 +12,19 @@
  * cancel, finish or hand back a run (run-commands.tsx). `p`, `P` and `i` post
  * a finding or the review on the PR, or file an issue draft (#158): each
  * shows exactly what `reviewkit post|issue` would send, and sends that only
- * on `y`, with the token of the text on screen.
+ * on `y`, with the token of the text on screen. `a` copies the short prompt
+ * that hands the review to your own agent (`reviewkit guide run`), and `A`
+ * opens Claude Code or Codex here with it, then comes back (#158).
  */
 import { useRef, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import stringWidth from 'string-width'
 import { checkoutFile, openInEditor } from '../editor'
 import { copiedMessage } from '../clipboard'
+import { launchAgent } from '../../review/agent-guide'
+import { onPath } from '../../review/proc'
+import { withoutSession } from '../../review/process-group'
+import type { Host } from '../../review/settings'
 import { findingCounts, layoutOf, mergedFindingMarkdown, mergedFindingsMarkdown, mergedTitle, safeText, subjectText, verdictOf, wrap, type Review } from '../model'
 import type { OpenedTarget, ReviewSource, RunSummary, SendPreview, SendRequest } from '../source'
 import { ACCENT, C, MUTED, riskTone, TONE } from '../theme'
@@ -57,7 +63,15 @@ export const ACTIONS = [
 export const LOCAL_ACTIONS = [
   { key: 'c', does: 'copy the selected row as Markdown' },
   { key: 'C', does: 'copy the whole tab as Markdown' },
+  { key: 'a', does: 'copy the prompt that hands the review to your agent (reviewkit guide run)' },
+  { key: 'A', does: 'open Claude Code or Codex here with that prompt, then come back' },
 ] as const
+
+/** The agents `A` can open, in the order it offers them. */
+const AGENTS: { host: Host; name: string; key: string }[] = [
+  { host: 'claude', name: 'Claude Code', key: 'c' },
+  { host: 'codex', name: 'Codex', key: 'x' },
+]
 
 const KINDS = [
   { key: 'c', kind: 'contradicted', ask: 'Where the code handles it, as path:line (required)' },
@@ -84,6 +98,7 @@ type Mode =
   | { name: 'note'; run: string; check: string; status: 'pass' | 'fail' | 'skip'; ask: string; text: string }
   | { name: 'reason'; on: DecideOn; action: 'file' | 'dismiss'; kind?: string; ask: string; text: string }
   | { name: 'preview'; request: SendRequest; preview: SendPreview; top: number }
+  | { name: 'agent'; run: string; hosts: Host[] }
 
 /** A draft a finding links to: `issues/<name>.md` in its `draft` text. */
 const DRAFT = /issues\/([A-Za-z0-9_][\w.-]*\.md)/
@@ -384,6 +399,57 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       .finally(() => setBusy(false))
   }
 
+  /**
+   * The run `a` and `A` hand to your agent: on Runs, the selected run; else a
+   * delivered run still going (closeout is all that's left of it), else the
+   * newest finished one.
+   */
+  const handRun = tabName === RUNS ? selected && target.runs.find((run) => run.id === selected.id)
+    : commandRun?.deliveredAt ? commandRun : target.latest?.run
+  /** Why a and A can't hand the review over, or undefined. */
+  const unhandable = !source.agentPrompt ? 'there is no installation to point an agent at'
+    : !handRun ? (tabName === RUNS ? 'select a run' : 'no finished or delivered run yet')
+      : handRun.state !== 'finished' && !handRun.deliveredAt ? `run ${handRun.id} has no report yet` : undefined
+  const promptOf = (withReport: boolean): string | undefined => {
+    if (unhandable || !handRun || !source.agentPrompt) { setMessage({ text: `can't hand it to your agent: ${unhandable}`, tone: 'warn' }); return undefined }
+    try {
+      return source.agentPrompt(handRun.id, withReport)
+    } catch (error) {
+      setMessage({ text: `refused: ${(error as Error).message}`, tone: 'bad' })
+      return undefined
+    }
+  }
+  /** `a`: the prompt, to paste into Claude or Codex: a desktop app, a CLI or a web session. */
+  const copyPrompt = (withReport = false) => {
+    const text = promptOf(withReport)
+    if (text === undefined || !handRun) return
+    const result = copy(text, `reviewkit-${handRun.id}-prompt${withReport ? '-with-report' : ''}.txt`)
+    setMessage({ text: result.program ? 'Copied. Paste it into Claude or Codex.' : `Copied via OSC 52. Paste it into Claude or Codex · also in ${result.file}`, tone: 'good' })
+  }
+  /** `A`: the agents on PATH; with two, ask which. */
+  const startAgent = () => {
+    if (unhandable || !handRun) return setMessage({ text: `can't hand it to your agent: ${unhandable}`, tone: 'warn' })
+    const hosts = AGENTS.filter(({ host }) => onPath(host)).map(({ host }) => host)
+    if (!hosts.length) return setMessage({ text: 'neither claude nor codex is on PATH: a copies the prompt to paste', tone: 'warn' })
+    if (hosts.length === 1) return void openAgent(hosts[0], handRun.id)
+    setMode({ name: 'agent', run: handRun.id, hosts })
+  }
+  const openAgent = async (host: Host, run: string) => {
+    let prompt: string
+    try {
+      prompt = source.agentPrompt!(run)
+    } catch (error) {
+      return setMessage({ text: `refused: ${(error as Error).message}`, tone: 'bad' })
+    }
+    // The agent is the person's, in their own session: not this TUI's child, so nothing it records reads as the TUI's.
+    const env = withoutSession(process.env)
+    delete env.REVIEWKIT_ORIGIN
+    let problem: string | undefined
+    await suspendTerminal(() => { problem = launchAgent(host, prompt, source.root, env) })
+    setMessage(problem ? { text: problem, tone: 'bad' } : { text: `back from ${AGENTS.find((one) => one.host === host)!.name}` })
+    onReload()
+  }
+
   useInput((input, key) => {
     setMessage(undefined)
     // KeyHelp takes the keys while it is open.
@@ -433,6 +499,12 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       if (key.pageUp) return setMode({ ...mode, top: Math.max(0, mode.top - page) })
       if (input === 'g' || key.home) return setMode({ ...mode, top: 0 })
       return
+    }
+    if (mode.name === 'agent') {
+      setMode({ name: 'browse' })
+      if (key.ctrl || key.meta) return
+      const picked = AGENTS.filter(({ host }) => mode.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1))
+      return picked ? void openAgent(picked.host, mode.run) : setMessage({ text: 'no agent opened' })
     }
     if (mode.name === 'reopen') {
       setMode({ name: 'browse' })
@@ -515,6 +587,8 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       if (busy) return setMessage({ text: 'still busy with the last action' })
       return startIssue()
     }
+    if (input === 'a') return copyPrompt()
+    if (input === 'A') return startAgent()
     if (input === 'U' && tabName === 'Findings') {
       if (unreopenable) return setMessage({ text: `can't reopen here: ${unreopenable}`, tone: 'warn' })
       if (busy) return setMessage({ text: 'still recording the last decision' })
@@ -543,6 +617,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     if (runCommands.prompt) return runCommands.prompt
     if (mode.name === 'filter') return <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse>{' '}</Text><Text color={MUTED}>  enter keep · esc clear</Text></Text>
     if (mode.name === 'preview') return <Text><Text bold>{mode.preview.kind === 'post' ? 'Post exactly this?' : 'File exactly this?'}</Text> y {mode.preview.kind === 'post' ? 'post' : 'file'}<Text color={MUTED}> · ↑/↓ scroll · esc cancel</Text></Text>
+    if (mode.name === 'agent') return <Text><Text bold>Open run {mode.run} in:</Text> {AGENTS.filter(({ host }) => mode.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}> · any other key cancels</Text></Text>
     if (mode.name === 'reopen') return <Text><Text bold>Reopen it?</Text> Undoes your decision in run {mode.on.run}<Text color={MUTED}> · y reopen · any key keeps it</Text></Text>
     if (mode.name === 'result') return <Text><Text bold>{mode.check} result:</Text> {RESULTS.map((r) => `${r.key} ${r.status}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
     if (mode.name === 'note') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
@@ -572,6 +647,9 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       ...(tabName === RUNS ? [{ id: 'stages', label: selected ? `Show the stages of run ${selected.id}` : 'Show the stages of the selected run', key: 'enter', ...(selected ? {} : { reason: 'select a run' }), run: () => selected && onStages(selected.id) }] : []),
     ]),
     { id: 'post-review', label: 'Post the review on the PR', key: 'P', ...(reviewUnpostable ? { reason: reviewUnpostable } : {}), run: startPostReview },
+    { id: 'agent-prompt', label: 'Copy the prompt for your agent (Claude or Codex)', key: 'a', ...(unhandable ? { reason: unhandable } : {}), run: () => copyPrompt() },
+    { id: 'agent-prompt-report', label: 'Copy the prompt with the report (for a session without reviewkit)', ...(unhandable ? { reason: unhandable } : {}), run: () => copyPrompt(true) },
+    { id: 'agent-open', label: 'Open Claude Code or Codex here with the prompt', key: 'A', ...(unhandable ? { reason: unhandable } : {}), run: startAgent },
     ...runCommands.commands,
     { id: 'filter', label: 'Filter the rows', key: '/', run: () => setMode({ name: 'filter' }) },
     { id: 'editor', label: 'Open path:line in the editor', key: 'e', ...(selected?.location ? {} : { reason: 'no path:line here' }), run: () => void openEditor() },
@@ -622,7 +700,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       crumb={crumb}
       headerRight={headerRight}
       headerRightWidth={headerRightWidth}
-      mode={runCommands.asking || mode.name === 'reopen' || mode.name === 'preview' ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' || mode.name === 'result' || mode.name === 'note' ? 'DECIDE' : 'BROWSE'}
+      mode={runCommands.asking || mode.name === 'reopen' || mode.name === 'preview' || mode.name === 'agent' ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' || mode.name === 'result' || mode.name === 'note' ? 'DECIDE' : 'BROWSE'}
       keys={tabName === 'Findings' ? HELP.findings : tabName === RUNS ? HELP.runs : HELP.other}
       hide={hide}
       statusLeft={statusLeft}

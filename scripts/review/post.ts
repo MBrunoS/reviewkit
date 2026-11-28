@@ -168,6 +168,15 @@ function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review
   throw new Refused(`run ${run.id} has no report to send`)
 }
 
+/**
+ * The run's report as `post` starts from it, for a person to read where
+ * ReviewKit can't run: what `guide run <run> --with-report` carries (#158).
+ * Refuses as `post` does: a run without a report, or one a headless launcher holds.
+ */
+export function runReportText(db: Db, run: Run): string {
+  return reportOf(db, run, assertActionable(db, run, 'hand its report on')).text
+}
+
 /** Whether review.json is an export from before complete reviews (v0.7): its draft is report.md, as the finish skill posts it. */
 function olderExport(file: string): boolean {
   try {

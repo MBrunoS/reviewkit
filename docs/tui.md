@@ -112,6 +112,7 @@ The verdict of the newest finished run is in the header, with the risk, on every
 | Stages | The selected stage, as the pane under the stages has it | Every stage, under where the run is, its tokens and the revert check |
 | History | The selected review: what it reviewed, its findings now, then its runs | The reviews listed (as filtered), a review a line |
 | Usage | The selected row: a level or a stage's input tokens with its share and calls, a count of runs or findings out of the total | The whole tab, a row a line, with what it counts |
+| A review, `a` | The prompt that hands it to your agent ([Handing a review to your agent](#handing-a-review-to-your-agent)) | |
 | Start a review | The `run start` command, once there is a target; once the run is made, how to hand it to your agent | |
 | Settings | The selected setting as `path = value` (`stages.verifyFindings = true`), marked when not saved yet | Every setting on the tab |
 | In force | What `reviewkit settings` prints | The same |
@@ -130,6 +131,10 @@ On Manual checks (a code review's) or Hand-off (a QA run's), `m` records the sel
 ## Posting and filing issues
 
 `p` on Findings posts the selected finding on the PR, from the newest finished run that has it; `P`, on any tab, posts the newest finished review whole; `i` on a finding whose details name an issue draft files that draft. Each first shows exactly what would be sent, as `reviewkit post` or `reviewkit issue` prints it: where it goes, which findings it records as filed, an issue's title and label, then the text between `----- begin -----` and `----- end -----`, every character kept and every row wrapped to the pane by the columns the terminal draws (a CJK character or an emoji takes two, a tab its spaces to the next stop of 8), so nothing sent is cut off (`↑`/`↓` scroll). `y` sends that text, with that preview's token, so a text that changed since is refused rather than sent; `esc` sends nothing. It runs `reviewkit post` or `reviewkit issue` in a child process, so it posts or files as the CLI does, once, and the screen reads the result again ([Posting to the PR](finding-lifecycle.md#posting-to-the-pr)). A review that isn't of a PR has nothing to post on, and the keys and the palette say so.
+
+## Handing a review to your agent
+
+`a` copies the prompt that hands the review to your own agent, and says "Copied. Paste it into Claude or Codex.": paste it into a desktop app, a CLI or a web session. It's what `reviewkit guide run <run>` prints, for the review's delivered run still going, else its newest finished run; on Runs, the selected run. `A` opens `claude` or `codex` in this terminal with the prompt (with both on your PATH, it asks which), and the review is back when the agent exits; what the agent records then shows as its own. "Copy the prompt with the report", in the palette, adds the report itself, for a session that can't run `reviewkit` ([Discussing a review in your agent](your-agent.md)).
 
 ## Run commands
 

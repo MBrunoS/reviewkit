@@ -92,6 +92,13 @@ export function renderMain({ positionals, values }: Args): void {
 export function closeoutMain({ positionals }: Args): void {
   if (positionals.length !== 1) usageError('usage: reviewkit closeout <run|review.json>')
   const { review, reportPath } = readReview(positionals[0])
-  const command = parseRunId(positionals[0]) ? undefined : `reviewkit render '${resolve(positionals[0]).replaceAll("'", "'\\''")}'`
+  const run = parseRunId(positionals[0])
+  const command = run ? undefined : `reviewkit render '${resolve(positionals[0]).replaceAll("'", "'\\''")}'`
   process.stdout.write(closeoutLines(review, reportPath, command))
+  // A run, not a file: how to hand it to your own agent (#158).
+  if (run) console.log(handOffLine(positionals[0]))
 }
+
+/** The line closeout, `run finish` and a headless review end with: how to hand the run to your own agent (#158). */
+export const handOffLine = (id: string): string =>
+  `Discuss it in Claude or Codex: \`reviewkit guide run ${id}\` prints a prompt to paste.`

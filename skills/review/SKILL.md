@@ -1,6 +1,6 @@
 ---
 name: review
-description: Use when the user asks, in any words, to review or re-review code with ReviewKit, a pull request, this branch, a commit, a range or uncommitted changes, or to test one without a code review (QA) ("review PR 12", "review my changes before I commit", "I fixed it, review again", "I did the manual checks, here's what I found", "post the review"), or asks about ReviewKit's settings, a review's cost, its setup for this repository, or cleaning up reviews. Not for reviewing code the user hasn't asked to have reviewed.
+description: Use when the user asks, in any words, to review or re-review code with ReviewKit, a pull request, this branch, a commit, a range or uncommitted changes, or to test one without a code review (QA) ("review PR 12", "review my changes before I commit", "I fixed it, review again", "I did the manual checks, here's what I found", "post the review"), or asks about ReviewKit's settings, a review's cost, its setup for this repository, or cleaning up reviews. Not for reviewing code the user hasn't asked to have reviewed, nor for a pasted ReviewKit run prompt ("ReviewKit run 42-3 …"): the reviewkit skill discusses that one.
 argument-hint: [<pr-number> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--finish] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--exclude <glob>]… [--post] | settings | cost <pr> | cancel <run> | clean
 ---
 

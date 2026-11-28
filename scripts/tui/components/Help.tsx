@@ -99,6 +99,8 @@ export const KEYS: readonly Key[] = [
   { keys: 'm', does: 'manual: on Manual checks or Hand-off, record the selected check\'s result (pass, fail or skip) and a note', on: ['report'] },
   { keys: 'p / P', does: 'post: the selected finding, or the newest finished review, on the PR; shows exactly what it sends, and y sends that', on: ['report'] },
   { keys: 'i', does: 'issue: file the issue draft the selected finding links to; shows exactly what it files, and y files that', on: ['report'] },
+  { keys: 'a', does: 'copy the prompt that hands the review to your agent: paste it into Claude or Codex (reviewkit guide run)', on: ['report'] },
+  { keys: 'A', does: 'open Claude Code or Codex here with that prompt; the review is back when it exits', on: ['report'] },
   { keys: 'x', does: 'run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first', on: ['history', 'report', 'progress'] },
   { keys: 'F', does: 'run finish: finish a delivered run that needs nothing more from you; asks first, and says why when it can\'t', on: ['history', 'report', 'progress'] },
   { keys: 'R', does: 'resume: copy and show the line that hands the run back to your agent', on: ['history', 'report', 'progress'] },

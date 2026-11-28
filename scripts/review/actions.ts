@@ -43,7 +43,7 @@ export interface RunAction extends ActionOrigin {
  * The environment variables each host sets in its agent's shell. Claude Code
  * sets `CLAUDECODE=1`; Codex sets `CODEX_SANDBOX` (or, with network off,
  * `CODEX_SANDBOX_NETWORK_DISABLED`) and `CODEX_THREAD_ID` in its shell tool's
- * commands. docs/your-agent.md lists them; keep both in step.
+ * commands. docs/finding-lifecycle.md ("Who recorded it") lists them; keep both in step.
  */
 const HOST_ENV: Record<Host, readonly string[]> = {
   claude: ['CLAUDECODE'],

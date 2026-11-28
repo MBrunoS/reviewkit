@@ -67,6 +67,9 @@ const values = { type: 'string', multiple: true } as const
 /** Level overrides. `--quick` stays one release as a deprecated alias for `--lite`, and no help mentions it. */
 const levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick: flag } as const
 
+/** `reviewkit help`'s one row for ending a run: cancel it, or finish a delivered one. */
+const END_ROW: HelpRow = { name: 'run cancel|finish', summary: 'cancel a run and keep its work, or finish a delivered one that needs nothing' }
+
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
     usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…`,
@@ -108,12 +111,14 @@ export const RUN_COMMANDS: Record<string, Command> = {
     usage: 'run cancel <run>',
     summary: 'cancel a run and keep its work',
     audience: 'user',
+    row: END_ROW,
     load: async () => ({ main: (await import('./run-start')).cancel }),
   },
   finish: {
     usage: 'run finish <run>',
     summary: 'finish a delivered review that needs nothing more from you',
     audience: 'user',
+    row: END_ROW,
     load: () => import('./run-finish'),
   },
   wait: {
@@ -171,6 +176,8 @@ const DECISION_ROW: HelpRow = { name: 'finding file|dismiss|reopen', summary: 'r
 /** `reviewkit help`'s one row for a finished review's two views. */
 const SHOW_ROW: HelpRow = { name: 'report --show|--html', summary: 'print a finished review, even after cleanup, or write it as a web page' }
 /** `reviewkit help`'s one row for sending a review's text to GitHub. */
+/** `reviewkit help`'s one row for handing a review to your own agent. */
+const GUIDE_ROW: HelpRow = { name: 'guide agent|run', summary: 'hand a review to your agent: the prompt to paste, and what the agent needs' }
 const SEND_ROW: HelpRow = { name: 'post|issue', summary: 'show what a PR comment or an issue would say; --confirm <token> sends it' }
 
 export const COMMANDS: Record<string, Command | CommandGroup> = {
@@ -272,6 +279,13 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { confirm: value, json: flag },
     load: async () => ({ main: (await import('./post')).issueMain }),
   },
+  guide: withForms({
+    'guide agent': { usage: 'guide agent', summary: 'what an agent needs to discuss and act on a review, for this version', audience: 'user', row: GUIDE_ROW },
+    'guide run': { usage: 'guide run <run> [--with-report]', summary: 'the short prompt that hands a run to your agent; --with-report adds the report', audience: 'user', row: GUIDE_ROW },
+  }, {
+    options: { 'with-report': flag },
+    load: async () => ({ main: (await import('./agent-guide')).guideMain }),
+  }),
   check: {
     usage: 'check <config|review|report|trace> [options]',
     summary: "validate a repo's .reviewkit/ files, or a run's review.json, report.md or session logs",

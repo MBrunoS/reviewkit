@@ -39,6 +39,25 @@ describe('plan', () => {
     expect(paths).toContain(join(env.configDir, 'settings.json'))
   })
 
+  it('offers the reviewkit skill (#158): installed for both hosts by default, left out when declined, and removed by a re-run that declines it', () => {
+    const { env, choices } = sandbox()
+    const links = (c: Choices) => plan(c, env).map((a) => a.path).filter((path) => path.endsWith('/reviewkit') && !path.startsWith(choices.binDir))
+    expect(choices.agentSkill).toBe(true)
+    expect(links(choices)).toEqual([join(env.claudeDir, 'skills', 'reviewkit'), join(env.agentsSkillsDir, 'reviewkit')])
+    expect(links({ ...choices, agentSkill: false })).toEqual([])
+    applyPlan(plan(choices, env), choices, env)
+    expect(lstatSync(join(env.claudeDir, 'skills', 'reviewkit')).isSymbolicLink()).toBe(true)
+    const declined = { ...choices, agentSkill: false }
+    const result = applyPlan(plan(declined, env), declined, env)
+    expect(result.find((r) => r.path === join(env.claudeDir, 'skills', 'reviewkit'))?.outcome).toBe('removed')
+    expect(existsSync(join(env.agentsSkillsDir, 'reviewkit'))).toBe(false)
+    expect(existsSync(join(env.agentsSkillsDir, 'review'))).toBe(true)
+    // The answer is kept for the next run; a manifest from before it was asked reads as yes.
+    expect(startingChoices(readManifest(env)?.choices, env, { claude: true, codex: true }).agentSkill).toBe(false)
+    const { agentSkill: _, ...older } = choices
+    expect(startingChoices(older, env, { claude: true, codex: true }).agentSkill).toBe(true)
+  })
+
   it('never installs named agents; model choices stay in settings', () => {
     const { env, choices } = sandbox()
     const actions = plan(choices, env)

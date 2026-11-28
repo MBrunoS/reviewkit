@@ -10,6 +10,7 @@ import { LEVEL_FLAGS, levelOverride, type ReviewLevel } from './depth'
 import { parseRunId } from './runs'
 import { levelTraits } from './profiles'
 import { repoRoot } from './run-context'
+import { handOffLine } from './delivery'
 import { HeadChanged, startReview } from './run-start'
 import { dbPath } from './repo'
 import { sectionBody } from './markdown'
@@ -428,7 +429,8 @@ export async function main({ positionals, values }: Args): Promise<void> {
     const incomplete = 'complete' in result && result.complete === false ? ' — incomplete: required work was not done; see "Not checked" in the report' : ''
     const message = (result.status === 'created' ? `PR #${pr} (run ${result.run})`
       : `PR #${pr}: ${description} already exists for ${result.head}${result.run ? ` (run ${result.run})` : ''}`) + incomplete
-    console.log(values.json ? JSON.stringify(result) : [message, result.report, result.review].filter(Boolean).join('\n'))
+    // A run made here can be handed to your agent once its report is drafted (#158).
+    console.log(values.json ? JSON.stringify(result) : [message, result.report, result.review, result.run && handOffLine(result.run)].filter(Boolean).join('\n'))
   })
 }
 

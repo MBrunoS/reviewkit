@@ -73,7 +73,7 @@ function ensureDir(dir: string, created: Set<string>, dryRun: boolean) {
   for (const d of missing) created.add(d)
 }
 
-export function applyPlan(actions: Action[], choices: Choices, env: Env, opts: { dryRun?: boolean } = {}): Result[] {
+export function applyPlan(actions: Action[], choices: SavedChoices, env: Env, opts: { dryRun?: boolean } = {}): Result[] {
   const dryRun = Boolean(opts.dryRun)
   const prev = readManifest(env)
   const recorded = new Map((prev?.files ?? []).map((f) => [f.path, f]))

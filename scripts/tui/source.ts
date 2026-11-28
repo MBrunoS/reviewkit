@@ -29,6 +29,7 @@ import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewF
 import { runGroup, withoutSession } from '../review/process-group'
 import { actionsOf, actionText, originText } from '../review/actions'
 import { recordCheckResult, withRecorded, type CheckResultStatus } from '../review/manual'
+import { agentPrompt } from '../review/agent-guide'
 import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
 /** One run, as the run picker lists it: a finished review (the rows of `reviewkit status`), or one still going. */
@@ -200,6 +201,12 @@ export interface ReviewSource {
    * moves. Absent where nothing else writes (a fixture).
    */
   changeMark?(): string
+  /**
+   * The prompt that hands a run to your own agent (#158), as `reviewkit guide
+   * run <id> [--with-report]` prints it. Throws for a run without a report.
+   * Absent where there's no installation to point at (a fixture).
+   */
+  agentPrompt?(id: string, withReport?: boolean): string
   close(): void
 }
 
@@ -596,6 +603,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     overview: () => repoOverview(db, repo),
     // Changes when another connection commits, never for this one's own writes: those reload as they happen.
     changeMark: () => String((db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version),
+    agentPrompt: (id, withReport = false) => agentPrompt(db, known(id), { withReport }),
     close: () => db.close(),
   }
 }
@@ -696,6 +704,7 @@ export function safeSource(source: ReviewSource): ReviewSource {
     } : {}),
     ...(source.overview ? { overview: () => clean(() => source.overview!()) } : {}),
     ...(source.changeMark ? { changeMark: () => source.changeMark!() } : {}),
+    ...(source.agentPrompt ? { agentPrompt: (id: string, withReport?: boolean) => clean(() => source.agentPrompt!(id, withReport)) } : {}),
     close: () => source.close(),
   }
 }

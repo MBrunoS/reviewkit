@@ -47,7 +47,8 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs, and scripts/
 | `tests/unit/tui/history-settings.test.tsx` | History, settings and doctor rendered at 100×30 and 60×20 over the `reviews-v0.8` fixture runs: status's columns and the profile's label, the filter, the settings in force, the doctor's checks while running and done, `?` on every screen, and the keys between the screens. Then against the CLI: the settings `reviewkit settings` prints, the checks `reviewkit doctor --json` prints, and nothing written |
 | `tests/unit/tui/bundle.test.ts` | No Ink, React or Yoga in `dist/reviewkit.mjs`, plain commands without `dist/reviewkit-tui.mjs`, and a generous startup budget for `status` and `--help` |
 | `tests/unit/tui/pty.test.ts` | The built TUI in a pseudo-terminal (`pty-driver.py`, python3): the alternate screen left on `q` and Ctrl-C with the terminal modes restored, `$EDITOR` at `path:line`, `NO_COLOR`, plain `reviewkit` with `TERM=dumb` or `CI`, escape sequences in review text never reaching the terminal, the start wizard from plain `reviewkit` in a repository with no review through to a started run, and every screen (report, history, run progress, settings and doctor, the start wizard, and `?` on each) on a finished run and a run still going that the CLI made. Skipped, with a warning, where there is no python3 or pseudo-terminal |
-| `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder |
+| `tests/unit/review/agent-guide.test.ts` | Handing a review to your agent (#158): the prompt for a finished and a delivered run (absolute and relative paths, a file the workspace lost, a quoted path, the CLI, the skill line), `--with-report`, the refusal without a report; the guide's version, every `reviewkit` command it names existing with its flags, the lifecycle it forbids, and its rules; the skill only pointing at the guide; whether the skill is installed: missing, a link, a copy, another version's, the plugin's |
+| `tests/unit/install/install.test.ts` | The installer's plan, and a full install, re-run, change and uninstall, all in a temp folder; the reviewkit skill offered, declined and removed by a re-run (#158) |
 
 The sample config in `tests/fixtures/review-config.json` exercises every config field: extra path kinds, signal rules, a mobile root and revert check runner overrides.
 
@@ -70,7 +71,8 @@ The skills are prose. A review is still the real test, but `reviewkit check trac
 - **Mechanical rules beat prose rules.** Agents reliably downgrade findings to softer buckets late in a long session. When a rule matters, make a script check it, as `check report` does for the removed-behaviour count.
 - **Keep the plan blind.** Nothing may read the PR's tests before `plan.md` exists. That's why the plan runs first in the main session. `check trace` reports a read that breaks it.
 - **Project-specific knowledge goes in `.reviewkit/project.md`,** never in a skill. The skills stay generic, with defaults that work when the file is missing.
-- **A new skill folder** must be added to `SKILLS` in `scripts/install/plan.ts`, and, for a public entry point, given an `agents/openai.yaml`.
+- **A new skill folder** is installed with no change elsewhere: the installer links every `skills/*/SKILL.md` folder (`skillsInRepo` in `scripts/install/plan.ts`), and the plugins ship `skills/`. A public entry point needs an `agents/openai.yaml`.
+- **The reviewkit skill stays a pointer.** What the agent you hand a review to may do lives in `agentGuide` (`scripts/review/agent-guide.ts`), which `reviewkit guide agent` prints; `skills/reviewkit/SKILL.md` only says to run it. Change the guide, not the skill, and `agent-guide.test.ts` checks every command it names.
 
 ## Checking a review's logs
 
