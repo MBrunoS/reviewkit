@@ -58,9 +58,6 @@ export function outcomeOf(item: TestingCase, checks: ManualCheck[]): Outcome {
   return check.result?.status === 'fail' ? 'failed' : check.result?.status === 'pass' ? 'worked' : 'person'
 }
 
-/** A case's outcome in words ("Failed", "Worked", "Couldn't tell", …), as the report's Result column starts. */
-export const caseOutcome = (item: TestingCase, checks: ManualCheck[]): string => OUTCOME_WORDS[outcomeOf(item, checks)]
-
 const cases = (review: Review) => review.testing?.cases ?? []
 const checks = (review: Review) => review.manualChecks ?? []
 const byRisk = <T extends { risk: string }>(items: T[]) => [...items].sort((a, b) => RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk))
@@ -296,13 +293,7 @@ export const TESTING_REPORT: ReportView = {
   // An empty SARIF run reads as clean, and uploading one can close earlier ReviewKit alerts.
   exportRefusal: (format) => format === 'github-check' ? undefined
     : `reviewkit export: --${format} carries code findings; a ${TESTING_NAME} review has none. Use render, closeout or --github-check.`,
-  pageLabels: (review) => ({
-    heading: testingHeading(review).replace(/^# /, '').replace(/, $/, '').replace(/\\([\\`*_[\]|])/g, '$1').replace(/&(amp|lt|gt);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>' })[e]!),
-    verdict: testingOutcome(review),
-    notCodeReview: NOT_A_CODE_REVIEW,
-  }),
   layout: 'cases',
-  pageLayout: { purposeRow: `${TESTING_NAME}: the change tried on the running app`, summary: 'What it should do', checks: 'Hand-off checklist', verdictClass: 'qa' },
   outcome: (review) => ({
     text: `${TESTING_NAME}, not a code review · ${testingOutcome(review)}`,
     failed: (review.testing?.cases ?? []).some((c) => outcomeOf(c, review.manualChecks ?? []) === 'failed') ||

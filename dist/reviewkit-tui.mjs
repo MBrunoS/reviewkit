@@ -11042,10 +11042,22 @@ var init_target = __esm({
 });
 
 // scripts/review/skip-reasons.ts
-var SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A;
+function skipKind(reason) {
+  if (!reason) return "other";
+  if (reason === EXECUTE_NOT_NEEDED) return "on-demand";
+  if (reason === NEARBY_NO_LEADS) return "no-leads";
+  if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
+  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === SECOND_EXPLAIN_MODELS || reason.startsWith("subagents are off")) return "settings";
+  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN) return "headless";
+  if (reason === TRIVIAL) return "trivial";
+  return "other";
+}
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
+    EXECUTE_NOT_NEEDED = "Standard: the audit left no untested high-risk case";
+    NEARBY_NO_LEADS = "no nearby leads";
     SETTINGS_OFF = "turned off in your reviewkit settings";
     NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
     TURNED_OFF = "turned off";
@@ -11053,6 +11065,10 @@ var init_skip_reasons = __esm({
     HEADLESS_CODEX_SECOND_EXPLAIN = "headless Codex cannot dispatch a distinct explainer model";
     HEADLESS_NO_PR_CODE = "headless review does not run PR code";
     HEADLESS_PHASE_A = "headless Phase A";
+    BUDGET_SPENT = "review budget spent";
+    BUDGET_FINISHED = "reviewer finished at the review budget";
+    TRIVIAL = "trivial";
+    SKIP_KINDS = ["on-demand", "no-leads", "budget", "settings", "headless", "trivial", "other"];
   }
 });
 
@@ -19587,6 +19603,11 @@ import { join as join3 } from "node:path";
 function projectConfigOf(run3) {
   return run3.config?.project ? mergeConfig(run3.config.project) : loadConfig(run3.root);
 }
+function publicRunConfig(config) {
+  if (!config) return null;
+  const { project: _project, ...settings } = config;
+  return settings;
+}
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
   return row && JSON.parse(row.record);
@@ -19732,6 +19753,18 @@ var init_ultra_lenses = __esm({
 });
 
 // scripts/review/stage-outputs.ts
+function stageOutputsOf(db, key) {
+  const rows = db.prepare("SELECT stage, outputs_json FROM stage_outputs WHERE run = ?").all(key);
+  const outputs = {};
+  for (const { stage, outputs_json } of rows) {
+    try {
+      if (stage === "plan") outputs.plan = JSON.parse(outputs_json);
+      if (stage === "audit") outputs.audit = JSON.parse(outputs_json);
+    } catch {
+    }
+  }
+  return outputs;
+}
 var init_stage_outputs = __esm({
   "scripts/review/stage-outputs.ts"() {
     "use strict";
@@ -19937,10 +19970,10 @@ function removalEvidence(file, rows) {
   if (!file.removed) return {};
   const settling = numbered.filter((row) => row.known && SETTLED_VERDICTS.includes(row.verdict)).map((row) => ({ row, at: pathLocations(spelled(baseCell(row.text)), file.path) })).filter(({ at: at3 }) => at3.length);
   const ranges = file.at === "base" ? void 0 : file.removedRanges;
-  const covers = (range) => settling.filter(({ at: at3 }) => at3.some((lines) => lines && lines[0] <= range[1] + NEARBY_LINES && lines[1] >= range[0] - NEARBY_LINES));
-  const uncovered = ranges ? ranges.filter((range) => !covers(range).length) : settling.length ? [] : [void 0];
+  const covers2 = (range) => settling.filter(({ at: at3 }) => at3.some((lines) => lines && lines[0] <= range[1] + NEARBY_LINES && lines[1] >= range[0] - NEARBY_LINES));
+  const uncovered = ranges ? ranges.filter((range) => !covers2(range).length) : settling.length ? [] : [void 0];
   if (!uncovered.length) {
-    const used = ranges ? settling.filter((s) => ranges.some((range) => covers(range).includes(s))) : settling;
+    const used = ranges ? settling.filter((s) => ranges.some((range) => covers2(range).includes(s))) : settling;
     return { accounted: `Removed lines accounted for in explain's Removed behaviour (${cite(used.map(({ row }) => row))})` };
   }
   const what = file.at === "base" ? "Deleted file" : file.removedLines ? `Net ${file.removedLines} fewer line${file.removedLines === 1 ? "" : "s"}` : "Removed lines";
@@ -20193,9 +20226,6 @@ function codeCloseout(review, reportPath, command) {
     ...reportPath ? [`Full report: ${reportPath}`] : [],
     `Full report command: ${command}`
   ].join("\n") + "\n";
-}
-function codePageLabels(review) {
-  return { heading: `Review: ${subjectLabel(review.subject)}${review.title ? `, ${review.title}` : ""}`, verdict: verdictLine(review), notCodeReview: null };
 }
 var singleLine;
 var init_delivery = __esm({
@@ -21369,6 +21399,11 @@ function lastFinished(db, repo, pr) {
   const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
   return row && toRun(row);
 }
+function usageCollectionOf(db, run3) {
+  const row = db.prepare("SELECT record FROM usage_collections WHERE run = ?").get(run3);
+  const record3 = row && JSON.parse(row.record);
+  return record3?.schema === 1 ? record3 : void 0;
+}
 function usageHistory(db, repo, except) {
   const rows = allRows(db.prepare(
     `SELECT u.level, u.diff_bytes, u.input_tokens FROM usage u JOIN runs r ON r.key = u.run
@@ -21404,6 +21439,11 @@ function stageHistory(db, repo) {
   }
   return samples;
 }
+function runEstimateOf(db, run3) {
+  const row = db.prepare("SELECT record FROM run_estimates WHERE run = ?").get(run3);
+  const record3 = row && JSON.parse(row.record);
+  return record3?.schema === 1 ? record3 : void 0;
+}
 function finishedRuns(db, repo) {
   const rows = allRows(db.prepare(`
     SELECT r.*, COALESCE(
@@ -21429,6 +21469,14 @@ function runFilterSql({ repo, pr, since }, alias = "r") {
     params.push(since);
   }
   return { where: clauses.join(" AND "), params };
+}
+function finishedRunsWhere(db, filter) {
+  const { where, params } = runFilterSql(filter);
+  const rows = allRows(db.prepare(`
+    SELECT r.*, p.key AS repository FROM runs r JOIN repos p ON p.id = r.repo
+    WHERE ${where} ORDER BY r.finished_at, p.key, r.pr, r.seq
+  `), ...params);
+  return rows.map((row) => ({ ...toRun(row), repository: row.repository }));
 }
 var init_history = __esm({
   "scripts/review/history.ts"() {
@@ -22394,9 +22442,7 @@ var init_report = __esm({
       closeout: (review, reportPath, command) => codeCloseout(review, reportPath, command),
       githubCheck: (review) => checkOf(review),
       exportRefusal: () => void 0,
-      pageLabels: (review) => codePageLabels(review),
-      layout: "findings",
-      pageLayout: { purposeRow: "Code review", summary: "What this change does", checks: "Check manually" }
+      layout: "findings"
     };
   }
 });
@@ -23833,12 +23879,86 @@ function unionCoverage(coverages) {
   for (const coverage of coverages) for (const { path, lines } of coverage) byPath.set(path, [...byPath.get(path) ?? [], ...lines]);
   return [...byPath].map(([path, lines]) => ({ path, lines: merge(lines) })).sort((a, b) => a.path.localeCompare(b.path));
 }
+function covers(coverage, path, start, end) {
+  if (path === null || start === null) return false;
+  const last = end ?? start;
+  return coverage.some((file) => file.path === path && file.lines.some(([a, b]) => start <= b && last >= a));
+}
+function liteSuggestion(line) {
+  const text2 = line?.trim();
+  return text2 && /--(?:standard|deep|ultra)\b/.test(text2) ? text2 : null;
+}
+function liteStats(runs) {
+  const routed2 = { total: 0, ...byLevel() };
+  const overridden = { total: 0, ...byLevel() };
+  const liteRuns = { total: 0, suggested: 0 };
+  const escalations = { total: 0, suggested: 0, sameHead: 0, onCovered: byCategory(), misses: 0, items: [] };
+  const fastApproval = { ready: 0, closerLook: 0, readyEscalations: 0, readyMisses: 0 };
+  let recorded = 0;
+  for (const run3 of runs) {
+    if (!run3.routing) continue;
+    recorded++;
+    const counts = run3.routing.source === "automatic" ? routed2 : overridden;
+    counts.total++;
+    if (Object.hasOwn(counts, run3.level) && run3.level !== "total") counts[run3.level]++;
+    if (levelTraits(run3.level).recordsCoverage) {
+      liteRuns.total++;
+      if (run3.liteSuggestion) liteRuns.suggested++;
+      if (run3.routing.source === "automatic") {
+        if (run3.fastApproval === "ready") fastApproval.ready++;
+        if (run3.fastApproval === "closer-look") fastApproval.closerLook++;
+      }
+    }
+    const up = run3.escalates;
+    if (!up) continue;
+    escalations.total++;
+    if (up.liteSuggestion) escalations.suggested++;
+    if (up.sameHead) escalations.sameHead++;
+    for (const category of CATEGORIES) escalations.onCovered[category] += up.onCovered[category];
+    escalations.misses += up.misses;
+    if (up.readyMisses !== void 0) {
+      fastApproval.readyEscalations++;
+      fastApproval.readyMisses += up.readyMisses;
+    }
+    escalations.items.push({
+      repository: run3.repository,
+      lite: up.run,
+      run: run3.id,
+      level: run3.level,
+      sameHead: up.sameHead,
+      suggested: up.liteSuggestion !== null,
+      onCovered: { ...up.onCovered },
+      misses: up.misses
+    });
+  }
+  return {
+    runs: { recorded, unrecorded: runs.length - recorded },
+    routed: routed2,
+    overridden,
+    liteRuns,
+    escalations,
+    ...fastApproval.ready || fastApproval.closerLook || fastApproval.readyEscalations ? { fastApproval } : {}
+  };
+}
+function findingsOnCovered(covered, findings) {
+  const onCovered = byCategory();
+  for (const finding of findings) {
+    if (Object.hasOwn(onCovered, finding.category) && covers(covered, finding.path, finding.startLine, finding.endLine)) {
+      onCovered[finding.category]++;
+    }
+  }
+  return { onCovered, misses: MISS_CATEGORIES.reduce((n, c) => n + onCovered[c], 0) };
+}
+var byLevel, byCategory, MISS_CATEGORIES;
 var init_lite_misses = __esm({
   "scripts/review/lite-misses.ts"() {
     "use strict";
     init_findings();
     init_depth();
     init_profiles();
+    byLevel = () => Object.fromEntries(LEVELS.map((level) => [level, 0]));
+    byCategory = () => Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
+    MISS_CATEGORIES = ["Blocker", "Should fix"];
   }
 });
 
@@ -24325,13 +24445,7 @@ var init_testing_report = __esm({
       githubCheck: testingCheckOf,
       // An empty SARIF run reads as clean, and uploading one can close earlier ReviewKit alerts.
       exportRefusal: (format) => format === "github-check" ? void 0 : `reviewkit export: --${format} carries code findings; a ${TESTING_NAME} review has none. Use render, closeout or --github-check.`,
-      pageLabels: (review) => ({
-        heading: testingHeading(review).replace(/^# /, "").replace(/, $/, "").replace(/\\([\\`*_[\]|])/g, "$1").replace(/&(amp|lt|gt);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">" })[e]),
-        verdict: testingOutcome(review),
-        notCodeReview: NOT_A_CODE_REVIEW
-      }),
       layout: "cases",
-      pageLayout: { purposeRow: `${TESTING_NAME}: the change tried on the running app`, summary: "What it should do", checks: "Hand-off checklist", verdictClass: "qa" },
       outcome: (review) => ({
         text: `${TESTING_NAME}, not a code review \xB7 ${testingOutcome(review)}`,
         failed: (review.testing?.cases ?? []).some((c) => outcomeOf(c, review.manualChecks ?? []) === "failed") || (review.manualChecks ?? []).some((check2) => check2.result?.status === "fail")
@@ -24386,6 +24500,9 @@ function reviewStages(level) {
     case "ultra":
       return { stages: STAGES, absentReason: "none" };
   }
+}
+function levelHasStage(level, stage) {
+  return !isStoredLevel(level) || reviewStages(level).stages.includes(stage);
 }
 function buildReport(purpose, level) {
   const { codeFindings, label, view } = definition(purpose);
@@ -24625,6 +24742,27 @@ var init_profiles = __esm({
 });
 
 // scripts/review/stage-yield.ts
+function addOutputs(totals, outputs) {
+  const next = totals ?? { runs: 0 };
+  next.runs++;
+  for (const [key, value] of Object.entries(outputs)) {
+    if (key === "revertTests") {
+      if (!value) continue;
+      next.known = { ...next.known, revertTests: (next.known?.revertTests ?? 0) + 1 };
+      next.revertTests ??= {};
+      for (const [verdict, n] of Object.entries(value)) next.revertTests[verdict] = (next.revertTests[verdict] ?? 0) + n;
+    } else if (typeof value === "number" && key !== "runs" && key !== "known") {
+      next[key] = (next[key] ?? 0) + value;
+      next.known = { ...next.known, [key]: (next.known?.[key] ?? 0) + 1 };
+    }
+  }
+  return next;
+}
+function finishOutputs(totals) {
+  const partial = Object.entries(totals.known ?? {}).filter(([, n]) => n !== totals.runs);
+  const { known: _known, ...rest } = totals;
+  return partial.length ? { ...rest, known: Object.fromEntries(partial) } : rest;
+}
 function byStage(a, b) {
   const order = (stage) => {
     const at3 = STAGES2.indexOf(stage);
@@ -24632,7 +24770,139 @@ function byStage(a, b) {
   };
   return order(a) - order(b) || a.localeCompare(b);
 }
-var UNATTRIBUTED;
+function trackOutcomes(runs) {
+  const tracks = /* @__PURE__ */ new Map();
+  const key = (run3, track) => JSON.stringify([run3.repository, run3.target ?? run3.pr, track]);
+  for (const run3 of runs) {
+    for (const item of raisedBy(run3)) {
+      if (!item.track) continue;
+      const track = tracks.get(key(run3, item.track)) ?? { decision: null, resolved: false };
+      if (item.decision) track.decision = item.decision;
+      track.resolved = false;
+      tracks.set(key(run3, item.track), track);
+    }
+    for (const { track } of run3.resolvedFindings ?? []) {
+      const entry = tracks.get(key(run3, track)) ?? { decision: null, resolved: false };
+      entry.resolved = true;
+      tracks.set(key(run3, track), entry);
+    }
+  }
+  const trackOf = (run3, track) => tracks.get(key(run3, track));
+  const accepted = (run3, item) => {
+    const track = item.track ? trackOf(run3, item.track) : void 0;
+    return !!track && track.decision !== "dismissed" && (track.decision === "filed" || track.resolved);
+  };
+  return { trackOf, accepted };
+}
+function stageYield(all) {
+  const runs = all.filter((run3) => countsAsReview({ config: run3.settings }));
+  const { trackOf } = trackOutcomes(runs);
+  const measured = runs.filter((run3) => run3.usage && run3.outcomes);
+  const levels = [...new Set(measured.map(({ level }) => level))].sort();
+  return {
+    runs: {
+      measured: measured.length,
+      noUsage: runs.filter((run3) => !run3.usage && run3.outcomes).length,
+      noStatuses: runs.filter((run3) => !run3.outcomes).length
+    },
+    levels: levels.map((level) => {
+      const atLevel = measured.filter((run3) => run3.level === level);
+      const rows = /* @__PURE__ */ new Map();
+      const row = (stage) => {
+        const entry = rows.get(stage) ?? { ...zero2(), runs: /* @__PURE__ */ new Set(), input: null, ...noTime(), skipped: {} };
+        rows.set(stage, entry);
+        return entry;
+      };
+      const total = { ...zero2(), input: 0, ...noTime(), skipped: {} };
+      for (const run3 of atLevel) {
+        const id = `${run3.repository} ${run3.id}`;
+        for (const stage of ["plan", "audit"]) {
+          const outputs = run3.stageOutputs?.[stage];
+          if (outputs) row(stage).outputs = addOutputs(row(stage).outputs, outputs);
+        }
+        for (const { stage, state, reason, elapsedMs, attemptsMs: attemptsMs2 } of run3.stages ?? []) {
+          const time2 = attemptsMs2 ?? (state === "skipped" ? null : elapsedMs ?? null);
+          if (time2 !== null) {
+            addTo(row(stage), "time", time2);
+            addTo(total, "time", time2);
+          }
+          if (state === "skipped") {
+            if (!levelHasStage(run3.level, stage)) continue;
+            const kind = skipKind(reason);
+            for (const counts2 of [row(stage), total]) counts2.skipped[kind] = (counts2.skipped[kind] ?? 0) + 1;
+          } else if (elapsedMs !== null && elapsedMs !== void 0) {
+            addElapsed(row(stage), elapsedMs);
+            addElapsed(total, elapsedMs);
+          }
+        }
+        const setupMs = run3.timing?.setupMs ?? null;
+        if (setupMs !== null) {
+          for (const counts2 of [row("setup"), total]) {
+            addTo(counts2, "setup", setupMs);
+            addTo(counts2, "time", setupMs);
+          }
+        }
+        for (const script2 of run3.timings?.scripts ?? []) {
+          if (script2.stage) addTo(row(script2.stage), "script", script2.elapsedMs);
+          addTo(total, "script", script2.elapsedMs);
+        }
+        for (const usage of run3.usage.rows) {
+          const entry = row(usage.stage);
+          entry.input = (entry.input ?? 0) + inputOf(usage.tokens);
+          entry.runs.add(id);
+          total.input += inputOf(usage.tokens);
+        }
+        for (const item of raisedBy(run3)) {
+          if (item.status !== "new" || !item.track) continue;
+          const track = trackOf(run3, item.track);
+          const accepted = track.decision !== "dismissed" && (track.decision === "filed" || track.resolved);
+          const unique = item.stages?.length === 1;
+          const add = (counts2) => {
+            counts2.findings++;
+            if (track.decision === "filed") counts2.filed++;
+            if (track.resolved) counts2.resolved++;
+            if (track.decision === "dismissed") counts2.dismissed++;
+            else if (accepted) counts2.accepted++;
+            else counts2.open++;
+            if ("verification" in item && item.verification) counts2[item.verification]++;
+            if (unique) {
+              counts2.uniqueFindings++;
+              if (accepted) counts2.uniqueAccepted++;
+            }
+            if ("category" in item && item.category === "Blocker") counts2.blockers++;
+            if ("category" in item && item.category === "Should fix") counts2.shouldFix++;
+          };
+          add(total);
+          const stages = item.stages?.length ? item.stages : [UNATTRIBUTED];
+          for (const stage of stages) {
+            const entry = row(stage);
+            add(entry);
+            entry.runs.add(id);
+          }
+        }
+      }
+      const { input, elapsed: elapsed2, time, setup, script, skipped, ...counts } = total;
+      return {
+        level,
+        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed2, timeMs: time, setupMs: setup, scriptMs: script, skipped },
+        stages: [...rows].sort(([a], [b]) => byStage(a, b)).map(([stage, { runs: seen, input: tokens3, elapsed: ms, time: timeMs, setup: setupMs, script: scriptMs, skipped: skips, outputs, ...rest }]) => ({
+          stage,
+          runs: seen.size,
+          ...rest,
+          inputTokens: tokens3,
+          acceptedPer1kInputTokens: rate(rest.accepted, tokens3),
+          elapsedMs: ms,
+          timeMs,
+          setupMs,
+          scriptMs,
+          skipped: skips,
+          ...outputs ? { outputs: finishOutputs(outputs) } : {}
+        }))
+      };
+    })
+  };
+}
+var UNATTRIBUTED, zero2, addTo, addElapsed, noTime, rate, raisedBy;
 var init_stage_yield = __esm({
   "scripts/review/stage-yield.ts"() {
     "use strict";
@@ -24641,74 +24911,27 @@ var init_stage_yield = __esm({
     init_attribution();
     init_skip_reasons();
     UNATTRIBUTED = "unattributed";
-  }
-});
-
-// scripts/review/revert-job.ts
-import { existsSync as existsSync9, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync12, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
-import { join as join12 } from "node:path";
-function revertOff(run3, settingOn) {
-  const off = profileOf(run3).noRevertCheck;
-  if (off) return off;
-  if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
-  if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
-  if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
-  return void 0;
-}
-function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-  try {
-    const stat = readFileSync12(`/proc/${pid}/stat`, "utf8");
-    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
-  } catch {
-    return true;
-  }
-}
-function newestOwner(dir) {
-  let names;
-  try {
-    names = readdirSync(dir);
-  } catch {
-    return void 0;
-  }
-  const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number));
-  if (generation === 0) return void 0;
-  let pid = 0;
-  try {
-    pid = JSON.parse(readFileSync12(join12(dir, String(generation)), "utf8")).pid;
-  } catch {
-  }
-  return { generation, pid, released: names.includes(`${generation}.released`) };
-}
-function liveJob(ws) {
-  const owner = newestOwner(join12(ws, REVERT_LOCK));
-  return owner && live(owner) ? { pid: owner.pid } : void 0;
-}
-var REVERT_LOCK, live;
-var init_revert_job = __esm({
-  "scripts/review/revert-job.ts"() {
-    "use strict";
-    init_settings();
-    init_target();
-    init_profiles();
-    init_skip_reasons();
-    REVERT_LOCK = "revert-check.lock";
-    live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
-  }
-});
-
-// scripts/review/page.ts
-var init_page = __esm({
-  "scripts/review/page.ts"() {
-    "use strict";
-    init_args();
-    init_proc();
-    init_repo();
+    zero2 = () => ({
+      findings: 0,
+      filed: 0,
+      resolved: 0,
+      accepted: 0,
+      dismissed: 0,
+      open: 0,
+      confirmed: 0,
+      disputed: 0,
+      uniqueFindings: 0,
+      uniqueAccepted: 0,
+      blockers: 0,
+      shouldFix: 0
+    });
+    addTo = (extra2, field, ms) => {
+      if (ms !== null && ms !== void 0) extra2[field] = (extra2[field] ?? 0) + ms;
+    };
+    addElapsed = (extra2, ms) => addTo(extra2, "elapsed", ms);
+    noTime = () => ({ elapsed: null, time: null, setup: null, script: null });
+    rate = (accepted, input) => input ? Math.round(accepted / (input / 1e3) * 1e4) / 1e4 : null;
+    raisedBy = (run3) => [...run3.findings?.items ?? [], ...run3.withdrawnFindings ?? []];
   }
 });
 
@@ -24726,6 +24949,53 @@ var init_pairs = __esm({
 });
 
 // scripts/review/compare.ts
+function reviewTiming(stages, recorded = []) {
+  const missing = [];
+  const spans = /* @__PURE__ */ new Map();
+  for (const { stage, state, startedAt, endedAt } of stages) {
+    if (state === "skipped" && !startedAt || state === "pending") continue;
+    const start = Date.parse(startedAt ?? "");
+    const end = Date.parse(endedAt ?? "");
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || state === "skipped") {
+      missing.push(stage);
+      continue;
+    }
+    spans.set(stage, { start, end });
+  }
+  const automated = [...spans].filter(([stage]) => stage !== "handoff" && stage !== "finish").map(([, span]) => span);
+  const events = automated.flatMap(({ start, end }) => [{ at: start, delta: 1 }, { at: end, delta: -1 }]).sort((a, b) => a.at - b.at);
+  let active = 0;
+  let union = 0;
+  let concurrent = 0;
+  let previous = events[0]?.at ?? 0;
+  for (const { at: at3, delta } of events) {
+    if (active > 0) union += at3 - previous;
+    if (active > 1) concurrent += at3 - previous;
+    previous = at3;
+    active += delta;
+  }
+  const handoff2 = spans.get("handoff");
+  const finish = spans.get("finish");
+  const ready = handoff2 ?? spans.get("report");
+  const timings = runTimings(recorded);
+  return {
+    automatedMs: automated.length ? union : null,
+    concurrentMs: automated.length ? concurrent : null,
+    handoffMs: handoff2 ? handoff2.end - handoff2.start : null,
+    beforeFinishMs: ready && finish && finish.start >= ready.end ? finish.start - ready.end : null,
+    finishMs: finish ? finish.end - finish.start : null,
+    setupMs: timings?.setupMs ?? null,
+    scriptMs: timings?.scriptMs ?? null,
+    missing,
+    stages: [...spans].map(([stage, { start, end }]) => ({ stage, elapsedMs: end - start }))
+  };
+}
+function predatesFinish(run3, usage, stages) {
+  if (run3.state !== "finished") return false;
+  if (usage.phase) return usage.phase === "draft";
+  const closeout = stages.find(({ stage }) => stage === "finish")?.startedAt ?? run3.finishedAt;
+  return closeout !== null && usage.collectedAt < closeout;
+}
 var init_compare = __esm({
   "scripts/review/compare.ts"() {
     "use strict";
@@ -24749,10 +25019,199 @@ var init_compare = __esm({
 });
 
 // scripts/review/stats-export.ts
-var TOKEN_COLUMNS, CSV_COLUMNS, CSV_KINDS;
+function findingItems(db, run3, review, tracks) {
+  const recorded = review?.findings ?? findingsOf(db, run3.key);
+  const record3 = reviewRecordOf(db, run3.key);
+  if (!review && !recorded.length && record3 && "markdown" in record3 && record3.markdown !== void 0) return null;
+  const status = new Map(runStatus(db, run3).findings.map((f) => [f.findingId, f]));
+  const items = recorded.map((finding) => {
+    const known = status.get(finding.findingId);
+    const code = "path" in finding && finding.path ? finding : void 0;
+    return {
+      findingId: finding.findingId,
+      category: finding.category,
+      risk: finding.risk,
+      rule: finding.rule,
+      path: code?.path ?? null,
+      startLine: code?.startLine ?? null,
+      endLine: code?.endLine ?? null,
+      quote: code?.quote ?? null,
+      verification: "verification" in finding && finding.verification?.outcome || null,
+      models: known?.models ?? [],
+      status: known?.status ?? "unknown",
+      decision: known?.decision ?? null,
+      reason: known?.reason ?? null,
+      dismissalKind: known?.dismissalKind ?? null,
+      track: tracks.get(finding.findingId) ?? null,
+      stages: finding.rule === SCOPE_RULE ? ["setup"] : "sourceStages" in finding && finding.sourceStages ? [...finding.sourceStages] : []
+    };
+  });
+  const byCategory2 = Object.fromEntries(CATEGORIES.map((c) => [c, 0]));
+  for (const { category } of items) if (Object.hasOwn(byCategory2, category)) byCategory2[category]++;
+  return { total: items.length, byCategory: byCategory2, items };
+}
+function describe(db, run3) {
+  const stages = stagesOf(db, run3.key);
+  const recorded = spansOf(db, run3.key);
+  const timings = runTimings(recorded);
+  const { stages: spans, ...timing } = reviewTiming(stages, recorded);
+  const elapsed2 = new Map(spans.map(({ stage, elapsedMs }) => [stage, elapsedMs]));
+  const collection = usageCollectionOf(db, run3.key);
+  const gaps = collection ? [...collection.gaps, ...predatesFinish(run3, collection, stages) ? ["Saved usage was collected before closeout."] : []] : ["No usage was recorded for this run."];
+  const summary = collection?.summary;
+  const review = reviewRecordOf(db, run3.key)?.review;
+  const status = runStatus(db, run3);
+  const estimate = runEstimateOf(db, run3.key);
+  const lifecycle = runTracks(db, run3);
+  const withdrawn = status.tracked ? withdrawnFindings(db, run3).map(({ findingId, track, rule, status: lifecycleStatus, decision, reason, dismissalKind, models }) => ({
+    findingId,
+    track,
+    rule,
+    status: lifecycleStatus,
+    decision,
+    reason: reason ?? null,
+    dismissalKind: dismissalKind ?? null,
+    models,
+    stages: []
+  })) : [];
+  const all = [...status.findings, ...withdrawn];
+  const findings = findingItems(db, run3, review, lifecycle.tracks);
+  const suggestionOf = (saved) => {
+    const stored = reviewRecordOf(db, saved.key);
+    const fastApproval2 = fastApprovalInput(saved) ? stored?.review?.verdict.fastApproval : void 0;
+    if (fastApproval2) return liteSuggestion(fastApprovalLine(fastApproval2));
+    return liteSuggestion(stored && "prose" in stored ? stored.prose.header : void 0);
+  };
+  const fastApproval = fastApprovalInput(run3) ? review?.verdict.fastApproval?.outcome ?? null : null;
+  const up = run3.config?.escalates;
+  const escalates = up ? {
+    run: up.run,
+    sameHead: up.head === run3.head,
+    liteSuggestion: (() => {
+      const lite = getRun(db, run3.repo, up.run);
+      return lite ? suggestionOf(lite) : null;
+    })(),
+    ...findingsOnCovered(up.covered, findings?.items ?? []),
+    ...up.readyCovered === void 0 ? {} : { readyMisses: findingsOnCovered(up.readyCovered, findings?.items ?? []).misses }
+  } : null;
+  const decided = (decision) => all.filter((f) => f.decision === decision).length;
+  return {
+    repository: run3.repository,
+    id: run3.id,
+    pr: run3.pr > 0 ? run3.pr : null,
+    target: run3.target,
+    base: run3.base,
+    mergeBase: run3.mergeBase,
+    head: run3.head,
+    level: run3.level,
+    mode: run3.mode,
+    incremental: run3.incremental,
+    previous: run3.previous,
+    scope: run3.scope ?? null,
+    version: run3.config?.version ?? review?.verdict.producedBy.version ?? null,
+    settings: publicRunConfig(run3.config),
+    startedAt: run3.createdAt,
+    finishedAt: run3.finishedAt,
+    timing,
+    stages: stages.map(({ stage, state, reason, model, startedAt, endedAt }) => {
+      const attempts = timings?.attempts.filter((a) => a.stage === stage);
+      const scripts = timings?.scripts.filter((s) => s.stage === stage) ?? [];
+      return {
+        stage,
+        state,
+        reason: reason ?? null,
+        model,
+        startedAt,
+        endedAt,
+        elapsedMs: elapsed2.get(stage) ?? null,
+        attempts: attempts?.length || null,
+        attemptsMs: attempts?.length ? sumKnown(attempts.map((a) => a.elapsedMs)) : null,
+        scriptMs: sumKnown(scripts.map((s) => s.elapsedMs))
+      };
+    }),
+    usage: summary && collection ? {
+      collectedAt: collection.collectedAt,
+      phase: collection.phase ?? null,
+      sessions: summary.sessions,
+      total: { calls: summary.total.calls, tokens: summary.total.tokens },
+      rows: summary.rows
+    } : null,
+    gaps,
+    estimate: estimate ? { madeAt: estimate.madeAt, basis: estimate.basis, inputTokens: estimate.inputTokens, samples: estimate.samples, tokens: estimate.tokens } : null,
+    findings,
+    outcomes: status.tracked ? {
+      new: all.filter((f) => f.status === "new").length,
+      stillThere: all.filter((f) => f.status === "still there").length,
+      resolved: status.resolved.length,
+      filed: decided("filed"),
+      dismissed: decided("dismissed")
+    } : null,
+    resolvedFindings: status.tracked ? lifecycle.resolved : null,
+    withdrawnFindings: status.tracked ? withdrawn : null,
+    routing: run3.config?.routing ?? null,
+    liteSuggestion: levelTraits(run3.level).recordsCoverage ? suggestionOf(run3) : null,
+    fastApproval,
+    escalates,
+    stageOutputs: stageOutputsOf(db, run3.key),
+    timings
+  };
+}
+function statsExport(db, filter, { nonFindingHeadings: nonFindingHeadings2, suggestions = true } = {}) {
+  const runs = finishedRunsWhere(db, filter).map((run3) => describe(db, run3));
+  const { schema: _schema, ...findingOutcomes } = findingStats(db, filter);
+  const repositories = filter.repo === void 0 ? [...new Set(runs.map(({ repository }) => repository))].sort() : [db.prepare("SELECT key FROM repos WHERE id = ?").get(filter.repo).key];
+  return {
+    version: STATS_VERSION,
+    generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    generatedBy: { tool: "reviewkit", version: package_default.version },
+    filters: { since: filter.since ?? null, pr: filter.pr ?? null, allRepos: filter.repo === void 0 },
+    repositories,
+    runs,
+    findingOutcomes,
+    stageYield: stageYield(runs),
+    ...suggestions ? { nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings2 }) } : {},
+    lite: liteStats(runs)
+  };
+}
+function stageOutcomes(runs) {
+  const stages = /* @__PURE__ */ new Map();
+  for (const run3 of runs) {
+    for (const { stage, state, reason } of run3.stages) {
+      if (state === "skipped" && !levelHasStage(run3.level, stage)) continue;
+      const entry = stages.get(stage) ?? { stage, ran: 0, done: 0, failed: 0, pending: 0, skipped: 0, failures: [], skips: [] };
+      stages.set(stage, entry);
+      if (state === "pending") entry.pending++;
+      else if (state === "skipped") {
+        entry.skipped++;
+        const kind = skipKind(reason);
+        const skip = entry.skips.find((s) => s.kind === kind && s.reason === reason);
+        if (skip) skip.runs.push(run3.id);
+        else entry.skips.push({ kind, reason, runs: [run3.id] });
+      } else {
+        entry.ran++;
+        if (state === "done") entry.done++;
+        if (state === "failed") {
+          entry.failed++;
+          entry.failures.push({ run: run3.id, reason });
+        }
+      }
+    }
+  }
+  const kindOrder = (kind) => SKIP_KINDS.indexOf(kind);
+  const order = (stage) => {
+    const at3 = STAGES.indexOf(stage);
+    return at3 < 0 ? STAGES.length : at3;
+  };
+  return [...stages.values()].sort((a, b) => order(a.stage) - order(b.stage) || a.stage.localeCompare(b.stage)).map((entry) => ({
+    ...entry,
+    skips: entry.skips.sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind) || b.runs.length - a.runs.length || (a.reason ?? "").localeCompare(b.reason ?? ""))
+  }));
+}
+var STATS_VERSION, TOKEN_COLUMNS, CSV_COLUMNS, CSV_KINDS;
 var init_stats_export = __esm({
   "scripts/review/stats-export.ts"() {
     "use strict";
+    init_package();
     init_compare();
     init_config();
     init_fast_approval();
@@ -24763,11 +25222,14 @@ var init_stats_export = __esm({
     init_lite_misses();
     init_scope();
     init_stage_yield();
+    init_runs();
+    init_skip_reasons();
     init_stage_outputs();
     init_timings();
     init_run_records();
     init_history();
     init_logs();
+    STATS_VERSION = 1;
     TOKEN_COLUMNS = ["calls", "input_tokens", "cache_write_tokens", "cache_read_tokens", "output_tokens", "total_tokens"];
     CSV_COLUMNS = {
       runs: [
@@ -24860,25 +25322,69 @@ var init_stats_export = __esm({
         "decision",
         "reason",
         "stages",
-        "dismissal_kind"
+        "dismissal_kind",
+        "track"
       ]
     };
     CSV_KINDS = Object.keys(CSV_COLUMNS);
   }
 });
 
-// scripts/review/analytics.ts
-var init_analytics = __esm({
-  "scripts/review/analytics.ts"() {
+// scripts/review/revert-job.ts
+import { existsSync as existsSync9, linkSync as linkSync2, mkdirSync as mkdirSync4, readdirSync, readFileSync as readFileSync12, rmSync as rmSync3, writeFileSync as writeFileSync4 } from "node:fs";
+import { join as join12 } from "node:path";
+function revertOff(run3, settingOn) {
+  const off = profileOf(run3).noRevertCheck;
+  if (off) return off;
+  if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
+  if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
+  if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
+  return void 0;
+}
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+  try {
+    const stat = readFileSync12(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
+  } catch {
+    return true;
+  }
+}
+function newestOwner(dir) {
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return void 0;
+  }
+  const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number));
+  if (generation === 0) return void 0;
+  let pid = 0;
+  try {
+    pid = JSON.parse(readFileSync12(join12(dir, String(generation)), "utf8")).pid;
+  } catch {
+  }
+  return { generation, pid, released: names.includes(`${generation}.released`) };
+}
+function liveJob(ws) {
+  const owner = newestOwner(join12(ws, REVERT_LOCK));
+  return owner && live(owner) ? { pid: owner.pid } : void 0;
+}
+var REVERT_LOCK, live;
+var init_revert_job = __esm({
+  "scripts/review/revert-job.ts"() {
     "use strict";
+    init_settings();
     init_target();
-    init_args();
-    init_repo();
-    init_run_context();
-    init_page();
-    init_db();
-    init_stats();
-    init_stats_export();
+    init_profiles();
+    init_skip_reasons();
+    REVERT_LOCK = "revert-check.lock";
+    live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
   }
 });
 
@@ -24892,9 +25398,8 @@ var init_stats = __esm({
     init_run_context();
     init_settled();
     init_db();
-    init_analytics();
     init_stats_export();
-    STATS_USAGE = `usage: reviewkit status [--verbose | --json | --csv ${CSV_KINDS.join("|")} | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]`;
+    STATS_USAGE = `usage: reviewkit status [--verbose | --json | --csv ${CSV_KINDS.join("|")}] [--since <date>] [--pr <n>] [--all-repos]`;
   }
 });
 
@@ -35239,6 +35744,7 @@ init_stage_yield();
 init_db();
 init_run_records();
 init_logs();
+init_stats_export();
 var noRuns = () => ({
   total: 0,
   finished: 0,
@@ -35343,6 +35849,15 @@ function repoOverview(db, repo) {
     runs: { total, levels: [...runLevels].sort(([a], [b]) => a.localeCompare(b)).map(([level, runs]) => ({ level, runs })), notReviews },
     tokens: tokens3,
     findings
+  };
+}
+function repoAnalytics(db, repo) {
+  const doc = statsExport(db, { repo }, { suggestions: false });
+  return {
+    yield: doc.stageYield,
+    outcomes: doc.findingOutcomes,
+    stages: { reviews: doc.runs.length, rows: stageOutcomes(doc.runs) },
+    lite: doc.lite
   };
 }
 
@@ -35811,6 +36326,7 @@ function openSource(root = repoRoot()) {
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
     overview: () => repoOverview(db, repo),
+    analytics: () => repoAnalytics(db, repo),
     close: () => db.close()
   };
 }
@@ -35882,6 +36398,7 @@ function safeSource(source) {
       );
     },
     ...source.overview ? { overview: () => clean2(() => source.overview()) } : {},
+    ...source.analytics ? { analytics: () => clean2(() => source.analytics()) } : {},
     close: () => source.close()
   };
 }
@@ -36180,16 +36697,16 @@ var KEYS = [
   { keys: "R", does: "resume: copy and show the line that hands the run back to your agent", on: ["history", "report", "progress"] },
   { keys: "n", does: "start a new review", on: ["home", "history"] },
   { keys: "ctrl-n", does: "start a new review, from any screen", on: ["home", "history", "report", "progress", "settings"] },
-  { keys: "u", does: "usage: tokens, runs and findings over every review here", on: ["home", "history", "report", "progress"] },
+  { keys: "u", does: "usage: tokens, runs, findings, yield and more, over every review here", on: ["home", "history", "report", "progress"] },
   { keys: "c", does: "copy the command, once there is a target; once the run is made, how to hand it to your agent", on: ["start"] },
   { keys: "v", does: "show the whole command; v or esc goes back", on: ["start"] },
   { keys: "x", does: "remove the last exclude", on: ["start"] },
   { keys: "space", does: "in the commits: mark one end of a range; enter on the other takes the range", on: ["start"] },
   { keys: "/", does: "in the PRs and commits: filter the list", on: ["start"] },
   { keys: "\u2191 / \u2193, j / k", does: "select a row", on: ["usage"] },
-  { keys: "\u2190 / \u2192, h / l", does: "switch tabs: tokens, runs, findings; 1-3 and [ / ] too", on: ["usage"] },
+  { keys: "\u2190 / \u2192, h / l", does: "switch tabs; 1-7 and [ / ] too", on: ["usage"] },
   { keys: "g / G", does: "first, last", on: ["usage"] },
-  { keys: "c", does: "copy the selected row: a level or a stage's tokens, a count of runs or findings", on: ["usage"] },
+  { keys: "c", does: "copy the selected row, with what it counts", on: ["usage"] },
   { keys: "C", does: "copy the whole tab", on: ["usage"] },
   { keys: "r", does: "history: every run here, finished or still going", on: ["usage"] },
   { keys: "s", does: "settings and doctor, read-only", on: ["usage"] },
@@ -36220,7 +36737,7 @@ function helpRows(width, screen, hide = []) {
     history: ["  The same list from a shell: reviewkit status", "  Shell: reviewkit status"],
     progress: ["  The same from a shell: reviewkit status <run>, reviewkit run cancel|finish <run>", "  Shell: reviewkit status, run cancel|finish"],
     settings: ["  The same from a shell: reviewkit settings, reviewkit doctor", "  Shell: reviewkit settings, doctor"],
-    usage: ["  More from a shell: reviewkit status --verbose, and --open for the analytics page", "  Shell: reviewkit status --verbose"]
+    usage: ["  More from a shell: reviewkit status --verbose, and every number in --json or --csv", "  Shell: reviewkit status --verbose"]
   };
   const shell = cli[screen];
   return [
@@ -38663,12 +39180,12 @@ function twoRows(text2, width) {
 var STAGE_PANE_FROM = 24;
 var clock = (iso) => iso ? iso.slice(11, 19) : void 0;
 function stageRows(stage, now2, spent, measured) {
-  const took = stageElapsed(stage, now2);
+  const took2 = stageElapsed(stage, now2);
   const rows = [
     ["State", `${STAGE_GLYPH[stage.state]} ${stage.state}${stage.state === "pending" ? stage.ready ? " \xB7 ready to begin" : stage.waitingOn.length ? ` \xB7 after ${stage.waitingOn.join(", ")}` : "" : ""}`, colour(STAGE_TONE[stage.state])]
   ];
   if (stage.startedAt) rows.push(["Started", `${clock(stage.startedAt)}${stage.endedAt ? `  \xB7  ended ${clock(stage.endedAt)}` : ""}`, void 0]);
-  if (took) rows.push([stage.state === "running" ? "Running" : "Took", took, void 0]);
+  if (took2) rows.push([stage.state === "running" ? "Running" : "Took", took2, void 0]);
   const allAttempts = stage.attempts ? attemptsMs(stage.attempts, now2) : null;
   if (stage.attempts) rows.push(["Attempts", `${stage.attempts.count}${allAttempts === null ? "" : ` \xB7 ${duration2(allAttempts)} in all${stage.attempts.runningSince ? " so far" : ""}`}`, void 0]);
   if (stage.scriptMs !== void 0) rows.push(["Scripts", `${duration2(stage.scriptMs)} of it rendering, checking or reading usage`, MUTED]);
@@ -39949,16 +40466,22 @@ var QUESTION = {
 
 // scripts/tui/screens/Usage.tsx
 var import_react47 = __toESM(require_react(), 1);
+init_depth();
+init_findings();
 init_profiles();
+init_stage_yield();
 init_usage_format();
 var import_jsx_runtime15 = __toESM(require_jsx_runtime(), 1);
-var USAGE_TABS = ["Tokens", "Runs", "Findings"];
-var USAGE_MORE = "More: reviewkit status --verbose \xB7 analytics page: reviewkit status --open";
+var USAGE_TABS = ["Tokens", "Runs", "Findings", "Yield", "Rules", "Stages", "Lite"];
+var USAGE_MORE = "More: reviewkit status --verbose \xB7 every number: status --json or --csv";
 var USAGE_MORE_SHORT = "More: reviewkit status --verbose";
 var count2 = (n) => n.toLocaleString("en-US");
 var plural3 = (n, word2) => `${count2(n)} ${word2}${n === 1 ? "" : "s"}`;
 var percent = (share2) => share2 === void 0 ? "" : `${Math.round(share2 * 100)}%`;
 var share = (part, whole) => whole > 0 ? part / whole : 0;
+var showsShare = (line) => line.share !== void 0 && (line.depth > 0 || line.share < 1 || !!line.rate);
+var took = (ms) => ms === null || ms === void 0 ? "not recorded" : ms < 1e3 ? "<1s" : duration2(ms);
+var per1k = (rate2) => rate2 === null ? "-" : rate2.toFixed(3);
 function tokensTab(overview) {
   const { tokens: tokens3 } = overview;
   const { measured, unmeasured } = tokens3.runs;
@@ -40080,13 +40603,233 @@ function findingsTab(overview) {
     entries
   };
 }
-var VIEWS = { Tokens: tokensTab, Runs: runsTab, Findings: findingsTab };
+function yieldLine(label, of, row, depth) {
+  const input = row.inputTokens === null ? row.stage === UNATTRIBUTED ? "no tokens: no stage recorded" : "input tokens not recorded" : `${formatTokens(row.inputTokens)} input`;
+  const detail = `${row.acceptedPer1kInputTokens === null ? "no rate" : `${per1k(row.acceptedPer1kInputTokens)} accepted per 1k input tokens`} \xB7 ${plural3(row.findings, "finding")}: ${count2(row.accepted)} accepted, ${count2(row.dismissed)} dismissed, ${count2(row.open)} open \xB7 ${input} \xB7 time ${took(row.timeMs)} \xB7 scripts ${took(row.scriptMs)} \xB7 ${plural3(row.runs, "run")}`;
+  return {
+    kind: "row",
+    label,
+    depth,
+    value: per1k(row.acceptedPer1kInputTokens),
+    extra: `${count2(row.accepted)} of ${count2(row.findings)} accepted \xB7 ${input} \xB7 time ${took(row.timeMs)}`,
+    detail,
+    copy: `${of}: ${detail}`
+  };
+}
+function yieldTab(analytics) {
+  const { runs, levels } = analytics.yield;
+  const left = [runs.noUsage ? `${plural3(runs.noUsage, "run")} without a usage record` : "", runs.noStatuses ? `${plural3(runs.noStatuses, "run")} without finding statuses` : ""].filter(Boolean);
+  const notes = [
+    { text: `Accepted findings per 1k input tokens, over ${plural3(runs.measured, "run")} with usage and statuses` },
+    ...left.length ? [{ text: `Left out: ${left.join(", ")}`, color: TONE.warn }] : [],
+    { text: "Accepted: filed or resolved, not dismissed. A finding two stages raised counts in both.", color: MUTED }
+  ];
+  if (!levels.length) {
+    return { notes, entries: [{ kind: "row", label: "Nothing measured yet", depth: 0, value: "", copy: "Yield: no finished run has both a usage record and finding statuses yet" }] };
+  }
+  const entries = [];
+  for (const { level, levelLabel, total, stages } of inLevelOrder(levels)) {
+    if (entries.length) entries.push({ kind: "gap" });
+    entries.push(yieldLine(levelLabel, `Yield, ${level}, all stages`, total, 0));
+    for (const row of stages.filter((r) => r.inputTokens !== null || r.findings > 0)) entries.push(yieldLine(row.stage, `Yield, ${level}, ${row.stage}`, row, 1));
+  }
+  return { notes, entries, details: true, extraMax: 48 };
+}
+var KIND_LABELS = [["contradicted", "contradicted"], ["decided", "decided"], ["not-worth-it", "not worth it"], ["unknown", "untyped"]];
+function rulesTab(analytics) {
+  const { runs, byRule, byModel } = analytics.outcomes;
+  const notes = [
+    { text: `Each finding once per PR, by its latest decision, over ${plural3(runs.tracked, "run")} with statuses` },
+    ...runs.untracked ? [{ text: `${plural3(runs.untracked, "older run")} without statuses: their findings are unknown, out of the rate`, color: TONE.warn }] : [],
+    { text: "Count: every finding, unknown ones too. %: dismissed of those with statuses.", color: MUTED }
+  ];
+  if (!byRule.length) return { notes, entries: [{ kind: "row", label: "No findings yet", depth: 0, value: "", copy: "Rules: no findings recorded yet" }] };
+  const line = (name, of, counts) => {
+    const kinds = KIND_LABELS.filter(([kind]) => counts.dismissedByKind[kind]).map(([kind, label]) => `${label} ${count2(counts.dismissedByKind[kind])}`);
+    const rate2 = counts.findings ? share(counts.dismissed, counts.findings) : void 0;
+    const detail = `${counts.unknown ? `${count2(counts.unknown)} unknown, from before statuses \xB7 ` : ""}${plural3(counts.findings, "finding")} with statuses: ${count2(counts.filed)} filed, ${count2(counts.dismissed)} dismissed${kinds.length ? ` (${kinds.join(", ")})` : ""}, ${count2(counts.resolved)} resolved \xB7 ${rate2 === void 0 ? "no dismissal rate" : `dismissal rate ${percent(rate2)}`}`;
+    return {
+      kind: "row",
+      label: name,
+      depth: 1,
+      value: count2(counts.findings + counts.unknown),
+      share: rate2,
+      rate: true,
+      extra: `${count2(counts.filed)} filed \xB7 ${count2(counts.dismissed)} dismissed \xB7 ${count2(counts.resolved)} resolved${counts.unknown ? ` \xB7 ${count2(counts.unknown)} unknown` : ""}`,
+      detail,
+      copy: `${of}: ${detail}`
+    };
+  };
+  return {
+    notes,
+    entries: [
+      { kind: "heading", text: "By rule" },
+      ...byRule.map(({ rule, ...counts }) => line(rule, `Rule ${rule}`, counts)),
+      { kind: "gap" },
+      { kind: "heading", text: "By source model" },
+      ...byModel.map(({ model, ...counts }) => line(model, `Model ${model}`, counts))
+    ],
+    details: true,
+    extraMax: 48
+  };
+}
+var reasonOf = (reason) => reason ?? "no reason recorded";
+function stagesTab(analytics) {
+  const { reviews, rows } = analytics.stages;
+  const notes = [
+    { text: `Each stage's final state in ${plural3(reviews, "finished review")}` },
+    { text: "A stage retried counts by its final state. %: left failed of the reviews it ran in.", color: MUTED }
+  ];
+  if (!rows.length) return { notes, entries: [{ kind: "row", label: "No finished review yet", depth: 0, value: "", copy: "Stages: no finished review yet" }] };
+  const entries = [];
+  for (const row of rows) {
+    const states = [[row.done, "done"], [row.failed, "left failed"], [row.skipped, "skipped"], [row.pending, "never started"]];
+    const parts = states.filter(([n]) => n).map(([n, state]) => `${count2(n)} ${state}`);
+    const failedShare = row.ran ? share(row.failed, row.ran) : void 0;
+    const summary = `ran in ${plural3(row.ran, "review")} \xB7 ${parts.join(" \xB7 ")}${failedShare === void 0 ? "" : ` (${percent(failedShare)} left failed)`}`;
+    entries.push({
+      kind: "row",
+      label: row.stage,
+      depth: 0,
+      value: count2(row.ran),
+      share: failedShare,
+      rate: true,
+      color: row.failed ? TONE.warn : void 0,
+      extra: parts.join(" \xB7 "),
+      detail: summary,
+      copy: `Stage ${row.stage}: ${summary}`
+    });
+    if (row.failed) {
+      const reasons = /* @__PURE__ */ new Map();
+      for (const { run: run3, reason } of row.failures) reasons.set(reasonOf(reason), [...reasons.get(reasonOf(reason)) ?? [], run3]);
+      const detail = [...reasons].map(([reason, runs]) => `${reason} (${runs.join(", ")})`).join("; ");
+      entries.push({
+        kind: "row",
+        label: "left failed",
+        depth: 1,
+        value: count2(row.failed),
+        color: TONE.warn,
+        extra: [...reasons.keys()].join("; "),
+        detail,
+        copy: `Stage ${row.stage}, left failed ${count2(row.failed)} of ${count2(row.ran)}: ${detail}`
+      });
+    }
+    for (const kind of new Set(row.skips.map((skip) => skip.kind))) {
+      const skips = row.skips.filter((skip) => skip.kind === kind);
+      const n = skips.reduce((sum2, skip) => sum2 + skip.runs.length, 0);
+      const detail = skips.map((skip) => `${reasonOf(skip.reason)} (${skip.runs.join(", ")})`).join("; ");
+      entries.push({
+        kind: "row",
+        label: `skipped: ${kind}`,
+        depth: 1,
+        value: count2(n),
+        extra: skips.map((skip) => reasonOf(skip.reason)).join("; "),
+        detail,
+        copy: `Stage ${row.stage}, skipped (${kind}) ${count2(n)}: ${detail}`
+      });
+    }
+  }
+  return { notes, entries, details: true, extraMax: 48 };
+}
+var misses = (n) => `${count2(n)} ${n === 1 ? "miss" : "misses"}`;
+function liteTab(analytics) {
+  const { runs, routed: routed2, overridden, liteRuns, fastApproval, escalations: up } = analytics.lite;
+  const notes = [
+    { text: `How each review's level was chosen, over ${plural3(runs.recorded, "review")} that recorded it` },
+    ...runs.unrecorded ? [{ text: `${plural3(runs.unrecorded, "older review")} from before routing was recorded, left out`, color: TONE.warn }] : [],
+    { text: "A Lite miss: a Blocker or Should fix a deeper review raised on lines Lite covered.", color: MUTED }
+  ];
+  if (!runs.recorded) return { notes, entries: [{ kind: "row", label: "No routing recorded yet", depth: 0, value: "", copy: "Lite: no review recorded how its level was chosen yet" }] };
+  const levels = (how, counts) => [
+    { kind: "row", label: how, depth: 0, value: count2(counts.total), share: share(counts.total, runs.recorded), copy: `Lite, ${how.toLowerCase()}: ${count2(counts.total)} of ${count2(runs.recorded)} reviews` },
+    ...LEVELS.map((level) => {
+      const n = counts[level];
+      return {
+        // Nothing to share out when no review was chosen this way: no %, as `status --verbose` says "none".
+        kind: "row",
+        label: level,
+        depth: 1,
+        value: count2(n),
+        share: counts.total ? share(n, counts.total) : void 0,
+        copy: `Lite, ${how.toLowerCase()}, ${level}: ${count2(n)} of ${count2(counts.total)}${counts.total ? ` (${percent(share(n, counts.total))})` : ""}`
+      };
+    })
+  ];
+  const followed = new Set(up.items.map((item) => `${item.repository} ${item.lite}`)).size;
+  const covered = CATEGORIES.map((category) => `${category} ${count2(up.onCovered[category])}`).join(", ");
+  const ready = fastApproval ? fastApproval.ready + fastApproval.closerLook : 0;
+  const entries = [
+    ...levels("Routed", routed2),
+    ...levels("Overridden", overridden),
+    { kind: "gap" },
+    { kind: "row", label: "Lite reviews", depth: 0, value: count2(liteRuns.total), copy: `Lite reviews: ${count2(liteRuns.total)}, ${count2(liteRuns.suggested)} suggesting a deeper level` },
+    { kind: "row", label: "suggested deeper", depth: 1, value: count2(liteRuns.suggested), share: share(liteRuns.suggested, liteRuns.total), copy: `Lite reviews suggesting a deeper level: ${count2(liteRuns.suggested)} of ${count2(liteRuns.total)}` },
+    {
+      kind: "row",
+      label: "followed deeper",
+      depth: 1,
+      value: count2(followed),
+      share: share(followed, liteRuns.total),
+      extra: `${plural3(up.total, "deeper review")} \xB7 ${count2(up.suggested)} as suggested \xB7 ${count2(up.sameHead)} same head`,
+      copy: `Lite reviews followed by a full, deeper review: ${count2(followed)} of ${count2(liteRuns.total)}, by ${plural3(up.total, "deeper review")} (${count2(up.suggested)} suggested by Lite, ${count2(up.sameHead)} on the same head)`
+    },
+    {
+      kind: "row",
+      label: "Lite misses",
+      depth: 1,
+      value: count2(up.misses),
+      color: up.misses ? TONE.warn : void 0,
+      extra: up.total ? covered : void 0,
+      detail: `${count2(up.misses)} \xB7 Blockers and Should fixes on lines Lite covered \xB7 every finding there: ${covered}`,
+      copy: `Lite misses (Blocker or Should fix on lines Lite covered): ${count2(up.misses)} \xB7 findings on covered lines: ${covered}`
+    }
+  ];
+  if (fastApproval) {
+    entries.push(
+      { kind: "gap" },
+      { kind: "row", label: "Fast approval", depth: 0, value: count2(ready), copy: `Fast approval: ${count2(fastApproval.ready)} ready, ${count2(fastApproval.closerLook)} closer look` },
+      { kind: "row", label: "ready", depth: 1, value: count2(fastApproval.ready), share: share(fastApproval.ready, ready), copy: `Fast approval, ready: ${count2(fastApproval.ready)} of ${count2(ready)}` },
+      { kind: "row", label: "closer look", depth: 1, value: count2(fastApproval.closerLook), share: share(fastApproval.closerLook, ready), copy: `Fast approval, closer look: ${count2(fastApproval.closerLook)} of ${count2(ready)}` },
+      {
+        kind: "row",
+        label: "misses after ready",
+        depth: 1,
+        value: count2(fastApproval.readyMisses),
+        color: fastApproval.readyMisses ? TONE.warn : void 0,
+        extra: `across ${plural3(fastApproval.readyEscalations, "deeper review")}`,
+        copy: `Lite misses after a ready verdict: ${count2(fastApproval.readyMisses)} across ${plural3(fastApproval.readyEscalations, "deeper review")}`
+      }
+    );
+  }
+  if (up.items.length) {
+    entries.push({ kind: "gap" }, { kind: "heading", text: "Followed by a deeper review" });
+    for (const item of up.items) {
+      const onCovered = CATEGORIES.map((category) => `${category} ${count2(item.onCovered[category])}`).join(", ");
+      const about = `${item.level} \xB7 ${item.sameHead ? "same head" : "later head"} \xB7 ${item.suggested ? "suggested by Lite" : "not suggested"}`;
+      entries.push({
+        kind: "row",
+        label: `${item.lite} \u2192 ${item.run}`,
+        depth: 0,
+        value: count2(item.misses),
+        color: item.misses ? TONE.warn : void 0,
+        extra: about,
+        detail: `${misses(item.misses)} \xB7 ${about} \xB7 on covered lines: ${onCovered}`,
+        copy: `Lite ${item.lite} followed by ${item.run}: ${misses(item.misses)} \xB7 ${about} \xB7 on covered lines: ${onCovered}`
+      });
+    }
+  }
+  return { notes, entries, details: true, extraMax: 48 };
+}
+var OVERVIEW_VIEWS = { Tokens: tokensTab, Runs: runsTab, Findings: findingsTab };
+var ANALYTICS_VIEWS = { Yield: yieldTab, Rules: rulesTab, Stages: stagesTab, Lite: liteTab };
+var USAGE_READING = "Reading every finished review\u2026";
 function tabText(tab, view, repository) {
   const lines = [`Usage \xB7 ${tab} \xB7 ${repository}`, ...view.notes.map((note) => note.text), ...tab === "Findings" ? ["A filed or dismissed finding can be resolved later, by a run that no longer raises it."] : [], ""];
   for (const entry of view.entries) {
     if (entry.kind === "gap") lines.push("");
     else if (entry.kind === "heading") lines.push(entry.text);
-    else lines.push(`${"  ".repeat(entry.depth)}${entry.label}: ${entry.value}${entry.share !== void 0 && (entry.depth || entry.share < 1) ? ` (${percent(entry.share)})` : ""}${entry.extra ? ` \xB7 ${entry.extra}` : ""}`.trimEnd());
+    else if (view.details && entry.detail) lines.push(`${"  ".repeat(entry.depth)}${entry.label}: ${entry.detail}`);
+    else lines.push(`${"  ".repeat(entry.depth)}${entry.label}: ${entry.value}${showsShare(entry) ? ` (${percent(entry.share)})` : ""}${entry.extra ? ` \xB7 ${entry.extra}` : ""}`.trimEnd());
   }
   return `${lines.join("\n").replace(/\n{3,}/g, "\n\n")}
 `;
@@ -40099,29 +40842,47 @@ function readOverview(source) {
     return { error: `Usage can\u2019t be read: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
+function readAnalytics(source) {
+  if (!source.analytics) return { error: "This tab can\u2019t be read here: this source keeps no stats." };
+  try {
+    return { analytics: source.analytics() };
+  } catch (error) {
+    return { error: `This tab can\u2019t be read: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
 function Usage({ source, width, height, onBack, onPick, onSettings }) {
   const { exit } = useApp();
   const { active, focusNav, hasNav, copy } = useShell();
-  const [{ overview, error }] = (0, import_react47.useState)(() => readOverview(source));
+  const [{ overview, error: overviewError }] = (0, import_react47.useState)(() => readOverview(source));
+  const [analytics, setAnalytics] = (0, import_react47.useState)();
   const [tab, setTab] = (0, import_react47.useState)(0);
   const [cursors, setCursors] = (0, import_react47.useState)({});
   const [help, setHelp] = (0, import_react47.useState)(false);
   const [toast, setShownToast] = (0, import_react47.useState)();
   const setToast = (next) => setShownToast(next && { ...next, text: safeText(next.text) });
   const tabName = USAGE_TABS[tab];
-  const view = overview ? VIEWS[tabName](overview) : { notes: [], entries: [] };
+  const fromExport = ANALYTICS_VIEWS[tabName];
+  (0, import_react47.useEffect)(() => {
+    if (!fromExport || analytics || !overview) return;
+    const timer = setTimeout(() => setAnalytics(readAnalytics(source)), 0);
+    return () => clearTimeout(timer);
+  }, [fromExport, analytics, overview, source]);
+  const error = overviewError ?? (fromExport ? analytics?.error : void 0);
+  const reading = !!overview && !!fromExport && !analytics;
+  const view = !overview || error ? { notes: [], entries: [] } : fromExport ? analytics?.analytics ? fromExport(analytics.analytics) : { notes: [{ text: USAGE_READING }], entries: [] } : OVERVIEW_VIEWS[tabName](overview);
   const lines = view.entries.filter((entry) => entry.kind === "row");
   const at3 = Math.min(cursors[tab] ?? 0, Math.max(0, lines.length - 1));
   const move = (to) => setCursors((all) => ({ ...all, [tab]: Math.max(0, Math.min(to, lines.length - 1)) }));
   const switchTo = (to) => setTab((to + USAGE_TABS.length) % USAGE_TABS.length);
   const copyRow = () => {
     const line = lines[at3];
-    if (!overview || !line) return setToast({ text: `Nothing to copy here: ${error ? "usage can\u2019t be read" : "no row selected"}.` });
+    if (!overview || !line) return setToast({ text: `Nothing to copy here: ${error ? "usage can\u2019t be read" : reading ? "still reading" : "no row selected"}.` });
     setToast({ text: copiedMessage(`${line.label.trim().toLowerCase()} (${tabName.toLowerCase()})`, copy(`${line.copy}
 `, `reviewkit-usage-${tabName.toLowerCase()}-row.txt`)), tone: "good" });
   };
   const copyTab = () => {
-    if (!overview) return setToast({ text: "Nothing to copy here: usage can\u2019t be read." });
+    if (!overview || error) return setToast({ text: "Nothing to copy here: usage can\u2019t be read." });
+    if (reading) return setToast({ text: "Nothing to copy yet: still reading." });
     setToast({ text: copiedMessage(`the ${tabName.toLowerCase()} tab`, copy(tabText(tabName, view, overview.repository), `reviewkit-usage-${tabName.toLowerCase()}.txt`)), tone: "good" });
   };
   use_input_default((input, key) => {
@@ -40136,7 +40897,7 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
     if (input === "s" && onSettings) return onSettings();
     if (input === "l" || key.rightArrow || input === "]") return switchTo(tab + 1);
     if (input === "h" || key.leftArrow || input === "[") return switchTo(tab - 1);
-    if (/^[1-3]$/.test(input)) return switchTo(Number(input) - 1);
+    if (/^[1-9]$/.test(input) && Number(input) <= USAGE_TABS.length) return switchTo(Number(input) - 1);
     if (input === "j" || key.downArrow) return move(at3 + 1);
     if (input === "k" || key.upArrow) return move(at3 - 1);
     if (input === "g" || key.home) return move(0);
@@ -40148,13 +40909,15 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
   const inner = body.width - PANE_X;
   const room = body.height - PANE_Y;
   const foot = room >= 12;
+  const details = !!view.details && room >= 10;
   const notes = room >= 8 ? view.notes : [];
-  const rowsHeight = Math.max(1, room - (notes.length ? notes.length + 1 : 0) - (foot ? 2 : 0));
+  const rowsHeight = Math.max(1, room - (notes.length ? notes.length + 1 : 0) - (foot ? 2 : 0) - (details ? 2 : 0));
   const labelWidth = Math.min(22, Math.max(8, ...lines.map((line) => line.label.length + 2 * line.depth))) + 2;
   const valueWidth = Math.max(5, ...lines.map((line) => line.value.length)) + 1;
-  const pctWidth = 6;
-  const extraWidth = inner >= 72 ? Math.min(30, Math.max(0, ...lines.map((line) => (line.extra ?? "").length))) + 2 : 0;
-  const barWidth = Math.min(30, inner - 2 - labelWidth - valueWidth - pctWidth - extraWidth - 1);
+  const shares = lines.some((line) => line.share !== void 0);
+  const pctWidth = shares ? 6 : 0;
+  const extraWidth = inner >= 72 ? Math.min(view.extraMax ?? 30, Math.max(0, ...lines.map((line) => (line.extra ?? "").length))) + 2 : 0;
+  const barWidth = shares ? Math.min(30, inner - 2 - labelWidth - valueWidth - pctWidth - extraWidth - 1) : 0;
   const rows = [];
   let focusRow = 0;
   for (const [i, entry] of view.entries.entries()) {
@@ -40174,7 +40937,8 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
     const filled = here && active;
     if (here) focusRow = rows.length;
     const label = `${"  ".repeat(entry.depth)}${entry.label}`;
-    const bar = barWidth >= 6 && entry.share !== void 0 ? Math.max(entry.share > 0 ? 1 : 0, Math.round(entry.share * barWidth)) : 0;
+    const filledShare = Math.min(1, Math.max(0, entry.share ?? 0));
+    const bar = barWidth >= 6 && entry.share !== void 0 ? Math.max(filledShare > 0 ? 1 : 0, Math.round(filledShare * barWidth)) : 0;
     rows.push({
       key: `r:${i}`,
       bg: filled ? C.selectedBg : void 0,
@@ -40183,7 +40947,7 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
         /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: here && !filled ? ACCENT : void 0, bold: here, children: here ? `${GLYPH.cursor} ` : "  " }),
         /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: here || !entry.depth, color: filled ? void 0 : entry.color, children: truncate(label, labelWidth - 1).padEnd(labelWidth) }),
         /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: !entry.depth, children: entry.value.padStart(valueWidth) }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: filled ? void 0 : MUTED, children: percent(entry.depth || (entry.share ?? 1) < 1 ? entry.share : void 0).padStart(pctWidth) }),
+        pctWidth ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: filled ? void 0 : MUTED, children: percent(showsShare(entry) ? entry.share : void 0).padStart(pctWidth) }) : null,
         barWidth >= 6 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: filled ? void 0 : entry.depth ? MUTED : ACCENT, children: ` ${"\u2588".repeat(bar)}${" ".repeat(Math.max(0, barWidth - bar))}` }) : null,
         extraWidth ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: filled ? void 0 : MUTED, children: `  ${truncate(entry.extra ?? "", extraWidth - 2)}` }) : null
       ] })
@@ -40202,13 +40966,17 @@ function Usage({ source, width, height, onBack, onPick, onSettings }) {
       toast,
       commands: [
         { id: "copy-row", label: "Copy this row", key: "c", ...overview && lines[at3] ? {} : { reason: "nothing selected" }, run: copyRow },
-        { id: "copy-tab", label: `Copy the ${tabName.toLowerCase()} tab`, key: "C", ...overview ? {} : { reason: "usage can\u2019t be read" }, run: copyTab },
+        { id: "copy-tab", label: `Copy the ${tabName.toLowerCase()} tab`, key: "C", ...overview && !error ? reading ? { reason: "still reading" } : {} : { reason: "usage can\u2019t be read" }, run: copyTab },
         ...USAGE_TABS.map((name, i) => ({ id: `tab:${name}`, label: `usage: ${name}`, key: String(i + 1), run: () => switchTo(i) }))
       ],
       children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Pane, { tabs: USAGE_TABS.map((label) => ({ label })), active: tab, width: body.width, height: body.height, focused: active, children: error ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: error }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { flexDirection: "column", width: inner, height: room, children: [
         notes.map((note, i) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: note.color ?? MUTED, wrap: "truncate-end", children: note.text }, `n:${i}`)),
         notes.length ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }) : null,
         /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Viewport, { rows, focus: [focusRow, focusRow], height: rowsHeight, width: inner }),
+        details ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { flexDirection: "column", flexShrink: 0, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { wrap: "truncate-end", children: !lines[at3] ? " " : lines[at3].detail ? `${lines[at3].label}: ${lines[at3].detail}` : lines[at3].copy })
+        ] }) : null,
         foot ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { flexDirection: "column", flexShrink: 0, children: [
           /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
           /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, dimColor: true, wrap: "truncate-end", children: inner >= USAGE_MORE.length ? USAGE_MORE : USAGE_MORE_SHORT })
@@ -40364,9 +41132,9 @@ function estimateInput(level, diffBytes, history) {
   const inputTokens = Math.ceil(predicted / 1e3) * 1e3;
   return { inputTokens, samples: comparable.length, ...confirmation(inputTokens, level, diffBytes, history) };
 }
-var zero2 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
+var zero3 = () => ({ input: 0, cacheWrite: 0, cacheRead: 0, output: 0 });
 var sum = (rows) => {
-  const total = zero2();
+  const total = zero3();
   for (const { tokens: tokens3 } of rows) for (const kind of tokenKinds) total[kind] += tokens3[kind];
   return total;
 };

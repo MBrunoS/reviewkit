@@ -28,7 +28,7 @@
  *   - git only as `git show|cat-file|grep|ls-tree|diff`, without the options
  *     that write or run (`--output`, `-O`/`--open-files-in-pager`, and any
  *     abbreviation git would accept for them);
- *   - the CLI without `--out`, `--open` or `--html`.
+ *   - the CLI without `--out` (`render` and `export` write a file with it).
  * The stages' normal path passes: `printf '%s' '[…]' | "<cli>" finding add R
  * --json`, `git show SHA:path | head`, `"<cli>" submit …`.
  *
@@ -225,8 +225,8 @@ function commandRefusal(words: string[], cli: string): string | undefined {
     }
   }
   if (program === 'reviewkit') {
-    const option = args.find((a) => /^--(?:out|open|html)(?:=|$)/.test(a))
-    if (option) return `reviewkit ${option.split('=')[0]} writes or opens a file`
+    const option = args.find((a) => /^--out(?:=|$)/.test(a))
+    if (option) return `reviewkit ${option.split('=')[0]} writes a file`
   }
   return undefined
 }

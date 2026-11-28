@@ -79,7 +79,7 @@ You don't have to remember these. Ask the agent in your own words, such as "revi
 
 **Reviewing again** covers only the commits since the last finished review, unless you ask for `--full` ([Choosing a review](choosing-a-review.md#reviewing-again)).
 
-A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent relays the CLI’s verdict, asks and report location at the end. `reviewkit report <run> --show` prints the full report, `reviewkit report <run> --open` opens it as a web page, and `reviewkit ui` (or plain `reviewkit` in a terminal) browses it full screen ([tui.md](tui.md)). The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
+A review takes a few minutes. The report lands in the review run's folder, `.review/pr-<N>/runs/<seq>/report.md`, and the agent relays the CLI’s verdict, asks and report location at the end. `reviewkit report <run> --show` prints the full report, and `reviewkit ui` (or plain `reviewkit` in a terminal) browses it full screen ([tui.md](tui.md)). The first review in a repository adds `.review/` to that repository's `.git/info/exclude`, so `git status` stays clean, without changing any tracked file.
 
 What happens during a review: [How it works](how-it-works.md). How to read the result: [Reading the report](the-report.md).
 

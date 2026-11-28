@@ -203,23 +203,10 @@ export interface ReportView {
   githubCheck(review: Review): { output: { summary: string } }
   /** Why `export` refuses this format for this report, or undefined. */
   exportRefusal(format: string): string | undefined
-  /** The web page's heading, verdict line and banner. */
-  pageLabels(review: Review): { heading: string; verdict: string; notCodeReview: string | null }
-  /** What the review is made of, which decides how the page and the TUI lay it out: findings by category, or cases tried and handed off. */
+  /** What the review is made of, which decides how the TUI lays it out: findings by category, or cases tried and handed off. */
   layout: 'findings' | 'cases'
-  /** The page's wording that differs by report: the Purpose row, the summary's and the manual checks' headings, and a verdict class of its own. */
-  pageLayout: PageLayout
   /** The TUI's verdict line, when the report has no findings verdict: its outcome, and whether something failed. */
   outcome?(review: Review): { text: string; failed: boolean }
-}
-
-/** The web page's wording for a report (`ReportView.pageLayout`). The page runs in the browser, so it reads this rather than a profile. */
-export interface PageLayout {
-  /** The page's Purpose row. */
-  purposeRow: string
-  summary: string
-  checks: string
-  verdictClass?: string
 }
 
 // Shared parts.

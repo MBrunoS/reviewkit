@@ -1,6 +1,17 @@
-# Export review stats
+# Exports: integrating with ReviewKit
 
-> **Audience:** anyone who wants ReviewKit's measurements in a spreadsheet, a notebook or a team dashboard. It covers `reviewkit status --verbose`, its filters, and the JSON and CSV formats, which are a public contract.
+> **Audience:** anyone who wants ReviewKit's reviews or measurements outside it: in a spreadsheet, a notebook, a team dashboard, CI or another tool. It lists the exports that are the way to integrate, then covers `reviewkit status --verbose`, its filters, and the stats JSON and CSV formats, which are a public contract.
+
+## The integration surface
+
+A person reads reviews and their history in the terminal UI, `reviewkit ui` ([tui.md](tui.md)), or prints one with `reviewkit report <run> --show`. Anything else reads one of these exports. ReviewKit writes no web pages: `report --html|--open|--out` and `status --html|--open|--out` were removed (#167, 2026-11).
+
+| Export | What it carries | Contract |
+| --- | --- | --- |
+| A run's `review.json`, `reviewkit render <review.json>`, `reviewkit closeout <run\|review.json>` | One review: its verdict, findings, coverage and report inputs, rendered to Markdown without the database | [review-spec.md](review-spec.md), [`spec/review.schema.json`](../spec/review.schema.json) |
+| `reviewkit export <run\|review.json> --sarif\|--github-check\|--inline-review` | The same review as SARIF, a neutral GitHub check or a pending inline review | [review-spec.md](review-spec.md) |
+| `reviewkit status --json`, `--csv runs\|stages\|findings` | Every finished review: usage, timing, stages, findings and their outcomes, stage yield, routing and Lite misses | This doc, [`spec/stats.schema.json`](../spec/stats.schema.json) |
+| `reviewkit status <N\|run> --json` | A PR's runs: state, stages, disposition and where the time went (`timings`); with `--verbose`, the tokens by stage, host and model from the host logs | [review-comparison.md](review-comparison.md) |
 
 The state database is internal, and its schema changes between versions. Don't query it. `reviewkit status` reads the finished reviews it holds: `--verbose` summarizes them, and `--json` and `--csv` write them in a versioned format that stays stable. With a PR number instead, `reviewkit status 42` shows that PR's runs and their stages.
 
@@ -10,7 +21,6 @@ reviewkit status --json > stats.json      # one versioned document
 reviewkit status --csv runs > runs.csv    # one flat table: runs, stages or findings
 reviewkit status --csv findings --since 2026-11-01 --pr 42
 reviewkit status --json --all-repos
-reviewkit status --open                   # the analytics page (analytics-page.md)
 ```
 
 ## Filters
@@ -92,9 +102,23 @@ Text cells that start with `=`, `+`, `-`, `@`, a tab or a carriage return get a 
 | --- | --- | --- |
 | `runs` | finished run | `repository`, `run`, `pr`, `base`, `merge_base`, `head`, `level`, `mode`, `incremental`, `previous`, `version`, `host`, `subagents`, `diff_bytes`, `budget_tokens`, `expected_paths`, `outside_paths`, `started_at`, `finished_at`, `automated_ms`, `concurrent_ms`, `handoff_ms`, `before_finish_ms`, `finish_ms`, `usage_collected_at`, `calls`, `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `total_tokens`, `usage_gaps`, `findings`, `blocker`, `should_fix`, `test_improvement`, `follow_up`, `new`, `still_there`, `resolved`, `filed`, `dismissed`, `estimate_basis`, `estimated_input_tokens`, `routing`, `automatic_level`, `lite_suggested`, `escalates`, `lite_misses`, `fast_approval`, `fast_approval_ready_misses`, `setup_ms`, `script_ms` |
 | `stages` | run stage, then usage outside the run's stages (`setup`, `other`) | `repository`, `run`, `pr`, `level`, `incremental`, `stage`, `state`, `reason`, `model`, `started_at`, `ended_at`, `elapsed_ms`, `calls`, `input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`, `total_tokens`, `usage_models`, `attempts`, `attempts_ms`, `script_ms` |
-| `findings` | finding of a run | `repository`, `run`, `pr`, `head`, `level`, `incremental`, `finding_id`, `category`, `risk`, `rule`, `path`, `start_line`, `end_line`, `quote`, `verification`, `models`, `status`, `decision`, `reason`, `stages`, `dismissal_kind` |
+| `findings` | finding of a run | `repository`, `run`, `pr`, `head`, `level`, `incremental`, `finding_id`, `category`, `risk`, `rule`, `path`, `start_line`, `end_line`, `quote`, `verification`, `models`, `status`, `decision`, `reason`, `stages`, `dismissal_kind`, `track` |
 
-`expected_paths` and `outside_paths` are counts. `routing` is `automatic` or `override`, and `automatic_level` what routing would have picked; both are empty for runs started before routing was recorded. `lite_suggested` is filled for a Lite run with routing recorded. `escalates` names the Lite run a deeper review followed, and `lite_misses` counts its Blockers and Should fixes on lines Lite covered. `fast_approval` carries the Lite verdict when recorded. `fast_approval_ready_misses` counts misses on lines covered by ready Lite runs. `setup_ms` and `script_ms` are the run's setup and script time, and a stage's `attempts`, `attempts_ms` and `script_ms` its recorded attempts, their time and its script work; all empty for runs before #152. Run start's time is only in `setup_ms`: the `setup` usage row's `elapsed_ms` stays empty. `usage_gaps` joins the run's gaps with ` | `. A stage's tokens are summed over hosts and models; `usage_models` lists them as `host/model`. A finding raised again by a later run has a row for each run.
+`expected_paths` and `outside_paths` are counts. `routing` is `automatic` or `override`, and `automatic_level` what routing would have picked; both are empty for runs started before routing was recorded. `lite_suggested` is filled for a Lite run with routing recorded. `escalates` names the Lite run a deeper review followed, and `lite_misses` counts its Blockers and Should fixes on lines Lite covered. `fast_approval` carries the Lite verdict when recorded. `fast_approval_ready_misses` counts misses on lines covered by ready Lite runs. `setup_ms` and `script_ms` are the run's setup and script time, and a stage's `attempts`, `attempts_ms` and `script_ms` its recorded attempts, their time and its script work; all empty for runs before #152. Run start's time is only in `setup_ms`: the `setup` usage row's `elapsed_ms` stays empty. `usage_gaps` joins the run's gaps with ` | `. A stage's tokens are summed over hosts and models; `usage_models` lists them as `host/model`. A finding raised again by a later run has a row for each run, with the same `track` (the finding's lifecycle track, as in the JSON; empty before statuses, and added after version 1 shipped, #167), so rows of one finding across a PR's runs group by it.
+
+## Trends across reviews
+
+The numbers to chart across reviews are all in the JSON document; the CSV tables carry the per-run, per-stage and per-finding ones. Each is a measurement a run recorded: one it never recorded is null in JSON and an empty cell in CSV, so chart it as missing, not as zero.
+
+| To show | Read |
+| --- | --- |
+| Tokens by category against diff size, per level | Each run's `usage.total.tokens` (`input`, `cacheWrite`, `cacheRead`, `output`), `settings.diffBytes`, `level` and `estimate.inputTokens`, with `gaps` for usage known to be incomplete. CSV: `runs`' token columns, `diff_bytes` and `estimated_input_tokens` |
+| Tokens by stage and by host and model, per run over time | Each run's `usage.rows` (`stage`, `agent`, `model`, `tokens`) and `finishedAt`. CSV: one `stages` row per stage, with `usage_models` |
+| Findings across a PR's runs | Each run's `findings.items` (`status`, `decision`, `dismissalKind`, `reason`), linked across runs by `track`, and `resolvedFindings`. CSV: `findings`, by `track` |
+| Rule and model hit and dismissal rates | `findingOutcomes.byRule` and `byModel`, with `dismissedByKind`. The rate is `dismissed` over `findings`; leave out a rule with no tracked findings rather than reading it as 0% |
+| Stage failures and skips, with their reasons | Each run's `stages` (`state`, `reason`). CSV: `stages`' `state` and `reason` |
+| Accepted findings per 1k input tokens, by level and stage, and time next to tokens | `stageYield` |
+| Lite's routed share and misses | `lite`, and each run's `routing` and `escalates` |
 
 ## Versioning
 
@@ -102,4 +126,4 @@ The JSON `version` and the CSV columns change together:
 - **Additive changes keep the version.** A new JSON field, or a new CSV column appended at the end of its table. Consumers should ignore fields and columns they don't know, and read CSV columns by name.
 - **Breaking changes bump the version.** A renamed, removed or reordered CSV column, or a JSON field whose meaning or type changes.
 
-Code that embeds the export, such as the analytics page ([analytics-page.md](analytics-page.md)), calls `statsExport(db, filter)` in `scripts/review/stats-export.ts` for the document, and `statsCsv(doc, kind)` for a table.
+Code inside ReviewKit that needs the export, such as `reviewkit compare`'s pairs, calls `statsExport(db, filter)` in `scripts/review/stats-export.ts` for the document, and `statsCsv(doc, kind)` for a table.

@@ -1,8 +1,8 @@
 /**
  * What each stage finds per token spent, per review level: the measurement for
  * deciding what a level keeps (docs/review-comparison.md). Computed from the
- * stats export's runs (stats-export.ts), so `stats --json` and the analytics
- * page agree.
+ * stats export's runs (stats-export.ts), so `status --json`, its summary and the
+ * TUI agree.
  *
  * A finding is *produced* by the run whose lifecycle status for it is `new`,
  * and by the stages its review recorded in `sourceStages`. A finding decided
