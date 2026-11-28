@@ -125,6 +125,8 @@ The post is claimed in `run_actions` before it's sent, so two confirmations can'
 
 `reviewkit issue <run>` lists a run's issue drafts (`issues/*.md`), and `reviewkit issue <run> <draft>` shows the issue it would file, with the `found-in-review` label only when the repository has one (it's never created), and a token the same way. `--confirm <token>` files it, appends `Filed: <url>` to the draft, and records the findings whose draft names it as filed there. A lost answer is handled as for a post, looking for an issue with the same title and body. A legacy run links no findings to its drafts: record those with `finding file <run> <id> --reason <url>`. Filing doesn't need a report it can render, so an older export's drafts file too.
 
+A run started with `--post` doesn't wait for the post: it finishes on delivery like any other, and `reviewkit closeout <run>` lists "post requested" on its `Waiting for you:` line until a post of the whole report is sent (#158).
+
 The token proves the text, not that a person read it: the skills show the preview and ask before confirming, and an agent must not confirm what it didn't show. Both work on a delivered run and after it finished. The finish skill posts before the finish stage records statuses, so the resolved section shows what finishing will record. `review.json` and `report.md` never carry it. A headless review posts nothing: its draft waits for a person's closeout, and that posts the same way.
 
 ## Already settled

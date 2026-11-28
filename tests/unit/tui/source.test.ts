@@ -117,7 +117,11 @@ describe('the TUI data source', () => {
     const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, qaReview())
     const source = openSource(root)
     try {
+      // A failed check is a task on the finished run: it doesn't keep it open, and the review says it (#158).
+      expect(source.open(run.id).tasks).toBe('1 failed check (M1)')
+      expect(source.openTarget(run.pr).latest?.tasks).toBe('1 failed check (M1)')
       expect(await source.recordCheck(run.id, 'M1', 'pass', 'Retested.')).toEqual([`run ${run.id}: M1 recorded as pass (Retested.)`])
+      expect(source.open(run.id).tasks).toBeUndefined()
       await expect(source.recordCheck(run.id, 'M9', 'pass')).rejects.toThrow(/has no manual check M9/)
       await expect(source.recordCheck(run.id, 'M2', 'fail')).rejects.toThrow(/a fail needs --note/)
       expect(source.open(run.id).review?.manualChecks?.map((check) => [check.id, check.result])).toEqual([

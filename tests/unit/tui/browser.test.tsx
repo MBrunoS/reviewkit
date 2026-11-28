@@ -183,6 +183,19 @@ describe('report browser actions', () => {
     app.unmount()
   })
 
+  it('says what the finished review still asks of you, on its tabs and on Home, without keeping it open (#158)', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview(), tasks: '1 manual check (M1) · post requested' }])
+    const app = render(<App source={source} initial={{ pr: 7 }} size={size} />)
+    await settle()
+    const frame = stripVTControlCharacters(app.lastFrame() ?? '').replace(/\s+/g, ' ')
+    expect(frame).toContain('! waiting for you: 1 manual check (M1) · post requested')
+    app.unmount()
+    const home = render(<App source={source} home size={size} />)
+    await settle()
+    expect(stripVTControlCharacters(home.lastFrame() ?? '').replace(/\s+/g, ' ')).toContain('waiting for you: 1 manual check')
+    home.unmount()
+  })
+
   it('shows a refusal instead of recording it', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
     vi.spyOn(source, 'decide').mockRejectedValue(new Error('--kind contradicted needs a --reason that cites the code'))

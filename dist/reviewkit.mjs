@@ -12212,6 +12212,370 @@ var init_check_report = __esm({
   }
 });
 
+// scripts/review/actions.ts
+function actionOrigin(env = process.env) {
+  if (env.REVIEWKIT_ORIGIN === "tui") return { origin: "tui" };
+  const set = (name) => env[name] !== void 0 && env[name] !== "" && env[name] !== "0";
+  const host = Object.keys(HOST_ENV).find((h2) => HOST_ENV[h2].some(set));
+  const session = env.REVIEWKIT_SESSION?.trim() || void 0;
+  if (set("REVIEWKIT_HEADLESS_RUN") || host) {
+    return { origin: "agent", ...host ? { host } : {}, ...session ? { session } : {} };
+  }
+  return { origin: "cli", ...session ? { session } : {} };
+}
+function recordAction(db, run3, kind, subject, detail, who2) {
+  const result = db.prepare("INSERT INTO run_actions (run, kind, subject, detail, origin, host, session, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(run3.key, kind, subject, JSON.stringify(detail), who2.origin, who2.host ?? null, who2.session ?? null, (/* @__PURE__ */ new Date()).toISOString());
+  return Number(result.lastInsertRowid);
+}
+function updateActionDetail(db, id, detail) {
+  db.prepare("UPDATE run_actions SET detail = ? WHERE id = ?").run(JSON.stringify(detail), id);
+}
+function deleteAction(db, id) {
+  db.prepare("DELETE FROM run_actions WHERE id = ?").run(id);
+}
+function actionWithToken(db, kind, token) {
+  const row = db.prepare(`
+    SELECT a.*, r.id AS run_id FROM run_actions a JOIN runs r ON r.key = a.run
+    WHERE a.kind = ? AND json_extract(a.detail, '$.token') = ? ORDER BY a.id LIMIT 1
+  `).get(kind, token);
+  return row && toAction(row);
+}
+function actionsOf(db, run3, kinds = ACTION_KINDS) {
+  return allRows(db.prepare(`
+    SELECT a.*, r.id AS run_id FROM run_actions a JOIN runs r ON r.key = a.run
+    WHERE a.run = ? AND a.kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY a.id
+  `), run3.key, ...kinds).map(toAction);
+}
+function latestBySubject(db, run3, kinds) {
+  const latest = /* @__PURE__ */ new Map();
+  for (const action of actionsOf(db, run3, kinds)) if (action.subject !== null) latest.set(action.subject, action);
+  return latest;
+}
+function originText(who2) {
+  if (who2.origin === "tui") return "the TUI";
+  if (who2.origin === "cli") return "the CLI";
+  return who2.host === "claude" ? "Claude Code" : who2.host === "codex" ? "Codex" : "an agent";
+}
+function actionText(action) {
+  const subject = action.subject ?? "";
+  const detail = action.detail;
+  if (action.kind === "file") return `filed ${subject}${typeof detail.reason === "string" ? ` (${detail.reason})` : ""}`;
+  if (action.kind === "dismiss") return `dismissed ${subject}${typeof detail.dismissalKind === "string" ? ` (${detail.dismissalKind})` : ""}`;
+  if (action.kind === "reopen") return `reopened ${subject}`;
+  if (action.kind === "post" || action.kind === "issue") {
+    const ids2 = Array.isArray(detail.findingIds) ? detail.findingIds : [];
+    const what = action.kind === "issue" ? `filed issue draft ${subject}` : ids2.length ? `posted ${ids2.join(", ")}` : "posted the report";
+    const where = typeof detail.url === "string" ? ` (${detail.url})` : detail.status === "pending" ? " (sending, or interrupted: check GitHub)" : "";
+    return `${what}${where}`;
+  }
+  return `${subject}: ${String(detail.status)}${typeof detail.note === "string" && detail.note ? ` (${detail.note})` : ""}`;
+}
+var ACTION_KINDS, HOST_ENV, toAction;
+var init_actions = __esm({
+  "scripts/review/actions.ts"() {
+    "use strict";
+    init_db();
+    ACTION_KINDS = ["file", "dismiss", "reopen", "manual", "post", "issue"];
+    HOST_ENV = {
+      claude: ["CLAUDECODE"],
+      codex: ["CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID"]
+    };
+    toAction = (row) => ({
+      id: row.id,
+      run: row.run_id,
+      kind: row.kind,
+      subject: row.subject,
+      detail: JSON.parse(row.detail),
+      origin: row.origin,
+      ...row.host ? { host: row.host } : {},
+      ...row.session ? { session: row.session } : {},
+      at: row.at
+    });
+  }
+});
+
+// scripts/review/manual.ts
+var manual_exports = {};
+__export(manual_exports, {
+  RESULTS: () => RESULTS,
+  checkLine: () => checkLine,
+  checkResults: () => checkResults,
+  definedChecks: () => definedChecks,
+  main: () => main3,
+  recordCheckResult: () => recordCheckResult,
+  withRecorded: () => withRecorded
+});
+import { existsSync as existsSync8, readFileSync as readFileSync9 } from "node:fs";
+import { join as join9 } from "node:path";
+import { toUSVString as toUSVString2 } from "node:util";
+function noteProblem(note2) {
+  if (note2.length > NOTE_MAX) return `--note is longer than ${NOTE_MAX} characters`;
+  if (/[\r\n]/.test(note2)) return "--note must be one line";
+  if (/[\u0000-\u001F\u007F-\u009F]/.test(note2)) return "--note must not contain control characters";
+  if (note2 !== toUSVString2(note2)) return "--note must contain well-formed Unicode";
+  return void 0;
+}
+function readChecks(db, run3) {
+  const ws = join9(run3.root, run3.workspace);
+  const read2 = (file) => {
+    try {
+      return JSON.parse(readFileSync9(join9(ws, file), "utf8")).manualChecks;
+    } catch {
+      return void 0;
+    }
+  };
+  const stored = run3.state === "finished" ? reviewRecordOf(db, run3.key)?.review?.manualChecks : void 0;
+  const checks2 = stored ?? read2("report-prose.json") ?? read2("review.json");
+  if (checks2 === void 0 || manualCheckProblems(checks2).length) return void 0;
+  const report = checks2;
+  const checklist = join9(ws, "checklist.md");
+  try {
+    return { report, withChecklist: existsSync8(checklist) ? checklistResults(report, readFileSync9(checklist, "utf8")) : report };
+  } catch {
+    return { report, withChecklist: report };
+  }
+}
+function definedChecks(db, run3) {
+  return readChecks(db, run3)?.withChecklist;
+}
+function recordedWins(check, action) {
+  const replaced = action.detail.replaced;
+  return replaced === void 0 || sameResult(check.result, replaced) || sameResult(check.result, action.detail);
+}
+function withRecorded(db, run3, checks2) {
+  const recorded = latestBySubject(db, run3, ["manual"]);
+  return checks2.map((check) => {
+    const action = recorded.get(check.id);
+    if (!action || !recordedWins(check, action)) return check;
+    const status2 = action.detail.status;
+    const note2 = typeof action.detail.note === "string" ? action.detail.note : "";
+    return { ...check, result: { status: status2, notes: note2, checkedBy: `via ${originText(action)}` } };
+  });
+}
+function checkResults(db, run3) {
+  const read2 = readChecks(db, run3);
+  if (!read2) return [];
+  const recorded = latestBySubject(db, run3, ["manual"]);
+  return read2.withChecklist.map((check, i2) => {
+    const base = { id: check.id, title: check.title, risk: check.risk };
+    const action = recorded.get(check.id);
+    if (action && recordedWins(check, action)) {
+      const inReport = sameResult(read2.report[i2].result, action.detail);
+      return {
+        ...base,
+        status: action.detail.status,
+        note: typeof action.detail.note === "string" ? action.detail.note : "",
+        from: inReport ? "report" : "recorded",
+        by: { via: originText(action), at: action.at }
+      };
+    }
+    const result = check.result;
+    if (!result || result.status === "pending") return { ...base, status: "pending", note: result?.notes ?? "", from: "none" };
+    const own = read2.report[i2].result;
+    return { ...base, status: result.status, note: result.notes, from: own && own.status !== "pending" ? "report" : "checklist" };
+  });
+}
+function recordCheckResult(db, run3, checkId, status2, note2, who2) {
+  if (!RESULTS.includes(status2)) throw new Refused(`unknown result ${status2}: use one of ${RESULTS.join(", ")}`);
+  const text4 = note2?.trim() ?? "";
+  const problem = noteProblem(text4);
+  if (problem) throw new Refused(problem);
+  if (status2 === "fail" && !text4) throw new Refused("a fail needs --note: say what you saw");
+  return transaction(db, () => {
+    const current = db.prepare("SELECT state, headless_lease_until FROM runs WHERE key = ?").get(run3.key);
+    if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run3.id} is ${current?.state ?? "missing"}`);
+    if (current.state === "active" && current.headless_lease_until !== null) throw new Refused("headless Phase A cannot record manual check results; the reviewer does");
+    if (current.state === "active" && !reportDone(db, run3.key)) throw new Refused(`run ${run3.id} has no completed report yet, so it has no manual checks to record`);
+    const checks2 = definedChecks(db, { ...run3, state: current.state });
+    if (!checks2?.length) throw new Refused(`run ${run3.id} has no manual checks`);
+    if (!checks2.some((check) => check.id === checkId)) throw new Refused(`run ${run3.id} has no manual check ${checkId}; its checks are ${checks2.map((check) => check.id).join(", ")}`);
+    const before = checks2.find((check) => check.id === checkId).result;
+    const replaced = { status: before?.status ?? "pending", notes: before?.notes ?? "" };
+    recordAction(db, run3, "manual", checkId, { status: status2, ...text4 ? { note: text4 } : {}, replaced }, who2);
+    return checkResults(db, { ...run3, state: current.state }).find((check) => check.id === checkId);
+  });
+}
+function checkLine(check) {
+  const note2 = check.note ? `  (${check.note})` : "";
+  const from = check.by ? `  via ${check.by.via}` : check.from === "checklist" ? "  from checklist.md" : "";
+  return `${check.id}  ${check.status.padEnd(7)}  [${check.risk}] ${check.title}${note2}${from}`;
+}
+function main3({ positionals, values: values2 }) {
+  const [id, checkId, ...extra2] = positionals;
+  const result = typeof values2.result === "string" ? values2.result : void 0;
+  const note2 = typeof values2.note === "string" ? values2.note : void 0;
+  if (!id || extra2.length) usageError(USAGE2);
+  if (checkId === void 0 && (result !== void 0 || note2 !== void 0)) usageError(`${USAGE2}
+--result and --note record one check's result: name it`);
+  if (checkId !== void 0 && result === void 0) usageError(`${USAGE2}
+reviewkit manual: --result is required with a check id`);
+  if (result !== void 0 && !RESULTS.includes(result)) usageError(`reviewkit manual: unknown --result ${result}: use one of ${RESULTS.join(", ")}`);
+  const { db, run: run3 } = openRun(id);
+  try {
+    if (checkId !== void 0) {
+      const saved = recordCheckResult(db, run3, checkId, result, note2, actionOrigin());
+      if (values2.json) console.log(JSON.stringify(saved, null, 2));
+      else console.log(`run ${run3.id}: ${saved.id} recorded as ${saved.status}${saved.note ? ` (${saved.note})` : ""}`);
+      return;
+    }
+    const checks2 = checkResults(db, run3);
+    if (values2.json) {
+      console.log(JSON.stringify({ run: run3.id, checks: checks2 }, null, 2));
+      return;
+    }
+    if (!checks2.length) {
+      console.log(`run ${run3.id} has no manual checks`);
+      return;
+    }
+    const open = checks2.filter((check) => check.status === "pending").length;
+    console.log(`run ${run3.id}: ${checks2.length} manual check${checks2.length === 1 ? "" : "s"}${open ? `, ${open} without a result` : ", each with a result"}`);
+    for (const check of checks2) console.log(checkLine(check));
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    console.error(`reviewkit manual refused: ${error.message}`);
+    process.exitCode = 1;
+  } finally {
+    db.close();
+  }
+}
+var RESULTS, NOTE_MAX, sameResult, USAGE2;
+var init_manual = __esm({
+  "scripts/review/manual.ts"() {
+    "use strict";
+    init_args();
+    init_actions();
+    init_db();
+    init_manual_checklist();
+    init_run_records();
+    init_run_lifecycle();
+    init_run_context();
+    RESULTS = ["pass", "fail", "skip"];
+    NOTE_MAX = 2e3;
+    sameResult = (a2, b3) => (a2?.status ?? "pending") === (b3?.status ?? "pending") && (a2?.notes ?? a2?.note ?? "") === (b3?.notes ?? b3?.note ?? "");
+    USAGE2 = "usage: reviewkit manual <run> [--json] | manual <run> <check-id> --result pass|fail|skip [--note <text>]";
+  }
+});
+
+// scripts/review/finish-refusal.ts
+import { existsSync as existsSync9, readdirSync, readFileSync as readFileSync10 } from "node:fs";
+import { join as join10 } from "node:path";
+function guardFinish(run3, action) {
+  if (run3.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run3.id) {
+    throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
+  }
+  if (action === "begin" && run3.mode === "headless" && run3.headlessLeaseUntil === void 0) {
+    try {
+      requireHumanConfirmation(join10(run3.root, run3.workspace));
+    } catch (error) {
+      throw new Refused(error.message);
+    }
+  }
+}
+function finishRefusal(db, run3) {
+  return finishBlocker(db, run3)?.message;
+}
+function finishBlocker(db, run3) {
+  const state = deliveryBlocker(db, run3);
+  if (state) return state;
+  const stages = stagesOf(db, run3.key);
+  const handoff = stages.find(({ stage }) => stage === "handoff");
+  if (handoff && handoff.state !== "done" && handoff.state !== "skipped") {
+    return { message: `run ${run3.id}'s hand-off is ${handoff.state}; it needs the reviewer, so finish it in your agent`, waiting: `hand-off ${handoff.state}` };
+  }
+  const finish = stages.find(({ stage }) => stage === "finish");
+  if (finish && finish.state !== "pending") return { message: `run ${run3.id}'s finish stage is ${finish.state}; finish it in your agent`, waiting: `closeout ${finish.state}` };
+  try {
+    guardFinish(run3, "begin");
+  } catch (error) {
+    return { message: error.message, waiting: "your results on the headless draft" };
+  }
+  return personNeeded(db, run3);
+}
+function deliveryBlocker(db, run3) {
+  if (run3.state === "finished") return { message: `run ${run3.id} is already finished` };
+  if (run3.state !== "active") return { message: `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished` };
+  if (leaseExpired(run3)) return { message: `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it` };
+  if (run3.headlessLeaseUntil !== void 0) return { message: `the headless launcher still holds run ${run3.id}; wait for it to publish its draft, or cancel the run` };
+  if (run3.waitingFor === "confirmation") return { message: `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish` };
+  if (!reportDone(db, run3.key)) return { message: `run ${run3.id} has no finished report yet; resume it in your agent, or cancel it` };
+  const running = stagesOf(db, run3.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
+  if (running.length) return { message: `${running.join(", ")} ${running.length === 1 ? "is" : "are"} still running in run ${run3.id}; let the session finish it, or cancel the run` };
+  return void 0;
+}
+function closeoutLeft(db, run3) {
+  if (run3.mode !== "interactive" || deliveryBlocker(db, run3)) return false;
+  const stages = stagesOf(db, run3.key);
+  const state = (name) => stages.find(({ stage }) => stage === name)?.state;
+  const handoff = state("handoff");
+  return (handoff === void 0 || handoff === "done" || handoff === "skipped") && state("finish") === "pending";
+}
+function personNeeded(db, run3) {
+  const ws = join10(run3.root, run3.workspace);
+  if (!hasStructuredReview(db, run3)) return { message: `run ${run3.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (an older report)" };
+  let prose;
+  try {
+    prose = JSON.parse(readFileSync10(join10(ws, "report-prose.json"), "utf8"));
+    if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("not an object");
+  } catch {
+    return { message: `run ${run3.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (report-prose.json unreadable)" };
+  }
+  if (typeof prose.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return { message: `run ${run3.id}'s hand-off is pending; give your agent the checklist results`, waiting: "hand-off pending" };
+  if (prose.manualChecks !== void 0 && manualCheckProblems(prose.manualChecks).length) return { message: `run ${run3.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: "closeout in your agent (manual checks unreadable)" };
+  return void 0;
+}
+function openTasks(db, run3) {
+  const tasks2 = { checks: [], failed: [], drafts: [], post: false };
+  if (run3.state !== "active" && run3.state !== "finished") return tasks2;
+  try {
+    for (const check of checkResults(db, run3)) {
+      if (check.status === "pending") tasks2.checks.push(check.id);
+      else if (check.status === "fail") tasks2.failed.push(check.id);
+    }
+  } catch {
+  }
+  const sent = (action) => action.detail.status === "sent";
+  try {
+    const issues = join10(run3.root, run3.workspace, "issues");
+    if (existsSync9(issues)) {
+      const drafts = Object.fromEntries(readdirSync(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync10(join10(issues, name), "utf8")]));
+      const filed = new Set(actionsOf(db, run3, ["issue"]).filter(sent).map((action) => action.subject));
+      tasks2.drafts = unfiledDrafts(drafts).filter((name) => !filed.has(name));
+    }
+  } catch {
+  }
+  try {
+    tasks2.post = Boolean(run3.config?.post) && run3.pr > 0 && !actionsOf(db, run3, ["post"]).some((action) => sent(action) && (!Array.isArray(action.detail.findingIds) || action.detail.findingIds.length === 0));
+  } catch {
+  }
+  return tasks2;
+}
+function tasksText(tasks2) {
+  const list2 = (ids2) => ids2.length > 3 ? `${ids2.slice(0, 3).join(", ")}\u2026` : ids2.join(", ");
+  const parts = [
+    ...tasks2.checks.length ? [`${plural2(tasks2.checks.length, "manual check")} (${list2(tasks2.checks)})`] : [],
+    ...tasks2.failed.length ? [`${plural2(tasks2.failed.length, "failed check")} (${list2(tasks2.failed)})`] : [],
+    ...tasks2.drafts.length ? [plural2(tasks2.drafts.length, "issue draft")] : [],
+    ...tasks2.post ? [POST_WAIT] : []
+  ];
+  return parts.length ? parts.join(" \xB7 ") : void 0;
+}
+var POST_WAIT, plural2;
+var init_finish_refusal = __esm({
+  "scripts/review/finish-refusal.ts"() {
+    "use strict";
+    init_check_review();
+    init_cleanup();
+    init_manual_checklist();
+    init_manual();
+    init_actions();
+    init_report();
+    init_run_records();
+    init_run_lifecycle();
+    POST_WAIT = "post requested";
+    plural2 = (n3, word2) => `${n3} ${word2}${n3 === 1 ? "" : "s"}`;
+  }
+});
+
 // scripts/review/delivery.ts
 var delivery_exports = {};
 __export(delivery_exports, {
@@ -12223,33 +12587,34 @@ __export(delivery_exports, {
   readReview: () => readReview,
   renderMain: () => renderMain,
   reviewOfRun: () => reviewOfRun,
-  verdictLine: () => verdictLine
+  verdictLine: () => verdictLine,
+  waitingLine: () => waitingLine
 });
-import { existsSync as existsSync8, readFileSync as readFileSync9, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname2, join as join9, resolve as resolve2 } from "node:path";
+import { existsSync as existsSync10, readFileSync as readFileSync11, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname2, join as join11, resolve as resolve2 } from "node:path";
 function readReview(target) {
   if (!parseRunId(target)) {
     const file = resolve2(target);
-    const review = JSON.parse(readFileSync9(file, "utf8"));
+    const review = JSON.parse(readFileSync11(file, "utf8"));
     const problems = reviewProblems(review);
     if (problems.length) throw new Error(problems.join("\n"));
     if (!completeSpec(review.specVersion)) throw new Error("delivery needs a v0.7 or later review; older exports need their saved report");
-    return { review, reportPath: join9(dirname2(file), "report.md") };
+    return { review, reportPath: join11(dirname2(file), "report.md") };
   }
   const { db, run: run3 } = openRun(target);
   try {
-    return { review: reviewOfRun(db, run3), reportPath: join9(run3.root, run3.workspace, "report.md") };
+    return { review: reviewOfRun(db, run3), reportPath: join11(run3.root, run3.workspace, "report.md") };
   } finally {
     db.close();
   }
 }
 function reviewOfRun(db, run3, { withReport = true, needs = "delivery" } = {}) {
-  const file = join9(run3.root, run3.workspace, "review.json");
-  if (existsSync8(file)) {
+  const file = join11(run3.root, run3.workspace, "review.json");
+  if (existsSync10(file)) {
     const problems2 = checkRunReview(db, run3, false, { withReport });
     if (problems2.length) throw new Error(problems2.join("\n"));
   }
-  const review = existsSync8(file) ? JSON.parse(readFileSync9(file, "utf8")) : reviewRecordOf(db, run3.key)?.review;
+  const review = existsSync10(file) ? JSON.parse(readFileSync11(file, "utf8")) : reviewRecordOf(db, run3.key)?.review;
   const problems = reviewProblems(review);
   if (problems.length) throw new Error(problems.join("\n"));
   if (!completeSpec(review.specVersion)) throw new Error(`${needs} needs a v0.7 or later review; older exports need their saved report (reviewkit report ${run3.id} --show)`);
@@ -12281,7 +12646,7 @@ function codePageLabels(review) {
 function renderMain({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit render <review.json> [--out <file>]");
   const target = positionals[0];
-  const review = JSON.parse(readFileSync9(target, "utf8"));
+  const review = JSON.parse(readFileSync11(target, "utf8"));
   const problems = reviewProblems(review);
   if (problems.length) throw new Error(problems.join("\n"));
   const markdown = renderReview(review);
@@ -12294,7 +12659,26 @@ function closeoutMain({ positionals }) {
   const run3 = parseRunId(positionals[0]);
   const command = run3 ? void 0 : `reviewkit render '${resolve2(positionals[0]).replaceAll("'", "'\\''")}'`;
   process.stdout.write(closeoutLines(review, reportPath, command));
-  if (run3) console.log(handOffLine(positionals[0]));
+  if (!run3) return;
+  const waiting = waitingLine(positionals[0]);
+  if (waiting) console.log(waiting);
+  console.log(handOffLine(positionals[0]));
+}
+function waitingLine(id) {
+  const { db, run: run3 } = openRun(id);
+  try {
+    const tasks2 = openTasks(db, run3);
+    const text4 = tasksText(tasks2);
+    if (!text4) return void 0;
+    const how = [
+      ...tasks2.checks.length || tasks2.failed.length ? [`\`reviewkit manual ${id}\``] : [],
+      ...tasks2.drafts.length ? [`\`reviewkit issue ${id}\``] : [],
+      ...tasks2.post ? [`\`reviewkit post ${id}\``] : []
+    ];
+    return `Waiting for you: ${text4}. ${how.join(", ")} ${how.length === 1 ? "does it" : "do them"}; the run doesn't wait for them.`;
+  } finally {
+    db.close();
+  }
 }
 var singleLine, handOffLine;
 var init_delivery = __esm({
@@ -12304,6 +12688,7 @@ var init_delivery = __esm({
     init_check_review();
     init_profiles();
     init_report();
+    init_finish_refusal();
     init_run_context();
     init_runs();
     init_run_records();
@@ -12435,7 +12820,7 @@ __export(adapters_exports, {
   findingBody: () => findingBody,
   inlineProblems: () => inlineProblems,
   inlineReviewOf: () => inlineReviewOf,
-  main: () => main3,
+  main: () => main4,
   sarifOf: () => sarifOf
 });
 import { createHash as createHash4 } from "node:crypto";
@@ -12518,7 +12903,7 @@ function inlineProblems(review, diff) {
     return file?.hunks.some((hunk) => hunk.newCount > 0 && finding.startLine >= hunk.newStart && finding.endLine < hunk.newStart + hunk.newCount) ? [] : [`${finding.path}:${finding.startLine} is outside the reviewed diff`];
   });
 }
-function main3({ positionals, values: values2 }) {
+function main4({ positionals, values: values2 }) {
   const formats = ["sarif", "github-check", "inline-review"].filter((format2) => values2[format2] === true);
   if (positionals.length !== 1 || formats.length !== 1) usageError("usage: reviewkit export <run|review.json> --sarif|--github-check|--inline-review [--out <file>] [--publish]");
   const format = formats[0];
@@ -12580,8 +12965,8 @@ var init_adapters = __esm({
 
 // scripts/review/verification.ts
 import { createHash as createHash5 } from "node:crypto";
-import { existsSync as existsSync9, readFileSync as readFileSync10 } from "node:fs";
-import { join as join10 } from "node:path";
+import { existsSync as existsSync11, readFileSync as readFileSync12 } from "node:fs";
+import { join as join12 } from "node:path";
 function modelName(model) {
   const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
   const family = /(?:^|[^a-z0-9])(haiku|sonnet|opus)(?=[^a-z]|$)/.exec(name)?.[1];
@@ -12618,13 +13003,13 @@ function verificationExclusions(claims, candidates, model) {
   };
 }
 function readVerification(ws, candidates, expectedModels) {
-  const file = join10(ws, "verification.json");
+  const file = join12(ws, "verification.json");
   const decisions = /* @__PURE__ */ new Map();
   let stale = 0;
-  if (!existsSync9(file)) return { model: void 0, decisions, stale };
+  if (!existsSync11(file)) return { model: void 0, decisions, stale };
   let input;
   try {
-    input = JSON.parse(readFileSync10(file, "utf8"));
+    input = JSON.parse(readFileSync12(file, "utf8"));
   } catch (error) {
     throw new Error(`verification.json: ${error.message}`);
   }
@@ -12680,7 +13065,7 @@ __export(settings_exports, {
   effectiveStages: () => effectiveStages,
   limitsFor: () => limitsFor,
   loadSettings: () => loadSettings,
-  main: () => main4,
+  main: () => main5,
   mergeSettings: () => mergeSettings,
   mutationStage: () => mutationStage,
   runVerificationModels: () => runVerificationModels,
@@ -12694,9 +13079,9 @@ __export(settings_exports, {
   unfinishedDays: () => unfinishedDays,
   verificationModels: () => verificationModels
 });
-import { chmodSync, existsSync as existsSync10, linkSync, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync11, realpathSync as realpathSync2, renameSync, rmSync, statSync as statSync2, writeFileSync as writeFileSync4 } from "node:fs";
+import { chmodSync, existsSync as existsSync12, linkSync, mkdirSync as mkdirSync2, mkdtempSync, readFileSync as readFileSync13, realpathSync as realpathSync2, renameSync, rmSync, statSync as statSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { dirname as dirname3, isAbsolute as isAbsolute3, join as join11 } from "node:path";
+import { dirname as dirname3, isAbsolute as isAbsolute3, join as join13 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function limitsFor(budget, level, higherLimits = false) {
   const resolved = {};
@@ -12724,7 +13109,7 @@ function verifySetting(on, subagents) {
 }
 function configDir(env = process.env) {
   if (env.REVIEWKIT_CONFIG_DIR) return env.REVIEWKIT_CONFIG_DIR;
-  return join11(env.XDG_CONFIG_HOME || join11(env.HOME || homedir2(), ".config"), "reviewkit");
+  return join13(env.XDG_CONFIG_HOME || join13(env.HOME || homedir2(), ".config"), "reviewkit");
 }
 function mergeSettings(partial, strict = true) {
   if (!isObject2(partial)) throw new Error("settings must be an object");
@@ -12823,8 +13208,8 @@ function mergeBudget(budget, partial, strict) {
 }
 function loadSettings(env = process.env) {
   const file = settingsPath(env);
-  if (!existsSync10(file)) return DEFAULT_SETTINGS;
-  const contents = readFileSync11(file, "utf8");
+  if (!existsSync12(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync13(file, "utf8");
   let parsed;
   try {
     parsed = JSON.parse(contents);
@@ -12838,8 +13223,8 @@ function saveSettings(file, settings2, replace) {
   const target = replace ? realpathSync2(file) : file;
   const mode = replace ? statSync2(target).mode & 511 : 384;
   mkdirSync2(dirname3(target), { recursive: true });
-  const temp = mkdtempSync(join11(dirname3(target), ".settings-"));
-  const draft = join11(temp, "settings.json");
+  const temp = mkdtempSync(join13(dirname3(target), ".settings-"));
+  const draft = join13(temp, "settings.json");
   try {
     writeFileSync4(draft, JSON.stringify(settings2, null, 2) + "\n", { mode: 384 });
     chmodSync(draft, mode);
@@ -12847,7 +13232,7 @@ function saveSettings(file, settings2, replace) {
     else linkSync(draft, target);
     return true;
   } catch (error) {
-    if (!replace && error.code === "EEXIST" && existsSync10(file)) return false;
+    if (!replace && error.code === "EEXIST" && existsSync12(file)) return false;
     throw error;
   } finally {
     rmSync(temp, { recursive: true, force: true });
@@ -12855,7 +13240,7 @@ function saveSettings(file, settings2, replace) {
 }
 function setupSettings(env = process.env, { settings: settings2, dryRun = false } = {}) {
   const file = settingsPath(env);
-  if (!existsSync10(file)) {
+  if (!existsSync12(file)) {
     if (dryRun || saveSettings(file, settings2 ?? DEFAULT_SETTINGS, false)) return "created";
   }
   const current = loadSettings(env);
@@ -12956,11 +13341,11 @@ function applySettingsPatch(patch, env = process.env) {
   });
   return setupSettings(env, { settings: next2 });
 }
-function main4({ positionals, values: values2 }) {
+function main5({ positionals, values: values2 }) {
   if (positionals.join(" ") === "init" && !values2.json) return setup({ positionals: [], values: values2 });
   if (positionals.length) {
     if (positionals.join(" ") !== "set" || !values2.json) usageError("usage: reviewkit settings [init | set --json] (patch on stdin)");
-    applySettingsPatch(JSON.parse(readFileSync11(0, "utf8")));
+    applySettingsPatch(JSON.parse(readFileSync13(0, "utf8")));
   } else if (values2.json) usageError("usage: reviewkit settings [init | set --json]");
   console.log(JSON.stringify(settingsInForce(), null, 2));
 }
@@ -13009,7 +13394,7 @@ var init_settings = __esm({
       },
       stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true }
     };
-    settingsPath = (env = process.env) => join11(configDir(env), "settings.json");
+    settingsPath = (env = process.env) => join13(configDir(env), "settings.json");
     isObject2 = (value2) => value2 !== null && typeof value2 === "object" && !Array.isArray(value2);
     positive = (value2) => typeof value2 === "number" && Number.isSafeInteger(value2) && value2 > 0;
     isLevel = (key) => LEVELS.includes(key);
@@ -13021,14 +13406,14 @@ var init_settings = __esm({
 import { createHash as createHash6 } from "node:crypto";
 import {
   closeSync,
-  existsSync as existsSync11,
+  existsSync as existsSync13,
   fstatSync,
   lstatSync,
   mkdirSync as mkdirSync3,
   rmdirSync,
   openSync,
-  readdirSync,
-  readFileSync as readFileSync12,
+  readdirSync as readdirSync2,
+  readFileSync as readFileSync14,
   readSync,
   renameSync as renameSync2,
   statSync as statSync3,
@@ -13036,16 +13421,16 @@ import {
   utimesSync,
   writeFileSync as writeFileSync5
 } from "node:fs";
-import { basename, dirname as dirname4, join as join12, resolve as resolve3 } from "node:path";
+import { basename, dirname as dirname4, join as join14, resolve as resolve3 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function parserCode(values2, self = fileURLToPath2(import.meta.url)) {
   const known = codeKeys.get(`${self}\0${values2}`);
   if (known !== void 0) return known;
   let key;
   try {
-    const files = self.endsWith(".ts") ? PARSER_SOURCES.map((name) => join12(dirname4(self), name)) : [self];
+    const files = self.endsWith(".ts") ? PARSER_SOURCES.map((name) => join14(dirname4(self), name)) : [self];
     const hash = createHash6("sha256").update(`${LOG_CACHE_VERSION}\0${values2}`);
-    for (const file of files) hash.update(readFileSync12(file));
+    for (const file of files) hash.update(readFileSync14(file));
     key = hash.digest("hex");
   } catch {
     key = null;
@@ -13059,11 +13444,11 @@ function logCacheDir(env = process.env) {
 function logCacheFiles(dir) {
   let names;
   try {
-    names = readdirSync(dir);
+    names = readdirSync2(dir);
   } catch {
     return [];
   }
-  return names.filter((name) => CACHE_NAME.test(name) || TEMP_NAME.test(name) || name === STAMP).map((name) => join12(resolve3(dir), name)).filter((path2) => {
+  return names.filter((name) => CACHE_NAME.test(name) || TEMP_NAME.test(name) || name === STAMP).map((name) => join14(resolve3(dir), name)).filter((path2) => {
     try {
       return lstatSync(path2).isFile();
     } catch {
@@ -13099,7 +13484,7 @@ function hashRange(fd, from, to) {
 function loadCache(file, code, host, path2, fd, st) {
   let c3;
   try {
-    c3 = JSON.parse(readFileSync12(file, "utf8"));
+    c3 = JSON.parse(readFileSync14(file, "utf8"));
   } catch {
     return void 0;
   }
@@ -13188,7 +13573,7 @@ function readLog(path2, format, cache) {
   }
 }
 function pruneLogCache(dir, now2 = Date.now()) {
-  const stamp = join12(dir, STAMP);
+  const stamp = join14(dir, STAMP);
   try {
     if (statSync3(stamp).mtimeMs > now2 - DAY) return;
   } catch {
@@ -13202,7 +13587,7 @@ function pruneLogCache(dir, now2 = Date.now()) {
     } catch {
     }
   }
-  if (!existsSync11(dir)) return;
+  if (!existsSync13(dir)) return;
   try {
     writeFileSync5(stamp, "");
     utimesSync(stamp, new Date(now2), new Date(now2));
@@ -13224,16 +13609,16 @@ var init_log_cache = __esm({
     CACHE_NAME = /^[0-9a-f]{32}\.json$/;
     TEMP_NAME = /^[0-9a-f]{32}\.json\.\d+\.[0-9a-z]*\.tmp$/;
     STAMP = ".pruned";
-    cacheFile = (dir, host, path2) => join12(resolve3(dir), `${createHash6("sha256").update(`${host}\0${path2}`).digest("hex").slice(0, 32)}.json`);
+    cacheFile = (dir, host, path2) => join14(resolve3(dir), `${createHash6("sha256").update(`${host}\0${path2}`).digest("hex").slice(0, 32)}.json`);
     headPrint = (fd, end) => hashRange(fd, 0, Math.min(end, PRINT));
     lastPrint = (fd, end) => hashRange(fd, Math.max(0, end - PRINT), end);
   }
 });
 
 // scripts/review/logs.ts
-import { closeSync as closeSync2, existsSync as existsSync12, openSync as openSync2, readdirSync as readdirSync2, readSync as readSync2, statSync as statSync4 } from "node:fs";
+import { closeSync as closeSync2, existsSync as existsSync14, openSync as openSync2, readdirSync as readdirSync3, readSync as readSync2, statSync as statSync4 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
-import { join as join13 } from "node:path";
+import { join as join15 } from "node:path";
 function jsonLine(line, partial, onBad) {
   if (!line.trim()) return void 0;
   try {
@@ -13379,12 +13764,12 @@ function codexCallText(raw) {
 function walk(dir, keep, since, out = []) {
   let names;
   try {
-    names = readdirSync2(dir);
+    names = readdirSync3(dir);
   } catch {
     return out;
   }
   for (const name of names) {
-    const p3 = join13(dir, name);
+    const p3 = join15(dir, name);
     let st;
     try {
       st = statSync4(p3);
@@ -13421,16 +13806,16 @@ function readHead(path2, enough, first = 64 * 1024) {
   }
 }
 function findLogs(repoRoot2, since, env = process.env) {
-  const claudeRoot = join13(env.CLAUDE_CONFIG_DIR || join13(homedir3(), ".claude"), "projects");
+  const claudeRoot = join15(env.CLAUDE_CONFIG_DIR || join15(homedir3(), ".claude"), "projects");
   const prefix = claudeProjectDir(repoRoot2);
   const candidates = [];
-  if (existsSync12(claudeRoot)) {
-    for (const name of readdirSync2(claudeRoot)) {
-      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join13(claudeRoot, name), (p3) => p3.endsWith(".jsonl"), since, candidates);
+  if (existsSync14(claudeRoot)) {
+    for (const name of readdirSync3(claudeRoot)) {
+      if (name === prefix || name.startsWith(`${prefix}-`)) walk(join15(claudeRoot, name), (p3) => p3.endsWith(".jsonl"), since, candidates);
     }
   }
   const claude = candidates.filter((p3) => inRepo(claudeLogCwd(readHead(p3, (text4) => claudeLogCwd(text4) !== null)), repoRoot2));
-  const codexRoot = join13(env.CODEX_HOME || join13(homedir3(), ".codex"), "sessions");
+  const codexRoot = join15(env.CODEX_HOME || join15(homedir3(), ".codex"), "sessions");
   const codex = walk(codexRoot, (p3) => /rollout-.*\.jsonl$/.test(p3), since, []).filter((p3) => {
     const first = readHead(p3, (text4) => text4.includes("\n")).split("\n", 1)[0];
     try {
@@ -13832,9 +14217,9 @@ var init_logs = __esm({
 });
 
 // scripts/review/rates.ts
-import { readFileSync as readFileSync13 } from "node:fs";
+import { readFileSync as readFileSync15 } from "node:fs";
 function ratesFrom(path2) {
-  const data = JSON.parse(readFileSync13(path2, "utf8"));
+  const data = JSON.parse(readFileSync15(path2, "utf8"));
   const date2 = data?.asOf && Date.parse(data.asOf);
   if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date2 !== "number" || !Number.isFinite(date2) || new Date(date2).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
     throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
@@ -14434,7 +14819,7 @@ var init_history = __esm({
 });
 
 // scripts/review/usage.ts
-import { join as join14 } from "node:path";
+import { join as join16 } from "node:path";
 function collectUsage(db, run3, stages = stagesOf(db, run3.key)) {
   let summary;
   let unrecognised;
@@ -14508,7 +14893,7 @@ function readUsage(root, pr, run3) {
   const { linked, unlinked } = found ? logs.unrecognisedFor(found.streams) : { linked: 0, unlinked: 0 };
   return { summary: found?.summary ?? null, unrecognised: { review: linked, unlinked, all: logs.unrecognised } };
 }
-function main5({ positionals, values: values2 }) {
+function main6({ positionals, values: values2 }) {
   const target = positionals[0];
   if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) {
     usageError("usage: reviewkit status <run|pr|target> --verbose [--line | --json] [--record]");
@@ -14523,7 +14908,7 @@ function main5({ positionals, values: values2 }) {
     console.error(`reviewkit status: no run ${target} in this repository`);
     process.exit(1);
   }
-  const workspace = run3 ? readJson(join14(run3.root, run3.workspace, "meta.json")) : void 0;
+  const workspace = run3 ? readJson(join16(run3.root, run3.workspace, "meta.json")) : void 0;
   const live2 = run3 ? collectUsage(db, run3) : void 0;
   const stored = run3 ? usageCollectionOf(db, run3.key) : void 0;
   const collection = run3 && live2 && values2.record ? recordCollection(db, run3, live2, { diffBytes: workspace?.diffBytes }) : live2 && preferStored(stored, live2) ? stored : live2;
@@ -14597,7 +14982,7 @@ __export(budget_exports, {
   continueBudget: () => continueBudget,
   describeBudget: () => describeBudget,
   finishBudget: () => finishBudget,
-  main: () => main6,
+  main: () => main7,
   measureFromLogs: () => measureFromLogs,
   skipReason: () => skipReason,
   tokensOf: () => tokensOf
@@ -14702,7 +15087,7 @@ function describeBudget(status2, id) {
   lines.push(...status2.gaps.map((gap) => `  ${gap}`));
   return lines.join("\n");
 }
-function main6({ positionals, values: values2 }) {
+function main7({ positionals, values: values2 }) {
   const raise = typeof values2.continue === "string" ? values2.continue : void 0;
   if (positionals.length !== 1 || raise !== void 0 && values2.finish) {
     usageError("usage: reviewkit budget <run> [--json] | budget <run> --continue <tokens> | budget <run> --finish");
@@ -14763,250 +15148,6 @@ var init_budget = __esm({
   }
 });
 
-// scripts/review/actions.ts
-function actionOrigin(env = process.env) {
-  if (env.REVIEWKIT_ORIGIN === "tui") return { origin: "tui" };
-  const set = (name) => env[name] !== void 0 && env[name] !== "" && env[name] !== "0";
-  const host = Object.keys(HOST_ENV).find((h2) => HOST_ENV[h2].some(set));
-  const session = env.REVIEWKIT_SESSION?.trim() || void 0;
-  if (set("REVIEWKIT_HEADLESS_RUN") || host) {
-    return { origin: "agent", ...host ? { host } : {}, ...session ? { session } : {} };
-  }
-  return { origin: "cli", ...session ? { session } : {} };
-}
-function recordAction(db, run3, kind, subject, detail, who2) {
-  const result = db.prepare("INSERT INTO run_actions (run, kind, subject, detail, origin, host, session, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(run3.key, kind, subject, JSON.stringify(detail), who2.origin, who2.host ?? null, who2.session ?? null, (/* @__PURE__ */ new Date()).toISOString());
-  return Number(result.lastInsertRowid);
-}
-function updateActionDetail(db, id, detail) {
-  db.prepare("UPDATE run_actions SET detail = ? WHERE id = ?").run(JSON.stringify(detail), id);
-}
-function deleteAction(db, id) {
-  db.prepare("DELETE FROM run_actions WHERE id = ?").run(id);
-}
-function actionWithToken(db, kind, token) {
-  const row = db.prepare(`
-    SELECT a.*, r.id AS run_id FROM run_actions a JOIN runs r ON r.key = a.run
-    WHERE a.kind = ? AND json_extract(a.detail, '$.token') = ? ORDER BY a.id LIMIT 1
-  `).get(kind, token);
-  return row && toAction(row);
-}
-function actionsOf(db, run3, kinds = ACTION_KINDS) {
-  return allRows(db.prepare(`
-    SELECT a.*, r.id AS run_id FROM run_actions a JOIN runs r ON r.key = a.run
-    WHERE a.run = ? AND a.kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY a.id
-  `), run3.key, ...kinds).map(toAction);
-}
-function latestBySubject(db, run3, kinds) {
-  const latest = /* @__PURE__ */ new Map();
-  for (const action of actionsOf(db, run3, kinds)) if (action.subject !== null) latest.set(action.subject, action);
-  return latest;
-}
-function originText(who2) {
-  if (who2.origin === "tui") return "the TUI";
-  if (who2.origin === "cli") return "the CLI";
-  return who2.host === "claude" ? "Claude Code" : who2.host === "codex" ? "Codex" : "an agent";
-}
-function actionText(action) {
-  const subject = action.subject ?? "";
-  const detail = action.detail;
-  if (action.kind === "file") return `filed ${subject}${typeof detail.reason === "string" ? ` (${detail.reason})` : ""}`;
-  if (action.kind === "dismiss") return `dismissed ${subject}${typeof detail.dismissalKind === "string" ? ` (${detail.dismissalKind})` : ""}`;
-  if (action.kind === "reopen") return `reopened ${subject}`;
-  if (action.kind === "post" || action.kind === "issue") {
-    const ids2 = Array.isArray(detail.findingIds) ? detail.findingIds : [];
-    const what = action.kind === "issue" ? `filed issue draft ${subject}` : ids2.length ? `posted ${ids2.join(", ")}` : "posted the report";
-    const where = typeof detail.url === "string" ? ` (${detail.url})` : detail.status === "pending" ? " (sending, or interrupted: check GitHub)" : "";
-    return `${what}${where}`;
-  }
-  return `${subject}: ${String(detail.status)}${typeof detail.note === "string" && detail.note ? ` (${detail.note})` : ""}`;
-}
-var ACTION_KINDS, HOST_ENV, toAction;
-var init_actions = __esm({
-  "scripts/review/actions.ts"() {
-    "use strict";
-    init_db();
-    ACTION_KINDS = ["file", "dismiss", "reopen", "manual", "post", "issue"];
-    HOST_ENV = {
-      claude: ["CLAUDECODE"],
-      codex: ["CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID"]
-    };
-    toAction = (row) => ({
-      id: row.id,
-      run: row.run_id,
-      kind: row.kind,
-      subject: row.subject,
-      detail: JSON.parse(row.detail),
-      origin: row.origin,
-      ...row.host ? { host: row.host } : {},
-      ...row.session ? { session: row.session } : {},
-      at: row.at
-    });
-  }
-});
-
-// scripts/review/manual.ts
-var manual_exports = {};
-__export(manual_exports, {
-  RESULTS: () => RESULTS,
-  checkLine: () => checkLine,
-  checkResults: () => checkResults,
-  definedChecks: () => definedChecks,
-  main: () => main7,
-  recordCheckResult: () => recordCheckResult,
-  withRecorded: () => withRecorded
-});
-import { existsSync as existsSync13, readFileSync as readFileSync14 } from "node:fs";
-import { join as join15 } from "node:path";
-import { toUSVString as toUSVString2 } from "node:util";
-function noteProblem(note2) {
-  if (note2.length > NOTE_MAX) return `--note is longer than ${NOTE_MAX} characters`;
-  if (/[\r\n]/.test(note2)) return "--note must be one line";
-  if (/[\u0000-\u001F\u007F-\u009F]/.test(note2)) return "--note must not contain control characters";
-  if (note2 !== toUSVString2(note2)) return "--note must contain well-formed Unicode";
-  return void 0;
-}
-function readChecks(db, run3) {
-  const ws = join15(run3.root, run3.workspace);
-  const read2 = (file) => {
-    try {
-      return JSON.parse(readFileSync14(join15(ws, file), "utf8")).manualChecks;
-    } catch {
-      return void 0;
-    }
-  };
-  const stored = run3.state === "finished" ? reviewRecordOf(db, run3.key)?.review?.manualChecks : void 0;
-  const checks2 = stored ?? read2("report-prose.json") ?? read2("review.json");
-  if (checks2 === void 0 || manualCheckProblems(checks2).length) return void 0;
-  const report = checks2;
-  const checklist = join15(ws, "checklist.md");
-  try {
-    return { report, withChecklist: existsSync13(checklist) ? checklistResults(report, readFileSync14(checklist, "utf8")) : report };
-  } catch {
-    return { report, withChecklist: report };
-  }
-}
-function definedChecks(db, run3) {
-  return readChecks(db, run3)?.withChecklist;
-}
-function recordedWins(check, action) {
-  const replaced = action.detail.replaced;
-  return replaced === void 0 || sameResult(check.result, replaced) || sameResult(check.result, action.detail);
-}
-function withRecorded(db, run3, checks2) {
-  const recorded = latestBySubject(db, run3, ["manual"]);
-  return checks2.map((check) => {
-    const action = recorded.get(check.id);
-    if (!action || !recordedWins(check, action)) return check;
-    const status2 = action.detail.status;
-    const note2 = typeof action.detail.note === "string" ? action.detail.note : "";
-    return { ...check, result: { status: status2, notes: note2, checkedBy: `via ${originText(action)}` } };
-  });
-}
-function checkResults(db, run3) {
-  const read2 = readChecks(db, run3);
-  if (!read2) return [];
-  const recorded = latestBySubject(db, run3, ["manual"]);
-  return read2.withChecklist.map((check, i2) => {
-    const base = { id: check.id, title: check.title, risk: check.risk };
-    const action = recorded.get(check.id);
-    if (action && recordedWins(check, action)) {
-      const inReport = sameResult(read2.report[i2].result, action.detail);
-      return {
-        ...base,
-        status: action.detail.status,
-        note: typeof action.detail.note === "string" ? action.detail.note : "",
-        from: inReport ? "report" : "recorded",
-        by: { via: originText(action), at: action.at }
-      };
-    }
-    const result = check.result;
-    if (!result || result.status === "pending") return { ...base, status: "pending", note: result?.notes ?? "", from: "none" };
-    const own = read2.report[i2].result;
-    return { ...base, status: result.status, note: result.notes, from: own && own.status !== "pending" ? "report" : "checklist" };
-  });
-}
-function recordCheckResult(db, run3, checkId, status2, note2, who2) {
-  if (!RESULTS.includes(status2)) throw new Refused(`unknown result ${status2}: use one of ${RESULTS.join(", ")}`);
-  const text4 = note2?.trim() ?? "";
-  const problem = noteProblem(text4);
-  if (problem) throw new Refused(problem);
-  if (status2 === "fail" && !text4) throw new Refused("a fail needs --note: say what you saw");
-  return transaction(db, () => {
-    const current = db.prepare("SELECT state, headless_lease_until FROM runs WHERE key = ?").get(run3.key);
-    if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run3.id} is ${current?.state ?? "missing"}`);
-    if (current.state === "active" && current.headless_lease_until !== null) throw new Refused("headless Phase A cannot record manual check results; the reviewer does");
-    if (current.state === "active" && !reportDone(db, run3.key)) throw new Refused(`run ${run3.id} has no completed report yet, so it has no manual checks to record`);
-    const checks2 = definedChecks(db, { ...run3, state: current.state });
-    if (!checks2?.length) throw new Refused(`run ${run3.id} has no manual checks`);
-    if (!checks2.some((check) => check.id === checkId)) throw new Refused(`run ${run3.id} has no manual check ${checkId}; its checks are ${checks2.map((check) => check.id).join(", ")}`);
-    const before = checks2.find((check) => check.id === checkId).result;
-    const replaced = { status: before?.status ?? "pending", notes: before?.notes ?? "" };
-    recordAction(db, run3, "manual", checkId, { status: status2, ...text4 ? { note: text4 } : {}, replaced }, who2);
-    return checkResults(db, { ...run3, state: current.state }).find((check) => check.id === checkId);
-  });
-}
-function checkLine(check) {
-  const note2 = check.note ? `  (${check.note})` : "";
-  const from = check.by ? `  via ${check.by.via}` : check.from === "checklist" ? "  from checklist.md" : "";
-  return `${check.id}  ${check.status.padEnd(7)}  [${check.risk}] ${check.title}${note2}${from}`;
-}
-function main7({ positionals, values: values2 }) {
-  const [id, checkId, ...extra2] = positionals;
-  const result = typeof values2.result === "string" ? values2.result : void 0;
-  const note2 = typeof values2.note === "string" ? values2.note : void 0;
-  if (!id || extra2.length) usageError(USAGE2);
-  if (checkId === void 0 && (result !== void 0 || note2 !== void 0)) usageError(`${USAGE2}
---result and --note record one check's result: name it`);
-  if (checkId !== void 0 && result === void 0) usageError(`${USAGE2}
-reviewkit manual: --result is required with a check id`);
-  if (result !== void 0 && !RESULTS.includes(result)) usageError(`reviewkit manual: unknown --result ${result}: use one of ${RESULTS.join(", ")}`);
-  const { db, run: run3 } = openRun(id);
-  try {
-    if (checkId !== void 0) {
-      const saved = recordCheckResult(db, run3, checkId, result, note2, actionOrigin());
-      if (values2.json) console.log(JSON.stringify(saved, null, 2));
-      else console.log(`run ${run3.id}: ${saved.id} recorded as ${saved.status}${saved.note ? ` (${saved.note})` : ""}`);
-      return;
-    }
-    const checks2 = checkResults(db, run3);
-    if (values2.json) {
-      console.log(JSON.stringify({ run: run3.id, checks: checks2 }, null, 2));
-      return;
-    }
-    if (!checks2.length) {
-      console.log(`run ${run3.id} has no manual checks`);
-      return;
-    }
-    const open = checks2.filter((check) => check.status === "pending").length;
-    console.log(`run ${run3.id}: ${checks2.length} manual check${checks2.length === 1 ? "" : "s"}${open ? `, ${open} without a result` : ", each with a result"}`);
-    for (const check of checks2) console.log(checkLine(check));
-  } catch (error) {
-    if (!(error instanceof Refused)) throw error;
-    console.error(`reviewkit manual refused: ${error.message}`);
-    process.exitCode = 1;
-  } finally {
-    db.close();
-  }
-}
-var RESULTS, NOTE_MAX, sameResult, USAGE2;
-var init_manual = __esm({
-  "scripts/review/manual.ts"() {
-    "use strict";
-    init_args();
-    init_actions();
-    init_db();
-    init_manual_checklist();
-    init_run_records();
-    init_run_lifecycle();
-    init_run_context();
-    RESULTS = ["pass", "fail", "skip"];
-    NOTE_MAX = 2e3;
-    sameResult = (a2, b3) => (a2?.status ?? "pending") === (b3?.status ?? "pending") && (a2?.notes ?? a2?.note ?? "") === (b3?.notes ?? b3?.note ?? "");
-    USAGE2 = "usage: reviewkit manual <run> [--json] | manual <run> <check-id> --result pass|fail|skip [--note <text>]";
-  }
-});
-
 // scripts/review/context-limits.ts
 import { dirname as dirname5 } from "node:path";
 function capContext(text4, limit) {
@@ -15057,8 +15198,8 @@ __export(settled_exports, {
   renderComments: () => renderComments,
   settledProblems: () => settledProblems
 });
-import { existsSync as existsSync14, readFileSync as readFileSync15 } from "node:fs";
-import { join as join16 } from "node:path";
+import { existsSync as existsSync15, readFileSync as readFileSync16 } from "node:fs";
+import { join as join17 } from "node:path";
 function nonFindingEntries(text4) {
   const lines = text4.split(/\r?\n/);
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2);
@@ -15075,8 +15216,8 @@ function nonFindingEntries(text4) {
   return { entries, errors };
 }
 function nonFindingHeadings(root) {
-  const file = join16(root, ORG_NON_FINDINGS_PATH);
-  return existsSync14(file) ? nonFindingEntries(readFileSync15(file, "utf8")).entries.map(({ heading }) => heading) : [];
+  const file = join17(root, ORG_NON_FINDINGS_PATH);
+  return existsSync15(file) ? nonFindingEntries(readFileSync16(file, "utf8")).entries.map(({ heading }) => heading) : [];
 }
 function commentsQueryArgs(prUrl) {
   const url = new URL(prUrl);
@@ -15248,8 +15389,8 @@ var init_settled = __esm({
 // scripts/review/page.ts
 import { spawnSync as spawnSync2 } from "node:child_process";
 import { createHash as createHash7 } from "node:crypto";
-import { existsSync as existsSync15, mkdirSync as mkdirSync4, realpathSync as realpathSync3, writeFileSync as writeFileSync6 } from "node:fs";
-import { basename as basename2, dirname as dirname6, isAbsolute as isAbsolute4, join as join17, relative } from "node:path";
+import { existsSync as existsSync16, mkdirSync as mkdirSync4, realpathSync as realpathSync3, writeFileSync as writeFileSync6 } from "node:fs";
+import { basename as basename2, dirname as dirname6, isAbsolute as isAbsolute4, join as join18, relative } from "node:path";
 function scriptJson(value2) {
   return JSON.stringify(value2).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 }
@@ -15277,16 +15418,16 @@ function selfContainedPage({ title, version, style = "", header, noscript, data,
 }
 function reviewPagePath(repository, run3, env = process.env) {
   const key = createHash7("sha256").update(repository).digest("hex").slice(0, 8);
-  return join17(dataDir(env), "reports", `review-${fileName(repository)}-${key}-${fileName(run3)}.html`);
+  return join18(dataDir(env), "reports", `review-${fileName(repository)}-${key}-${fileName(run3)}.html`);
 }
 function realTarget(path2) {
   let dir = dirname6(path2);
   const rest = [basename2(path2)];
-  while (!existsSync15(dir) && dirname6(dir) !== dir) {
+  while (!existsSync16(dir) && dirname6(dir) !== dir) {
     rest.unshift(basename2(dir));
     dir = dirname6(dir);
   }
-  return join17(realpathSync3(dir), ...rest);
+  return join18(realpathSync3(dir), ...rest);
 }
 function trackedTreeProblem(path2, root) {
   if (!root) return void 0;
@@ -16311,8 +16452,8 @@ __export(review_page_exports, {
   runMeta: () => runMeta,
   wireReviewPage: () => wireReviewPage
 });
-import { existsSync as existsSync16, readFileSync as readFileSync16 } from "node:fs";
-import { join as join18, resolve as resolve4 } from "node:path";
+import { existsSync as existsSync17, readFileSync as readFileSync17 } from "node:fs";
+import { join as join19, resolve as resolve4 } from "node:path";
 function reviewPageDoc(review, run3, now2 = /* @__PURE__ */ new Date()) {
   const { view } = reviewReportProfile(review);
   const { heading, verdict, notCodeReview } = view.pageLabels(review);
@@ -16333,10 +16474,10 @@ function reviewPageDoc(review, run3, now2 = /* @__PURE__ */ new Date()) {
   };
 }
 function revertCheckOf(run3) {
-  const file = join18(run3.root, run3.workspace, "revert-check.json");
-  if (!existsSync16(file)) return null;
+  const file = join19(run3.root, run3.workspace, "revert-check.json");
+  if (!existsSync17(file)) return null;
   try {
-    const report = JSON.parse(readFileSync16(file, "utf8"));
+    const report = JSON.parse(readFileSync17(file, "utf8"));
     if (report?.head !== run3.head || report.base !== run3.base && report.base !== run3.mergeBase) return null;
     const counts = report.summary && typeof report.summary === "object" ? Object.fromEntries(Object.entries(report.summary).filter(([, n3]) => typeof n3 === "number")) : null;
     return {
@@ -16788,7 +16929,7 @@ td.st-failed, td.rv-still-passes, td.rv-broken-at-head { color: var(--s7); } td.
 .prose p { margin: 4px 0; }
 @media (forced-colors: active) { .risk { forced-color-adjust: none; } }
 `;
-    hasReview = (db) => (run3) => existsSync16(join18(run3.root, run3.workspace, "review.json")) || Boolean(reviewRecordOf(db, run3.key)?.review);
+    hasReview = (db) => (run3) => existsSync17(join19(run3.root, run3.workspace, "review.json")) || Boolean(reviewRecordOf(db, run3.key)?.review);
   }
 });
 
@@ -16818,8 +16959,8 @@ __export(report_exports, {
   requireHumanConfirmation: () => requireHumanConfirmation
 });
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { existsSync as existsSync17, readFileSync as readFileSync17, renameSync as renameSync3, rmSync as rmSync2, writeFileSync as writeFileSync7 } from "node:fs";
-import { join as join19 } from "node:path";
+import { existsSync as existsSync18, readFileSync as readFileSync18, renameSync as renameSync3, rmSync as rmSync2, writeFileSync as writeFileSync7 } from "node:fs";
+import { join as join20 } from "node:path";
 function focusReasonsFor(value2, guide) {
   const fix = "focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)";
   if (!value2 || typeof value2 !== "object" || Array.isArray(value2)) throw new Error(fix);
@@ -16859,7 +17000,7 @@ function mutationNote(run3, ws, profile) {
   const stage = mutationStage(run3);
   if (!stage.run) return `Mutation check: skipped (${stage.reason ?? "disabled"})`;
   try {
-    const result = JSON.parse(readFileSync17(join19(ws, "mutation-check.json"), "utf8"));
+    const result = JSON.parse(readFileSync18(join20(ws, "mutation-check.json"), "utf8"));
     if (result.base === run3.base && result.head === run3.head && !result.failed) {
       if (result.applicable === false) return "Mutation check: no eligible test or mutation ran";
       const { ran, skippedByCap, skippedByTime, verdicts } = result;
@@ -16874,7 +17015,7 @@ function mutationNote(run3, ws, profile) {
   return "Mutation check: results unavailable";
 }
 function readProse(ws) {
-  const prose = JSON.parse(readFileSync17(join19(ws, "report-prose.json"), "utf8"));
+  const prose = JSON.parse(readFileSync18(join20(ws, "report-prose.json"), "utf8"));
   if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("report-prose.json must be an object");
   for (const field of ["summary", "header", "notes", "usage", "trivial"]) {
     const text4 = prose[field];
@@ -16955,8 +17096,8 @@ function validateRenderInputs({ review, prose }) {
 function settledSources(ws, target, subject) {
   return {
     ...isPrTarget(target) && subject.number !== void 0 ? { prUrl: `${subject.origin}/${subject.repository}/pull/${subject.number}` } : {},
-    ...readIfThere(join19(ws, COMMENTS_FILE)) !== void 0 ? { comments: readIfThere(join19(ws, COMMENTS_FILE)) } : {},
-    ...readIfThere(join19(ws, NON_FINDINGS_FILE)) !== void 0 ? { nonFindings: readIfThere(join19(ws, NON_FINDINGS_FILE)) } : {}
+    ...readIfThere(join20(ws, COMMENTS_FILE)) !== void 0 ? { comments: readIfThere(join20(ws, COMMENTS_FILE)) } : {},
+    ...readIfThere(join20(ws, NON_FINDINGS_FILE)) !== void 0 ? { nonFindings: readIfThere(join20(ws, NON_FINDINGS_FILE)) } : {}
   };
 }
 function exclusionNote(exclude) {
@@ -17055,7 +17196,7 @@ ${lines.join("\n")}`;
 }
 function readMeta(ws) {
   try {
-    return JSON.parse(readFileSync17(join19(ws, "meta.json"), "utf8"));
+    return JSON.parse(readFileSync18(join20(ws, "meta.json"), "utf8"));
   } catch {
     return void 0;
   }
@@ -17104,10 +17245,10 @@ function publish(ws, report, review, checklist) {
   const files = [...checklist === void 0 ? [] : [["checklist.md", checklist]], ["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
   const suffix = `.${randomUUID2()}.tmp`;
   try {
-    for (const [file, contents] of files) writeFileSync7(join19(ws, file + suffix), contents, { flag: "wx" });
-    for (const [file] of files) renameSync3(join19(ws, file + suffix), join19(ws, file));
+    for (const [file, contents] of files) writeFileSync7(join20(ws, file + suffix), contents, { flag: "wx" });
+    for (const [file] of files) renameSync3(join20(ws, file + suffix), join20(ws, file));
   } finally {
-    for (const [file] of files) rmSync2(join19(ws, file + suffix), { force: true });
+    for (const [file] of files) rmSync2(join20(ws, file + suffix), { force: true });
   }
 }
 function main8({ positionals, values: values2 }) {
@@ -17142,13 +17283,13 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const run3 = getRun(db, repo, id);
     if (!run3) throw new Error(`no run ${id} in this repository`);
     if (run3.state !== "active") throw new Error(`run ${id} is ${run3.state}`);
-    const ws = join19(run3.root, run3.workspace);
-    const intentFile = join19(ws, "intent.md");
-    const subject = existsSync17(intentFile) ? subjectFromIntent(readFileSync17(intentFile, "utf8")) : void 0;
-    const reportFile = join19(ws, "report.md");
-    if (values2.final && existsSync17(reportFile) && !hasStructuredReview(db, run3)) {
+    const ws = join20(run3.root, run3.workspace);
+    const intentFile = join20(ws, "intent.md");
+    const subject = existsSync18(intentFile) ? subjectFromIntent(readFileSync18(intentFile, "utf8")) : void 0;
+    const reportFile = join20(ws, "report.md");
+    if (values2.final && existsSync18(reportFile) && !hasStructuredReview(db, run3)) {
       if (fastApprovalInput(run3)) throw new Error("an opt-in Lite verdict requires a structured report");
-      const report = readFileSync17(reportFile, "utf8");
+      const report = readFileSync18(reportFile, "utf8");
       const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, ...citationsOf(run3) });
       if (issues.length) throw new Error(issues.join("\n"));
       saveReviewRecord(db, run3.key, { markdown: report });
@@ -17175,8 +17316,8 @@ function renderCodeReviewRun(db, run3, ws, { subject, title, prose, final, verif
   const profile = runReportProfile(run3);
   const { origin, repository } = subject;
   const findings = findingsOf(db, run3.key);
-  const explainFile = join19(ws, "explain.md");
-  const explain = existsSync17(explainFile) ? readFileSync17(explainFile, "utf8") : void 0;
+  const explainFile = join20(ws, "explain.md");
+  const explain = existsSync18(explainFile) ? readFileSync18(explainFile, "utf8") : void 0;
   const removals = removedBehaviourVerdicts(explain ?? "");
   const gaps = removals.filter((r2) => isGap(r2.verdict));
   for (const finding of findings) {
@@ -17212,7 +17353,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title, prose, final, verif
     if (!verifyStage?.run || allFindings && selectedHost !== host) return JSON.stringify({ model: null, candidates: [] });
     const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run3, host), candidates);
     const citations2 = checkCitations(run3.root, run3.head, batch.candidates);
-    const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join19(ws, file)).filter((file) => existsSync17(file));
+    const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join20(ws, file)).filter((file) => existsSync18(file));
     return JSON.stringify({
       model: batch.model,
       ...allFindings ? { scope: "all" } : {},
@@ -17311,9 +17452,9 @@ function renderCodeReviewRun(db, run3, ws, { subject, title, prose, final, verif
     profile.leftOut ? profile.leftOut : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain4(s.reason ?? "")})`).join(", ")}` : "",
     profile.scopeNote && !prose.trivial ? profile.scopeNote : "",
     profile.suggestsDeep && !prose.trivial ? deepSuggestion(deepReasons(review.verdict.counts.Blocker, gaps.length, {
-      plan: readIfThere(join19(ws, "plan.md")),
+      plan: readIfThere(join20(ws, "plan.md")),
       explain,
-      audit: readIfThere(join19(ws, "audit.md"))
+      audit: readIfThere(join20(ws, "audit.md"))
     })) ?? "" : "",
     inlineNote(stages),
     budgetNote(db, run3),
@@ -17330,7 +17471,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title, prose, final, verif
   const mechanical = mechanicalSection(meta?.mechanical);
   const files = meta?.readingFiles ?? (saved && "prose" in saved && !meta ? saved.readingGuide : void 0) ?? (() => {
     try {
-      return readingFiles(run3.root, run3.base, run3.head, projectConfigOf(run3), readIfThere(join19(ws, "project.md")) ?? "", run3.config?.exclude?.files);
+      return readingFiles(run3.root, run3.base, run3.head, projectConfigOf(run3), readIfThere(join20(ws, "project.md")) ?? "", run3.config?.exclude?.files);
     } catch {
       return void 0;
     }
@@ -17341,7 +17482,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title, prose, final, verif
     concerns: [
       ...(run3.scope?.outsidePaths ?? []).map((path2) => `Outside the stated scope: ${path2}`),
       ...guideConcerns(explain ?? "", ["Not explained by the intent", "Open questions", "Needs Deep"]),
-      ...guideConcerns(readIfThere(join19(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
+      ...guideConcerns(readIfThere(join20(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
     ],
     unchecked: unchecked.map((item) => item.what),
     removedBehaviour: removals
@@ -17377,7 +17518,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title, prose, final, verif
   return recorded?.stale ? `rendered report.md and review.json (ignored ${recorded.stale} saved verifier decision(s) that no longer match a finding)` : "rendered report.md and review.json";
 }
 function checklistFor(ws, prose, saved, label2, recorded) {
-  const previousChecklist = readIfThere(join19(ws, "checklist.md"));
+  const previousChecklist = readIfThere(join20(ws, "checklist.md"));
   if (previousChecklist !== void 0 && prose.manualChecks?.length) prose.manualChecks = checklistResults(prose.manualChecks, previousChecklist);
   if (checksDefinedAgain(prose.manualChecks, previousChecklist, saved)) {
     const problems = checklistProblems(previousChecklist, prose.manualChecks);
@@ -17427,7 +17568,7 @@ var init_report = __esm({
     init_verification();
     PROSE_FIELDS = ["summary", "focusReasons", "manualChecks", "header", "notes", "details", "settled", "explainerDisagreements", "usage", "trivial"];
     FINDING_PROSE_FIELDS = ["title", "what", "reason", "fix", "draft", "evidenceKind", "sourceModels", "sourceStages", "removedBehaviour", "raisedAs", "overrides"];
-    readIfThere = (path2) => existsSync17(path2) ? readFileSync17(path2, "utf8") : void 0;
+    readIfThere = (path2) => existsSync18(path2) ? readFileSync18(path2, "utf8") : void 0;
     NEEDS_DEEP_BY = [
       { stage: "plan", who: "the planner" },
       { stage: "explain", who: "the explainer" },
@@ -17758,7 +17899,7 @@ __export(findings_exports, {
   main: () => main9
 });
 import { randomUUID as randomUUID3 } from "node:crypto";
-import { readFileSync as readFileSync18 } from "node:fs";
+import { readFileSync as readFileSync19 } from "node:fs";
 import { toUSVString as toUSVString3 } from "node:util";
 function parseFinding(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
@@ -17953,7 +18094,7 @@ function main9(args) {
   let input;
   if (!remove) {
     try {
-      const parsed = JSON.parse(readFileSync18(0, "utf8"));
+      const parsed = JSON.parse(readFileSync19(0, "utf8"));
       if (update && Array.isArray(parsed)) throw new Error("finding update takes one finding object");
       input = parseBatch(parsed, parseFinding);
     } catch (error) {
@@ -18019,8 +18160,8 @@ __export(check_review_exports, {
   validateReviewArtifacts: () => validateReviewArtifacts,
   verdictOf: () => verdictOf
 });
-import { existsSync as existsSync18, lstatSync as lstatSync2, readFileSync as readFileSync19 } from "node:fs";
-import { join as join20 } from "node:path";
+import { existsSync as existsSync19, lstatSync as lstatSync2, readFileSync as readFileSync20 } from "node:fs";
+import { join as join21 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 function subjectLabel({ kind, pullRequest, base, head }) {
   switch (kind ?? "pullRequest") {
@@ -18176,11 +18317,11 @@ function runReviewProblems(db, run3, review, final = false, { withReport = true 
       problems.push("a final review of a headless run requires confirmedBy and mode: interactive");
     }
   }
-  const ws = join20(run3.root, run3.workspace);
+  const ws = join21(run3.root, run3.workspace);
   const artifacts = new Map(artifactsOf(db, run3.key).map(({ path: path2, sha256: sha2562 }) => [path2, sha2562]));
   for (const file of withReport ? ["report.md", "review.json"] : ["review.json"]) {
     try {
-      if (artifacts.get(file) === sha256(join20(ws, file))) continue;
+      if (artifacts.get(file) === sha256(join21(ws, file))) continue;
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -18202,11 +18343,11 @@ function runReviewProblems(db, run3, review, final = false, { withReport = true 
     if (!isDeepStrictEqual3(expectedApproval, review.verdict.fastApproval)) {
       problems.push("verdict.fastApproval differs from the recorded Lite checks, findings or signals");
     }
-    const path2 = join20(ws, "report.md");
-    if (withReport && existsSync18(path2)) problems.push(...fastApprovalMarkdownProblems(readFileSync19(path2, "utf8"), expectedApproval));
+    const path2 = join21(ws, "report.md");
+    if (withReport && existsSync19(path2)) problems.push(...fastApprovalMarkdownProblems(readFileSync20(path2, "utf8"), expectedApproval));
   }
   const savedFindings = review.findings.filter((f2) => "path" in f2);
-  if (withReport && completeSpec(review.specVersion) && existsSync18(join20(ws, "report.md")) && readFileSync19(join20(ws, "report.md"), "utf8") !== renderReview(review)) {
+  if (withReport && completeSpec(review.specVersion) && existsSync19(join21(ws, "report.md")) && readFileSync20(join21(ws, "report.md"), "utf8") !== renderReview(review)) {
     problems.push("report.md is not the rendered view of review.json");
   }
   const current = findingsOf(db, run3.key);
@@ -18217,20 +18358,20 @@ function runReviewProblems(db, run3, review, final = false, { withReport = true 
   return problems;
 }
 function hasStructuredReview(db, run3) {
-  const ws = join20(run3.root, run3.workspace);
-  return ["report-prose.json", "review.json"].some((file) => existsSync18(join20(ws, file))) || artifactsOf(db, run3.key).some(({ path: path2 }) => path2 === "review.json" || path2 === "report-prose.json");
+  const ws = join21(run3.root, run3.workspace);
+  return ["report-prose.json", "review.json"].some((file) => existsSync19(join21(ws, file))) || artifactsOf(db, run3.key).some(({ path: path2 }) => path2 === "review.json" || path2 === "report-prose.json");
 }
 function checkRunReview(db, run3, final = false, options = {}) {
-  const review = JSON.parse(readFileSync19(join20(run3.root, run3.workspace, "review.json"), "utf8"));
+  const review = JSON.parse(readFileSync20(join21(run3.root, run3.workspace, "review.json"), "utf8"));
   const problems = reviewProblems(review);
   return problems.length ? problems : runReviewProblems(db, run3, review, final, options);
 }
 function validateReviewArtifacts(db, run3) {
-  const workspace = join20(run3.root, run3.workspace);
-  const report = join20(workspace, "report.md");
-  const review = join20(workspace, "review.json");
+  const workspace = join21(run3.root, run3.workspace);
+  const report = join21(workspace, "report.md");
+  const review = join21(workspace, "review.json");
   if (![report, review].every((file) => lstatSync2(file).isFile())) throw new Error("report artifacts must be regular files");
-  const exported = JSON.parse(readFileSync19(review, "utf8"));
+  const exported = JSON.parse(readFileSync20(review, "utf8"));
   const problems = reviewProblems(exported);
   if (!problems.length) problems.push(...runReviewProblems(db, run3, exported));
   if (problems.length) throw new Error(problems.join("\n"));
@@ -18241,7 +18382,7 @@ function main10({ positionals }) {
   const [target] = positionals;
   const opened = parseRunId(target) ? openRun(target) : void 0;
   try {
-    const problems = opened ? checkRunReview(opened.db, opened.run) : reviewProblems(JSON.parse(readFileSync19(target, "utf8")));
+    const problems = opened ? checkRunReview(opened.db, opened.run) : reviewProblems(JSON.parse(readFileSync20(target, "utf8")));
     if (problems.length) throw new Error(problems.join("\n"));
     console.log("review.json ok");
   } catch (error) {
@@ -18278,8 +18419,8 @@ var init_check_review = __esm({
 });
 
 // scripts/review/db.ts
-import { mkdirSync as mkdirSync5, readFileSync as readFileSync20 } from "node:fs";
-import { dirname as dirname7, join as join21 } from "node:path";
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync21 } from "node:fs";
+import { dirname as dirname7, join as join22 } from "node:path";
 function reviewRecords(db) {
   db.exec(`
     CREATE TABLE review_records (
@@ -18295,11 +18436,11 @@ function reviewRecords(db) {
   }
 }
 function readLegacyReview(run3) {
-  const ws = join21(run3.root, run3.workspace);
+  const ws = join22(run3.root, run3.workspace);
   let review;
   let markdown;
   try {
-    const parsed = JSON.parse(readFileSync20(join21(ws, "review.json"), "utf8"));
+    const parsed = JSON.parse(readFileSync21(join22(ws, "review.json"), "utf8"));
     if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run3.pr && parsed.subject.head === run3.head && parsed.subject.base === run3.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
@@ -18307,7 +18448,7 @@ function readLegacyReview(run3) {
     }
   }
   try {
-    markdown = readFileSync20(join21(ws, "report.md"), "utf8");
+    markdown = readFileSync21(join22(ws, "report.md"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") {
       console.warn(`reviewkit: could not import report.md for run ${run3.id}: ${error.message}`);
@@ -18699,107 +18840,6 @@ var init_run_context = __esm({
     init_runs();
     init_db();
     init_run_records();
-  }
-});
-
-// scripts/review/finish-refusal.ts
-import { existsSync as existsSync19, readdirSync as readdirSync3, readFileSync as readFileSync21 } from "node:fs";
-import { join as join22 } from "node:path";
-function guardFinish(run3, action) {
-  if (run3.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run3.id) {
-    throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
-  }
-  if (action === "begin" && run3.mode === "headless" && run3.headlessLeaseUntil === void 0) {
-    try {
-      requireHumanConfirmation(join22(run3.root, run3.workspace));
-    } catch (error) {
-      throw new Refused(error.message);
-    }
-  }
-}
-function finishRefusal(db, run3) {
-  return finishBlocker(db, run3)?.message;
-}
-function finishBlocker(db, run3) {
-  const state = deliveryBlocker(db, run3);
-  if (state) return state;
-  const stages = stagesOf(db, run3.key);
-  const handoff = stages.find(({ stage }) => stage === "handoff");
-  if (handoff && handoff.state !== "done" && handoff.state !== "skipped") {
-    return { message: `run ${run3.id}'s hand-off is ${handoff.state}; it needs the reviewer, so finish it in your agent`, waiting: `hand-off ${handoff.state}` };
-  }
-  const finish = stages.find(({ stage }) => stage === "finish");
-  if (finish && finish.state !== "pending") return { message: `run ${run3.id}'s finish stage is ${finish.state}; finish it in your agent`, waiting: `closeout ${finish.state}` };
-  try {
-    guardFinish(run3, "begin");
-  } catch (error) {
-    return { message: error.message, waiting: "your results on the headless draft" };
-  }
-  const person = personNeeded(db, run3);
-  if (person) return person;
-  if (run3.config?.post) return { message: `run ${run3.id} was started with --post: closeout shows the comment and asks before posting, so finish it in your agent`, waiting: POST_WAIT };
-  return void 0;
-}
-function deliveryBlocker(db, run3) {
-  if (run3.state === "finished") return { message: `run ${run3.id} is already finished` };
-  if (run3.state !== "active") return { message: `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished` };
-  if (leaseExpired(run3)) return { message: `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it` };
-  if (run3.headlessLeaseUntil !== void 0) return { message: `the headless launcher still holds run ${run3.id}; wait for it to publish its draft, or cancel the run` };
-  if (run3.waitingFor === "confirmation") return { message: `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish` };
-  if (!reportDone(db, run3.key)) return { message: `run ${run3.id} has no finished report yet; resume it in your agent, or cancel it` };
-  const running = stagesOf(db, run3.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
-  if (running.length) return { message: `${running.join(", ")} ${running.length === 1 ? "is" : "are"} still running in run ${run3.id}; let the session finish it, or cancel the run` };
-  return void 0;
-}
-function closeoutLeft(db, run3) {
-  if (run3.mode !== "interactive" || deliveryBlocker(db, run3)) return false;
-  const stages = stagesOf(db, run3.key);
-  const state = (name) => stages.find(({ stage }) => stage === name)?.state;
-  const handoff = state("handoff");
-  return (handoff === void 0 || handoff === "done" || handoff === "skipped") && state("finish") === "pending";
-}
-function personNeeded(db, run3) {
-  const ws = join22(run3.root, run3.workspace);
-  if (!hasStructuredReview(db, run3)) return { message: `run ${run3.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (an older report)" };
-  let prose;
-  try {
-    prose = JSON.parse(readFileSync21(join22(ws, "report-prose.json"), "utf8"));
-    if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("not an object");
-  } catch {
-    return { message: `run ${run3.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (report-prose.json unreadable)" };
-  }
-  if (typeof prose.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return { message: `run ${run3.id}'s hand-off is pending; give your agent the checklist results`, waiting: "hand-off pending" };
-  if (prose.manualChecks !== void 0) {
-    if (manualCheckProblems(prose.manualChecks).length) return { message: `run ${run3.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: "closeout in your agent (manual checks unreadable)" };
-    const checklist = join22(ws, "checklist.md");
-    const checks2 = withRecorded(db, run3, existsSync19(checklist) ? checklistResults(prose.manualChecks, readFileSync21(checklist, "utf8")) : prose.manualChecks);
-    const open = checks2.filter((check) => check.result?.status !== "pass" && check.result?.status !== "skip");
-    if (open.length) {
-      const failed = open.filter((check) => check.result?.status === "fail");
-      return failed.length ? { message: `manual check${failed.length === 1 ? "" : "s"} ${failed.map((check) => check.id).join(", ")} failed; your agent turns a failure into a finding, so finish it there`, waiting: `${plural2(failed.length, "failed manual check")} to record` } : { message: `manual check${open.length === 1 ? "" : "s"} ${open.map((check) => check.id).join(", ")} ${open.length === 1 ? "has" : "have"} no result; record pass or skip with \`reviewkit manual ${run3.id} <check> --result pass|skip\` or in checklist.md, or finish it in your agent`, waiting: `${plural2(open.length, "manual check")} without a result` };
-    }
-  }
-  const issues = join22(ws, "issues");
-  if (existsSync19(issues)) {
-    const drafts = Object.fromEntries(readdirSync3(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync21(join22(issues, name), "utf8")]));
-    const unfiled = unfiledDrafts(drafts);
-    if (unfiled.length) return { message: `run ${run3.id} has ${unfiled.length} unfiled issue draft${unfiled.length === 1 ? "" : "s"} (${unfiled.join(", ")}); your agent offers to file them`, waiting: plural2(unfiled.length, "issue draft") };
-  }
-  return void 0;
-}
-var POST_WAIT, plural2;
-var init_finish_refusal = __esm({
-  "scripts/review/finish-refusal.ts"() {
-    "use strict";
-    init_check_review();
-    init_cleanup();
-    init_manual_checklist();
-    init_manual();
-    init_report();
-    init_run_records();
-    init_run_lifecycle();
-    POST_WAIT = "post requested";
-    plural2 = (n3, word2) => `${n3} ${word2}${n3 === 1 ? "" : "s"}`;
   }
 });
 
@@ -21205,7 +21245,7 @@ function status({ positionals, values: values2 }) {
       runsOfPr({ positionals, values: values2 });
       console.log("");
     }
-    return main5({ positionals, values: values2 });
+    return main6({ positionals, values: values2 });
   }
   runsOfPr({ positionals, values: values2 });
 }
@@ -21465,7 +21505,6 @@ function settleDelivery(db, repo, id, { usage } = {}) {
     const after = markDeliveredWaiting(db, run3.key, reason);
     return after && { run: after, outcome: "waiting", reason };
   };
-  if (run3.config?.post) return wait2(POST_WAIT);
   const blocker = finishBlocker(db, run3);
   if (blocker) return blocker.waiting ? wait2(blocker.waiting) : void 0;
   try {
@@ -21520,7 +21559,7 @@ function settleStale(db, repo, run3, why, dryRun, usage) {
   };
   if (!delivered) return abandon(why);
   const blocker = closeoutLeft(db, run3) ? finishBlocker(db, run3) : { message: "", waiting: void 0 };
-  const left = run3.config?.post ? POST_WAIT : !blocker ? void 0 : blocker.waiting ?? leftUndone(db, run3);
+  const left = !blocker ? void 0 : blocker.waiting ?? leftUndone(db, run3);
   const reason = left ? `finished as stale (${why}); left undone: ${left}` : `finished as stale (${why}): nothing needed the reviewer`;
   if (dryRun) return { run: run3, outcome: "finished", reason };
   try {
@@ -21537,7 +21576,7 @@ function leftUndone(db, run3) {
 }
 function settleIdle(db, repo, run3, dryRun, usage) {
   if (!closeoutLeft(db, run3)) return void 0;
-  const waiting = run3.config?.post ? POST_WAIT : finishBlocker(db, run3)?.waiting;
+  const waiting = finishBlocker(db, run3)?.waiting;
   if (run3.waitingFor === "reviewer" && waiting !== void 0 && run3.waitingReason === waiting) return void 0;
   if (run3.waitingFor === "reviewer" && waiting === void 0 && run3.waitingReason?.startsWith(CLOSEOUT_IN_AGENT)) return void 0;
   if (dryRun) {
@@ -26372,7 +26411,10 @@ explain, re-check, draft wording, and act on it only when the person asks.
 ## Read the run
 
 - \`reviewkit closeout <run>\`: the verdict, what it asks of the person, and
-  where the full report is.
+  where the full report is. A \`Waiting for you:\` line lists what the run
+  still asks of the person: manual checks without a result, failed checks,
+  issue drafts, a post they asked for. The run doesn't wait for them: offer
+  each once, in plain words, and do it only if they say so.
 - \`reviewkit finding status <run>\`: each finding and its decision, with where
   it came from. With the PR number instead of the run, every run of the PR,
   merged.
@@ -26410,7 +26452,9 @@ explain, re-check, draft wording, and act on it only when the person asks.
 - Record a manual check's result:
   \`reviewkit manual <run> <check-id> --result pass|fail|skip --note "<what they saw>"\`.
   A fail needs a note. It never edits the run's files, and a fail stays a
-  result, not a finding: say so, and offer a new review once it's fixed.
+  result, not a finding: say so. If the person wants it tracked, draft an
+  issue's text in the chat for them to file, and offer a new review once it's
+  fixed.
 - Whatever you record shows in ReviewKit as done through your host (Claude
   Code, Codex), so the person sees what you did.
 
@@ -46203,7 +46247,7 @@ var init_cli = __esm({
           "  --replace-run <run>           replace that run; for uncommitted work, reuse its snapshot",
           "",
           "Once the report is delivered (with none, a run that needs nothing more from you finishes then):",
-          "  --post                        you asked to post it on the PR: the run waits for closeout to show the comment and ask",
+          "  --post                        you asked to post it on the PR: closeout lists the post until it is sent",
           "",
           "Set by the review skills:",
           "  --host claude|codex, --session <uuid>"

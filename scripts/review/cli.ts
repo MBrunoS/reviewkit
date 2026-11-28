@@ -99,7 +99,7 @@ export const RUN_COMMANDS: Record<string, Command> = {
       '  --replace-run <run>           replace that run; for uncommitted work, reuse its snapshot',
       '',
       'Once the report is delivered (with none, a run that needs nothing more from you finishes then):',
-      '  --post                        you asked to post it on the PR: the run waits for closeout to show the comment and ask',
+      '  --post                        you asked to post it on the PR: closeout lists the post until it is sent',
       '',
       'Set by the review skills:',
       '  --host claude|codex, --session <uuid>',

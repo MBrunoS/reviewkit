@@ -12,10 +12,11 @@
  * session uses.
  *
  * It refuses, with one line saying why, unless the run's report is done, no
- * stage is running, no headless launcher holds it, and nothing waits for a
- * person: a pending hand-off, a manual check without a pass or skip, an
- * unfiled issue draft, or a headless draft without the reviewer's results.
- * It never posts, files issues or trims the workspace.
+ * stage is running, no headless launcher holds it, and nothing waits for the
+ * reviewer in the session: a pending hand-off, an older report, or a headless
+ * draft without the reviewer's results. A person's later tasks (manual check
+ * results, issue drafts, a requested post) don't keep it open (#158). It
+ * never posts, files issues or trims the workspace.
  */
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -88,7 +88,7 @@ export interface WorkResult {
   /** Ready stages that could not be claimed, and why. */
   unavailable?: { stage: Stage; reason: string }[]
   waitingFor?: string
-  /** What the run waits for, in words, when the CLI recorded it ("2 issue drafts"). */
+  /** What the run waits for, in words, when the CLI recorded it ("hand-off pending"). */
   waitingReason?: string
   /** The submission finished the run: delivered, and nothing needed the reviewer (#153). */
   finishedOnDelivery?: true

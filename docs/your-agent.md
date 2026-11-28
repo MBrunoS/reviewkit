@@ -42,6 +42,14 @@ Only when you ask:
 
 It never runs the review's lifecycle (starting, claiming, finishing or cancelling a run, stages, adding findings, budgets), never edits anything under `.review/`, and never posts or files any other way than `post` and `issue`.
 
+## What a run still asks of you
+
+A run doesn't wait for your later tasks: manual checks without a result, a check that failed, issue drafts, a post you asked for with `--post`. It finishes once its report is delivered (unless a hand-off is pending), and those stay tasks on the finished run (#158). `reviewkit closeout <run>` lists them on a `Waiting for you:` line with the commands that do them, and the TUI says them on the review and on Home. The guide tells the agent to offer each once and act only on your answer. A failed check you record stays a result: nothing turns it into a finding. If you want it tracked, the agent drafts an issue's text for you, and a review of the fix checks it again.
+
+## Later: ReviewKit runs every review itself
+
+The plugins still coordinate a review run from a session: ReviewKit can't yet run commits, ranges, uncommitted work, QA runs, execute or the hand-off on its own. Removing that lifecycle waits until it can (2026-11, #158; see [Delivered runs](architecture.md#delivered-runs-finish-wait-or-expire)).
+
 ## Never without your yes
 
 For anything other people see, ReviewKit shows the exact text first. `reviewkit post 42-3 F3` prints the comment and a short token, and only `reviewkit post 42-3 F3 --confirm <token>` posts it. The token stops working when the text changes, and a token that posted once is refused, so a retry never posts twice ([Posting to the PR](finding-lifecycle.md#posting-to-the-pr)). The guide tells the agent to show you the text verbatim and to confirm only after your yes to that text. If you want other words, ReviewKit posts its own text, not the agent's: the agent says so instead of confirming.

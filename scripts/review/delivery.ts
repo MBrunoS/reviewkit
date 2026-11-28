@@ -5,6 +5,7 @@ import { usageError, type Args } from './args'
 import { checkRunReview, completeSpec, reviewProblems, subjectLabel, type Review } from './check-review'
 import { reviewReportProfile } from './profiles'
 import { renderReview } from './report'
+import { openTasks, tasksText } from './finish-refusal'
 import { openRun } from './run-context'
 import { parseRunId } from './runs'
 import type { Db } from './db'
@@ -95,8 +96,27 @@ export function closeoutMain({ positionals }: Args): void {
   const run = parseRunId(positionals[0])
   const command = run ? undefined : `reviewkit render '${resolve(positionals[0]).replaceAll("'", "'\\''")}'`
   process.stdout.write(closeoutLines(review, reportPath, command))
-  // A run, not a file: how to hand it to your own agent (#158).
-  if (run) console.log(handOffLine(positionals[0]))
+  if (!run) return
+  // A run, not a file: what it still asks of you, which doesn't keep it open, and how to hand it to your own agent (#158).
+  const waiting = waitingLine(positionals[0])
+  if (waiting) console.log(waiting)
+  console.log(handOffLine(positionals[0]))
+}
+
+/** "Waiting for you: 1 manual check (M2) · post requested", with the commands that do them, or undefined when the run asks nothing more. */
+export function waitingLine(id: string): string | undefined {
+  const { db, run } = openRun(id)
+  try {
+    const tasks = openTasks(db, run)
+    const text = tasksText(tasks)
+    if (!text) return undefined
+    const how = [
+      ...(tasks.checks.length || tasks.failed.length ? [`\`reviewkit manual ${id}\``] : []),
+      ...(tasks.drafts.length ? [`\`reviewkit issue ${id}\``] : []),
+      ...(tasks.post ? [`\`reviewkit post ${id}\``] : []),
+    ]
+    return `Waiting for you: ${text}. ${how.join(', ')} ${how.length === 1 ? 'does it' : 'do them'}; the run doesn't wait for them.`
+  } finally { db.close() }
 }
 
 /** The line closeout, `run finish` and a headless review end with: how to hand the run to your own agent (#158). */

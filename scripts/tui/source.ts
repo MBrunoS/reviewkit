@@ -17,7 +17,7 @@ import { liveJob, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings } from '../review/settings'
-import { closeoutLeft, finishRefusal } from '../review/finish-refusal'
+import { closeoutLeft, finishRefusal, openTasks, tasksText } from '../review/finish-refusal'
 import { openRepoDb, type Db } from '../review/db'
 import { activeRuns, getRun, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run } from '../review/run-records'
 import { finishedRuns } from '../review/history'
@@ -53,7 +53,7 @@ export interface RunSummary {
   head: string
   /** A run still going that waits for a person: for its estimate's confirmation, or for you at closeout (#153). */
   waitingFor?: 'confirmation' | 'reviewer'
-  /** What it waits for, in words ("2 issue drafts"), when the CLI recorded it. */
+  /** What it waits for, in words ("hand-off pending"), when the CLI recorded it. */
   waitingReason?: string
   /**
    * When the review was delivered (its hand-off's end, else its report's), set
@@ -71,6 +71,8 @@ export interface OpenedRun {
   /** Absent when the run kept only its Markdown report (it predates review.json). */
   review?: Review
   marks: Map<string, Mark>
+  /** What the finished run still asks of you, in words ("1 manual check (M2) · post requested"), when anything (#158). It doesn't keep the run open. */
+  tasks?: string
 }
 
 /** A decision on a finding, or undoing one (`finding reopen`). */
@@ -497,7 +499,8 @@ export function openSource(root = repoRoot()): ReviewSource {
     }
     // A check's result recorded after the report (`reviewkit manual`, #158) is the one to show.
     const checked = review?.manualChecks?.length ? { ...review, manualChecks: withRecorded(db, run, review.manualChecks) } : review
-    return { run: summaryOf(run, db), review: checked, marks }
+    const tasks = tasksText(openTasks(db, run))
+    return { run: summaryOf(run, db), review: checked, marks, ...(tasks ? { tasks } : {}) }
   }
   /**
    * A target's findings, merged (targetFindings), each with its details from

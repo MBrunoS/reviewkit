@@ -5099,17 +5099,15 @@ describe('work and submit, through the bundle', () => {
     const report = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
     expect(report).toMatchObject({ submitted: 'plan', status: 'claimed', began: 'report' })
     expect(report.spec.verification).toBeDefined()
-    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
-    // An issue draft to offer: closeout needs the reviewer, so the delivered run waits instead of finishing (#153).
-    mkdirSync(join(repo, r.workspace, 'issues'))
-    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\n')
+    // A pending hand-off line: closeout needs the reviewer's results, so the delivered run waits instead of finishing (#153).
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review.","header":"**Hand-off:** pending, 1 check for the reviewer"}')
     step('report', r.id)
     const waiting = json(submit(r.id, 'report', report.attempt, '--host', 'claude'))
-    expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: '1 issue draft', message: expect.stringContaining(`run resume ${r.id}`) })
-    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0]).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: '1 issue draft', waitingSince: expect.any(String) })
+    expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: 'hand-off pending', message: expect.stringContaining(`run resume ${r.id}`) })
+    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0]).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: 'hand-off pending', waitingSince: expect.any(String) })
     expect(stageOf(r.id, 'finish').state).toBe('pending')
     // Unowned, the wait only says what closeout needs: work goes on without a resume.
-    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\nFiled: https://github.com/example/tasks/issues/1\n')
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
     const held = json(work(r.id))
     expect(held).toMatchObject({ status: 'held', ready: ['finish'], running: [], held: [{ stage: 'finish', reason: expect.stringContaining('waits for the reviewer') }] })
     // A plain claim leaves finish to the reviewer; only a claim by name begins it.
@@ -5121,6 +5119,28 @@ describe('work and submit, through the bundle', () => {
     step('cleanup', '--trim', r.id, '--keep-review')
     expect(json(submit(r.id, 'finish', finish.attempt, '--host', 'claude'))).toMatchObject({ submitted: 'finish', status: 'finished', message: expect.stringMatching(new RegExp(`^run ${r.id} is finished\\. Next: `)) })
     expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
+  })
+
+  it('finishes a delivered run with an issue draft at once, and closeout says it waits for you (#158)', () => {
+    const head = taskCommit(13)
+    const r = seed({ base: head, head })
+    meta(r, 10)
+    intent(r.id)
+    const plan = json(work(r.id, '--stage', 'plan'))
+    write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
+    step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'trivial')
+    const report = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
+    mkdirSync(join(repo, r.workspace, 'issues'))
+    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\n')
+    step('report', r.id)
+    // The draft is the person's to file later: it doesn't keep the run open.
+    expect(json(submit(r.id, 'report', report.attempt, '--host', 'claude'))).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true })
+    const closeout = run('closeout', r.id).stdout
+    expect(closeout).toContain(`Waiting for you: 1 issue draft. \`reviewkit issue ${r.id}\` does it; the run doesn't wait for them.`)
+    expect(closeout.trimEnd().split('\n').at(-1)).toBe(`Discuss it in Claude or Codex: \`reviewkit guide run ${r.id}\` prints a prompt to paste.`)
+    write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\nFiled: https://github.com/example/tasks/issues/1\n')
+    expect(run('closeout', r.id).stdout).not.toContain('Waiting for you')
   })
 
   it('lets only one of two simultaneous claims begin a stage', async () => {

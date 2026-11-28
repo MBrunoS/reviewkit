@@ -81,7 +81,10 @@ explain, re-check, draft wording, and act on it only when the person asks.
 ## Read the run
 
 - \`reviewkit closeout <run>\`: the verdict, what it asks of the person, and
-  where the full report is.
+  where the full report is. A \`Waiting for you:\` line lists what the run
+  still asks of the person: manual checks without a result, failed checks,
+  issue drafts, a post they asked for. The run doesn't wait for them: offer
+  each once, in plain words, and do it only if they say so.
 - \`reviewkit finding status <run>\`: each finding and its decision, with where
   it came from. With the PR number instead of the run, every run of the PR,
   merged.
@@ -119,7 +122,9 @@ explain, re-check, draft wording, and act on it only when the person asks.
 - Record a manual check's result:
   \`reviewkit manual <run> <check-id> --result pass|fail|skip --note "<what they saw>"\`.
   A fail needs a note. It never edits the run's files, and a fail stays a
-  result, not a finding: say so, and offer a new review once it's fixed.
+  result, not a finding: say so. If the person wants it tracked, draft an
+  issue's text in the chat for them to file, and offer a new review once it's
+  fixed.
 - Whatever you record shows in ReviewKit as done through your host (Claude
   Code, Codex), so the person sees what you did.
 

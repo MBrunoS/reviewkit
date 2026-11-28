@@ -212,7 +212,7 @@ export const resolvedText = (finding: MergedLike): string => (finding.resolvedBy
 /**
  * What a run still going waits for you for, in words, or undefined while it
  * works (#153): its estimate's confirmation, closeout once it is delivered
- * ("2 issue drafts"; "closeout" when the CLI recorded no reason), or your
+ * ("hand-off pending"; "closeout" when the CLI recorded no reason), or your
  * answer to a question the agent asked mid-review.
  */
 export function waitsForYou(run: { state: string; waitingFor?: string; waitingReason?: string; deliveredAt?: string }): string | undefined {

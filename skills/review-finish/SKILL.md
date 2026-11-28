@@ -17,7 +17,7 @@ If review.json has presentation.trivial (or a legacy draft is a single Trivial l
 
 When the stage spec has `mode: headless`, use the `confirmedBy` and `humanResults` supplied by the human reviewer and recorded in `report-prose.json` before the stage began. Use their observations in steps 7.1 and 7.2 even when there is no checklist. Keep both fields through closeout.
 
-Run `"<cli>" manual R --json` first: its `checks` list each check's result now, and those with `"from": "recorded"` were recorded after the report with `reviewkit manual` or the TUI (`by.via` says from where). They count as supplied manual results.
+Run `"<cli>" manual R --json` first: its `checks` list each check's result now, and those with `"from": "recorded"` were recorded after the report with `reviewkit manual` or the TUI (`by.via` says from where). They count as supplied manual results. Finish runs only for a pending hand-off, a headless draft or an older report: a run whose only open tasks are manual checks, issue drafts or a requested post finished on delivery, and those are done on the finished run (#158).
 
 For an interactive draft with no `**Hand-off:** pending` line and no supplied manual results, go to step 7.3. Otherwise collect results even if the checklist was written without app preparation.
 

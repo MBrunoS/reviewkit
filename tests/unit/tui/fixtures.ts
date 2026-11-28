@@ -43,6 +43,8 @@ export interface FixtureRun {
   level?: string
   head?: string
   createdAt?: string
+  /** What the finished run still asks of you (#158), as the source words it. */
+  tasks?: string
 }
 
 /**
@@ -78,7 +80,7 @@ export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals =
     const run = runs.find((r) => r.id === id)
     if (!run) throw new Error(`no run ${id}`)
     if ((run.state ?? 'finished') !== 'finished') throw new Error(`run ${id} is ${run.state}`)
-    return { run: summary(run), review: run.review, marks: new Map(marks.get(id)) }
+    return { run: summary(run), review: run.review, marks: new Map(marks.get(id)), ...(run.tasks ? { tasks: run.tasks } : {}) }
   }
   const ref = (run: FixtureRun) => ({ id: run.id, head: run.head ?? run.review.subject.head })
   const source: ReviewSource = {

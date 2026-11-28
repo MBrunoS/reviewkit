@@ -667,8 +667,17 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     })),
     { key: 'verdict-gap', node: <Text> </Text> },
   ] : []
-  const allRows = [...verdictRow, ...listRows]
-  const shift = verdictRow.length
+  // What the finished run still asks of you (#158): it doesn't keep the run open, so it is said here, where you act on it.
+  const tasks = target.latest?.tasks
+  const tasksRow: Row[] = tasks && tabName !== RUNS ? [
+    ...wrap(`waiting for you: ${tasks}`, Math.max(10, listInner - 2)).map((text, i): Row => ({
+      key: `tasks:${i}`,
+      node: i === 0 ? <Text color={TONE.warn}>! {text}</Text> : <Text color={TONE.warn}>{'  '}{text}</Text>,
+    })),
+    { key: 'tasks-gap', node: <Text> </Text> },
+  ] : []
+  const allRows = [...verdictRow, ...tasksRow, ...listRows]
+  const shift = verdictRow.length + tasksRow.length
   const listFocus: readonly [number, number] = [focus[0] === 0 ? 0 : focus[0] + shift, focus[1] + shift]
 
   // The preview: where it goes and what it records, then the exact text, every character kept.
