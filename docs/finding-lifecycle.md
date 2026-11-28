@@ -33,6 +33,28 @@ reviewkit finding status 42-2
 
 Decisions are accepted once the run's report is done, and also after the run finished. A newer decision on the same finding of the same run replaces the earlier one, kind included.
 
+### Undoing a decision
+
+`finding reopen` undoes the decision on a finding of a run, so it's open again, as if it had never been filed or dismissed: the next incremental run revalidates it, and a reopened dismissal stops counting toward a [suggested non-findings entry](#suggested-non-findings). It takes no `--reason` or `--kind`, and it's refused for a finding with no decision on that run. `finding status <pr>` names the run each decision is on.
+
+```sh
+reviewkit finding reopen 42-2 <finding-id>
+```
+
+### Who recorded it
+
+Every decision, and every undo, is also kept in the run's action log (`run_actions`), with where it came from: the TUI, the CLI, or an agent's session (Claude Code, Codex, or an agent ReviewKit can't name). The log keeps a decision that was undone or replaced. `finding status` ends a decided finding's line with `via <where>`, and its `--json` gives it as `decidedBy` (a run) or `decision.by` (a PR or target), each with `via` and `at`. Decisions recorded before the log (state schema 25 and earlier) have neither.
+
+Where an action came from is read from the environment of the command that recorded it, in this order:
+
+| Origin | When |
+| --- | --- |
+| The TUI | The TUI records it, or runs the command with `REVIEWKIT_ORIGIN=tui` |
+| An agent | `REVIEWKIT_SESSION` or `REVIEWKIT_HEADLESS_RUN` is set (a review session), or a host's shell: `CLAUDECODE` for Claude Code; `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` or `CODEX_THREAD_ID` for Codex |
+| The CLI | Anything else: a person's shell |
+
+It's a label, not authentication: anything that sets those variables changes it.
+
 ### Dismissal kinds
 
 `finding dismiss` needs a `--kind`. Without one, or with one not listed here, it's refused with the list of kinds.
@@ -84,7 +106,7 @@ In `--json`, `target` is the key, `pr` the run number (negative for a target tha
 | `status`, `open` | Its latest status, and whether it is open: new, still there, filed or unknown |
 | `firstRaised`, `lastRaised` | The runs that first and last raised it, each as `id` and `head` |
 | `resolvedBy` | The run that resolved it, when its status is resolved |
-| `decision` | The latest decision on it: `status`, the `run` it was recorded on, `reason` and `dismissalKind` when present |
+| `decision` | The latest decision on it: `status`, the `run` it was recorded on and the finding's `findingId` there (what `finding reopen` takes), `reason` and `dismissalKind` when present, and `by` ([who recorded it](#who-recorded-it)) when known |
 | `decideOn` | Where a new decision goes: the newest run that records statuses and still has the finding, as `run` and `findingId`. Null when no such run has it, such as a finding decided on and then removed from every report, or one only a run from before statuses still has (a decision there would have no track, so nothing would show it). When no run of the PR records statuses, it's the newest finished run |
 
 `lifecycle.ts` exports this view as `targetFindings(db, repo, pr)`, for the TUI.

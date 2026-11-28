@@ -32,6 +32,7 @@ import { allRows, targetKeyOf, transaction, type Db } from './db'
 import { reviewRecordOf, runsOf, reportDone, type Run } from './run-records'
 import { Refused } from './run-lifecycle'
 import { runFilterSql, type RunFilter } from './history'
+import { latestBySubject, originText, recordAction, type ActionOrigin, type RunAction } from './actions'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
 export const DECISIONS = ['filed', 'dismissed'] as const
@@ -116,6 +117,8 @@ export function runFindings(db: Db, run: number): Snapshot[] {
 }
 
 interface StatusRow {
+  /** The run's key. */
+  run: number
   finding_id: string
   kind: 'lifecycle' | 'decision'
   status: Lifecycle | Decision
@@ -302,7 +305,7 @@ export function recordLifecycle(db: Db, run: Run): void {
  * same finding of the same run replaces the earlier one. A dismissal needs a
  * `kind` (dismissalProblem); filing takes none.
  */
-export function recordDecision(db: Db, run: Run, findingIds: string[], status: Decision, reason?: string, kind?: string): void {
+export function recordDecision(db: Db, run: Run, findingIds: string[], status: Decision, reason?: string, kind?: string, who: ActionOrigin = { origin: 'cli' }): void {
   if (status === 'filed' && kind !== undefined) throw new Refused('--kind is only for finding dismiss')
   const problem = status === 'dismissed' ? dismissalProblem(kind, reason) : undefined
   if (problem) throw new Refused(problem)
@@ -324,8 +327,50 @@ export function recordDecision(db: Db, run: Run, findingIds: string[], status: D
       // Before finish the track is unknown; recordLifecycle attaches it.
       const track = current.findings_tracked_at ? (lifecycleTrack.get(run.key, id) as { track: string } | undefined)?.track ?? id : null
       save(db, run, 'decision', status, known.get(id)!, track, reason, dismissalKind)
+      recordAction(db, run, status === 'filed' ? 'file' : 'dismiss', id, { ...(reason ? { reason } : {}), ...(dismissalKind ? { dismissalKind } : {}) }, who)
     }
   })
+}
+
+/**
+ * Undo the reviewer's decision on findings of a run (`finding reopen`): each
+ * is open again, as if never filed or dismissed, so the next incremental run
+ * revalidates it. Allowed when a decision is, and refused for a finding with
+ * no decision on this run. The decision it undid stays in `run_actions`.
+ */
+export function reopenFindings(db: Db, run: Run, findingIds: string[], who: ActionOrigin = { origin: 'cli' }): void {
+  transaction(db, () => {
+    const current = db.prepare('SELECT state, headless_lease_until FROM runs WHERE key = ?').get(run.key) as
+      { state: Run['state']; headless_lease_until: number | null } | undefined
+    if (!current || (current.state !== 'active' && current.state !== 'finished')) throw new Refused(`run ${run.id} is ${current?.state ?? 'missing'}`)
+    if (current.state === 'active' && current.headless_lease_until !== null) throw new Refused('headless Phase A cannot reopen findings')
+    const decisions = new Map(decisionsOf(db, run).map((row) => [row.finding_id, row]))
+    const missing = findingIds.find((id) => !decisions.has(id))
+    if (missing) {
+      throw new Refused(`no decision on ${missing} in run ${run.id} to undo; \`reviewkit finding status ${run.pr > 0 ? run.pr : run.target}\` shows which run each decision is on`)
+    }
+    for (const id of new Set(findingIds)) {
+      const row = decisions.get(id)!
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run.key, id)
+      recordAction(db, run, 'reopen', id, {
+        was: row.status, ...(row.reason ? { reason: row.reason } : {}), ...(row.dismissal_kind ? { dismissalKind: row.dismissal_kind } : {}),
+      }, who)
+    }
+  })
+}
+
+/** Who recorded a decision, and when: from its latest file or dismiss action. Absent for decisions recorded before actions (#158). */
+export interface DecisionOrigin { via: string; at: string }
+const originOf = (action: RunAction | undefined): DecisionOrigin | undefined =>
+  action && { via: originText(action), at: action.at }
+
+/** Each finding's latest file or dismiss action on a run, read once per run. */
+function decisionOrigins(db: Db): (runKey: number, findingId: string) => DecisionOrigin | undefined {
+  const byRun = new Map<number, Map<string, RunAction>>()
+  return (key, findingId) => {
+    if (!byRun.has(key)) byRun.set(key, latestBySubject(db, { key }, ['file', 'dismiss']))
+    return originOf(byRun.get(key)!.get(findingId))
+  }
 }
 
 /** Each finding of a run with its lifecycle status and the reviewer's decision. Unknown when the run predates statuses. */
@@ -334,10 +379,12 @@ export function runStatus(db: Db, run: Run) {
   const rows = allRows<StatusRow>(db.prepare('SELECT * FROM finding_status WHERE run = ? ORDER BY id'), run.key)
   const lifecycle = new Map(rows.filter((r) => r.kind === 'lifecycle' && r.status !== 'resolved').map((r) => [r.finding_id, r.status]))
   const decision = new Map(rows.filter((r) => r.kind === 'decision').map((r) => [r.finding_id, r]))
+  const origin = decisionOrigins(db)
   const findings = runFindings(db, run.key).map((f) => ({
     ...f,
     status: (tracked ? lifecycle.get(f.findingId) ?? 'unknown' : 'unknown') as Status,
     decision: decision.get(f.findingId)?.status ?? null,
+    ...(decision.has(f.findingId) && origin(run.key, f.findingId) ? { decidedBy: origin(run.key, f.findingId)! } : {}),
     ...(decision.get(f.findingId)?.reason ? { reason: decision.get(f.findingId)!.reason! } : {}),
     ...(decision.has(f.findingId) && kindOf(decision.get(f.findingId)!) ? { dismissalKind: kindOf(decision.get(f.findingId)!)! } : {}),
   }))
@@ -493,8 +540,12 @@ export interface TargetFinding extends Snapshot {
   lastRaised: RunRef
   /** The run that resolved it, when its status is resolved. */
   resolvedBy?: RunRef
-  /** The reviewer's latest decision on it, and the run it was recorded on. */
-  decision?: { status: Decision; run: string; reason?: string; dismissalKind?: ReadDismissalKind }
+  /**
+   * The reviewer's latest decision on it, the run it was recorded on and the
+   * finding's ID there (where `finding reopen` undoes it), and who recorded
+   * it when known.
+   */
+  decision?: { status: Decision; run: string; findingId: string; reason?: string; dismissalKind?: ReadDismissalKind; by?: DecisionOrigin }
   /**
    * Where a new decision goes (recordDecision): the newest finished run that
    * raised it and still has it, with its ID there. Null when none does, such as
@@ -549,10 +600,10 @@ export function targetFindings(db: Db, repo: number, pr: number): TargetView {
     // Decisions on a run that predates statuses have no track, so `ledger` never reads them; the stand-in run's own still show.
     return {
       ...view,
-      findings: last ? runStatus(db, last).findings.map(({ status: _status, decision, reason, dismissalKind, ...f }) => ({
+      findings: last ? runStatus(db, last).findings.map(({ status: _status, decision, reason, dismissalKind, decidedBy, ...f }) => ({
         ...f, track: f.findingId, fingerprint: fingerprint(f), status: 'unknown' as const, open: true,
         firstRaised: ref(last), lastRaised: ref(last),
-        ...(decision ? { decision: { status: decision as Decision, run: last.id, ...(reason ? { reason } : {}), ...(dismissalKind ? { dismissalKind } : {}) } } : {}),
+        ...(decision ? { decision: { status: decision as Decision, run: last.id, findingId: f.findingId, ...(reason ? { reason } : {}), ...(dismissalKind ? { dismissalKind } : {}), ...(decidedBy ? { by: decidedBy } : {}) } } : {}),
         decideOn: { run: last.id, findingId: f.findingId },
       })) : [],
     }
@@ -560,6 +611,7 @@ export function targetFindings(db: Db, repo: number, pr: number): TargetView {
   // The newest finished run before `seq` that predates statuses: the baseline a first tracked run matched against.
   const untrackedBefore = (seq: number) => finished.filter((run) => run.seq < seq && !trackedKeys.has(run.key)).at(-1)
   const findings: TargetFinding[] = []
+  const origin = decisionOrigins(db)
   for (const [track, rows] of tracksOf(statusRows(db, 'r.repo = ? AND r.pr = ?', repo, pr))) {
     const firstRun = byId.get(rows.first.run_id)
     if (!firstRun) continue
@@ -577,8 +629,9 @@ export function targetFindings(db: Db, repo: number, pr: number): TargetView {
       ...(latest.status === 'resolved' ? { resolvedBy: ref(byId.get(latest.run_id)!) } : {}),
       ...(decision ? {
         decision: {
-          status: decision.status as Decision, run: decision.run_id,
+          status: decision.status as Decision, run: decision.run_id, findingId: decision.finding_id,
           ...(decision.reason ? { reason: decision.reason } : {}), ...(kindOf(decision) ? { dismissalKind: kindOf(decision)! } : {}),
+          ...(origin(decision.run, decision.finding_id) ? { by: origin(decision.run, decision.finding_id)! } : {}),
         },
       } : {}),
       decideOn: target ? { run: target.run.id, findingId: target.findingId } : null,

@@ -15183,6 +15183,60 @@ var init_fingerprint = __esm({
   }
 });
 
+// scripts/review/actions.ts
+function actionOrigin(env = process.env) {
+  if (env.REVIEWKIT_ORIGIN === "tui") return { origin: "tui" };
+  const set = (name) => env[name] !== void 0 && env[name] !== "" && env[name] !== "0";
+  const host = Object.keys(HOST_ENV).find((h2) => HOST_ENV[h2].some(set));
+  const session = env.REVIEWKIT_SESSION?.trim() || void 0;
+  if (session || set("REVIEWKIT_HEADLESS_RUN") || host) {
+    return { origin: "agent", ...host ? { host } : {}, ...session ? { session } : {} };
+  }
+  return { origin: "cli" };
+}
+function recordAction(db, run3, kind, subject, detail, who2) {
+  db.prepare("INSERT INTO run_actions (run, kind, subject, detail, origin, host, session, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(run3.key, kind, subject, JSON.stringify(detail), who2.origin, who2.host ?? null, who2.session ?? null, (/* @__PURE__ */ new Date()).toISOString());
+}
+function actionsOf(db, run3, kinds = ACTION_KINDS) {
+  return allRows(db.prepare(`
+    SELECT a.*, r.id AS run_id FROM run_actions a JOIN runs r ON r.key = a.run
+    WHERE a.run = ? AND a.kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY a.id
+  `), run3.key, ...kinds).map(toAction);
+}
+function latestBySubject(db, run3, kinds) {
+  const latest = /* @__PURE__ */ new Map();
+  for (const action of actionsOf(db, run3, kinds)) if (action.subject !== null) latest.set(action.subject, action);
+  return latest;
+}
+function originText(who2) {
+  if (who2.origin === "tui") return "the TUI";
+  if (who2.origin === "cli") return "the CLI";
+  return who2.host === "claude" ? "Claude Code" : who2.host === "codex" ? "Codex" : "an agent";
+}
+var ACTION_KINDS, HOST_ENV, toAction;
+var init_actions = __esm({
+  "scripts/review/actions.ts"() {
+    "use strict";
+    init_db();
+    ACTION_KINDS = ["file", "dismiss", "reopen", "manual"];
+    HOST_ENV = {
+      claude: ["CLAUDECODE"],
+      codex: ["CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID"]
+    };
+    toAction = (row) => ({
+      id: row.id,
+      run: row.run_id,
+      kind: row.kind,
+      subject: row.subject,
+      detail: JSON.parse(row.detail),
+      origin: row.origin,
+      ...row.host ? { host: row.host } : {},
+      ...row.session ? { session: row.session } : {},
+      at: row.at
+    });
+  }
+});
+
 // scripts/review/lifecycle.ts
 var lifecycle_exports = {};
 __export(lifecycle_exports, {
@@ -15199,6 +15253,7 @@ __export(lifecycle_exports, {
   nonFindingSuggestions: () => nonFindingSuggestions,
   recordDecision: () => recordDecision,
   recordLifecycle: () => recordLifecycle,
+  reopenFindings: () => reopenFindings,
   resolvedFindings: () => resolvedFindings,
   resolvedSection: () => resolvedSection,
   runFindings: () => runFindings,
@@ -15355,7 +15410,7 @@ function recordLifecycle(db, run3) {
     db.prepare("UPDATE runs SET findings_tracked_at = ? WHERE key = ?").run((/* @__PURE__ */ new Date()).toISOString(), run3.key);
   });
 }
-function recordDecision(db, run3, findingIds, status2, reason, kind) {
+function recordDecision(db, run3, findingIds, status2, reason, kind, who2 = { origin: "cli" }) {
   if (status2 === "filed" && kind !== void 0) throw new Refused("--kind is only for finding dismiss");
   const problem = status2 === "dismissed" ? dismissalProblem(kind, reason) : void 0;
   if (problem) throw new Refused(problem);
@@ -15375,18 +15430,49 @@ function recordDecision(db, run3, findingIds, status2, reason, kind) {
       db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run3.key, id);
       const track = current.findings_tracked_at ? lifecycleTrack.get(run3.key, id)?.track ?? id : null;
       save(db, run3, "decision", status2, known.get(id), track, reason, dismissalKind);
+      recordAction(db, run3, status2 === "filed" ? "file" : "dismiss", id, { ...reason ? { reason } : {}, ...dismissalKind ? { dismissalKind } : {} }, who2);
     }
   });
+}
+function reopenFindings(db, run3, findingIds, who2 = { origin: "cli" }) {
+  transaction(db, () => {
+    const current = db.prepare("SELECT state, headless_lease_until FROM runs WHERE key = ?").get(run3.key);
+    if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run3.id} is ${current?.state ?? "missing"}`);
+    if (current.state === "active" && current.headless_lease_until !== null) throw new Refused("headless Phase A cannot reopen findings");
+    const decisions = new Map(decisionsOf(db, run3).map((row) => [row.finding_id, row]));
+    const missing = findingIds.find((id) => !decisions.has(id));
+    if (missing) {
+      throw new Refused(`no decision on ${missing} in run ${run3.id} to undo; \`reviewkit finding status ${run3.pr > 0 ? run3.pr : run3.target}\` shows which run each decision is on`);
+    }
+    for (const id of new Set(findingIds)) {
+      const row = decisions.get(id);
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run3.key, id);
+      recordAction(db, run3, "reopen", id, {
+        was: row.status,
+        ...row.reason ? { reason: row.reason } : {},
+        ...row.dismissal_kind ? { dismissalKind: row.dismissal_kind } : {}
+      }, who2);
+    }
+  });
+}
+function decisionOrigins(db) {
+  const byRun = /* @__PURE__ */ new Map();
+  return (key, findingId) => {
+    if (!byRun.has(key)) byRun.set(key, latestBySubject(db, { key }, ["file", "dismiss"]));
+    return originOf(byRun.get(key).get(findingId));
+  };
 }
 function runStatus(db, run3) {
   const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run3.key).findings_tracked_at !== null;
   const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? ORDER BY id"), run3.key);
   const lifecycle = new Map(rows.filter((r2) => r2.kind === "lifecycle" && r2.status !== "resolved").map((r2) => [r2.finding_id, r2.status]));
   const decision = new Map(rows.filter((r2) => r2.kind === "decision").map((r2) => [r2.finding_id, r2]));
+  const origin = decisionOrigins(db);
   const findings = runFindings(db, run3.key).map((f2) => ({
     ...f2,
     status: tracked ? lifecycle.get(f2.findingId) ?? "unknown" : "unknown",
     decision: decision.get(f2.findingId)?.status ?? null,
+    ...decision.has(f2.findingId) && origin(run3.key, f2.findingId) ? { decidedBy: origin(run3.key, f2.findingId) } : {},
     ...decision.get(f2.findingId)?.reason ? { reason: decision.get(f2.findingId).reason } : {},
     ...decision.has(f2.findingId) && kindOf2(decision.get(f2.findingId)) ? { dismissalKind: kindOf2(decision.get(f2.findingId)) } : {}
   }));
@@ -15492,7 +15578,7 @@ function targetFindings(db, repo, pr) {
     const last = finished.at(-1);
     return {
       ...view,
-      findings: last ? runStatus(db, last).findings.map(({ status: _status, decision, reason, dismissalKind, ...f2 }) => ({
+      findings: last ? runStatus(db, last).findings.map(({ status: _status, decision, reason, dismissalKind, decidedBy, ...f2 }) => ({
         ...f2,
         track: f2.findingId,
         fingerprint: fingerprint(f2),
@@ -15500,13 +15586,14 @@ function targetFindings(db, repo, pr) {
         open: true,
         firstRaised: ref(last),
         lastRaised: ref(last),
-        ...decision ? { decision: { status: decision, run: last.id, ...reason ? { reason } : {}, ...dismissalKind ? { dismissalKind } : {} } } : {},
+        ...decision ? { decision: { status: decision, run: last.id, findingId: f2.findingId, ...reason ? { reason } : {}, ...dismissalKind ? { dismissalKind } : {}, ...decidedBy ? { by: decidedBy } : {} } } : {},
         decideOn: { run: last.id, findingId: f2.findingId }
       })) : []
     };
   }
   const untrackedBefore = (seq) => finished.filter((run3) => run3.seq < seq && !trackedKeys.has(run3.key)).at(-1);
   const findings = [];
+  const origin = decisionOrigins(db);
   for (const [track, rows] of tracksOf(statusRows(db, "r.repo = ? AND r.pr = ?", repo, pr))) {
     const firstRun = byId.get(rows.first.run_id);
     if (!firstRun) continue;
@@ -15529,8 +15616,10 @@ function targetFindings(db, repo, pr) {
         decision: {
           status: decision.status,
           run: decision.run_id,
+          findingId: decision.finding_id,
           ...decision.reason ? { reason: decision.reason } : {},
-          ...kindOf2(decision) ? { dismissalKind: kindOf2(decision) } : {}
+          ...kindOf2(decision) ? { dismissalKind: kindOf2(decision) } : {},
+          ...origin(decision.run, decision.finding_id) ? { by: origin(decision.run, decision.finding_id) } : {}
         }
       } : {},
       decideOn: target ? { run: target.run.id, findingId: target.findingId } : null
@@ -15665,7 +15754,7 @@ function nonFindingSuggestions(db, filter, { headings = [], pending } = {}) {
   }
   return suggestions.sort((a2, b3) => a2.repository.localeCompare(b3.repository) || a2.heading.localeCompare(b3.heading));
 }
-var LIFECYCLE, DECISIONS, DISMISSAL_KINDS, READ_DISMISSAL_KINDS, CITATION, kindOf2, fromRow, OPEN, insert2, zero, SUGGESTING, HEADING_TEXT, short2, prList;
+var LIFECYCLE, DECISIONS, DISMISSAL_KINDS, READ_DISMISSAL_KINDS, CITATION, kindOf2, fromRow, OPEN, insert2, originOf, zero, SUGGESTING, HEADING_TEXT, short2, prList;
 var init_lifecycle = __esm({
   "scripts/review/lifecycle.ts"() {
     "use strict";
@@ -15678,6 +15767,7 @@ var init_lifecycle = __esm({
     init_run_records();
     init_run_lifecycle();
     init_history();
+    init_actions();
     LIFECYCLE = ["new", "still there", "resolved"];
     DECISIONS = ["filed", "dismissed"];
     DISMISSAL_KINDS = ["contradicted", "decided", "not-worth-it"];
@@ -15695,6 +15785,7 @@ var init_lifecycle = __esm({
   INSERT INTO finding_status (run, finding_id, kind, status, track, fingerprint, rule, path, start_line, end_line, quote, evidence, models, reason, dismissal_kind, created_at)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
+    originOf = (action) => action && { via: originText(action), at: action.at };
     zero = () => ({
       findings: 0,
       filed: 0,
@@ -17517,10 +17608,15 @@ function reviseFinding(db, repo, run3, id, input) {
     return { findingId: id, ...input };
   });
 }
-async function decideFindings(db, { run: run3, repo, root }, ids, action, reason, kind) {
-  const { nonFindingSuggestions: nonFindingSuggestions2, recordDecision: recordDecision2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
+async function decideFindings(db, { run: run3, repo, root }, ids, action, reason, kind, who2 = actionOrigin()) {
+  const { nonFindingSuggestions: nonFindingSuggestions2, recordDecision: recordDecision2, reopenFindings: reopenFindings2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
+  if (action === "reopen") {
+    if (reason !== void 0 || kind !== void 0) throw new Refused("finding reopen takes no --reason or --kind");
+    reopenFindings2(db, run3, ids, who2);
+    return { recorded: `run ${run3.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} reopened: open again, as if never decided`, suggestions: [] };
+  }
   const decision = DECIDE[action];
-  recordDecision2(db, run3, ids, decision, reason, kind);
+  recordDecision2(db, run3, ids, decision, reason, kind, who2);
   const recorded = `run ${run3.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${decision}${kind ? ` (${kind})` : ""}`;
   if (decision !== "dismissed") return { recorded, suggestions: [] };
   const { nonFindingHeadings: nonFindingHeadings2 } = await Promise.resolve().then(() => (init_settled(), settled_exports));
@@ -17555,7 +17651,8 @@ async function targetStatus(target, json) {
       const decision = f2.decision && f2.decision.status !== f2.status ? `, ${f2.decision.status} in run ${f2.decision.run}` : "";
       const kind = f2.decision?.dismissalKind ? ` (${f2.decision.dismissalKind})` : "";
       const reason = f2.decision?.reason ? `  (${f2.decision.reason})` : "";
-      console.log(`${f2.findingId}  ${status2}${decision}${kind}  ${f2.rule}  ${where}  raised in ${at3(f2.lastRaised)}${reason}`);
+      const via = f2.decision?.by ? `  via ${f2.decision.by.via}` : "";
+      console.log(`${f2.findingId}  ${status2}${decision}${kind}  ${f2.rule}  ${where}  raised in ${at3(f2.lastRaised)}${reason}${via}`);
     }
   } finally {
     db.close();
@@ -17567,6 +17664,7 @@ async function lifecycleCommand({ positionals, values: values2 }) {
   const reads = action === "status" || action === "resolved";
   if (run3 === void 0 || (reads ? ids.length || values2.reason !== void 0 : !ids.length || values2.json)) usageError(usage);
   if (action !== "dismiss" && values2.kind !== void 0) usageError("--kind is only for finding dismiss");
+  if (action === "reopen" && values2.reason !== void 0) usageError("--reason is only for finding file and finding dismiss");
   const reason = typeof values2.reason === "string" ? values2.reason.trim() || void 0 : void 0;
   const kind = typeof values2.kind === "string" ? values2.kind.trim() : void 0;
   const { dismissalProblem: dismissalProblem2, resolvedFindings: resolvedFindings2, resolvedSection: resolvedSection2, runStatus: runStatus2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
@@ -17605,7 +17703,7 @@ ${entry}`);
     for (const f2 of status2.findings) {
       const where = f2.path ? `${f2.path}:${f2.startLine}` : "(no path)";
       const decision = f2.decision ? `, ${f2.decision}${f2.dismissalKind ? ` (${f2.dismissalKind})` : ""}` : "";
-      console.log(`${f2.findingId}  ${f2.status}${decision}  ${f2.rule}  ${where}${f2.reason ? `  (${f2.reason})` : ""}`);
+      console.log(`${f2.findingId}  ${f2.status}${decision}  ${f2.rule}  ${where}${f2.reason ? `  (${f2.reason})` : ""}${f2.decidedBy ? `  via ${f2.decidedBy.via}` : ""}`);
     }
     for (const f2 of status2.resolved) console.log(`${f2.findingId}  resolved  ${f2.rule}  ${f2.path ? `${f2.path}:${f2.startLine}` : "(no path)"}`);
   } catch (error) {
@@ -17618,7 +17716,7 @@ ${entry}`);
 }
 function main8(args) {
   const { positionals, values: values2 } = args;
-  if (["file", "dismiss", "status", "resolved"].includes(positionals[0])) return lifecycleCommand(args);
+  if (["file", "dismiss", "reopen", "status", "resolved"].includes(positionals[0])) return lifecycleCommand(args);
   if (values2.reason !== void 0) usageError("--reason is only for finding file and finding dismiss");
   if (values2.kind !== void 0) usageError("--kind is only for finding dismiss");
   const [action, run3, id] = positionals;
@@ -17626,7 +17724,7 @@ function main8(args) {
   const update = action === "update" && positionals.length === 3 && values2.json;
   const remove = action === "remove" && positionals.length === 3 && !values2.json;
   if (!add && !update && !remove) {
-    usageError("usage: reviewkit finding add <run> --json (one object or an array) | update <run> <finding-id> --json | remove <run> <finding-id> | file <run> <finding-id>\u2026 [--reason <text>] | dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>] | status <run|pr|target> [--json] | resolved <run> [--json]");
+    usageError("usage: reviewkit finding add <run> --json (one object or an array) | update <run> <finding-id> --json | remove <run> <finding-id> | file <run> <finding-id>\u2026 [--reason <text>] | dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>] | reopen <run> <finding-id>\u2026 | status <run|pr|target> [--json] | resolved <run> [--json]");
   }
   let input;
   if (!remove) {
@@ -17671,14 +17769,15 @@ var init_findings = __esm({
     init_run_lifecycle();
     init_target();
     init_json();
+    init_actions();
     CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
     RISKS2 = ["H", "M", "L"];
     FINDING_STAGES = ["plan", "audit", "explain", "nearby", "execute", "lenses", "report"];
     FINDING_FIELDS = ["category", "risk", "path", "startLine", "endLine", "quote", "rule", "evidence"];
     sameCode = (a2, b3) => a2.path === b3.path && a2.rule === b3.rule && a2.quote === b3.quote;
     sameRange2 = (a2, b3) => a2.startLine === b3.startLine && a2.endLine === b3.endLine;
-    DECIDE = { file: "filed", dismiss: "dismissed" };
-    DECISION_USAGE = "reviewkit finding file <run> <finding-id>\u2026 [--reason <text>] | finding dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>]";
+    DECIDE = { file: "filed", dismiss: "dismissed", reopen: "reopened" };
+    DECISION_USAGE = "reviewkit finding file <run> <finding-id>\u2026 [--reason <text>] | finding dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>] | finding reopen <run> <finding-id>\u2026";
   }
 });
 
@@ -18126,6 +18225,20 @@ function openDb(path2) {
           );
           CREATE INDEX IF NOT EXISTS run_timings_run ON run_timings (run, name);
         `);
+        if (version < RUN_ACTIONS_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE IF NOT EXISTS run_actions (
+            id INTEGER PRIMARY KEY,
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK (kind IN ('file', 'dismiss', 'reopen', 'manual', 'post', 'issue')),
+            subject TEXT,
+            detail TEXT NOT NULL,
+            origin TEXT NOT NULL CHECK (origin IN ('tui', 'cli', 'agent')),
+            host TEXT CHECK (host IN ('claude', 'codex')),
+            session TEXT,
+            at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS run_actions_run ON run_actions (run, kind);
+        `);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -18214,7 +18327,7 @@ function addAll(db, items, batch, add) {
     }
   }));
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, STAGE_OUTPUTS_SCHEMA_VERSION, RUN_TIMINGS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, STAGE_OUTPUTS_SCHEMA_VERSION, RUN_TIMINGS_SCHEMA_VERSION, RUN_ACTIONS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
 var init_db = __esm({
   "scripts/review/db.ts"() {
     "use strict";
@@ -18319,7 +18432,8 @@ CREATE TABLE run_sequences (
     WAITING_REASON_SCHEMA_VERSION = 23;
     STAGE_OUTPUTS_SCHEMA_VERSION = 24;
     RUN_TIMINGS_SCHEMA_VERSION = 25;
-    SCHEMA_VERSION = RUN_TIMINGS_SCHEMA_VERSION;
+    RUN_ACTIONS_SCHEMA_VERSION = 26;
+    SCHEMA_VERSION = RUN_ACTIONS_SCHEMA_VERSION;
     allRows = (statement, ...params) => statement.all(...params);
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -44902,16 +45016,16 @@ function opensTui() {
   return gitOk(["rev-parse", "--is-inside-work-tree"], { cwd: process.cwd() });
 }
 function entriesOf(name, command) {
-  if (command.forms) return Object.entries(command.forms).map(([form, { usage, summary, audience }]) => ({ name: form, usage, summary, audience }));
+  if (command.forms) return Object.entries(command.forms).map(([form, { usage, summary, audience, row }]) => ({ name: form, usage, summary, audience, ...row ? { row } : {} }));
   return [{ name, usage: command.usage, summary: command.summary, audience: command.audience }];
 }
 function helpText({ audience = "user", all = false } = {}) {
   const of = (wanted) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted);
   const list2 = (rows) => {
-    const width = Math.max(...rows.map(([name]) => name.length)) + 2;
-    return rows.map(([name, summary]) => `  ${name.padEnd(width)}${summary}`);
+    const width = Math.max(...rows.filter(([, , shared]) => !shared).map(([name]) => name.length)) + 2;
+    return rows.map(([name, summary]) => `  ${name.padEnd(width)}${name.length >= width ? "  " : ""}${summary}`);
   };
-  const user = list2(of("user").map((entry) => [entry.name, entry.summary]));
+  const user = list2(of("user").flatMap((entry, i2, all2) => !entry.row ? [[entry.name, entry.summary, false]] : all2.findIndex((one) => one.row?.name === entry.row.name) === i2 ? [[entry.row.name, entry.row.summary, true]] : []));
   const agent = of("agent").flatMap((entry) => [`  ${entry.usage.split(" [")[0].split(" |")[0]}`, `      ${entry.summary}`]);
   const plumbing = ["The review skills, hooks and integrations run these for you; a person rarely needs them:", "", ...agent];
   return [
@@ -45006,7 +45120,7 @@ usage: reviewkit ${command.usage}`);
   const { main: main26 } = await command.load();
   await main26(args);
 }
-var flag, value, values, levelFlags, RUN_COMMANDS, CHECK_COMMANDS, COMMANDS, COMMAND_REGISTRY, HELP_FLAGS;
+var flag, value, values, levelFlags, RUN_COMMANDS, CHECK_COMMANDS, DECISION_ROW, COMMANDS, COMMAND_REGISTRY, HELP_FLAGS;
 var init_cli = __esm({
   "scripts/review/cli.ts"() {
     init_proc();
@@ -45109,6 +45223,7 @@ var init_cli = __esm({
         load: () => Promise.resolve().then(() => (init_trace_check(), trace_check_exports))
       }
     };
+    DECISION_ROW = { name: "finding file|dismiss|reopen", summary: "record that you filed or dismissed a finding, and why, or undo it" };
     COMMANDS = {
       run: {
         usage: "run <start|cancel|finish|wait|resume> [options]",
@@ -45174,8 +45289,9 @@ var init_cli = __esm({
         "finding add": { usage: "finding add <run> --json", summary: "record a finding", audience: "agent" },
         "finding update": { usage: "finding update <run> <finding-id> --json", summary: "revise a finding", audience: "agent" },
         "finding remove": { usage: "finding remove <run> <finding-id>", summary: "remove a finding", audience: "agent" },
-        "finding file": { usage: "finding file <run> <finding-id>\u2026 [--reason <text>]", summary: "record that you filed a finding, and where", audience: "user" },
-        "finding dismiss": { usage: "finding dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>]", summary: "record that you dismissed a finding, and why", audience: "user" },
+        "finding file": { usage: "finding file <run> <finding-id>\u2026 [--reason <text>]", summary: "record that you filed a finding, and where", audience: "user", row: DECISION_ROW },
+        "finding dismiss": { usage: "finding dismiss <run> <finding-id>\u2026 --kind contradicted|decided|not-worth-it [--reason <text>]", summary: "record that you dismissed a finding, and why", audience: "user", row: DECISION_ROW },
+        "finding reopen": { usage: "finding reopen <run> <finding-id>\u2026", summary: "undo your decision on a finding: it is open again", audience: "user", row: DECISION_ROW },
         "finding status": { usage: "finding status <run|pr|target> [--json]", summary: "what happened to a run's findings, or to all of a PR's or target's", audience: "user" },
         "finding resolved": { usage: "finding resolved <run> [--json]", summary: "the earlier findings a run no longer raises, as the section its PR comment ends with", audience: "agent" }
       }, {

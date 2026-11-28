@@ -27,6 +27,7 @@ import { sumKnown, timingsOf } from '../review/timings'
 import type { UsageSummary } from '../review/attribution'
 import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
 import { runGroup, withoutSession } from '../review/process-group'
+import { actionsOf, actionText, originText } from '../review/actions'
 import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
 /** One run, as the run picker lists it: a finished review (the rows of `reviewkit status`), or one still going. */
@@ -68,7 +69,17 @@ export interface OpenedRun {
   marks: Map<string, Mark>
 }
 
-export type Decision = 'file' | 'dismiss'
+/** A decision on a finding, or undoing one (`finding reopen`). */
+export type Decision = 'file' | 'dismiss' | 'reopen'
+
+/** One thing a person did to a run after its report (actions.ts), in words, for the Runs tab. */
+export interface RunActivity {
+  /** "dismissed F2 (decided)", "reopened F2", "M1: pass (works on iOS)". */
+  text: string
+  /** Where it came from: "the TUI", "the CLI", "Claude Code", "Codex", "an agent". */
+  via: string
+  at: string
+}
 
 /**
  * One target (a PR, commits, a commit, an uncommitted snapshot) as history
@@ -99,8 +110,8 @@ export interface OpenedTarget {
   pr: number
   target: string
   subject: string
-  /** Every run of it, oldest first: the Runs tab's timeline. */
-  runs: (RunSummary & { incremental: boolean })[]
+  /** Every run of it, oldest first: the Runs tab's timeline, with what was done to each after its report, oldest first. */
+  runs: (RunSummary & { incremental: boolean; activity?: RunActivity[] })[]
   /** Each finding once (targetFindings), resolved ones kept and marked. */
   findings: MergedFinding[]
   /** Whether any of its runs is a code review, so it has a Findings tab. */
@@ -132,7 +143,7 @@ export interface ReviewSource {
    * child process and resolves later; `signal` stops it.
    */
   measure(id: string, signal?: AbortSignal): Promise<Usage>
-  /** Record a decision as `finding file|dismiss` does; returns the lines that command prints. Throws when refused. */
+  /** Record a decision as `finding file|dismiss|reopen` does, as the TUI; returns the lines that command prints. Throws when refused. */
   decide(id: string, findingIds: string[], decision: Decision, reason?: string, kind?: string): Promise<string[]>
   /** Every target of this repository with a run, in any state, by when it was last active. */
   targets(): TargetSummary[]
@@ -148,6 +159,12 @@ export interface ReviewSource {
    * none (a fixture): the screen then says it can't be read.
    */
   overview?(): RepoOverview
+  /**
+   * A mark that changes whenever another process (a shell, an agent, a run)
+   * commits to the database: the screen polls it and reads again when it
+   * moves. Absent where nothing else writes (a fixture).
+   */
+  changeMark?(): string
   close(): void
 }
 
@@ -329,7 +346,7 @@ export const ACT_TIMEOUT_MS = 2 * 60_000
  */
 export function actInChild(root: string, id: string, command: RunCommand, { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<string[]> {
   return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'run', command, id],
-    { cwd: root, env: withoutSession(process.env), timeoutMs, killOnExit: false, label: `run ${command}` }).then(({ code, stdout, stderr, error, stopped }) => {
+    { cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: 'tui' }, timeoutMs, killOnExit: false, label: `run ${command}` }).then(({ code, stdout, stderr, error, stopped }) => {
     if (stopped) throw new Error(`reviewkit run ${command} ${stopped}`)
     const said = (text: string) => text.split('\n').map((line) => line.trim()).filter(Boolean)
     if (code !== 0) {
@@ -401,7 +418,11 @@ export function openSource(root = repoRoot()): ReviewSource {
     const review = reviewOfRun(db, run)
     const marks = new Map<string, Mark>()
     for (const f of runStatus(db, run).findings) {
-      if (f.decision === 'filed' || f.decision === 'dismissed') marks.set(f.findingId, { decision: f.decision, ...(f.dismissalKind ? { kind: f.dismissalKind } : {}), ...(f.reason ? { reason: f.reason } : {}) })
+      if (f.decision === 'filed' || f.decision === 'dismissed') {
+        marks.set(f.findingId, {
+          decision: f.decision, ...(f.dismissalKind ? { kind: f.dismissalKind } : {}), ...(f.reason ? { reason: f.reason } : {}), ...(f.decidedBy ? { by: f.decidedBy } : {}),
+        })
+      }
     }
     return { run: summaryOf(run, db), review, marks }
   }
@@ -433,7 +454,7 @@ export function openSource(root = repoRoot()): ReviewSource {
             return {
               findingId: detail.findingId, rule: detail.rule, models: [], track: detail.findingId, fingerprint: detail.findingId,
               status: 'unknown', open: true, firstRaised: ref, lastRaised: ref,
-              ...(mark ? { decision: { status: mark.decision, run: last.id, ...(mark.reason ? { reason: mark.reason } : {}), ...(mark.kind ? { dismissalKind: mark.kind as never } : {}) } } : {}),
+              ...(mark ? { decision: { status: mark.decision, run: last.id, findingId: detail.findingId, ...(mark.reason ? { reason: mark.reason } : {}), ...(mark.kind ? { dismissalKind: mark.kind as never } : {}), ...(mark.by ? { by: mark.by } : {}) } } : {}),
               decideOn: { run: last.id, findingId: detail.findingId }, detail,
             }
           }),
@@ -459,7 +480,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     },
     open,
     async decide(id, findingIds, decision, reason, kind) {
-      const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind)
+      const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind, { origin: 'tui' })
       return [recorded, ...(suggestions.length ? ['Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry'] : [])]
     },
     targets() {
@@ -485,7 +506,10 @@ export function openSource(root = repoRoot()): ReviewSource {
       const { view, findings } = mergedOf(pr)
       // A finished run's count is its review's, as history lists it; one still going, what it recorded so far.
       const counted = new Map([...view.runs.map((run) => [run.id, run.findings] as const), ...finishedRuns(db, repo).filter((run) => run.pr === pr).map((run) => [run.id, run.findingCount] as const)])
-      const runs = all.map((run) => ({ ...summaryOf({ ...run, findingCount: counted.get(run.id) ?? 0 }, db), incremental: run.incremental }))
+      const runs = all.map((run) => {
+        const activity = actionsOf(db, run).map((action): RunActivity => ({ text: actionText(action), via: originText(action), at: action.at }))
+        return { ...summaryOf({ ...run, findingCount: counted.get(run.id) ?? 0 }, db), incremental: run.incremental, ...(activity.length ? { activity } : {}) }
+      })
       const newest = all.filter((run) => run.state === 'finished').at(-1)
       let latest: OpenedRun | undefined
       if (newest) {
@@ -500,6 +524,8 @@ export function openSource(root = repoRoot()): ReviewSource {
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
     overview: () => repoOverview(db, repo),
+    // Changes when another connection commits, never for this one's own writes: those reload as they happen.
+    changeMark: () => String((db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version),
     close: () => db.close(),
   }
 }
@@ -579,6 +605,7 @@ export function safeSource(source: ReviewSource): ReviewSource {
       )
     },
     ...(source.overview ? { overview: () => clean(() => source.overview!()) } : {}),
+    ...(source.changeMark ? { changeMark: () => source.changeMark!() } : {}),
     close: () => source.close(),
   }
 }

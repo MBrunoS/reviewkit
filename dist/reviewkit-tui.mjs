@@ -22980,6 +22980,20 @@ function openDb(path) {
           );
           CREATE INDEX IF NOT EXISTS run_timings_run ON run_timings (run, name);
         `);
+        if (version < RUN_ACTIONS_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE IF NOT EXISTS run_actions (
+            id INTEGER PRIMARY KEY,
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK (kind IN ('file', 'dismiss', 'reopen', 'manual', 'post', 'issue')),
+            subject TEXT,
+            detail TEXT NOT NULL,
+            origin TEXT NOT NULL CHECK (origin IN ('tui', 'cli', 'agent')),
+            host TEXT CHECK (host IN ('claude', 'codex')),
+            session TEXT,
+            at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS run_actions_run ON run_actions (run, kind);
+        `);
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -23047,7 +23061,7 @@ function transaction(db, fn) {
     openTransactions.delete(db);
   }
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, STAGE_OUTPUTS_SCHEMA_VERSION, RUN_TIMINGS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, STAGE_OUTPUTS_SCHEMA_VERSION, RUN_TIMINGS_SCHEMA_VERSION, RUN_ACTIONS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
 var init_db = __esm({
   "scripts/review/db.ts"() {
     "use strict";
@@ -23152,7 +23166,8 @@ CREATE TABLE run_sequences (
     WAITING_REASON_SCHEMA_VERSION = 23;
     STAGE_OUTPUTS_SCHEMA_VERSION = 24;
     RUN_TIMINGS_SCHEMA_VERSION = 25;
-    SCHEMA_VERSION = RUN_TIMINGS_SCHEMA_VERSION;
+    RUN_ACTIONS_SCHEMA_VERSION = 26;
+    SCHEMA_VERSION = RUN_ACTIONS_SCHEMA_VERSION;
     allRows = (statement, ...params) => statement.all(...params);
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -23185,6 +23200,68 @@ var init_run_context = __esm({
   }
 });
 
+// scripts/review/actions.ts
+function actionOrigin(env3 = process.env) {
+  if (env3.REVIEWKIT_ORIGIN === "tui") return { origin: "tui" };
+  const set = (name) => env3[name] !== void 0 && env3[name] !== "" && env3[name] !== "0";
+  const host = Object.keys(HOST_ENV).find((h) => HOST_ENV[h].some(set));
+  const session = env3.REVIEWKIT_SESSION?.trim() || void 0;
+  if (session || set("REVIEWKIT_HEADLESS_RUN") || host) {
+    return { origin: "agent", ...host ? { host } : {}, ...session ? { session } : {} };
+  }
+  return { origin: "cli" };
+}
+function recordAction(db, run3, kind, subject, detail, who2) {
+  db.prepare("INSERT INTO run_actions (run, kind, subject, detail, origin, host, session, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(run3.key, kind, subject, JSON.stringify(detail), who2.origin, who2.host ?? null, who2.session ?? null, (/* @__PURE__ */ new Date()).toISOString());
+}
+function actionsOf(db, run3, kinds = ACTION_KINDS) {
+  return allRows(db.prepare(`
+    SELECT a.*, r.id AS run_id FROM run_actions a JOIN runs r ON r.key = a.run
+    WHERE a.run = ? AND a.kind IN (${kinds.map(() => "?").join(", ")}) ORDER BY a.id
+  `), run3.key, ...kinds).map(toAction);
+}
+function latestBySubject(db, run3, kinds) {
+  const latest = /* @__PURE__ */ new Map();
+  for (const action of actionsOf(db, run3, kinds)) if (action.subject !== null) latest.set(action.subject, action);
+  return latest;
+}
+function originText(who2) {
+  if (who2.origin === "tui") return "the TUI";
+  if (who2.origin === "cli") return "the CLI";
+  return who2.host === "claude" ? "Claude Code" : who2.host === "codex" ? "Codex" : "an agent";
+}
+function actionText(action) {
+  const subject = action.subject ?? "";
+  const detail = action.detail;
+  if (action.kind === "file") return `filed ${subject}${typeof detail.reason === "string" ? ` (${detail.reason})` : ""}`;
+  if (action.kind === "dismiss") return `dismissed ${subject}${typeof detail.dismissalKind === "string" ? ` (${detail.dismissalKind})` : ""}`;
+  if (action.kind === "reopen") return `reopened ${subject}`;
+  return `${subject}: ${String(detail.status)}${typeof detail.note === "string" && detail.note ? ` (${detail.note})` : ""}`;
+}
+var ACTION_KINDS, HOST_ENV, toAction;
+var init_actions = __esm({
+  "scripts/review/actions.ts"() {
+    "use strict";
+    init_db();
+    ACTION_KINDS = ["file", "dismiss", "reopen", "manual"];
+    HOST_ENV = {
+      claude: ["CLAUDECODE"],
+      codex: ["CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID"]
+    };
+    toAction = (row) => ({
+      id: row.id,
+      run: row.run_id,
+      kind: row.kind,
+      subject: row.subject,
+      detail: JSON.parse(row.detail),
+      origin: row.origin,
+      ...row.host ? { host: row.host } : {},
+      ...row.session ? { session: row.session } : {},
+      at: row.at
+    });
+  }
+});
+
 // scripts/review/lifecycle.ts
 var lifecycle_exports = {};
 __export(lifecycle_exports, {
@@ -23201,6 +23278,7 @@ __export(lifecycle_exports, {
   nonFindingSuggestions: () => nonFindingSuggestions,
   recordDecision: () => recordDecision,
   recordLifecycle: () => recordLifecycle,
+  reopenFindings: () => reopenFindings,
   resolvedFindings: () => resolvedFindings,
   resolvedSection: () => resolvedSection,
   runFindings: () => runFindings,
@@ -23357,7 +23435,7 @@ function recordLifecycle(db, run3) {
     db.prepare("UPDATE runs SET findings_tracked_at = ? WHERE key = ?").run((/* @__PURE__ */ new Date()).toISOString(), run3.key);
   });
 }
-function recordDecision(db, run3, findingIds, status, reason, kind) {
+function recordDecision(db, run3, findingIds, status, reason, kind, who2 = { origin: "cli" }) {
   if (status === "filed" && kind !== void 0) throw new Refused("--kind is only for finding dismiss");
   const problem = status === "dismissed" ? dismissalProblem(kind, reason) : void 0;
   if (problem) throw new Refused(problem);
@@ -23377,18 +23455,49 @@ function recordDecision(db, run3, findingIds, status, reason, kind) {
       db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run3.key, id);
       const track = current.findings_tracked_at ? lifecycleTrack.get(run3.key, id)?.track ?? id : null;
       save(db, run3, "decision", status, known.get(id), track, reason, dismissalKind);
+      recordAction(db, run3, status === "filed" ? "file" : "dismiss", id, { ...reason ? { reason } : {}, ...dismissalKind ? { dismissalKind } : {} }, who2);
     }
   });
+}
+function reopenFindings(db, run3, findingIds, who2 = { origin: "cli" }) {
+  transaction(db, () => {
+    const current = db.prepare("SELECT state, headless_lease_until FROM runs WHERE key = ?").get(run3.key);
+    if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run3.id} is ${current?.state ?? "missing"}`);
+    if (current.state === "active" && current.headless_lease_until !== null) throw new Refused("headless Phase A cannot reopen findings");
+    const decisions = new Map(decisionsOf(db, run3).map((row) => [row.finding_id, row]));
+    const missing = findingIds.find((id) => !decisions.has(id));
+    if (missing) {
+      throw new Refused(`no decision on ${missing} in run ${run3.id} to undo; \`reviewkit finding status ${run3.pr > 0 ? run3.pr : run3.target}\` shows which run each decision is on`);
+    }
+    for (const id of new Set(findingIds)) {
+      const row = decisions.get(id);
+      db.prepare("DELETE FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").run(run3.key, id);
+      recordAction(db, run3, "reopen", id, {
+        was: row.status,
+        ...row.reason ? { reason: row.reason } : {},
+        ...row.dismissal_kind ? { dismissalKind: row.dismissal_kind } : {}
+      }, who2);
+    }
+  });
+}
+function decisionOrigins(db) {
+  const byRun = /* @__PURE__ */ new Map();
+  return (key, findingId) => {
+    if (!byRun.has(key)) byRun.set(key, latestBySubject(db, { key }, ["file", "dismiss"]));
+    return originOf(byRun.get(key).get(findingId));
+  };
 }
 function runStatus(db, run3) {
   const tracked = db.prepare("SELECT findings_tracked_at FROM runs WHERE key = ?").get(run3.key).findings_tracked_at !== null;
   const rows = allRows(db.prepare("SELECT * FROM finding_status WHERE run = ? ORDER BY id"), run3.key);
   const lifecycle = new Map(rows.filter((r) => r.kind === "lifecycle" && r.status !== "resolved").map((r) => [r.finding_id, r.status]));
   const decision = new Map(rows.filter((r) => r.kind === "decision").map((r) => [r.finding_id, r]));
+  const origin = decisionOrigins(db);
   const findings = runFindings(db, run3.key).map((f) => ({
     ...f,
     status: tracked ? lifecycle.get(f.findingId) ?? "unknown" : "unknown",
     decision: decision.get(f.findingId)?.status ?? null,
+    ...decision.has(f.findingId) && origin(run3.key, f.findingId) ? { decidedBy: origin(run3.key, f.findingId) } : {},
     ...decision.get(f.findingId)?.reason ? { reason: decision.get(f.findingId).reason } : {},
     ...decision.has(f.findingId) && kindOf2(decision.get(f.findingId)) ? { dismissalKind: kindOf2(decision.get(f.findingId)) } : {}
   }));
@@ -23494,7 +23603,7 @@ function targetFindings(db, repo, pr) {
     const last = finished.at(-1);
     return {
       ...view,
-      findings: last ? runStatus(db, last).findings.map(({ status: _status, decision, reason, dismissalKind, ...f }) => ({
+      findings: last ? runStatus(db, last).findings.map(({ status: _status, decision, reason, dismissalKind, decidedBy, ...f }) => ({
         ...f,
         track: f.findingId,
         fingerprint: fingerprint(f),
@@ -23502,13 +23611,14 @@ function targetFindings(db, repo, pr) {
         open: true,
         firstRaised: ref(last),
         lastRaised: ref(last),
-        ...decision ? { decision: { status: decision, run: last.id, ...reason ? { reason } : {}, ...dismissalKind ? { dismissalKind } : {} } } : {},
+        ...decision ? { decision: { status: decision, run: last.id, findingId: f.findingId, ...reason ? { reason } : {}, ...dismissalKind ? { dismissalKind } : {}, ...decidedBy ? { by: decidedBy } : {} } } : {},
         decideOn: { run: last.id, findingId: f.findingId }
       })) : []
     };
   }
   const untrackedBefore = (seq) => finished.filter((run3) => run3.seq < seq && !trackedKeys.has(run3.key)).at(-1);
   const findings = [];
+  const origin = decisionOrigins(db);
   for (const [track, rows] of tracksOf(statusRows(db, "r.repo = ? AND r.pr = ?", repo, pr))) {
     const firstRun = byId.get(rows.first.run_id);
     if (!firstRun) continue;
@@ -23531,8 +23641,10 @@ function targetFindings(db, repo, pr) {
         decision: {
           status: decision.status,
           run: decision.run_id,
+          findingId: decision.finding_id,
           ...decision.reason ? { reason: decision.reason } : {},
-          ...kindOf2(decision) ? { dismissalKind: kindOf2(decision) } : {}
+          ...kindOf2(decision) ? { dismissalKind: kindOf2(decision) } : {},
+          ...origin(decision.run, decision.finding_id) ? { by: origin(decision.run, decision.finding_id) } : {}
         }
       } : {},
       decideOn: target ? { run: target.run.id, findingId: target.findingId } : null
@@ -23667,7 +23779,7 @@ function nonFindingSuggestions(db, filter, { headings = [], pending } = {}) {
   }
   return suggestions.sort((a, b) => a.repository.localeCompare(b.repository) || a.heading.localeCompare(b.heading));
 }
-var LIFECYCLE, DECISIONS, DISMISSAL_KINDS, READ_DISMISSAL_KINDS, CITATION, kindOf2, fromRow, OPEN, insert, zero, SUGGESTING, HEADING_TEXT, short2, prList;
+var LIFECYCLE, DECISIONS, DISMISSAL_KINDS, READ_DISMISSAL_KINDS, CITATION, kindOf2, fromRow, OPEN, insert, originOf, zero, SUGGESTING, HEADING_TEXT, short2, prList;
 var init_lifecycle = __esm({
   "scripts/review/lifecycle.ts"() {
     "use strict";
@@ -23680,6 +23792,7 @@ var init_lifecycle = __esm({
     init_run_records();
     init_run_lifecycle();
     init_history();
+    init_actions();
     LIFECYCLE = ["new", "still there", "resolved"];
     DECISIONS = ["filed", "dismissed"];
     DISMISSAL_KINDS = ["contradicted", "decided", "not-worth-it"];
@@ -23697,6 +23810,7 @@ var init_lifecycle = __esm({
   INSERT INTO finding_status (run, finding_id, kind, status, track, fingerprint, rule, path, start_line, end_line, quote, evidence, models, reason, dismissal_kind, created_at)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `);
+    originOf = (action) => action && { via: originText(action), at: action.at };
     zero = () => ({
       findings: 0,
       filed: 0,
@@ -23722,10 +23836,15 @@ function findingsOf(db, run3) {
      FROM findings WHERE run = ? ORDER BY rowid`
   ), run3);
 }
-async function decideFindings(db, { run: run3, repo, root }, ids, action, reason, kind) {
-  const { nonFindingSuggestions: nonFindingSuggestions2, recordDecision: recordDecision2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
+async function decideFindings(db, { run: run3, repo, root }, ids, action, reason, kind, who2 = actionOrigin()) {
+  const { nonFindingSuggestions: nonFindingSuggestions2, recordDecision: recordDecision2, reopenFindings: reopenFindings2 } = await Promise.resolve().then(() => (init_lifecycle(), lifecycle_exports));
+  if (action === "reopen") {
+    if (reason !== void 0 || kind !== void 0) throw new Refused("finding reopen takes no --reason or --kind");
+    reopenFindings2(db, run3, ids, who2);
+    return { recorded: `run ${run3.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} reopened: open again, as if never decided`, suggestions: [] };
+  }
   const decision = DECIDE[action];
-  recordDecision2(db, run3, ids, decision, reason, kind);
+  recordDecision2(db, run3, ids, decision, reason, kind, who2);
   const recorded = `run ${run3.id}: ${ids.length} finding${ids.length === 1 ? "" : "s"} ${decision}${kind ? ` (${kind})` : ""}`;
   if (decision !== "dismissed") return { recorded, suggestions: [] };
   const { nonFindingHeadings: nonFindingHeadings2 } = await Promise.resolve().then(() => (init_settled(), settled_exports));
@@ -23748,10 +23867,11 @@ var init_findings = __esm({
     init_run_lifecycle();
     init_target();
     init_json();
+    init_actions();
     CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
     RISKS = ["H", "M", "L"];
     FINDING_STAGES = ["plan", "audit", "explain", "nearby", "execute", "lenses", "report"];
-    DECIDE = { file: "filed", dismiss: "dismissed" };
+    DECIDE = { file: "filed", dismiss: "dismissed", reopen: "reopened" };
   }
 });
 
@@ -35476,6 +35596,7 @@ function withoutSession(env3) {
 }
 
 // scripts/tui/source.ts
+init_actions();
 function labelOf2(run3) {
   const { label, codeFindings } = profileOf(run3);
   return { ...label ? { label } : {}, codeFindings };
@@ -35639,7 +35760,7 @@ function actInChild(root, id, command, { bundle = cliBundle(), timeoutMs = ACT_T
   return runGroup(
     process.execPath,
     ["--disable-warning=ExperimentalWarning", bundle, "run", command, id],
-    { cwd: root, env: withoutSession(process.env), timeoutMs, killOnExit: false, label: `run ${command}` }
+    { cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: "tui" }, timeoutMs, killOnExit: false, label: `run ${command}` }
   ).then(({ code, stdout, stderr, error, stopped }) => {
     if (stopped) throw new Error(`reviewkit run ${command} ${stopped}`);
     const said = (text2) => text2.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -35699,7 +35820,14 @@ function openSource(root = repoRoot()) {
     const review = reviewOfRun(db, run3);
     const marks = /* @__PURE__ */ new Map();
     for (const f of runStatus(db, run3).findings) {
-      if (f.decision === "filed" || f.decision === "dismissed") marks.set(f.findingId, { decision: f.decision, ...f.dismissalKind ? { kind: f.dismissalKind } : {}, ...f.reason ? { reason: f.reason } : {} });
+      if (f.decision === "filed" || f.decision === "dismissed") {
+        marks.set(f.findingId, {
+          decision: f.decision,
+          ...f.dismissalKind ? { kind: f.dismissalKind } : {},
+          ...f.reason ? { reason: f.reason } : {},
+          ...f.decidedBy ? { by: f.decidedBy } : {}
+        });
+      }
     }
     return { run: summaryOf(run3, db), review, marks };
   };
@@ -35736,7 +35864,7 @@ function openSource(root = repoRoot()) {
               open: true,
               firstRaised: ref,
               lastRaised: ref,
-              ...mark ? { decision: { status: mark.decision, run: last.id, ...mark.reason ? { reason: mark.reason } : {}, ...mark.kind ? { dismissalKind: mark.kind } : {} } } : {},
+              ...mark ? { decision: { status: mark.decision, run: last.id, findingId: detail.findingId, ...mark.reason ? { reason: mark.reason } : {}, ...mark.kind ? { dismissalKind: mark.kind } : {}, ...mark.by ? { by: mark.by } : {} } } : {},
               decideOn: { run: last.id, findingId: detail.findingId },
               detail
             };
@@ -35763,7 +35891,7 @@ function openSource(root = repoRoot()) {
     },
     open,
     async decide(id, findingIds, decision, reason, kind) {
-      const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind);
+      const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind, { origin: "tui" });
       return [recorded, ...suggestions.length ? ["Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry"] : []];
     },
     targets() {
@@ -35788,7 +35916,10 @@ function openSource(root = repoRoot()) {
       if (!all.length) throw new Error(`reviewkit ui: no review of ${pr > 0 ? `PR #${pr}` : "that target"} here; \`reviewkit status\` lists the reviews`);
       const { view, findings } = mergedOf(pr);
       const counted = new Map([...view.runs.map((run3) => [run3.id, run3.findings]), ...finishedRuns(db, repo).filter((run3) => run3.pr === pr).map((run3) => [run3.id, run3.findingCount])]);
-      const runs = all.map((run3) => ({ ...summaryOf({ ...run3, findingCount: counted.get(run3.id) ?? 0 }, db), incremental: run3.incremental }));
+      const runs = all.map((run3) => {
+        const activity = actionsOf(db, run3).map((action) => ({ text: actionText(action), via: originText(action), at: action.at }));
+        return { ...summaryOf({ ...run3, findingCount: counted.get(run3.id) ?? 0 }, db), incremental: run3.incremental, ...activity.length ? { activity } : {} };
+      });
       const newest = all.filter((run3) => run3.state === "finished").at(-1);
       let latest;
       if (newest) {
@@ -35811,6 +35942,8 @@ function openSource(root = repoRoot()) {
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
     overview: () => repoOverview(db, repo),
+    // Changes when another connection commits, never for this one's own writes: those reload as they happen.
+    changeMark: () => String(db.prepare("PRAGMA data_version").get().data_version),
     close: () => db.close()
   };
 }
@@ -35882,6 +36015,7 @@ function safeSource(source) {
       );
     },
     ...source.overview ? { overview: () => clean2(() => source.overview()) } : {},
+    ...source.changeMark ? { changeMark: () => source.changeMark() } : {},
     close: () => source.close()
   };
 }
@@ -36175,6 +36309,7 @@ var KEYS = [
   { keys: "e", does: "open path:line in $VISUAL or $EDITOR", on: ["report"] },
   { keys: "f", does: "finding file: record that you filed it, and where (on the run that last raised it)", on: ["report"] },
   { keys: "d", does: "finding dismiss: contradicted, decided or not worth it", on: ["report"] },
+  { keys: "U", does: "finding reopen: undo your decision on it, so it is open again; asks first", on: ["report"] },
   { keys: "x", does: "run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first", on: ["history", "report", "progress"] },
   { keys: "F", does: "run finish: finish a delivered run that needs nothing more from you; asks first, and says why when it can't", on: ["history", "report", "progress"] },
   { keys: "R", does: "resume: copy and show the line that hands the run back to your agent", on: ["history", "report", "progress"] },
@@ -36216,7 +36351,7 @@ function helpRows(width, screen, hide = []) {
   const keys = KEYS.filter((key) => key.on.includes(screen) && !hide.includes(key.keys));
   const keyWidth = Math.max(...keys.map(({ keys: k }) => k.length)) + 2;
   const cli = {
-    report: ["  The same from a shell: reviewkit finding file|dismiss <run> <id>, reviewkit run cancel|finish <run>", "  Shell: reviewkit finding, run cancel|finish"],
+    report: ["  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit run cancel|finish <run>", "  Shell: reviewkit finding, run cancel|finish"],
     history: ["  The same list from a shell: reviewkit status", "  Shell: reviewkit status"],
     progress: ["  The same from a shell: reviewkit status <run>, reviewkit run cancel|finish <run>", "  Shell: reviewkit status, run cancel|finish"],
     settings: ["  The same from a shell: reviewkit settings, reviewkit doctor", "  Shell: reviewkit settings, doctor"],
@@ -37442,6 +37577,7 @@ function layout(sections, { cursor, expanded, width, filter, selectedBg = C.sele
 // scripts/tui/components/tabs.tsx
 var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
 var markText = (mark) => !mark ? "" : mark.decision === "filed" ? "filed" : `dismissed${mark.kind ? `: ${mark.kind}` : ""}`;
+var decisionText = (mark) => `${markText(mark)}${mark.reason ? ` (${mark.reason})` : ""}${mark.by ? ` \xB7 via ${mark.by.via} \xB7 ${runDate(mark.by.at)}` : ""}`;
 function findingDetails(finding, mark) {
   const at3 = locationOf(finding);
   const quote = "quote" in finding && finding.quote ? `  "${finding.quote}"` : "";
@@ -37453,7 +37589,7 @@ function findingDetails(finding, mark) {
     ...finding.reason ? [{ label: "Why", text: finding.reason }] : [],
     ...finding.fix ? [{ label: "Fix", text: finding.fix, color: TONE.good }] : [],
     ...verification ? [{ label: "Verified", text: `${verification.outcome}${verification.reason ? `: ${verification.reason}` : ""}` }] : [],
-    ...mark ? [{ label: "Decision", text: `${markText(mark)}${mark.reason ? ` (${mark.reason})` : ""}` }] : []
+    ...mark ? [{ label: "Decision", text: decisionText(mark) }] : []
   ];
 }
 function guideSections(review) {
@@ -37555,7 +37691,12 @@ function handoffSections(review) {
     }
   ];
 }
-var mergedMark = (finding) => finding.decision && (finding.decision.status === "filed" || finding.decision.status === "dismissed") ? { decision: finding.decision.status, ...finding.decision.dismissalKind ? { kind: finding.decision.dismissalKind } : {}, ...finding.decision.reason ? { reason: finding.decision.reason } : {} } : void 0;
+var mergedMark = (finding) => finding.decision && (finding.decision.status === "filed" || finding.decision.status === "dismissed") ? {
+  decision: finding.decision.status,
+  ...finding.decision.dismissalKind ? { kind: finding.decision.dismissalKind } : {},
+  ...finding.decision.reason ? { reason: finding.decision.reason } : {},
+  ...finding.decision.by ? { by: finding.decision.by } : {}
+} : void 0;
 var mergedId = (finding, index) => `${index}:${finding.lastRaised.id}:${finding.findingId}`;
 function mergedDetails(finding) {
   const mark = mergedMark(finding);
@@ -37563,7 +37704,7 @@ function mergedDetails(finding) {
     ...finding.path ? [{ label: "Where", text: `${finding.path}:${finding.startLine ?? 1}${finding.quote ? `  "${finding.quote}"` : ""}` }] : [],
     ...finding.evidence ? [{ label: "Evidence", text: finding.evidence }] : [],
     { label: "Rule", text: finding.rule },
-    ...mark ? [{ label: "Decision", text: `${markText(mark)}${mark.reason ? ` (${mark.reason})` : ""}` }] : []
+    ...mark ? [{ label: "Decision", text: decisionText(mark) }] : []
   ];
   return [
     ...own,
@@ -37662,6 +37803,8 @@ function runSections(runs, stagesOf2) {
           { label: "Started", text: runDate(run3.createdAt) },
           ...run3.finishedAt ? [{ label: "Finished", text: runDate(run3.finishedAt) }] : [],
           ...findings ? [{ label: "Findings", text: findings }] : [],
+          // What was done to it after its report, newest first, and where from (#158).
+          ...[..."activity" in run3 ? run3.activity ?? [] : []].reverse().map((one, i) => ({ label: i ? "" : "Activity", text: `${one.text} \xB7 via ${one.via} \xB7 ${runDate(one.at)}` })),
           { label: "", text: "enter shows its stages" }
         ]
       };
@@ -37803,6 +37946,8 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
   const undecidable = tabName !== "Findings" ? "not a finding" : !finding ? "select a finding" : !finding.decideOn ? "no finished run still has it to record it on" : void 0;
   const startFile = () => finding?.decideOn && setMode({ name: "reason", on: finding.decideOn, action: "file", ask: "Where you filed it: a link or a short note (optional)", text: "" });
   const startDismiss = () => finding?.decideOn && setMode({ name: "kind", on: finding.decideOn });
+  const unreopenable = tabName !== "Findings" ? "not a finding" : !finding ? "select a finding" : !finding.decision ? "no decision on it to undo" : void 0;
+  const startReopen = () => finding?.decision && setMode({ name: "reopen", on: { run: finding.decision.run, findingId: finding.decision.findingId } });
   use_input_default((input, key) => {
     setMessage(void 0);
     if (mode.name === "help") return;
@@ -37825,6 +37970,10 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       const choice = KINDS.find((k, i) => input === k.key || input === String(i + 1));
       if (choice) setMode({ name: "reason", on: mode.on, action: "dismiss", kind: choice.kind, ask: choice.ask, text: "" });
       return;
+    }
+    if (mode.name === "reopen") {
+      setMode({ name: "browse" });
+      return input === "y" && !key.ctrl && !key.meta ? decide(mode.on, "reopen") : setMessage({ text: "kept the decision" });
     }
     if (mode.name === "reason") {
       if (key.escape) return setMode({ name: "browse" });
@@ -37875,6 +38024,11 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       if (busy) return setMessage({ text: "still recording the last decision" });
       return input === "f" ? startFile() : startDismiss();
     }
+    if (input === "U" && tabName === "Findings") {
+      if (unreopenable) return setMessage({ text: `can't reopen here: ${unreopenable}`, tone: "warn" });
+      if (busy) return setMessage({ text: "still recording the last decision" });
+      return startReopen();
+    }
   }, { isActive: active });
   const hide = [...onSettings ? [] : ["s"], ...runOf ? [] : ["x", "F", "R"]];
   if (mode.name === "help") return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(KeyHelp, { screen: "report", width, height, hide, onClose: () => setMode({ name: "browse" }) });
@@ -37895,6 +38049,12 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       filter,
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { inverse: true, children: " " }),
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "  enter keep \xB7 esc clear" })
+    ] });
+    if (mode.name === "reopen") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Reopen it?" }),
+      " Undoes your decision in run ",
+      mode.on.run,
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: " \xB7 y reopen \xB7 any key keeps it" })
     ] });
     if (mode.name === "kind") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Dismiss as:" }),
@@ -37922,7 +38082,8 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       { id: "copy-one", label: "Copy this finding as Markdown", key: "c", ...finding ? {} : { reason: "select a finding" }, run: copyOne },
       { id: "copy-all", label: "Copy all findings as Markdown", key: "C", run: copyAll },
       { id: "file", label: "File this finding", key: "f", ...undecidable ? { reason: undecidable } : {}, run: startFile },
-      { id: "dismiss", label: "Dismiss this finding", key: "d", ...undecidable ? { reason: undecidable } : {}, run: startDismiss }
+      { id: "dismiss", label: "Dismiss this finding", key: "d", ...undecidable ? { reason: undecidable } : {}, run: startDismiss },
+      { id: "reopen", label: "Reopen this finding: undo your decision", key: "U", ...unreopenable ? { reason: unreopenable } : {}, run: startReopen }
     ] : [
       { id: "copy-one", label: tabName === RUNS ? "Copy this run" : "Copy this row as Markdown", key: "c", ...selected ? {} : { reason: "select a row" }, run: copyOne },
       { id: "copy-all", label: `Copy the ${tabName.toLowerCase()} as Markdown`, key: "C", ...rows.length ? {} : { reason: "nothing on this tab" }, run: copyAll },
@@ -37960,7 +38121,7 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       crumb,
       headerRight,
       headerRightWidth,
-      mode: runCommands.asking ? "CONFIRM" : mode.name === "filter" ? "FILTER" : mode.name === "kind" || mode.name === "reason" ? "DECIDE" : "BROWSE",
+      mode: runCommands.asking || mode.name === "reopen" ? "CONFIRM" : mode.name === "filter" ? "FILTER" : mode.name === "kind" || mode.name === "reason" ? "DECIDE" : "BROWSE",
       keys: tabName === "Findings" ? HELP.findings : tabName === RUNS ? HELP.runs : HELP.other,
       hide,
       statusLeft,
@@ -41015,6 +41176,29 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
       return at3 >= 0 ? all.slice(0, at3 + 1) : [{ name: "home" }];
     });
   };
+  const watched = screen.name === "home" || screen.name === "picker" || screen.name === "run";
+  const refresh = (0, import_react48.useRef)(() => {
+  });
+  refresh.current = () => {
+    list2();
+    if (screen.name === "run" && opened?.pr === screen.pr) load(screen.pr);
+  };
+  (0, import_react48.useEffect)(() => {
+    if (!watched || !source.changeMark) return;
+    let mark = source.changeMark();
+    const timer = setInterval(() => {
+      let now2;
+      try {
+        now2 = source.changeMark();
+      } catch {
+        return;
+      }
+      if (now2 === mark) return;
+      mark = now2;
+      refresh.current();
+    }, pollMs ?? POLL_MS);
+    return () => clearInterval(timer);
+  }, [watched, source, pollMs]);
   const going = runs.filter((run3) => run3.state !== "finished");
   const finished = runs.filter((run3) => run3.state === "finished");
   const latest = (0, import_react48.useMemo)(() => {

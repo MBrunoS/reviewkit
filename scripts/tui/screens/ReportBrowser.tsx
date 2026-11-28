@@ -6,7 +6,8 @@
  * runs as a timeline; Stages is RunProgress. Tall enough, the selected row's
  * details sit in a pane under the list; shorter, enter expands it in place.
  * `f` and `d` record the reviewer's decision through the same function as
- * `finding file|dismiss`, on the run where it is recorded (decideOn); `c`
+ * `finding file|dismiss`, on the run where it is recorded (decideOn), and
+ * `U` undoes it as `finding reopen` does, on the run that holds it; `c`
  * copies the selected row as Markdown, and `C` the whole tab; `x`, `F` and `R`
  * cancel, finish or hand back a run (run-commands.tsx).
  */
@@ -39,6 +40,7 @@ import { edited } from '../components/input'
 export const ACTIONS = [
   { key: 'f', command: 'finding file', does: 'record that you filed the finding, and where' },
   { key: 'd', command: 'finding dismiss', does: 'dismiss it: contradicted, decided or not worth it' },
+  { key: 'U', command: 'finding reopen', does: 'undo your decision on it: open again' },
   { key: 'r', command: 'status', does: 'history: pick another review, finished or still going' },
   { key: 's', command: 'settings', does: 'settings and doctor, read-only' },
 ] as const
@@ -63,6 +65,7 @@ type Mode =
   | { name: 'help' }
   | { name: 'filter' }
   | { name: 'kind'; on: DecideOn }
+  | { name: 'reopen'; on: DecideOn }
   | { name: 'reason'; on: DecideOn; action: 'file' | 'dismiss'; kind?: string; ask: string; text: string }
 
 /** The body's rows from which the selected row's details get a pane under the list. */
@@ -202,7 +205,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   const runOf = tabName === RUNS ? target.runs.find((run) => run.id === selected?.id) : commandRun
   const runCommands = useRunCommands({ source, run: runOf, setToast: setMessage, copy, onChanged: onReload })
 
-  const decide = (on: DecideOn, action: 'file' | 'dismiss', reason?: string, kind?: string) => {
+  const decide = (on: DecideOn, action: 'file' | 'dismiss' | 'reopen', reason?: string, kind?: string) => {
     setBusy(true)
     source.decide(on.run, [on.findingId], action, reason, kind)
       .then((lines) => { setMessage({ text: lines.join(' · '), tone: 'good' }); onReload() })
@@ -248,6 +251,9 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     : !finding.decideOn ? 'no finished run still has it to record it on' : undefined
   const startFile = () => finding?.decideOn && setMode({ name: 'reason', on: finding.decideOn, action: 'file', ask: 'Where you filed it: a link or a short note (optional)', text: '' })
   const startDismiss = () => finding?.decideOn && setMode({ name: 'kind', on: finding.decideOn })
+  /** Why U can't undo a decision on the selected row, or undefined. */
+  const unreopenable = tabName !== 'Findings' ? 'not a finding' : !finding ? 'select a finding' : !finding.decision ? 'no decision on it to undo' : undefined
+  const startReopen = () => finding?.decision && setMode({ name: 'reopen', on: { run: finding.decision.run, findingId: finding.decision.findingId } })
 
   useInput((input, key) => {
     setMessage(undefined)
@@ -267,6 +273,10 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       const choice = KINDS.find((k, i) => input === k.key || input === String(i + 1))
       if (choice) setMode({ name: 'reason', on: mode.on, action: 'dismiss', kind: choice.kind, ask: choice.ask, text: '' })
       return
+    }
+    if (mode.name === 'reopen') {
+      setMode({ name: 'browse' })
+      return input === 'y' && !key.ctrl && !key.meta ? decide(mode.on, 'reopen') : setMessage({ text: 'kept the decision' })
     }
     if (mode.name === 'reason') {
       if (key.escape) return setMode({ name: 'browse' })
@@ -323,6 +333,11 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       if (busy) return setMessage({ text: 'still recording the last decision' })
       return input === 'f' ? startFile() : startDismiss()
     }
+    if (input === 'U' && tabName === 'Findings') {
+      if (unreopenable) return setMessage({ text: `can't reopen here: ${unreopenable}`, tone: 'warn' })
+      if (busy) return setMessage({ text: 'still recording the last decision' })
+      return startReopen()
+    }
   }, { isActive: active })
 
   const hide = [...(onSettings ? [] : ['s']), ...(runOf ? [] : ['x', 'F', 'R'])]
@@ -345,6 +360,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   const statusLeft = (() => {
     if (runCommands.prompt) return runCommands.prompt
     if (mode.name === 'filter') return <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse>{' '}</Text><Text color={MUTED}>  enter keep · esc clear</Text></Text>
+    if (mode.name === 'reopen') return <Text><Text bold>Reopen it?</Text> Undoes your decision in run {mode.on.run}<Text color={MUTED}> · y reopen · any key keeps it</Text></Text>
     if (mode.name === 'kind') return <Text><Text bold>Dismiss as:</Text> {KINDS.map((k) => `${k.key} ${k.kind}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
     if (mode.name === 'reason') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
     return undefined
@@ -361,6 +377,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       { id: 'copy-all', label: 'Copy all findings as Markdown', key: 'C', run: copyAll },
       { id: 'file', label: 'File this finding', key: 'f', ...(undecidable ? { reason: undecidable } : {}), run: startFile },
       { id: 'dismiss', label: 'Dismiss this finding', key: 'd', ...(undecidable ? { reason: undecidable } : {}), run: startDismiss },
+      { id: 'reopen', label: 'Reopen this finding: undo your decision', key: 'U', ...(unreopenable ? { reason: unreopenable } : {}), run: startReopen },
     ] : [
       { id: 'copy-one', label: tabName === RUNS ? 'Copy this run' : 'Copy this row as Markdown', key: 'c', ...(selected ? {} : { reason: 'select a row' }), run: copyOne },
       { id: 'copy-all', label: `Copy the ${tabName.toLowerCase()} as Markdown`, key: 'C', ...(rows.length ? {} : { reason: 'nothing on this tab' }), run: copyAll },
@@ -394,7 +411,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       crumb={crumb}
       headerRight={headerRight}
       headerRightWidth={headerRightWidth}
-      mode={runCommands.asking ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' ? 'DECIDE' : 'BROWSE'}
+      mode={runCommands.asking || mode.name === 'reopen' ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' ? 'DECIDE' : 'BROWSE'}
       keys={tabName === 'Findings' ? HELP.findings : tabName === RUNS ? HELP.runs : HELP.other}
       hide={hide}
       statusLeft={statusLeft}

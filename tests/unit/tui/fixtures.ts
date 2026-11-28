@@ -92,6 +92,11 @@ export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals =
     async decide(id, findingIds, decision, reason, kind) {
       decisions.push({ id, findingIds, decision, reason, kind })
       const byRun = marks.get(id) ?? new Map<string, Mark>()
+      if (decision === 'reopen') {
+        for (const f of findingIds) byRun.delete(f)
+        marks.set(id, byRun)
+        return [`run ${id}: ${findingIds.length} finding reopened`]
+      }
       for (const f of findingIds) byRun.set(f, { decision: decision === 'file' ? 'filed' : 'dismissed', ...(kind ? { kind } : {}), ...(reason ? { reason } : {}) })
       marks.set(id, byRun)
       return [`run ${id}: ${findingIds.length} finding ${decision === 'file' ? 'filed' : 'dismissed'}${kind ? ` (${kind})` : ''}`]
@@ -121,7 +126,7 @@ export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals =
             findingId: f.findingId, rule: f.rule, models: [], track: f.findingId, fingerprint: f.findingId,
             status: known ? 'still there' : 'new', open: true,
             firstRaised: known?.firstRaised ?? ref(run), lastRaised: ref(run),
-            ...(mark ?? known?.decision ? { decision: mark ? { status: mark.decision, run: run.id, ...(mark.reason ? { reason: mark.reason } : {}), ...(mark.kind ? { dismissalKind: mark.kind as never } : {}) } : known!.decision! } : {}),
+            ...(mark ?? known?.decision ? { decision: mark ? { status: mark.decision, run: run.id, findingId: f.findingId, ...(mark.reason ? { reason: mark.reason } : {}), ...(mark.kind ? { dismissalKind: mark.kind as never } : {}) } : known!.decision! } : {}),
             decideOn: undecidable.includes(f.findingId) ? null : { run: run.id, findingId: f.findingId },
             detail: f,
           }

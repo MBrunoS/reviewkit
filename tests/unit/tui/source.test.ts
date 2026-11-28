@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
-import { runStatus } from '../../../scripts/review/lifecycle'
+import { recordDecision, runStatus } from '../../../scripts/review/lifecycle'
+import { actionOrigin, actionsOf } from '../../../scripts/review/actions'
 import { openDb, openRepoDb } from '../../../scripts/review/db'
 import { getRun } from '../../../scripts/review/run-records'
 import { saveUsageCollection } from '../../../scripts/review/history'
@@ -69,9 +70,11 @@ describe('the TUI data source', () => {
       await expect(source.decide(run.id, ['nope'], 'file')).rejects.toThrow(/no finding nope/)
       expect(await source.decide(run.id, ['11111111-1111-4111-8111-111111111111'], 'dismiss', 'Handled in src/task.ts:20', 'contradicted'))
         .toEqual([`run ${run.id}: 1 finding dismissed (contradicted)`])
+      // Each says it came from the TUI (#158).
+      const by = { via: 'the TUI', at: expect.stringMatching(/^\d{4}-/) }
       expect([...source.open(run.id).marks]).toEqual([
-        [BLOCKER, { decision: 'filed', reason: 'https://example.com/issues/1' }],
-        ['11111111-1111-4111-8111-111111111111', { decision: 'dismissed', kind: 'contradicted', reason: 'Handled in src/task.ts:20' }],
+        [BLOCKER, { decision: 'filed', reason: 'https://example.com/issues/1', by }],
+        ['11111111-1111-4111-8111-111111111111', { decision: 'dismissed', kind: 'contradicted', reason: 'Handled in src/task.ts:20', by }],
       ])
     } finally {
       source.close()
@@ -82,8 +85,50 @@ describe('the TUI data source', () => {
       const status = runStatus(db, getRun(db, repo, run.id)!)
       expect(status.findings.filter((f) => f.decision).map((f) => [f.findingId, f.decision, f.dismissalKind ?? null]))
         .toEqual([[BLOCKER, 'filed', null], ['11111111-1111-4111-8111-111111111111', 'dismissed', 'contradicted']])
+      expect(actionsOf(db, getRun(db, repo, run.id)!).map((a) => [a.kind, a.origin])).toEqual([['file', 'tui'], ['dismiss', 'tui']])
     } finally {
       db.close()
+    }
+  })
+
+  it('reopens through finding reopen, on the run that holds the decision, and refuses a finding with none (#158)', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const source = openSource(root)
+    try {
+      await expect(source.decide(run.id, [BLOCKER], 'reopen')).rejects.toThrow(/no decision on .* to undo/)
+      await source.decide(run.id, [BLOCKER], 'dismiss', undefined, 'not-worth-it')
+      expect(source.openTarget(run.pr).findings.find((f) => f.findingId === BLOCKER)?.decision)
+        .toMatchObject({ status: 'dismissed', run: run.id, findingId: BLOCKER, by: { via: 'the TUI' } })
+      expect(await source.decide(run.id, [BLOCKER], 'reopen')).toEqual([`run ${run.id}: 1 finding reopened: open again, as if never decided`])
+      const reopened = source.openTarget(run.pr)
+      expect(reopened.findings.find((f) => f.findingId === BLOCKER)).not.toHaveProperty('decision')
+      expect(source.open(run.id).marks.size).toBe(0)
+      // The Runs tab lists what was done to the run, and where from.
+      expect(reopened.runs.at(-1)?.activity?.map(({ text, via }) => [text, via])).toEqual([
+        [`dismissed ${BLOCKER} (not-worth-it)`, 'the TUI'], [`reopened ${BLOCKER}`, 'the TUI'],
+      ])
+    } finally {
+      source.close()
+    }
+  })
+
+  it('has a change mark that moves when another connection writes, and not for its own writes (#158)', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const source = openSource(root)
+    try {
+      const before = source.changeMark!()
+      await source.decide(run.id, [BLOCKER], 'file')
+      expect(source.changeMark!()).toBe(before)
+      const { db, repo } = openRepoDb(root)
+      try {
+        recordDecision(db, getRun(db, repo, run.id)!, [BLOCKER], 'dismissed', undefined, 'not-worth-it', actionOrigin({ CLAUDECODE: '1' }))
+      } finally {
+        db.close()
+      }
+      expect(source.changeMark!()).not.toBe(before)
+      expect(source.open(run.id).marks.get(BLOCKER)).toMatchObject({ decision: 'dismissed', by: { via: 'Claude Code' } })
+    } finally {
+      source.close()
     }
   })
 

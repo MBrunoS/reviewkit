@@ -54,7 +54,7 @@ describe('the run_timings table', () => {
     db.close()
     db = openDb(join(dir, 'state.db'))
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-    expect(SCHEMA_VERSION).toBe(25)
+    expect(SCHEMA_VERSION).toBe(26)
     expect(timingsOf(db, run.key)).toBeNull()
     stageStep(db, run.key, 'begin', 'plan')
     expect(spansOf(db, run.key)).toHaveLength(1)

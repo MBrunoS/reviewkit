@@ -19,6 +19,8 @@ export interface Mark {
   decision: 'filed' | 'dismissed'
   kind?: string
   reason?: string
+  /** Who recorded it and when (actions.ts): absent for decisions recorded before #158. */
+  by?: { via: string; at: string }
 }
 
 export const SECTIONS = [

@@ -29,7 +29,12 @@ interface Form {
   usage: string
   summary: string
   audience: Audience
+  /** The one row `reviewkit help` gives this form and its siblings that name the same row, so the user help still fits a screen. */
+  row?: HelpRow
 }
+
+/** One row of `reviewkit help` for several forms of a command: `finding file|dismiss|reopen`. */
+interface HelpRow { name: string; summary: string }
 
 interface CommandBase {
   usage: string
@@ -159,6 +164,9 @@ export const CHECK_COMMANDS: Record<string, Command> = {
  * Every command, user commands first, in the order `reviewkit help` lists them.
  * COMMAND_REGISTRY below flattens it into one entry per thing to type.
  */
+/** `reviewkit help`'s one row for the reviewer's decisions on a finding. */
+const DECISION_ROW: HelpRow = { name: 'finding file|dismiss|reopen', summary: 'record that you filed or dismissed a finding, and why, or undo it' }
+
 export const COMMANDS: Record<string, Command | CommandGroup> = {
   run: {
     usage: 'run <start|cancel|finish|wait|resume> [options]',
@@ -224,8 +232,9 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     'finding add': { usage: 'finding add <run> --json', summary: 'record a finding', audience: 'agent' },
     'finding update': { usage: 'finding update <run> <finding-id> --json', summary: 'revise a finding', audience: 'agent' },
     'finding remove': { usage: 'finding remove <run> <finding-id>', summary: 'remove a finding', audience: 'agent' },
-    'finding file': { usage: 'finding file <run> <finding-id>… [--reason <text>]', summary: 'record that you filed a finding, and where', audience: 'user' },
-    'finding dismiss': { usage: 'finding dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>]', summary: 'record that you dismissed a finding, and why', audience: 'user' },
+    'finding file': { usage: 'finding file <run> <finding-id>… [--reason <text>]', summary: 'record that you filed a finding, and where', audience: 'user', row: DECISION_ROW },
+    'finding dismiss': { usage: 'finding dismiss <run> <finding-id>… --kind contradicted|decided|not-worth-it [--reason <text>]', summary: 'record that you dismissed a finding, and why', audience: 'user', row: DECISION_ROW },
+    'finding reopen': { usage: 'finding reopen <run> <finding-id>…', summary: 'undo your decision on a finding: it is open again', audience: 'user', row: DECISION_ROW },
     'finding status': { usage: 'finding status <run|pr|target> [--json]', summary: "what happened to a run's findings, or to all of a PR's or target's", audience: 'user' },
     'finding resolved': { usage: 'finding resolved <run> [--json]', summary: 'the earlier findings a run no longer raises, as the section its PR comment ends with', audience: 'agent' },
   }, {
@@ -408,10 +417,12 @@ export interface CommandEntry {
   usage: string
   summary: string
   audience: Audience
+  /** The help row it shares with its sibling forms, when it shares one. */
+  row?: HelpRow
 }
 
 function entriesOf(name: string, command: Command): CommandEntry[] {
-  if (command.forms) return Object.entries(command.forms).map(([form, { usage, summary, audience }]) => ({ name: form, usage, summary, audience }))
+  if (command.forms) return Object.entries(command.forms).map(([form, { usage, summary, audience, row }]) => ({ name: form, usage, summary, audience, ...(row ? { row } : {}) }))
   return [{ name, usage: command.usage, summary: command.summary, audience: command.audience }]
 }
 
@@ -435,11 +446,15 @@ export { toolRoot }
  */
 export function helpText({ audience = 'user', all = false }: { audience?: Audience; all?: boolean } = {}): string {
   const of = (wanted: Audience) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted)
-  const list = (rows: string[][]) => {
-    const width = Math.max(...rows.map(([name]) => name.length)) + 2
-    return rows.map(([name, summary]) => `  ${name.padEnd(width)}${summary}`)
+  // A shared row (`finding file|dismiss|reopen`) doesn't widen the column: its summary follows it after two spaces.
+  const list = (rows: [name: string, summary: string, shared: boolean][]) => {
+    const width = Math.max(...rows.filter(([, , shared]) => !shared).map(([name]) => name.length)) + 2
+    return rows.map(([name, summary]) => `  ${name.padEnd(width)}${name.length >= width ? '  ' : ''}${summary}`)
   }
-  const user = list(of('user').map((entry) => [entry.name, entry.summary]))
+  // Forms that share a row are listed once, at the first of them.
+  const user = list(of('user').flatMap((entry, i, all): [string, string, boolean][] =>
+    !entry.row ? [[entry.name, entry.summary, false]]
+      : all.findIndex((one) => one.row?.name === entry.row!.name) === i ? [[entry.row.name, entry.row.summary, true]] : []))
   // An agent needs the arguments too, so each takes two lines.
   const agent = of('agent').flatMap((entry) => [`  ${entry.usage.split(' [')[0].split(' |')[0]}`, `      ${entry.summary}`])
   const plumbing = ['The review skills, hooks and integrations run these for you; a person rarely needs them:', '', ...agent]

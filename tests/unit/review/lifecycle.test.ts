@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
-import { baselineFindings, citesLocation, findingStats, nonFindingSuggestions, recordDecision, recordLifecycle, resolvedFindings, resolvedSection, runStatus, targetFindings, withdrawnFindings } from '../../../scripts/review/lifecycle'
+import { baselineFindings, citesLocation, findingStats, nonFindingSuggestions, recordDecision, recordLifecycle, reopenFindings, resolvedFindings, resolvedSection, runStatus, targetFindings, withdrawnFindings } from '../../../scripts/review/lifecycle'
 import { nonFindingEntries } from '../../../scripts/review/settled'
+import { actionsOf } from '../../../scripts/review/actions'
 import { ensureRepo, openDb, SCHEMA_VERSION, targetNumber, type Db } from '../../../scripts/review/db'
 import { getRun, saveReviewRecord, type Run, type RunConfig } from '../../../scripts/review/run-records'
 import { Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
@@ -415,12 +416,12 @@ describe('one review per target', () => {
     expect(view.findings).toEqual([
       expect.objectContaining({
         findingId: kept.findingId, startLine: 30, status: 'still there', open: true, firstRaised: one, lastRaised: two,
-        decision: { status: 'filed', run: first.id, reason: 'https://example.com/issues/1' }, decideOn: { run: second.id, findingId: kept.findingId },
+        decision: { status: 'filed', run: first.id, findingId: kept.findingId, reason: 'https://example.com/issues/1', by: { via: 'the CLI', at: expect.any(String) } }, decideOn: { run: second.id, findingId: kept.findingId },
       }),
       expect.objectContaining({ findingId: fixed.findingId, status: 'resolved', open: false, firstRaised: one, lastRaised: one, resolvedBy: two, decideOn: { run: first.id, findingId: fixed.findingId } }),
       expect.objectContaining({
         findingId: rejected.findingId, status: 'dismissed', open: false, lastRaised: one,
-        decision: { status: 'dismissed', run: first.id, reason: 'Intentional short name.', dismissalKind: 'not-worth-it' },
+        decision: { status: 'dismissed', run: first.id, findingId: rejected.findingId, reason: 'Intentional short name.', dismissalKind: 'not-worth-it', by: { via: 'the CLI', at: expect.any(String) } },
       }),
       expect.objectContaining({ findingId: added.findingId, status: 'new', open: true, firstRaised: two, lastRaised: two }),
     ])
@@ -512,5 +513,62 @@ describe('one review per target', () => {
     expect(targetFindings(db, repo, pr)).toMatchObject({
       target: key, pr, runs: [{ id: `${key}-1` }], findings: [{ findingId: saved.findingId, status: 'new', decideOn: { run: `${key}-1` } }],
     })
+  })
+})
+
+describe('reopening a finding (#158)', () => {
+  it('undoes a decision on an active run with a done report, and on a finished one, and refuses a finding with none', () => {
+    const first = start()
+    const saved = addFinding(db, repo, first.id, input())
+    const other = addFinding(db, repo, first.id, input({ rule: 'naming', quote: 'let x' }))
+    reportDone(first)
+    expect(() => reopenFindings(db, first, [saved.findingId])).toThrow(/no decision on .* in run 42-1 to undo; `reviewkit finding status 42`/)
+    recordDecision(db, first, [saved.findingId], 'dismissed', 'Intended.', 'decided')
+    reopenFindings(db, first, [saved.findingId])
+    expect(runStatus(db, first).findings.find((f) => f.findingId === saved.findingId)).toMatchObject({ decision: null })
+    recordDecision(db, first, [saved.findingId, other.findingId], 'dismissed', 'Intended.', 'decided')
+    finish(first)
+    const done = getRun(db, repo, first.id)!
+    // Finished: the next incremental run reads it as open again, and only the reopened one.
+    reopenFindings(db, done, [saved.findingId], { origin: 'agent', host: 'codex' })
+    const next = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id })
+    const baseline = baselineFindings(db, next)
+    expect(baseline.open).toEqual([expect.objectContaining({ findingId: saved.findingId, status: 'new' })])
+    expect(baseline.dismissed).toEqual([expect.objectContaining({ findingId: other.findingId })])
+    expect(targetFindings(db, repo, 42).findings.find((f) => f.findingId === saved.findingId)).toMatchObject({ status: 'new', open: true })
+    expect(targetFindings(db, repo, 42).findings.find((f) => f.findingId === saved.findingId)).not.toHaveProperty('decision')
+    // The decision it undid stays in the log, with where each step came from.
+    expect(actionsOf(db, done).map(({ kind, subject, origin, host, detail }) => [kind, subject, origin, host ?? null, detail])).toEqual([
+      ['dismiss', saved.findingId, 'cli', null, { reason: 'Intended.', dismissalKind: 'decided' }],
+      ['reopen', saved.findingId, 'cli', null, { was: 'dismissed', reason: 'Intended.', dismissalKind: 'decided' }],
+      ['dismiss', saved.findingId, 'cli', null, { reason: 'Intended.', dismissalKind: 'decided' }],
+      ['dismiss', other.findingId, 'cli', null, { reason: 'Intended.', dismissalKind: 'decided' }],
+      ['reopen', saved.findingId, 'agent', 'codex', { was: 'dismissed', reason: 'Intended.', dismissalKind: 'decided' }],
+    ])
+  })
+
+  it('stops a reopened dismissal from counting toward a non-findings suggestion', () => {
+    const runs = [42, 43].map((pr) => {
+      const run = start({ pr })
+      const f = addFinding(db, repo, run.id, input())
+      reportDone(run)
+      recordDecision(db, run, [f.findingId], 'dismissed', 'Handled in src/task.ts:9', 'contradicted')
+      finish(run)
+      return { run: getRun(db, repo, run.id)!, id: f.findingId }
+    })
+    expect(nonFindingSuggestions(db, repo)).toHaveLength(1)
+    reopenFindings(db, runs[1].run, [runs[1].id])
+    expect(nonFindingSuggestions(db, repo)).toHaveLength(0)
+  })
+
+  it('refuses a run that is cancelled, or in headless Phase A', () => {
+    const run = start()
+    const saved = addFinding(db, repo, run.id, input())
+    reportDone(run)
+    recordDecision(db, run, [saved.findingId], 'filed')
+    db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() + 60_000, run.key)
+    expect(() => reopenFindings(db, run, [saved.findingId])).toThrow(/headless Phase A cannot reopen/)
+    db.prepare("UPDATE runs SET headless_lease_until = NULL, state = 'abandoned' WHERE key = ?").run(run.key)
+    expect(() => reopenFindings(db, run, [saved.findingId])).toThrow(/run 42-1 is abandoned/)
   })
 })

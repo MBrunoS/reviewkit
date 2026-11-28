@@ -40,6 +40,8 @@ beforeEach(() => {
   mkdirSync(tmp)
   env = { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(repo, 'state.db'), REVIEWKIT_CONFIG_DIR: join(repo, 'config'),
     CLAUDE_CONFIG_DIR: join(repo, 'claude'), CODEX_HOME: join(repo, 'codex') }
+  // Where an action came from reads the host's variables (actions.ts): run as a person's shell, whatever runs the tests.
+  for (const name of ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'CODEX_THREAD_ID', 'REVIEWKIT_ORIGIN', 'REVIEWKIT_SESSION', 'REVIEWKIT_HEADLESS_RUN']) delete env[name]
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
@@ -161,7 +163,8 @@ describe('the bundled CLI', () => {
     const byName = (text: string, name: string) => text.split('\n').some((line) => line.startsWith(`  ${name}  `))
     const byUsage = (text: string, usage: string) => text.split('\n').includes(`  ${usage.split(' [')[0].split(' |')[0]}`)
     for (const entry of COMMAND_REGISTRY) {
-      expect(byName(help.stdout, entry.name), entry.name).toBe(entry.audience === 'user')
+      // Forms that share a row (finding file|dismiss|reopen) are listed by it.
+      expect(byName(help.stdout, entry.row?.name ?? entry.name), entry.name).toBe(entry.audience === 'user')
       expect(byUsage(agent, entry.usage), entry.name).toBe(entry.audience === 'agent')
     }
     expect(run('root').stdout).toBe(clone + '\n')
@@ -187,7 +190,7 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding status',
+      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding reopen', 'finding status',
       'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
@@ -222,7 +225,7 @@ describe('the bundled CLI', () => {
   it('prints the help of one form of a command that takes a verb', () => {
     expect(run('help', 'finding', 'file').stdout).toBe('usage: reviewkit finding file <run> <finding-id>… [--reason <text>]\n  record that you filed a finding, and where\n')
     const finding = run('finding', '--help').stdout
-    for (const verb of ['add', 'update', 'remove', 'file', 'dismiss', 'status']) expect(finding).toContain(`usage: reviewkit finding ${verb} `)
+    for (const verb of ['add', 'update', 'remove', 'file', 'dismiss', 'reopen', 'status']) expect(finding).toContain(`usage: reviewkit finding ${verb} `)
     expect(run('help', 'status').stdout).toContain('usage: reviewkit status <pr|run> --record')
     expect(run('help', 'agent', 'stage', 'begin').stdout).toBe(run('help', 'stage', 'begin').stdout)
     expect(run('help', 'agent', 'work').stdout).toMatch(/^usage: reviewkit work <run>/)
@@ -1381,6 +1384,40 @@ describe('a run, through the CLI', () => {
       expect(result.status).toBe(1)
       expect(result.stderr).toContain('is interrupted')
     }
+  })
+
+  it('reopens a decided finding, and says where each decision came from (#158)', () => {
+    const r = seed()
+    const { findingId } = JSON.parse(addFinding(r.id).stdout)
+    const { db } = openState()
+    try {
+      for (const stage of ['plan', 'explain', 'audit'] as const) {
+        stageStep(db, r.key, 'begin', stage)
+        stageStep(db, r.key, 'done', stage)
+      }
+      for (const stage of ['execute', 'nearby'] as const) stageStep(db, r.key, 'skip', stage, 'off')
+      stageStep(db, r.key, 'begin', 'report')
+      stageStep(db, r.key, 'done', 'report')
+    } finally { db.close() }
+    const none = run('finding', 'reopen', r.id, findingId)
+    expect(none.status).toBe(1)
+    expect(none.stderr).toContain(`no decision on ${findingId} in run ${r.id} to undo`)
+    expect(run('finding', 'reopen', r.id, findingId, '--reason', 'x').status).toBe(2)
+    expect(run('finding', 'reopen', r.id).status).toBe(2)
+    step('finding', 'dismiss', r.id, findingId, '--kind', 'not-worth-it')
+    expect(run('finding', 'status', r.id).stdout).toContain(`${findingId}  unknown, dismissed (not-worth-it)`)
+    expect(run('finding', 'status', r.id).stdout).toMatch(/dismissed \(not-worth-it\).*  via the CLI\n/)
+    // From an agent's shell, it says which host.
+    env.CLAUDECODE = '1'
+    expect(run('finding', 'file', r.id, findingId, '--reason', 'https://example.com/1').status).toBe(0)
+    expect(run('finding', 'status', r.id).stdout).toMatch(/filed.*\(https:\/\/example.com\/1\)  via Claude Code\n/)
+    const reopened = run('finding', 'reopen', r.id, findingId)
+    expect(reopened.status, reopened.stderr).toBe(0)
+    expect(reopened.stdout).toBe(`run ${r.id}: 1 finding reopened: open again, as if never decided
+`)
+    const status = JSON.parse(run('finding', 'status', r.id, '--json').stdout)
+    expect(status.findings[0]).toMatchObject({ findingId, decision: null })
+    expect(status.findings[0]).not.toHaveProperty('decidedBy')
   })
 
   it('refuses a dismissal without a valid --kind, and a contradicted one that cites no path:line', () => {

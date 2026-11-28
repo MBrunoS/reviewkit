@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
 import { copyText, type Copied } from './clipboard'
 import { waitsForYou } from './model'
@@ -6,7 +6,7 @@ import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary, type
 import { Home } from './screens/Home'
 import { countOf, ReportBrowser, RUNS, STAGES, targetCrumb, targetTabs, verdictBadges, type ReportMemory } from './screens/ReportBrowser'
 import { RunPicker } from './screens/RunPicker'
-import { RunProgress, type StagesMemory } from './screens/RunProgress'
+import { POLL_MS, RunProgress, type StagesMemory } from './screens/RunProgress'
 import { Settings } from './screens/Settings'
 import { safeSetup, type SetupSource } from './setup'
 import { StartWizard } from './screens/StartWizard'
@@ -67,7 +67,10 @@ function defaultTab(target: OpenedTarget, run?: string): string {
  * no new review can start. `setup` is what settings and doctor read; without
  * one they don't open. `repo` names the checkout in the header. `size` fixes
  * the screen size (tests); otherwise it follows the terminal. `pollMs` and
- * `measureMs` set how often run progress reads the database and the logs.
+ * `measureMs` set how often run progress reads the database and the logs;
+ * `pollMs` is also how often home, history and the review check whether
+ * anything else (a shell, an agent, a run) changed the database, and read
+ * again when it did (`changeMark`).
  */
 export function App({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy }: {
   source: ReviewSource
@@ -191,6 +194,27 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
       return at >= 0 ? all.slice(0, at + 1) : [{ name: 'home' }]
     })
   }
+
+  // Another process changed the database: an agent dismissed a finding, a shell recorded a check, a run moved on.
+  // Home, history and the open review read again, so what they show is never stale for long (#158).
+  const watched = screen.name === 'home' || screen.name === 'picker' || screen.name === 'run'
+  const refresh = useRef<() => void>(() => {})
+  refresh.current = () => {
+    list()
+    if (screen.name === 'run' && opened?.pr === screen.pr) load(screen.pr)
+  }
+  useEffect(() => {
+    if (!watched || !source.changeMark) return
+    let mark = source.changeMark()
+    const timer = setInterval(() => {
+      let now: string
+      try { now = source.changeMark!() } catch { return }
+      if (now === mark) return
+      mark = now
+      refresh.current()
+    }, pollMs ?? POLL_MS)
+    return () => clearInterval(timer)
+  }, [watched, source, pollMs])
 
   const going = runs.filter((run) => run.state !== 'finished')
   const finished = runs.filter((run) => run.state === 'finished')

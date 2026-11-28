@@ -107,6 +107,22 @@ describe('report browser actions', () => {
     app.unmount()
   })
 
+  it('reopens a decided finding with U after asking, keeps it on any other key, and refuses one with no decision (#158)', async () => {
+    const { app, press, decisions } = open(codeReview(), size)
+    await settle()
+    expect(await press('U')).toContain("can't reopen here: no decision on it to undo")
+    await press('d', 'n', KEY.enter)
+    expect(await press('U')).toContain('Reopen it? Undoes your decision in run 7-1 · y reopen · any key keeps it')
+    expect(await press('n')).toContain('kept the decision')
+    expect(decisions.map(({ decision }) => decision)).toEqual(['dismiss'])
+    await press('U')
+    const after = await press('y')
+    expect(decisions.at(-1)).toEqual({ id: '7-1', findingIds: ['22222222-1111-4111-8111-222222222222'], decision: 'reopen', reason: undefined, kind: undefined })
+    expect(after).toContain('run 7-1: 1 finding reopened')
+    expect(after).not.toContain('[dismissed')
+    app.unmount()
+  })
+
   it('shows a refusal instead of recording it', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
     vi.spyOn(source, 'decide').mockRejectedValue(new Error('--kind contradicted needs a --reason that cites the code'))
