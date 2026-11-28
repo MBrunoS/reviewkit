@@ -61,7 +61,7 @@ export interface ActiveRunOptions {
   revertCheck?: boolean
   mode?: Run['mode']
   skip?: Partial<Record<Stage, string>>
-  /** The agent session that holds the run, as `run start --session` records it. Without one, an interactive run no stage has begun shows as unclaimed. */
+  /** The session that holds the run, as the headless launcher's run start records it. */
   session?: string
 }
 

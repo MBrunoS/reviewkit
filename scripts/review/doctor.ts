@@ -197,8 +197,8 @@ export function render(checks: Check[], colour = false): string {
   const summary = fails
     ? paint('fail', `${fails} problem${fails > 1 ? 's' : ''} to fix before a review`)
     : warns
-      ? paint('warn', `Ready, with ${warns} warning${warns > 1 ? 's' : ''}. Run /review <N> in Claude Code or $review <N> in Codex`)
-      : paint('ok', 'Ready. Run /review <N> in Claude Code or $review <N> in Codex')
+      ? paint('warn', `Ready, with ${warns} warning${warns > 1 ? 's' : ''}. Review a PR with reviewkit review <N> --headless`)
+      : paint('ok', 'Ready. Review a PR with reviewkit review <N> --headless')
   return [...lines, '', summary].join('\n')
 }
 

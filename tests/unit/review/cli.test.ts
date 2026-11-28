@@ -17,7 +17,7 @@ import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord } from '../../../scripts/review/run-records'
-import { cancelRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { cancelRun, interruptStages, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { recordSpans } from '../../../scripts/review/timings'
 import { usageOf } from '../../../scripts/review/history'
 import { seedRun } from '../tui/seed'
@@ -191,11 +191,11 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
+      'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
       'guide agent', 'guide run', 'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
-      'run wait', 'run resume', 'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',
+      'run start', 'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',
       'check review', 'check report', 'check trace', 'revert-check', 'work', 'submit', 'next',
       'stage spec', 'stage begin', 'stage fail', 'stage done', 'stage skip', 'evidence add', 'evidence list', 'evidence resolve',
       'budget', 'render', 'closeout', 'prepare', 'headless-guard', 'root',
@@ -213,11 +213,11 @@ describe('the bundled CLI', () => {
 
   it('groups the flags of run start by concept', () => {
     const help = run('run', 'start', '--help').stdout
-    const headings = ['What to review', 'Level', 'Purpose', 'Reviewing again', 'Set by the review skills']
+    const headings = ['What to review', 'Level', 'Purpose', 'Reviewing again', 'Set by the headless launcher']
     const at = headings.map((heading) => help.indexOf(`\n${heading}`))
     for (const [i, heading] of headings.entries()) expect(at[i], heading).toBeGreaterThan(0)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
-    for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--ultra', '--qa', '--full', '--join', '--replace', '--replace-run', '--host', '--session']) {
+    for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--ultra', '--qa', '--full', '--join', '--replace', '--replace-run', '--host']) {
       expect(help.split('\n').slice(2).join('\n'), option).toContain(option)
     }
     expect(help).toContain('docs/choosing-a-review.md')
@@ -1245,34 +1245,34 @@ require('node:module').syncBuiltinESMExports()
 })
 
 describe('a run, through the CLI', () => {
-  it('keeps a waiting run, fences out other sessions, and retries only the interrupted stage on transfer', () => {
+  it('fences out every session but the one that owns a run (the headless launcher\'s, #158)', () => {
     const owner = '37bfc437-c05d-4f2c-9441-91b897c25f24'
-    const successor = '63ff0c60-e451-4b52-8346-ee966cec81ba'
-    const r = seed()
-    step('run', 'wait', r.id, '--session', owner, '--reason', 'reviewer')
-    const status = () => JSON.parse(run('status', r.id, '--json').stdout).runs[0]
-    expect(status()).toMatchObject({ coordinatorSession: owner, activity: 'waiting', waitingFor: 'reviewer' })
-    expect(JSON.parse(run('next', r.id, '--json').stdout).ready).toEqual([])
-    expect(run('run', 'resume', r.id, '--session', successor).status).toBe(1)
-    expect(run('stage', 'begin', r.id, 'plan', '--session', owner).status).toBe(1)
-    step('run', 'resume', r.id, '--session', owner)
-    step('stage', 'begin', r.id, 'plan', '--session', owner)
+    const other = '63ff0c60-e451-4b52-8346-ee966cec81ba'
+    const r = seed({ coordinatorSession: owner })
+    const as = (session: string | undefined, ...args: string[]) => {
+      if (session) env.REVIEWKIT_SESSION = session
+      else delete env.REVIEWKIT_SESSION
+      try { return run(...args) } finally { delete env.REVIEWKIT_SESSION }
+    }
+    expect(as(other, 'stage', 'begin', r.id, 'plan').stderr).toContain('another coordinator owns this run')
+    expect(as(undefined, 'stage', 'begin', r.id, 'plan').status).toBe(1)
+    expect(as(owner, 'stage', 'begin', r.id, 'plan').status).toBe(0)
     write(r.id, 'plan.md')
-    step('stage', 'done', r.id, 'plan', '--session', owner)
-    step('stage', 'begin', r.id, 'explain', '--session', owner)
-    expect(run('stage', 'fail', r.id, 'explain', '--session', successor).status).toBe(1)
-    step('run', 'resume', r.id, '--session', successor, '--recover', owner)
-    expect(status()).toMatchObject({ state: 'active', coordinatorSession: successor })
-    expect(status()).not.toHaveProperty('disposition')
-    expect(status().stages).toEqual(expect.arrayContaining([
-      expect.objectContaining({ stage: 'plan', state: 'done' }),
-      expect.objectContaining({ stage: 'explain', state: 'failed', reason: 'Coordinator ownership interrupted', endedAt: expect.any(String) }),
-    ]))
-    expect(run('run', 'resume', r.id, '--session', owner, '--recover', owner).status).toBe(1)
-    expect(run('stage', 'begin', r.id, 'explain', '--session', owner).status).toBe(1)
-    step('stage', 'begin', r.id, 'explain', '--session', successor)
+    expect(as(other, 'stage', 'done', r.id, 'plan').status).toBe(1)
+    expect(as(owner, 'stage', 'done', r.id, 'plan').status).toBe(0)
+    expect(as(owner, 'stage', 'begin', r.id, 'explain').status).toBe(0)
+    expect(as(other, 'stage', 'fail', r.id, 'explain').status).toBe(1)
+    // Nothing hands an owned run to another session: the commands that did are gone.
+    for (const gone of [['run', 'resume', r.id], ['run', 'wait', r.id, '--reason', 'reviewer']]) {
+      const result = as(other, ...gone)
+      expect(result.status).toBe(2)
+      expect(result.stdout + result.stderr).not.toContain(`usage: reviewkit run ${gone[1]}`)
+    }
+    expect(as(other, 'stage', 'begin', r.id, 'plan', '--session', other).stderr).toContain("Unknown option '--session'")
+    const status = JSON.parse(run('status', r.id, '--json').stdout).runs[0]
+    expect(status).toMatchObject({ state: 'active', coordinatorSession: owner })
+    expect(status.stages).toEqual(expect.arrayContaining([expect.objectContaining({ stage: 'explain', state: 'running' })]))
   })
-
   it("marks the PR folder with its state database, and won't start there from another one", () => {
     taskCommit(12)
     const view = mockPr()
@@ -1288,18 +1288,17 @@ describe('a run, through the CLI', () => {
     expect(readdirSync(join(repo, '.review', 'pr-7', 'runs'))).toEqual(['1'])
   })
 
-  it('ignores a malformed ambient session for start and cancel, and reports it when wait needs it', () => {
+  it('ignores an ambient session for start and cancel: an interactive run belongs to no session', () => {
     taskCommit(12)
     const view = mockPr()
     view(taskCommit(13), '')
-    env.REVIEWKIT_SESSION = 'inherited-invalid-value'
-    expect(run('run', 'start', '7', '--session', 'invalid').stderr).toContain('--session must be a UUID')
+    env.REVIEWKIT_SESSION = '37bfc437-c05d-4f2c-9441-91b897c25f24'
+    expect(run('run', 'start', '7', '--session', 'invalid').stderr).toContain("Unknown option '--session'")
     step('run', 'start', '7')
-    expect(run('run', 'wait', '7-1', '--reason', 'reviewer').stderr).toContain('REVIEWKIT_SESSION must be a UUID')
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).not.toHaveProperty('coordinatorSession')
     expect(run('run', 'cancel', '7-1', '--quick').stderr).toContain("Unknown option '--quick'")
     step('run', 'cancel', '7-1')
   })
-
   it('refuses filing and dismissal on an interrupted run', () => {
     const r = seed()
     const { findingId } = JSON.parse(addFinding(r.id).stdout)
@@ -1545,18 +1544,6 @@ describe('a run, through the CLI', () => {
     expect(JSON.parse(run('status', '--json').stdout).nonFindingSuggestions).toEqual([])
     expect(run('finding', 'dismiss', second.id, saved.findingId, '--kind', 'decided', '--reason', 'https://example.com/adr/7').stdout)
       .toBe(`run ${second.id}: 1 finding dismissed (decided)\n`)
-  })
-
-  it('refuses to claim an unowned run through wait while its stage is running', () => {
-    const running = seed()
-    const owner = '37bfc437-c05d-4f2c-9441-91b897c25f24'
-    step('stage', 'begin', running.id, 'plan')
-    const waiting = run('run', 'wait', running.id, '--session', owner, '--reason', 'reviewer')
-    expect(waiting.status).toBe(1)
-    expect(waiting.stderr).toContain('--recover unowned')
-    const status = JSON.parse(run('status', running.id, '--json').stdout).runs[0]
-    expect(status).not.toHaveProperty('coordinatorSession')
-    expect(status.stages).toContainEqual({ stage: 'plan', state: 'running' })
   })
 
   it('removes the unactivated workspace and reports cancellation during setup', () => {
@@ -4717,9 +4704,9 @@ describe('a Lite review, through the bundle', () => {
     expect(prematureCheck.status).toBe(1)
     expect(prematureCheck.stderr).toContain('awaiting Ultra confirmation')
 
-    env.REVIEWKIT_SESSION = '37bfc437-c05d-4f2c-9441-91b897c25f24'
-    step('run', 'resume', id)
-    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'claimed', spec: { run: id } })
+    // Nothing gives the confirmation until #161 (#158): it can only be cancelled.
+    step('run', 'cancel', id)
+    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'abandoned', disposition: 'cancelled' })
   })
 })
 
@@ -4847,11 +4834,11 @@ describe('work and submit, through the bundle', () => {
       const r = seed({ level })
       meta(r)
       for (const stage of ['plan', 'explain', 'audit']) {
-        step('stage', 'begin', r.id, stage, '--session', owner)
+        step('stage', 'begin', r.id, stage)
         write(r.id, `${stage}.md`, { plan: 'x', explain: '## What the diff does\nSaves a task.\n', audit }[stage])
-        step('stage', 'done', r.id, stage, '--session', owner)
+        step('stage', 'done', r.id, stage)
       }
-      const claim = json(run('work', r.id, '--host', 'claude', '--session', owner))
+      const claim = json(run('work', r.id, '--host', 'claude'))
       const result = { claim, execute: stageOf(r.id, 'execute') }
       step('run', 'cancel', r.id)
       return result
@@ -4878,12 +4865,12 @@ describe('work and submit, through the bundle', () => {
         execute,
       }
       for (const stage of ['plan', 'explain', 'audit', 'execute']) {
-        step('stage', 'begin', r.id, stage, '--session', owner)
+        step('stage', 'begin', r.id, stage)
         write(r.id, `${stage}.md`, outputs[stage])
-        if (stage === 'execute' && executeSkipped) step('stage', 'fail', r.id, stage, '--reason', 'the app would not start', '--session', owner)
-        step('stage', executeSkipped && stage === 'execute' ? 'skip' : 'done', r.id, stage, ...(executeSkipped && stage === 'execute' ? ['--reason', 'test'] : []), '--session', owner)
+        if (stage === 'execute' && executeSkipped) step('stage', 'fail', r.id, stage, '--reason', 'the app would not start')
+        step('stage', executeSkipped && stage === 'execute' ? 'skip' : 'done', r.id, stage, ...(executeSkipped && stage === 'execute' ? ['--reason', 'test'] : []))
       }
-      const claim = json(run('work', r.id, '--host', 'claude', '--session', owner, ...(name ? ['--stage', name] : [])))
+      const claim = json(run('work', r.id, '--host', 'claude', ...(name ? ['--stage', name] : [])))
       const result = { claim, nearby: stageOf(r.id, 'nearby') }
       step('run', 'cancel', r.id)
       return result
@@ -4994,31 +4981,23 @@ describe('work and submit, through the bundle', () => {
     expect(submit(standard.id, 'plan', 'x', '--no-claim', '--inline-reason', 'why').stderr).toContain('--inline-reason is only for explain and nearby')
   })
 
-  it('fences out other sessions, waits for the reviewer, and recovers an interrupted claim under a new attempt', () => {
-    const r = seed()
+  it('fences out other sessions from a run one owns, and a cancelled run claims nothing', () => {
+    const r = seed({ coordinatorSession: owner })
     meta(r, 10)
-    step('run', 'wait', r.id, '--session', owner, '--reason', 'confirmation')
-    expect(json(work(r.id, '--session', owner))).toMatchObject({ status: 'waiting', waitingFor: 'confirmation', ready: [] })
-    expect(stageOf(r.id, 'plan').state).toBe('pending')
-    step('run', 'resume', r.id, '--session', owner)
-    const plan = json(work(r.id, '--session', owner, '--stage', 'plan'))
+    const as = <T,>(session: string, fn: () => T): T => {
+      env.REVIEWKIT_SESSION = session
+      try { return fn() } finally { delete env.REVIEWKIT_SESSION }
+    }
+    const plan = json(as(owner, () => work(r.id, '--stage', 'plan')))
     expect(plan).toMatchObject({ status: 'claimed', began: 'plan' })
-    expect(json(work(r.id, '--session', successor))).toMatchObject({ status: 'blocked', message: 'another coordinator owns this run' })
+    expect(json(as(successor, () => work(r.id)))).toMatchObject({ status: 'blocked', message: 'another coordinator owns this run' })
     write(r.id, 'plan.md')
-    expect(submit(r.id, 'plan', plan.attempt, '--no-claim', '--session', successor).stderr).toContain('another coordinator owns this run')
-
-    // The owner stops; after confirming that, a new session takes over and retries only the interrupted stage.
-    step('run', 'resume', r.id, '--session', successor, '--recover', owner)
-    expect(stageOf(r.id, 'plan')).toMatchObject({ state: 'failed', reason: 'Coordinator ownership interrupted' })
-    expect(submit(r.id, 'plan', plan.attempt, '--no-claim', '--session', owner).stderr).toContain('another coordinator owns this run')
-    expect(submit(r.id, 'plan', plan.attempt, '--no-claim', '--session', successor).stderr).toContain('plan is failed, not running')
-    const retried = json(work(r.id, '--session', successor, '--stage', 'plan'))
-    expect(retried.attempt).not.toBe(plan.attempt)
-    expect(json(submit(r.id, 'plan', retried.attempt, '--host', 'codex', '--session', successor))).toMatchObject({ submitted: 'plan', status: 'claimed' })
+    expect(as(successor, () => submit(r.id, 'plan', plan.attempt, '--no-claim')).stderr).toContain('another coordinator owns this run')
+    expect(json(as(owner, () => submit(r.id, 'plan', plan.attempt, '--host', 'codex')))).toMatchObject({ submitted: 'plan', status: 'claimed' })
 
     // Cancelled: nothing more can be claimed, and the disposition says why.
     step('run', 'cancel', r.id)
-    expect(json(work(r.id, '--session', successor))).toMatchObject({ status: 'abandoned', disposition: 'cancelled' })
+    expect(json(as(owner, () => work(r.id)))).toMatchObject({ status: 'abandoned', disposition: 'cancelled' })
   })
 
   it('takes a trivial review to the end and holds finish for an explicit claim', () => {
@@ -5036,7 +5015,7 @@ describe('work and submit, through the bundle', () => {
     write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review.","header":"**Hand-off:** pending, 1 check for the reviewer"}')
     step('report', r.id)
     const waiting = json(submit(r.id, 'report', report.attempt, '--host', 'claude'))
-    expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: 'hand-off pending', message: expect.stringContaining(`run resume ${r.id}`) })
+    expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: 'hand-off pending', message: expect.stringContaining('Nothing in this session finishes it') })
     expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0]).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: 'hand-off pending', waitingSince: expect.any(String) })
     expect(stageOf(r.id, 'finish').state).toBe('pending')
     // Held for the reviewer, closeout says the run waits for your agent, never that it doesn't wait (#158).
@@ -5155,12 +5134,10 @@ describe('work and submit: recovery and retries', () => {
     expect(rows(r.id).execute).toBeUndefined()
   })
 
-  it('adopts a stage running without a known attempt, from before the upgrade or from stage begin', () => {
+  it('refuses a stage running without a known attempt, and says to cancel the run: nothing adopts it (#158)', () => {
     const r = seed()
     meta(r, 10)
-    step('run', 'wait', r.id, '--session', owner, '--reason', 'confirmation')
-    step('run', 'resume', r.id, '--session', owner)
-    const begun = run('stage', 'begin', r.id, 'plan', '--session', owner)
+    const begun = run('stage', 'begin', r.id, 'plan')
     const printed = /attempt ([0-9a-f-]{36})/.exec(begun.stdout)![1]
     expect(rows(r.id).plan.attempt).toBe(printed)
     // As migration 19 leaves a stage that was running during the upgrade.
@@ -5168,18 +5145,11 @@ describe('work and submit: recovery and retries', () => {
     db.prepare("UPDATE stages SET attempt = NULL WHERE run = ? AND stage = 'plan'").run(getRun(db, repoId, r.id)!.key)
     db.close()
     write(r.id, 'plan.md')
-    const refused = run('submit', r.id, 'plan', '--attempt', printed, '--no-claim', '--session', owner)
+    const refused = run('submit', r.id, 'plan', '--attempt', printed, '--no-claim')
     expect(refused.status).toBe(1)
-    expect(refused.stderr).toContain(`plan is running without a recorded attempt`)
-    expect(refused.stderr).toContain(`work ${r.id} --host <host> --stage plan --adopt`)
-    expect(run('work', r.id, '--host', 'claude', '--adopt').stderr).toContain('--adopt needs --stage')
-    expect(run('work', r.id, '--host', 'claude', '--stage', 'audit', '--adopt', '--session', owner).stderr).toContain('only a running stage can be adopted')
-    expect(json(run('work', r.id, '--host', 'claude', '--stage', 'plan', '--adopt', '--session', other))).toMatchObject({ status: 'blocked' })
-    const adopted = json(run('work', r.id, '--host', 'claude', '--stage', 'plan', '--adopt', '--session', owner))
-    expect(adopted).toMatchObject({ status: 'claimed', began: 'plan', adopted: true })
-    expect(adopted.spec.stage).toBe('plan')
-    json(run('submit', r.id, 'plan', '--attempt', adopted.attempt, '--no-claim', '--session', owner, '--model', '  claude-opus-5-5 '))
-    expect(rows(r.id).plan).toMatchObject({ state: 'done', model: 'claude-opus-5-5' })
+    expect(refused.stderr).toContain('plan is running without a recorded attempt')
+    expect(refused.stderr).toContain(`reviewkit run cancel ${r.id}`)
+    expect(run('work', r.id, '--host', 'claude', '--stage', 'plan', '--adopt').stderr).toContain("Unknown option '--adopt'")
   })
 
   it('tells a stale attempt that it lost the stage before asking for an output', () => {
@@ -5334,45 +5304,29 @@ describe('work and submit: what a plain claim leaves alone', () => {
   })
 
   it("gives a repeated submission nothing once another coordinator has taken the run over", () => {
-    const r = seed({ skip: { explain: 'test' } })
+    const r = seed({ skip: { explain: 'test' }, coordinatorSession: owner })
     meta(r)
-    step('run', 'wait', r.id, '--session', owner, '--reason', 'confirmation')
-    step('run', 'resume', r.id, '--session', owner)
-    const plan = json(run('work', r.id, '--host', 'claude', '--session', owner))
+    env.REVIEWKIT_SESSION = owner
+    const plan = json(run('work', r.id, '--host', 'claude'))
     write(r.id, 'plan.md')
-    const audit = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude', '--session', owner))
+    const audit = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude'))
     expect(audit.began).toBe('audit')
-    step('run', 'resume', r.id, '--session', successor, '--recover', owner)
-    const retaken = json(run('work', r.id, '--host', 'claude', '--stage', 'audit', '--session', successor))
+    // A headless resume hands the run to a new launch, under a new session (resumeHeadlessRun).
+    const { db, repoId } = openState()
+    const key = getRun(db, repoId, r.id)!.key
+    db.prepare('UPDATE runs SET coordinator_session = ? WHERE key = ?').run(successor, key)
+    interruptStages(db, key, 'resumed by a new launch')
+    db.close()
+    env.REVIEWKIT_SESSION = successor
+    const retaken = json(run('work', r.id, '--host', 'claude', '--stage', 'audit'))
     // The old coordinator, still holding the plan's attempt, repeats its submission.
-    const stale = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude', '--session', owner))
+    env.REVIEWKIT_SESSION = owner
+    const stale = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude'))
+    delete env.REVIEWKIT_SESSION
     expect(stale).toMatchObject({ submitted: 'plan', repeated: true, status: 'blocked', message: 'another coordinator owns this run' })
     expect(stale).not.toHaveProperty('spec')
     expect(stale).not.toHaveProperty('attempt')
     expect(JSON.stringify(stale)).not.toContain(retaken.attempt)
-  })
-
-  it('refuses to adopt finish where beginning it is refused', () => {
-    const r = seed({ mode: 'headless' })
-    meta(r)
-    const { db, repoId } = openState()
-    const key = getRun(db, repoId, r.id)!.key
-    db.prepare("INSERT INTO stages (run, stage, state, started_at) VALUES (?, 'finish', 'running', 'now')").run(key)
-    db.close()
-    const adopt = () => run('work', r.id, '--host', 'claude', '--stage', 'finish', '--adopt')
-    // While the launcher holds its lease.
-    expect(adopt().stderr).toContain('wait for the headless launcher to validate Phase A')
-    // A published draft: never from inside the launch, and only with the reviewer's results.
-    const reopened = openState()
-    reopened.db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE key = ?').run(key)
-    reopened.db.close()
-    env.REVIEWKIT_HEADLESS_RUN = r.id
-    expect(adopt().stderr).toContain('headless Phase A stops after report')
-    delete env.REVIEWKIT_HEADLESS_RUN
-    write(r.id, 'report-prose.json', '{"trivial":"Trivial: fixture"}')
-    expect(adopt().stderr).toContain('requires the human reviewer’s identity (confirmedBy)')
-    write(r.id, 'report-prose.json', '{"trivial":"Trivial: fixture","confirmedBy":"reviewer","humanResults":"checked"}')
-    expect(JSON.parse(adopt().stdout)).toMatchObject({ status: 'claimed', began: 'finish', adopted: true })
   })
 })
 

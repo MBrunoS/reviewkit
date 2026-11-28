@@ -55,7 +55,7 @@ Where an action came from is read from the environment of the command that recor
 | --- | --- |
 | The TUI | The TUI records it, or runs the command with `REVIEWKIT_ORIGIN=tui` |
 | An agent | `REVIEWKIT_HEADLESS_RUN` is set (a headless review), or a host's shell: `CLAUDECODE` for Claude Code; `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` or `CODEX_THREAD_ID` for Codex |
-| The CLI | Anything else: a person's shell. A `REVIEWKIT_SESSION` alone doesn't make it an agent, since `run start` tells you to set one in your own shell for Ultra; it's recorded as the session either way |
+| The CLI | Anything else: a person's shell. A `REVIEWKIT_SESSION` alone doesn't make it an agent (the headless launcher sets it for its agents); it's recorded as the session either way |
 
 It's a label, not authentication: anything that sets those variables changes it.
 

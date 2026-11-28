@@ -82,7 +82,8 @@ describe('run finish', () => {
   it('is a user command, so the TUI may offer it', () => {
     expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run finish')).toMatchObject({ audience: 'user', usage: 'run finish <run>' })
     expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run cancel')).toMatchObject({ audience: 'user' })
-    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')).toMatchObject({ audience: 'agent' })
+    // Nothing hands a run back to an agent session any more (#158).
+    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')).toBeUndefined()
   })
 
   it('finishes a delivered run that needs no one: final report, finding statuses, finish done with its reason, and it becomes the baseline', () => {

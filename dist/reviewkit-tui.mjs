@@ -37162,7 +37162,7 @@ function heldLine(db, run3) {
   } catch {
     held = void 0;
   }
-  return held ? [`Still waiting: ${held}. Finishing it is the review skill's: \`/reviewkit:review resume run ${run3.id}\` (Claude Code) or \`$review resume run ${run3.id}\` (Codex).`] : [];
+  return held ? [`Still waiting: ${held}. Not for your agent to finish: \`reviewkit run cancel ${run3.id}\` cancels it, keeping its work.`] : [];
 }
 function agentLaunch(host, prompt, cwd2) {
   return { cmd: host, args: [prompt], cwd: cwd2 };
@@ -40409,7 +40409,7 @@ function render3(checks2, colour2 = false) {
   ]);
   const fails = checks2.filter((c) => c.status === "fail").length;
   const warns = checks2.filter((c) => c.status === "warn").length;
-  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Run /review <N> in Claude Code or $review <N> in Codex`) : paint("ok", "Ready. Run /review <N> in Claude Code or $review <N> in Codex");
+  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Review a PR with reviewkit review <N> --headless`) : paint("ok", "Ready. Review a PR with reviewkit review <N> --headless");
   return [...lines, "", summary].join("\n");
 }
 

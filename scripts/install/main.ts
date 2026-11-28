@@ -231,7 +231,7 @@ async function main() {
   if (interactive) {
     const summary = [
       `Agents:    ${[choices.claude && 'Claude Code', choices.codex && 'Codex'].filter(Boolean).join(', ')}`,
-      `Commands:  ${[choices.claude && '/review (Claude Code)', choices.codex && '$review (Codex)'].filter(Boolean).join(', ')}`,
+      `Commands:  ${[choices.claude && '/review (Claude Code)', choices.codex && '$review (Codex)'].filter(Boolean).join(', ')}, to start a PR review; reviewkit review <N> --headless runs one`,
       `Stages:    plan, explain, audit, report${(Object.entries(choices.settings.stages) as [keyof typeof STAGE_LABELS, boolean][]).filter(([, on]) => on).map(([k]) => `, ${STAGE_LABELS[k].toLowerCase()}`).join('')}`,
       `Subagents: ${choices.settings.subagents ? 'yes' : 'no, everything in the main session'}`,
       `Skill:     ${choices.agentSkill ? 'reviewkit, for discussing a review in your agent' : 'no reviewkit skill (reviewkit guide agent instead)'}`,

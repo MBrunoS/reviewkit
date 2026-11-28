@@ -508,8 +508,8 @@ function hostArg(value2) {
   if (value2 !== "claude" && value2 !== "codex") usageError("--host is required and must be claude or codex");
   return value2;
 }
-function sessionArg(values2) {
-  return typeof values2.session === "string" ? values2.session : process.env.REVIEWKIT_SESSION;
+function sessionArg() {
+  return process.env.REVIEWKIT_SESSION;
 }
 function usageError(message) {
   console.error(message);
@@ -10596,12 +10596,6 @@ function endAttempts(db, key, stage, at3, outcome) {
   } catch {
   }
 }
-function adoptAttempt(db, key, stage, attempt) {
-  try {
-    db.prepare("UPDATE run_timings SET attempt = ? WHERE run = ? AND name = 'stage' AND stage = ? AND ended_at IS NULL").run(attempt, key, stage);
-  } catch {
-  }
-}
 function spansOf(db, key) {
   const rows = db.prepare("SELECT name, stage, attempt, started_at, ended_at, outcome FROM run_timings WHERE run = ? ORDER BY started_at, id").all(key);
   return rows.map((row) => ({ name: row.name, stage: row.stage, attempt: row.attempt, startedAt: row.started_at, endedAt: row.ended_at, outcome: row.outcome }));
@@ -10991,20 +10985,6 @@ function cancelRun(db, key) {
 function hasRunningStage(db, key) {
   return db.prepare("SELECT 1 FROM stages WHERE run = ? AND state = 'running' LIMIT 1").get(key) !== void 0;
 }
-function waitForReviewer(db, key, session, waitingFor, why) {
-  return transaction(db, () => {
-    const run3 = runByKey(db, key);
-    if (run3?.state !== "active" || run3.headlessLeaseUntil !== void 0 || run3.coordinatorSession !== void 0 && run3.coordinatorSession !== session) {
-      throw new Refused("only the current interactive coordinator can mark this run waiting");
-    }
-    if (run3.coordinatorSession === void 0 && hasRunningStage(db, key)) {
-      throw new Refused(`run ${run3.id} has running work; after confirming the workers stopped, use run resume ${run3.id} --recover unowned`);
-    }
-    const again = run3.waitingFor === waitingFor;
-    db.prepare("UPDATE runs SET waiting_for = ?, waiting_reason = ?, waiting_since = ?, coordinator_session = ? WHERE key = ?").run(waitingFor, why ?? (again ? run3.waitingReason ?? null : WAIT_REASONS[waitingFor] ?? null), again ? run3.waitingSince ?? now() : now(), session, key);
-    return runByKey(db, key);
-  });
-}
 function releaseForCloseout(db, key) {
   db.prepare("UPDATE runs SET coordinator_session = NULL, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?").run(key);
 }
@@ -11014,24 +10994,6 @@ function markDeliveredWaiting(db, key, reason) {
     if (run3?.state !== "active" || run3.mode !== "interactive" || run3.headlessLeaseUntil !== void 0 || hasRunningStage(db, key)) return void 0;
     if (run3.waitingFor === "confirmation") return void 0;
     db.prepare("UPDATE runs SET waiting_for = 'reviewer', waiting_reason = ?, waiting_since = COALESCE(CASE WHEN waiting_for = 'reviewer' THEN waiting_since END, ?) WHERE key = ?").run(reason, now(), key);
-    return runByKey(db, key);
-  });
-}
-function resumeRun(db, key, session, recover) {
-  return transaction(db, () => {
-    const run3 = runByKey(db, key);
-    if (run3?.state !== "active" || run3.headlessLeaseUntil !== void 0) throw new Refused("only an active interactive run or published headless draft can be resumed here");
-    const previous = run3.coordinatorSession ?? "unowned";
-    if (recover !== void 0 && (recover !== previous || recover === session)) {
-      throw new Refused("the expected previous coordinator does not match; check status before recovering");
-    }
-    const takingOver = run3.coordinatorSession !== session;
-    if (takingOver && recover === void 0 && (run3.coordinatorSession || hasRunningStage(db, key))) {
-      throw new Refused(`run ${run3.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`);
-    }
-    if (takingOver && recover !== void 0) interruptStages(db, key, "Coordinator ownership interrupted", now());
-    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL, waiting_reason = NULL, waiting_since = ?,
-      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, now(), key);
     return runByKey(db, key);
   });
 }
@@ -11052,7 +11014,7 @@ function checkStep(db, key, action, stage, { session, attempt } = {}) {
     throw new Refused(`${stage} was claimed with work as attempt ${current.attempt}; pass --attempt to ${action === "done" ? "submit" : "fail"} it, so a stale worker can't settle a later attempt`);
   }
   if (attempt !== void 0 && (action === "done" || action === "fail") && current.attempt !== attempt) {
-    throw new Refused(current.attempt === null ? `${stage} is running without a recorded attempt (begun before attempts were recorded); once its worker has stopped, take it over with \`work ${run3.id} --host <host> --stage ${stage} --adopt\`` : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`);
+    throw new Refused(current.attempt === null ? `${stage} is running without a recorded attempt (begun before attempts were recorded): cancel the run with \`reviewkit run cancel ${run3.id}\`${run3.mode === "headless" && isPrTarget(run3.target) ? `, or resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`` : ""}` : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`);
   }
   return { run: run3, stages };
 }
@@ -11097,21 +11059,6 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
     }
     if (action === "done" && stage === "report" && run3.mode === "interactive" && countsAsReview(run3)) completeReview(db, run3);
     return runByKey(db, key);
-  });
-}
-function checkAdopt(db, key, stage, session) {
-  try {
-    return checkStep(db, key, "done", stage, { session }).run;
-  } catch (error) {
-    throw new Refused(error.message.replace(/\. Run `reviewkit stage begin` first$/, "; only a running stage can be adopted"));
-  }
-}
-function adoptStage(db, key, stage, session, attempt) {
-  return transaction(db, () => {
-    const run3 = checkAdopt(db, key, stage, session);
-    db.prepare("UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?").run(attempt, key, stage);
-    adoptAttempt(db, key, stage, attempt);
-    return run3;
   });
 }
 function prCleanupInProgress(db, repo, pr) {
@@ -15003,7 +14950,7 @@ function reviewSlices(streams, pr, startedBy, run3, marked = markedCalls(streams
   if (!start) return null;
   const isFinish = finishOf(pr);
   const finishRun2 = new RegExp(`${CLI}\\s+stage\\s+begin\\s+(${pr}-\\d+)\\s+finish\\b|${CLI}\\s+check(?:-|\\s+)report\\s+(${pr}-\\d+)(?!\\d)[^"\\n]*--final`);
-  const resumeRun2 = new RegExp(`${CLI}\\s+run\\s+resume\\s+(${pr}-\\d+)(?!\\d)`);
+  const resumeRun = new RegExp(`${CLI}\\s+run\\s+resume\\s+(${pr}-\\d+)(?!\\d)`);
   const isLaunch = (event) => headless ? launchesHeadless(event) : event.ts === start && startsRun(event);
   let newerStart;
   if (run3) {
@@ -15017,7 +14964,7 @@ function reviewSlices(streams, pr, startedBy, run3, marked = markedCalls(streams
   const joinsRecordedRun = (record3, e, allowLegacy) => {
     if (e.kind === "call" && mayMark(e)) {
       if (joinsRun(e)) return !!e.result?.includes(`joined run ${record3.id},`);
-      const resumed = resumeRun2.exec(e.text);
+      const resumed = resumeRun.exec(e.text);
       if (resumed) return resumed[1] === record3.id && !!e.result?.includes(`run ${record3.id}: resumed`);
       const explicit = finishRun2.exec(e.text);
       if (explicit) return (explicit[1] ?? explicit[2]) === record3.id && !e.result?.includes("reviewkit stage refused:");
@@ -15031,7 +14978,7 @@ function reviewSlices(streams, pr, startedBy, run3, marked = markedCalls(streams
     const hasHeadlessLaunch = events.some((event) => headlessRun(event) !== void 0);
     let turn = [];
     const addAnchors = () => {
-      const allowLegacy = !run3 || !hasHeadlessLaunch && !turn.some((event) => event.kind === "call" && mayMark(event) && (isContext.test(event.text, event) || finishRun2.test(event.text) || claimedStage(event.text, pr, event.result)?.stage === "finish" || resumeRun2.test(event.text)));
+      const allowLegacy = !run3 || !hasHeadlessLaunch && !turn.some((event) => event.kind === "call" && mayMark(event) && (isContext.test(event.text, event) || finishRun2.test(event.text) || claimedStage(event.text, pr, event.result)?.stage === "finish" || resumeRun.test(event.text)));
       for (const event of turn) {
         if (event.ts < start) continue;
         if (isLaunch(event) || (run3 ? joinsRecordedRun(run3, event, allowLegacy) : joinsLegacy(event))) anchors.add(event);
@@ -20687,10 +20634,9 @@ function main13({ positionals, values: values2 }) {
     usageError("--model requires a known model ID and is only for stage done");
   }
   if (action === "spec") {
-    if (values2.session !== void 0) usageError("--session is for stage lifecycle commands");
     return spec({ positionals: positionals.slice(1), values: values2 });
   }
-  const session = sessionArg(values2);
+  const session = sessionArg();
   if (values2.json || values2.host) usageError("--json and --host are only for stage spec");
   const reason = typeof values2.reason === "string" ? values2.reason.trim() : void 0;
   const usage = "usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>], stage done <run> <stage> [--model <id>] [--attempt <id>], or stage skip <run> <stage>\u2026 --reason <why>";
@@ -20938,7 +20884,7 @@ function listRuns({ positionals }) {
   try {
     const runs = finishedRuns(db, repo);
     if (!runs.length) {
-      console.log("no finished review runs in this repository yet.\nStart one with /review <N> in Claude Code or $review <N> in Codex; `reviewkit doctor` checks the setup first.");
+      console.log("no finished review runs in this repository yet.\nStart one with `reviewkit review <N> --headless`; `reviewkit doctor` checks the setup first.");
       return;
     }
     console.log("RUN	PR	HEAD	LEVEL	FINISHED	FINDINGS");
@@ -21115,19 +21061,19 @@ var init_run_finish = __esm({
 function settleDelivery(db, repo, id, { usage } = {}) {
   const run3 = getRun(db, repo, id);
   if (!run3 || !closeoutLeft(db, run3)) return void 0;
-  const wait2 = (reason) => {
+  const wait = (reason) => {
     const after = markDeliveredWaiting(db, run3.key, reason);
     return after && { run: after, outcome: "waiting", reason };
   };
   const blocker = finishBlocker(db, run3);
-  if (blocker) return blocker.waiting ? wait2(blocker.waiting) : void 0;
+  if (blocker) return blocker.waiting ? wait(blocker.waiting) : void 0;
   try {
     return { run: finishRun(db, repo, id, { usage, reason: AUTO_FINISH_REASON }).run, outcome: "finished", reason: "nothing needed the reviewer" };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     const now2 = getRun(db, repo, id);
     if (!now2 || !closeoutLeft(db, now2)) return void 0;
-    return wait2(/doesn't render/.test(error.message) ? `${CLOSEOUT_IN_AGENT} (the final report does not render)` : CLOSEOUT_IN_AGENT);
+    return wait(/doesn't render/.test(error.message) ? `${CLOSEOUT_IN_AGENT} (the final report does not render)` : CLOSEOUT_IN_AGENT);
   }
 }
 function idleFor(db, run3, now2) {
@@ -23324,10 +23270,8 @@ __export(run_start_exports, {
   TargetUnresolved: () => TargetUnresolved,
   cancel: () => cancel,
   main: () => main17,
-  resume: () => resume,
   startReview: () => startReview,
-  startSummary: () => startSummary,
-  wait: () => wait
+  startSummary: () => startSummary
 });
 import { randomUUID as randomUUID7 } from "node:crypto";
 import { mkdirSync as mkdirSync8, mkdtempSync as mkdtempSync3, renameSync as renameSync4, rmSync as rmSync8, writeFileSync as writeFileSync11 } from "node:fs";
@@ -23362,7 +23306,6 @@ function main17(args) {
     const problem = testingOptionProblem({ level: override.level, startsAt: startLevels(TESTING_PURPOSE), sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === "string" ? intent : void 0 });
     if (problem) usageError(problem);
   }
-  const session = coordinatorSession(values2.session);
   const sinceLast = !full && !testing;
   const joinExisting = values2.join === true;
   const replace = values2.replace === true;
@@ -23380,7 +23323,7 @@ function main17(args) {
   const root = repoRoot();
   const { db, repo } = openRepoDb(root);
   try {
-    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, startedAt, ...testing ? { testing } : {}, ...post ? { post } : {} });
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, host, exclude, startedAt, ...testing ? { testing } : {}, ...post ? { post } : {} });
     if (!("active" in result)) return;
     const { active: active2 } = result;
     const label2 = describeTarget(active2.target);
@@ -23400,12 +23343,12 @@ function main17(args) {
       process.exitCode = 1;
       return;
     }
-    if (joinExisting && (active2.coordinatorSession === void 0 || active2.coordinatorSession === session)) {
+    if (joinExisting && active2.coordinatorSession === void 0) {
       console.log(`${label2} \u2192 joined run ${active2.id}, workspace ${active2.workspace}`);
       return;
     }
     console.error(
-      `reviewkit run refused: run ${active2.id} is already reviewing this head of ${label2} (started ${active2.createdAt}). ` + (active2.coordinatorSession && active2.coordinatorSession !== session ? "Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run." : "Pass --join to continue it, or --replace after confirming its worker stopped.")
+      `reviewkit run refused: run ${active2.id} is already reviewing this head of ${label2} (started ${active2.createdAt}). ` + (active2.coordinatorSession ? "Something still owns it: once it has stopped, cancel that specific run." : "Pass --join to continue it, or --replace after confirming its worker stopped.")
     );
     process.exitCode = 1;
   } catch (error) {
@@ -23428,20 +23371,6 @@ function testingCanRun() {
   process.exitCode = 1;
   return false;
 }
-function coordinatorSession(explicit) {
-  if (explicit !== void 0) {
-    if (typeof explicit !== "string" || !isSessionId(explicit)) usageError("--session must be a UUID");
-    return explicit;
-  }
-  const ambient = process.env.REVIEWKIT_SESSION;
-  return ambient && isSessionId(ambient) ? ambient : void 0;
-}
-function requireSession(explicit) {
-  const session = coordinatorSession(explicit);
-  if (session) return session;
-  if (process.env.REVIEWKIT_SESSION !== void 0) usageError("REVIEWKIT_SESSION must be a UUID");
-  usageError("pass --session or set REVIEWKIT_SESSION to the coordinator UUID");
-}
 function manageRun(positionals, action, apply) {
   const [id] = positionals;
   if (positionals.length !== 1 || !parseRunId(id)) usageError(`usage: reviewkit ${RUN_COMMANDS[action].usage}`);
@@ -23456,28 +23385,6 @@ function cancel({ positionals }) {
   manageRun(positionals, "cancel", (db, run3) => {
     cancelRun(db, run3.key);
     return "cancelled";
-  });
-}
-function wait({ positionals, values: values2 }) {
-  const { reason } = values2;
-  if (reason !== "confirmation" && reason !== "reviewer") usageError("--reason must be confirmation or reviewer");
-  const why = values2.why === void 0 ? void 0 : typeof values2.why === "string" ? values2.why.replace(/\s+/g, " ").trim() : "";
-  if (why !== void 0 && (!why || why.length > 80)) usageError('--why takes a few words saying what the run waits for, such as "choose the hand-off preparation"');
-  const session = requireSession(values2.session);
-  manageRun(positionals, "wait", (db, run3) => {
-    waitForReviewer(db, run3.key, session, reason, why);
-    return `waiting for ${reason}${why ? ` (${why})` : ""}`;
-  });
-}
-function resume({ positionals, values: values2 }) {
-  const recover = values2.recover;
-  if (recover !== void 0 && recover !== "unowned" && (typeof recover !== "string" || !isSessionId(recover))) {
-    usageError("--recover requires the previous session UUID or unowned");
-  }
-  const session = requireSession(values2.session);
-  manageRun(positionals, "resume", (db, run3) => {
-    resumeRun(db, run3.key, session, recover);
-    return "resumed";
   });
 }
 function startReview(db, repo, root, subject, options) {
@@ -23637,8 +23544,8 @@ function startReview(db, repo, root, subject, options) {
     level: depth.level,
     incremental,
     mode: headless ? "headless" : "interactive",
-    coordinatorSession: headless ? randomUUID7() : options.session,
-    waitingFor: !headless && estimate.confirm && (options.session || depth.level === "ultra") ? "confirmation" : void 0,
+    coordinatorSession: headless ? randomUUID7() : void 0,
+    waitingFor: !headless && estimate.confirm && depth.level === "ultra" ? "confirmation" : void 0,
     previous: previous?.id ?? null,
     scope: scope ?? null,
     skip,
@@ -23759,7 +23666,6 @@ function startReview(db, repo, root, subject, options) {
     layout,
     estimate,
     liteEstimate,
-    session: options.session,
     mutation: depth.level === "ultra" ? mutationStage(run3) : void 0,
     secondExplain: second.run,
     lenses,
@@ -23787,13 +23693,11 @@ function startSummary(input) {
 `).join("") + (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.
 ` : "") + `  ${TOKEN_NOTE}
 ` + (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}.${input.testing ? "" : ` ${levelName("lite")} estimate: ~${input.liteEstimate.inputTokens.toLocaleString("en-US")} tokens.`}
-` : "") + (run3.waitingFor === "confirmation" && depth.level === "ultra" && !input.session ? `  To accept, set REVIEWKIT_SESSION to a UUID in your shell, then run reviewkit run resume ${run3.id}.
 ` : "") + `  source/config/docs: ${visible.length} files, ${lines("source") + lines("config") + lines("docs")} lines changed
   tests: ${ofKind(files, "test").length} files, ${lines("test")} lines
   generated (hidden): ${ofKind(files, "generated").length} files, ${lines("generated")} lines` + (excluded.length ? `
   excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(", ")})` : "");
 }
-var isSessionId;
 var init_run_start = __esm({
   "scripts/review/run-start.ts"() {
     "use strict";
@@ -23828,7 +23732,6 @@ var init_run_start = __esm({
     init_start_workspace();
     init_timings();
     init_start_target();
-    isSessionId = (id) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id);
   }
 });
 
@@ -24518,7 +24421,7 @@ function budgetOf(db, run3, measure) {
   return { budget, withBudget: budget.state !== "none" ? { budget } : {} };
 }
 function claim(db, repo, _root, id, options) {
-  const { host, session, stage: wanted, claimedBy, adopt, measure } = options;
+  const { host, session, stage: wanted, claimedBy, measure } = options;
   const first = getRun(db, repo, id);
   if (!first) throw new Refused(`run ${id} was removed`);
   const stop = closed(db, first, session);
@@ -24528,7 +24431,6 @@ function claim(db, repo, _root, id, options) {
     const { running } = standing(first, stagesOf(db, first.key));
     return { run: first.id, ...withBudget, status: "decision", ready: [], running, message: describeBudget(budget, first.id) };
   }
-  if (adopt) return { ...adoptClaim(db, repo, first, wanted, host, session), ...withBudget };
   const unavailable = [];
   const taken = /* @__PURE__ */ new Set();
   const skip = (stage, error) => {
@@ -24617,14 +24519,6 @@ function nextClaim(db, repo, id, host, session) {
   const next2 = selectStage(db, repo, id, { host, session, unavailable, skip });
   return "result" in next2 ? next2 : { stage: next2.stage };
 }
-function adoptClaim(db, repo, run3, stage, host, session) {
-  checkAdopt(db, run3.key, stage, session);
-  if (stage === "finish") guardFinish(run3, "begin");
-  const spec2 = prepare(db, repo, run3, stage, host, true);
-  const attempt = randomUUID8();
-  adoptStage(db, run3.key, stage, session, attempt);
-  return claimed(db, run3, stage, attempt, host, spec2, { adopted: true });
-}
 function resend(db, repo, run3, attempt, host, session) {
   const stop = closed(db, run3, session);
   if (stop) return stop;
@@ -24668,11 +24562,6 @@ function pinnedNext(db, run3, pinned) {
   const rows = stagesOf(db, run3.key);
   return pinned.find((stage) => !["done", "skipped"].includes(rows.find((row) => row.stage === stage)?.state ?? ""));
 }
-function sessionOf(values2) {
-  const session = sessionArg(values2);
-  if (session !== void 0) process.env.REVIEWKIT_SESSION = session;
-  return session;
-}
 function inlineReasonArg(value2, stage) {
   if (value2 === void 0) return void 0;
   const reason = typeof value2 === "string" ? value2.replace(/\s+/g, " ").trim() : "";
@@ -24696,7 +24585,7 @@ function delivery({ run: run3, outcome, reason }, host) {
     waitingReason: reason,
     ready: [],
     running: [],
-    message: `run ${run3.id}'s report is delivered; closeout waits for the reviewer: ${reason}. When they answer, run \`run resume ${run3.id}\`, then claim finish with \`work ${run3.id} --host ${host ?? "<host>"} --stage finish\``
+    message: `run ${run3.id}'s report is delivered; closeout waits for the reviewer: ${reason}. Nothing in this session finishes it: stop here`
   };
 }
 function print(result) {
@@ -24715,20 +24604,18 @@ function withRevertCheck(db, repo, id, result) {
   }
 }
 function main20({ positionals, values: values2 }) {
-  const usage = "usage: reviewkit work <run> --host claude|codex [--stage <stage> [--adopt]]";
+  const usage = "usage: reviewkit work <run> --host claude|codex [--stage <stage>]";
   if (positionals.length !== 1) usageError(usage);
   const stage = values2.stage;
   if (stage !== void 0 && (typeof stage !== "string" || !isStage(stage))) usageError(`not a stage: ${stage}`);
-  const adopt = values2.adopt === true;
-  if (adopt && stage === void 0) usageError("--adopt needs --stage: the running stage to take over");
   const host = hostArg(values2.host);
-  const session = sessionOf(values2);
+  const session = sessionOf();
   const { db, repo, root, run: run3 } = openRun(positionals[0]);
   try {
     const pinned = pinnedStages(run3);
     const wanted = stage ?? (pinned ? pinnedNext(db, run3, pinned) ?? pinned[pinned.length - 1] : void 0);
     if (wanted !== void 0) guardPinned(run3, wanted, "begin");
-    print(withRevertCheck(db, repo, positionals[0], claim(db, repo, root, positionals[0], { host, session, stage: wanted, adopt })));
+    print(withRevertCheck(db, repo, positionals[0], claim(db, repo, root, positionals[0], { host, session, stage: wanted })));
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     console.error(`reviewkit work refused: ${error.message}`);
@@ -24749,7 +24636,7 @@ function submit({ positionals, values: values2 }) {
   const noClaim = values2["no-claim"] === true;
   if (noClaim && values2.host !== void 0) usageError("--no-claim claims nothing, so it takes no --host");
   const host = noClaim ? void 0 : hostArg(values2.host);
-  const session = sessionOf(values2);
+  const session = sessionOf();
   const { db, repo, run: run3, root } = openRun(id);
   try {
     try {
@@ -24836,7 +24723,7 @@ function submit({ positionals, values: values2 }) {
     db.close();
   }
 }
-var quote2, SUBAGENT_STAGES2, LAUNCHING;
+var quote2, sessionOf, SUBAGENT_STAGES2, LAUNCHING;
 var init_work = __esm({
   "scripts/review/work.ts"() {
     "use strict";
@@ -24860,6 +24747,7 @@ var init_work = __esm({
     init_settle();
     init_timings();
     quote2 = (path2) => JSON.stringify(path2);
+    sessionOf = () => sessionArg();
     SUBAGENT_STAGES2 = ["explain", "nearby"];
     LAUNCHING = ["claimed", "available", "running", "held"];
   }
@@ -25198,13 +25086,13 @@ async function inRepository(work) {
 async function main21({ positionals, values: values2 }) {
   const [pr] = positionals;
   const expectedHead = typeof values2.head === "string" ? values2.head : void 0;
-  const resume2 = typeof values2.resume === "string" ? values2.resume : void 0;
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) || !values2.headless || expectedHead !== void 0 && !isHead(expectedHead) || resume2 !== void 0 && (parseRunId(resume2)?.pr !== Number(pr) || expectedHead || LEVEL_FLAGS.some((flag2) => values2[flag2]))) {
+  const resume = typeof values2.resume === "string" ? values2.resume : void 0;
+  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) || !values2.headless || expectedHead !== void 0 && !isHead(expectedHead) || resume !== void 0 && (parseRunId(resume)?.pr !== Number(pr) || expectedHead || LEVEL_FLAGS.some((flag2) => values2[flag2]))) {
     usageError(`usage: reviewkit ${COMMANDS.review.usage}`);
   }
   const options = optionsOf(values2);
   await inRepository(async (db, repo, root, database, signal) => {
-    const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead, resume: resume2 });
+    const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead, resume });
     if (!result) return;
     const description = result.phase === "final" ? "final review" : result.phase === "draft" ? `${result.mode} draft` : "review";
     const incomplete = "complete" in result && result.complete === false ? ' \u2014 incomplete: required work was not done; see "Not checked" in the report' : "";
@@ -25890,8 +25778,8 @@ explain, re-check, draft wording, and act on it only when the person asks.
 
 ## Never
 
-- Never run the review's lifecycle: \`run start\`, \`run finish\`, \`run resume\`,
-  \`run wait\`, \`run cancel\`, \`work\`, \`submit\`, \`next\`, \`stage\`, \`finding add\`,
+- Never run the review's lifecycle: \`run start\`, \`run finish\`,
+  \`run cancel\`, \`work\`, \`submit\`, \`next\`, \`stage\`, \`finding add\`,
   \`finding update\`, \`finding remove\`, \`report <run>\` without \`--show\`, \`budget\`,
   \`evidence\`. They are ReviewKit's own. Starting, claiming or finishing a run is
   the person's, from \`reviewkit\` (the terminal UI) or the CLI.
@@ -25919,11 +25807,9 @@ no such run. That is not "ReviewKit can't be reached".
   \`issue\` when they don't want one sent). Failed manual checks are listed
   with the verdict: an outcome, not a task.
 - If closeout says \`Waiting for you: hand-off pending\` (or that the run waits
-  for your agent to finish it), finishing that run is the review skill's, with
-  the person's results: don't finish or resume it from here. Tell the person to
-  resume it in the review skill, \`/reviewkit:review resume run <run>\` in Claude
-  Code (\`/review\` with a manual install) or \`$review resume run <run>\` in
-  Codex; \`R\` in \`reviewkit\` copies that line. Discussing it meanwhile is fine.
+  for something else before it can finish), don't finish it from here: tell
+  the person, who can cancel it with \`reviewkit run cancel <run>\` (its work is
+  kept) or finish it in \`reviewkit\`. Discussing it meanwhile is fine.
 - \`reviewkit finding status <run>\`: each finding and its decision, with where
   it came from. With the PR number instead of the run, every run of the PR,
   merged.
@@ -26043,7 +25929,7 @@ function heldLine(db, run3) {
   } catch {
     held = void 0;
   }
-  return held ? [`Still waiting: ${held}. Finishing it is the review skill's: \`/reviewkit:review resume run ${run3.id}\` (Claude Code) or \`$review resume run ${run3.id}\` (Codex).`] : [];
+  return held ? [`Still waiting: ${held}. Not for your agent to finish: \`reviewkit run cancel ${run3.id}\` cancels it, keeping its work.`] : [];
 }
 function agentLaunch2(host, prompt, cwd) {
   return { cmd: host, args: [prompt], cwd };
@@ -45193,7 +45079,7 @@ function render2(checks2, colour = false) {
   ]);
   const fails = checks2.filter((c3) => c3.status === "fail").length;
   const warns = checks2.filter((c3) => c3.status === "warn").length;
-  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Run /review <N> in Claude Code or $review <N> in Codex`) : paint("ok", "Ready. Run /review <N> in Claude Code or $review <N> in Codex");
+  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Review a PR with reviewkit review <N> --headless`) : paint("ok", "Ready. Review a PR with reviewkit review <N> --headless");
   return [...lines, "", summary].join("\n");
 }
 function systemProbe(env = process.env) {
@@ -45656,7 +45542,7 @@ function helpText({ audience = "user", all = false } = {}) {
     "usage: reviewkit <command> [args]",
     ...audience === "agent" && !all ? ["", ...plumbing] : [
       // One line, right above the list, so every command a person types still fits one 24-line screen.
-      "Run /review <N> in Claude Code or $review <N> in Codex. Which fits: docs/choosing-a-review.md",
+      "Review a PR: reviewkit review <N> --headless. Which fits: docs/choosing-a-review.md",
       ...user,
       ...all ? ["", ...plumbing] : []
     ],
@@ -45757,9 +45643,9 @@ var init_cli = __esm({
     END_ROW = { name: "run cancel|finish", summary: "cancel a run and keep its work, or finish a delivered one that needs nothing" };
     RUN_COMMANDS = {
       start: {
-        usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--session <uuid>] [--exclude <glob>]\u2026`,
-        summary: "start a review of a PR, a commit, a range or uncommitted work",
-        audience: "user",
+        usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]\u2026`,
+        summary: "set up a run of a PR, a commit, a range or uncommitted work; until #161 nothing runs it but the headless launcher",
+        audience: "agent",
         details: [
           "Which review fits which change: docs/choosing-a-review.md",
           "",
@@ -45786,10 +45672,10 @@ var init_cli = __esm({
           "Once the report is delivered (with none, a run that needs nothing more from you finishes then):",
           "  --post                        you asked to post it on the PR: closeout lists the post until it is sent",
           "",
-          "Set by the review skills:",
-          "  --host claude|codex, --session <uuid>"
+          "Set by the headless launcher:",
+          "  --host claude|codex"
         ],
-        options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, post: flag, host: value, exclude: values, session: value },
+        options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, post: flag, host: value, exclude: values },
         load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
       },
       cancel: {
@@ -45805,20 +45691,6 @@ var init_cli = __esm({
         audience: "user",
         row: END_ROW,
         load: () => Promise.resolve().then(() => (init_run_finish(), run_finish_exports))
-      },
-      wait: {
-        usage: "run wait <run> [--session <uuid>] --reason confirmation|reviewer [--why <what for>]",
-        summary: "record a wait for confirmation or reviewer input, and what it waits for",
-        audience: "agent",
-        options: { session: value, reason: value, why: value },
-        load: async () => ({ main: (await Promise.resolve().then(() => (init_run_start(), run_start_exports))).wait })
-      },
-      resume: {
-        usage: "run resume <run> [--session <uuid>] [--recover <previous-session|unowned>]",
-        summary: "resume a waiting run or recover ownership",
-        audience: "agent",
-        options: { session: value, recover: value },
-        load: async () => ({ main: (await Promise.resolve().then(() => (init_run_start(), run_start_exports))).resume })
       }
     };
     CHECK_COMMANDS = {
@@ -45855,7 +45727,7 @@ var init_cli = __esm({
     SEND_ROW = { name: "post|issue", summary: "show what a PR comment or an issue would say; --confirm <token> sends it" };
     COMMANDS = {
       run: {
-        usage: "run <start|cancel|finish|wait|resume> [options]",
+        usage: "run <start|cancel|finish> [options]",
         summary: "start or manage a review run",
         subcommands: RUN_COMMANDS
       },
@@ -46015,17 +45887,17 @@ var init_cli = __esm({
         load: () => Promise.resolve().then(() => (init_cleanup(), cleanup_exports))
       },
       work: {
-        usage: "work <run> --host claude|codex [--stage <stage> [--adopt]] [--session <uuid>]",
+        usage: "work <run> --host claude|codex [--stage <stage>]",
         summary: "claim a ready stage: begin it and return its spec and evidence, or why none can begin",
         audience: "agent",
-        options: { host: value, stage: value, adopt: flag, session: value },
+        options: { host: value, stage: value },
         load: () => Promise.resolve().then(() => (init_work(), work_exports))
       },
       submit: {
-        usage: "submit <run> <stage> --attempt <id> [--model <id>] [--inline-reason <why>] (--host claude|codex | --no-claim) [--session <uuid>]",
+        usage: "submit <run> <stage> --attempt <id> [--model <id>] [--inline-reason <why>] (--host claude|codex | --no-claim)",
         summary: "check a claimed stage's output, complete it, and claim the next",
         audience: "agent",
-        options: { attempt: value, model: value, "inline-reason": value, host: value, "no-claim": flag, session: value },
+        options: { attempt: value, model: value, "inline-reason": value, host: value, "no-claim": flag },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_work(), work_exports))).submit })
       },
       next: {
@@ -46042,7 +45914,7 @@ var init_cli = __esm({
         "stage done": { usage: "stage done <run> <stage> [--model <id>] [--attempt <id>]", summary: "complete a stage once its output is written", audience: "agent" },
         "stage skip": { usage: "stage skip <run> <stage>\u2026 --reason <why>", summary: "skip stages, saying why", audience: "agent" }
       }, {
-        options: { reason: value, json: flag, host: value, model: value, session: value, attempt: value },
+        options: { reason: value, json: flag, host: value, model: value, attempt: value },
         load: () => Promise.resolve().then(() => (init_stage(), stage_exports))
       }),
       evidence: withForms({

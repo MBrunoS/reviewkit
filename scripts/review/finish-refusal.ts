@@ -19,8 +19,8 @@ import { Refused } from './run-lifecycle'
 /**
  * Finish belongs to the human reviewer. A headless launch never acts on it,
  * and beginning it on a headless draft needs the reviewer's results first.
- * Every path that begins or takes over finish runs this: stage begin, work,
- * and work --adopt. Throws `Refused`.
+ * Every path that begins finish runs this: stage begin, and work's claim by
+ * name. Throws `Refused`.
  */
 export function guardFinish(run: Run, action: StageAction): void {
   if (run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === run.id) {

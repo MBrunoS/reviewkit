@@ -9,7 +9,7 @@ import { ensureRepo, openDb, SCHEMA_VERSION, type Db } from '../../../scripts/re
 import { saveUsageCollection } from '../../../scripts/review/history'
 import { recordLifecycle } from '../../../scripts/review/lifecycle'
 import { stagesOf, type Run } from '../../../scripts/review/run-records'
-import { adoptStage, interruptStages, Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { interruptStages, Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { recordForRun } from '../../../scripts/review/revert-check'
 import { CSV_COLUMNS, statsCsv, statsExport, statsProblems } from '../../../scripts/review/stats-export'
 import {
@@ -140,14 +140,6 @@ describe('stage attempts', () => {
     // stages.started_at is the last begin, as reviewTiming, the TUI and the stats export read it.
     expect(stagesOf(db, run.key).find((s) => s.stage === 'plan')).toMatchObject({ startedAt: at(50), endedAt: at(70) })
     expect(timingLine(timingsOf(db, run.key))).toBe('attempts: plan 2')
-  })
-
-  it('keeps an adopted stage\'s open span under the new attempt id', () => {
-    const run = start()
-    stageStep(db, run.key, 'begin', 'plan', undefined, { attempt: 'lost' })
-    adoptStage(db, run.key, 'plan', undefined, 'adopted')
-    stageStep(db, run.key, 'done', 'plan', undefined, { attempt: 'adopted' })
-    expect(timingsOf(db, run.key)!.attempts.map(({ attempt, outcome }) => [attempt, outcome])).toEqual([['adopted', 'done']])
   })
 
   it('ends a running attempt when the run is interrupted, and a refused step records nothing', () => {

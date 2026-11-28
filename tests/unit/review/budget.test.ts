@@ -121,18 +121,6 @@ describe('budget checkpoints', () => {
     expect(checkpoint(db, run, used(3200)).decisionRequired).toBe(false)
   })
 
-  it('asks for the budget decision before adopting a running stage, as before claiming one', () => {
-    const run = start()
-    throughAudit(run)
-    stageStep(db, run.key, 'begin', 'execute')
-    const before = state(run, 'execute')!.attempt
-    expect(claim(db, repo, dir, run.id, { host: 'claude', stage: 'execute', adopt: true, measure: used(1200) }))
-      .toMatchObject({ status: 'decision', ready: [], running: ['execute'], budget: { state: 'spent', decisionRequired: true } })
-    expect(state(run, 'execute')).toMatchObject({ state: 'running', attempt: before })
-    expect(claim(db, repo, dir, run.id, { host: 'claude', measure: used(1200) })).toMatchObject({ status: 'decision' })
-    expect(state(run, 'nearby')?.state).toBe('pending')
-  })
-
   it('records the stages a reviewer stops as unchecked work too', () => {
     const run = start()
     throughAudit(run)

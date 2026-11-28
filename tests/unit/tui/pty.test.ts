@@ -232,8 +232,8 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     cli(['report', finished, '--final'])
     cli(['stage', 'done', finished, 'finish'])
     fresh.put('src/list.ts', edit(LIST, [4]))
-    // Started by an agent session, as an agent's run start is: its stages show what comes next.
-    const going = /→ run ([^\s,]+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'List tasks', '--lite', '--session', randomUUID()]))![1]
+    // Set up and never begun: nothing runs it (#158).
+    const going = /→ run ([^\s,]+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'List tasks', '--lite']))![1]
     expect(cli(['status'])).toContain(finished)
 
     const result = drive(['ui'], [
