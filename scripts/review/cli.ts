@@ -181,8 +181,8 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
   },
   status: withForms({
     status: {
-      usage: 'status [<pr|run>] [--verbose] [--json | --line] | status [--verbose | --json | --csv runs|stages|findings | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]',
-      summary: "your reviews, or one PR's runs; --verbose for usage, --open for analytics",
+      usage: 'status [<pr|run>] [--verbose] [--json | --line] | status [--verbose | --json | --csv runs|stages|findings] [--since <date>] [--pr <n>] [--all-repos]',
+      summary: "your reviews, or one PR's runs; --verbose for usage, --json or --csv export",
       audience: 'user',
     },
     'status --record': {
@@ -191,7 +191,7 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
       audience: 'agent',
     },
   }, {
-    options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, html: flag, open: flag, out: value, since: value, pr: value, 'all-repos': flag },
+    options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, since: value, pr: value, 'all-repos': flag },
     load: async () => ({ main: (await import('./stage')).status }),
   }),
   ui: {
@@ -211,13 +211,8 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
       summary: 'print a finished review, even after cleanup',
       audience: 'user',
     },
-    'report --html': {
-      usage: 'report <run|pr> --html [--open] [--out <file>]',
-      summary: 'write a review as a self-contained web page; --open shows it',
-      audience: 'user',
-    },
   }, {
-    options: { final: flag, show: flag, 'verification-input': flag, host: value, html: flag, open: flag, out: value },
+    options: { final: flag, show: flag, 'verification-input': flag, host: value },
     load: () => import('./report'),
   }),
   finding: withForms({

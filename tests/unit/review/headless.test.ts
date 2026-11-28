@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentLaunch, headlessPromptLine, perStageSessions, runStages, sessionStages, stageSection } from '../../../scripts/review/headless'
-import { guardPinned, status } from '../../../scripts/review/stage'
+import { guardPinned } from '../../../scripts/review/stage'
 import { toolRoot } from '../../../scripts/review/cli'
 import type { Stage } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
@@ -272,21 +272,6 @@ describe('one agent session per stage (#91)', () => {
     expect(hook('not json').status).toBe(2)
     expect(command).toContain(cli)
     expect(hook(JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'git show a:b' } }), command.replace(cli, '"/nonexistent/reviewkit"')).status).toBe(2)
-  })
-
-  it('refuses status --out, --open and --html in a headless session (#105)', () => {
-    vi.stubEnv('REVIEWKIT_HEADLESS_RUN', '42-1')
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const exit = vi.spyOn(process, 'exit').mockImplementation(((code: number) => { throw new Error(`exit ${code}`) }) as never)
-    try {
-      for (const flag of ['out', 'open', 'html']) {
-        expect(() => status({ positionals: [], values: { [flag]: flag === 'out' ? '../x.html' : true } }), flag).toThrow('exit 2')
-        expect(console.error).toHaveBeenLastCalledWith(`reviewkit status: --${flag} writes or opens a file, which a headless review doesn't do`)
-      }
-    } finally {
-      exit.mockRestore()
-      vi.mocked(console.error).mockRestore()
-    }
   })
 
   // Codex has no hook: its workspace-write sandbox is what keeps the session's writes in the workspace and the database folder.

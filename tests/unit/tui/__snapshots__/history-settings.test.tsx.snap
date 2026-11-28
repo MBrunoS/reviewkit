@@ -55,7 +55,7 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
     c             copy the selected review: what it revie…
     C             copy the list of reviews, as filtered
     /             filter the rows; enter keeps it, esc cl…
-    u             usage: tokens, runs and findings over e…
+    u             usage: tokens, runs, findings, yield an…
     s             settings and doctor, read-only
     ctrl-p, :     the command palette: type to filter, en…
     ?             this help; esc or ? closes it
@@ -190,7 +190,7 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   ⚙ │    c              copy the selected review: what it reviewed, where it stands, and its runs
     │    C              copy the list of reviews, as filtered
     │    /              filter the rows; enter keeps it, esc clears it
-    │    u              usage: tokens, runs and findings over every review here
+    │    u              usage: tokens, runs, findings, yield and more, over every review here
     │    s              settings and doctor, read-only
     │    ctrl-p, :      the command palette: type to filter, enter runs, esc closes
     │    esc (sidebar)  in the sidebar: back to the screen; enter opens the selected one

@@ -246,11 +246,8 @@ export function codeReviewProblems(input: Review): string[] {
   return problems
 }
 
-/**
- * Where review.json departs from its run. With `withReport` false, report.md is
- * left out: a view built from review.json alone (the web page) doesn't need it.
- */
-function runReviewProblems(db: Db, run: Run, review: Review, final = false, { withReport = true }: { withReport?: boolean } = {}): string[] {
+/** Where review.json departs from its run. */
+function runReviewProblems(db: Db, run: Run, review: Review, final = false): string[] {
   const problems: string[] = []
   const kind = review.subject.kind ?? 'pullRequest'
   if (review.reviewId !== run.id || kind !== SUBJECT_KINDS[kindOf(run.target)] ||
@@ -268,7 +265,7 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false, { wi
   }
   const ws = join(run.root, run.workspace)
   const artifacts = new Map(artifactsOf(db, run.key).map(({ path, sha256 }) => [path, sha256]))
-  for (const file of withReport ? ['report.md', 'review.json'] : ['review.json']) {
+  for (const file of ['report.md', 'review.json']) {
     try {
       if (artifacts.get(file) === sha256(join(ws, file))) continue
     } catch (error) {
@@ -294,10 +291,10 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false, { wi
       problems.push('verdict.fastApproval differs from the recorded Lite checks, findings or signals')
     }
     const path = join(ws, 'report.md')
-    if (withReport && existsSync(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync(path, 'utf8'), expectedApproval))
+    if (existsSync(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync(path, 'utf8'), expectedApproval))
   }
   const savedFindings = review.findings.filter((f) => 'path' in f)
-  if (withReport && completeSpec(review.specVersion) && existsSync(join(ws, 'report.md')) && readFileSync(join(ws, 'report.md'), 'utf8') !== renderReview(review)) {
+  if (completeSpec(review.specVersion) && existsSync(join(ws, 'report.md')) && readFileSync(join(ws, 'report.md'), 'utf8') !== renderReview(review)) {
     problems.push('report.md is not the rendered view of review.json')
   }
   const current = findingsOf(db, run.key)
@@ -314,10 +311,10 @@ export function hasStructuredReview(db: Db, run: Run): boolean {
     artifactsOf(db, run.key).some(({ path }) => path === 'review.json' || path === 'report-prose.json')
 }
 
-export function checkRunReview(db: Db, run: Run, final = false, options: { withReport?: boolean } = {}): string[] {
+export function checkRunReview(db: Db, run: Run, final = false): string[] {
   const review = JSON.parse(readFileSync(join(run.root, run.workspace, 'review.json'), 'utf8'))
   const problems = reviewProblems(review)
-  return problems.length ? problems : runReviewProblems(db, run, review, final, options)
+  return problems.length ? problems : runReviewProblems(db, run, review, final)
 }
 
 export function validateReviewArtifacts(db: Db, run: Run) {
