@@ -112,6 +112,23 @@ describe('the TUI data source', () => {
     }
   })
 
+  it('records a manual check\'s result through reviewkit manual\'s code, as the TUI, and shows it in the report (#158)', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, qaReview())
+    const source = openSource(root)
+    try {
+      expect(await source.recordCheck(run.id, 'M1', 'pass', 'Retested.')).toEqual([`run ${run.id}: M1 recorded as pass (Retested.)`])
+      await expect(source.recordCheck(run.id, 'M9', 'pass')).rejects.toThrow(/has no manual check M9/)
+      await expect(source.recordCheck(run.id, 'M2', 'fail')).rejects.toThrow(/a fail needs --note/)
+      expect(source.open(run.id).review?.manualChecks?.map((check) => [check.id, check.result])).toEqual([
+        ['M1', { status: 'pass', notes: 'Retested.', checkedBy: 'via the TUI' }],
+        ['M2', { status: 'pass', notes: 'Banner says Saved.', checkedBy: 'Tester' }],
+      ])
+      expect(source.openTarget(run.pr).runs.at(-1)?.activity?.map(({ text, via }) => [text, via])).toEqual([['M1: pass (Retested.)', 'the TUI']])
+    } finally {
+      source.close()
+    }
+  })
+
   it('has a change mark that moves when another connection writes, and not for its own writes (#158)', async () => {
     const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
     const source = openSource(root)

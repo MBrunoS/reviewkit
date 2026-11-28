@@ -141,7 +141,8 @@ export function handoffSections(review: Review): Section[] {
           ...('notApplicable' in check.breakCondition
             ? [{ label: 'Break it', text: `n/a: ${check.breakCondition.notApplicable}` }]
             : [{ label: 'Break it', text: `${check.breakCondition.steps.join('; ')} → ${check.breakCondition.expected}` }]),
-          ...(check.result?.notes ? [{ label: 'Result', text: `${check.result.status}: ${check.result.notes}${check.result.checkedBy ? ` (${check.result.checkedBy})` : ''}` }] : []),
+          ...(check.result?.notes || check.result?.checkedBy
+            ? [{ label: 'Result', text: `${check.result.status}${check.result.notes ? `: ${check.result.notes}` : ''}${check.result.checkedBy ? ` (${check.result.checkedBy})` : ''}` }] : []),
         ],
       })),
     },

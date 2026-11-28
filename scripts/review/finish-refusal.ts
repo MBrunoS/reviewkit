@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { hasStructuredReview } from './check-review'
 import { unfiledDrafts } from './cleanup'
 import { checklistResults, manualCheckProblems, type ManualCheck } from './manual-checklist'
+import { withRecorded } from './manual'
 import { requireHumanConfirmation } from './report'
 import type { StageAction } from './runs'
 import type { Db } from './db'
@@ -121,14 +122,15 @@ export function personNeeded(db: Db, run: Run): FinishBlocker | undefined {
   if (prose.manualChecks !== undefined) {
     if (manualCheckProblems(prose.manualChecks).length) return { message: `run ${run.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: 'closeout in your agent (manual checks unreadable)' }
     const checklist = join(ws, 'checklist.md')
-    const checks = existsSync(checklist) ? checklistResults(prose.manualChecks as ManualCheck[], readFileSync(checklist, 'utf8')) : prose.manualChecks as ManualCheck[]
+    // Results recorded with `reviewkit manual` (or the TUI's m) are the newest, and count as the reviewer's (#158).
+    const checks = withRecorded(db, run, existsSync(checklist) ? checklistResults(prose.manualChecks as ManualCheck[], readFileSync(checklist, 'utf8')) : prose.manualChecks as ManualCheck[])
     // A pass or a skip is the reviewer's answer. A fail becomes a finding, which takes the agent.
     const open = checks.filter((check) => check.result?.status !== 'pass' && check.result?.status !== 'skip')
     if (open.length) {
       const failed = open.filter((check) => check.result?.status === 'fail')
       return failed.length
         ? { message: `manual check${failed.length === 1 ? '' : 's'} ${failed.map((check) => check.id).join(', ')} failed; your agent turns a failure into a finding, so finish it there`, waiting: `${plural(failed.length, 'failed manual check')} to record` }
-        : { message: `manual check${open.length === 1 ? '' : 's'} ${open.map((check) => check.id).join(', ')} ${open.length === 1 ? 'has' : 'have'} no result; record pass or skip in checklist.md, or finish it in your agent`, waiting: `${plural(open.length, 'manual check')} without a result` }
+        : { message: `manual check${open.length === 1 ? '' : 's'} ${open.map((check) => check.id).join(', ')} ${open.length === 1 ? 'has' : 'have'} no result; record pass or skip with \`reviewkit manual ${run.id} <check> --result pass|skip\` or in checklist.md, or finish it in your agent`, waiting: `${plural(open.length, 'manual check')} without a result` }
     }
   }
   const issues = join(ws, 'issues')

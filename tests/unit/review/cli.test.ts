@@ -190,7 +190,7 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding reopen', 'finding status',
+      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual',
       'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
@@ -1418,6 +1418,49 @@ describe('a run, through the CLI', () => {
     const status = JSON.parse(run('finding', 'status', r.id, '--json').stdout)
     expect(status.findings[0]).toMatchObject({ findingId, decision: null })
     expect(status.findings[0]).not.toHaveProperty('decidedBy')
+  })
+
+  it('lists a run\'s manual checks and records a result, as JSON too, and refuses what it must (#158)', () => {
+    const r = seed()
+    const check = {
+      id: 'M1', title: 'Offline retry', risk: 'H', kind: 'web', startingState: 'Signed in.', steps: ['Save offline'], expected: 'One task.',
+      breakCondition: { notApplicable: 'No other path.' },
+    }
+    const ws = join(repo, r.workspace)
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'report-prose.json'), JSON.stringify({ trivial: 'Trivial.', manualChecks: [check] }))
+    const early = run('manual', r.id, 'M1', '--result', 'pass')
+    expect(early.status).toBe(1)
+    expect(early.stderr).toContain('has no completed report yet')
+    const { db } = openState()
+    try {
+      for (const stage of ['plan', 'explain', 'audit'] as const) {
+        stageStep(db, r.key, 'begin', stage)
+        stageStep(db, r.key, 'done', stage)
+      }
+      for (const stage of ['execute', 'nearby'] as const) stageStep(db, r.key, 'skip', stage, 'off')
+      stageStep(db, r.key, 'begin', 'report')
+      stageStep(db, r.key, 'done', 'report')
+    } finally { db.close() }
+    expect(run('manual', r.id).stdout).toBe(`run ${r.id}: 1 manual check, 1 without a result\nM1  pending  [H] Offline retry\n`)
+    expect(run('manual', r.id, 'M1').status).toBe(2)
+    expect(run('manual', r.id, '--result', 'pass').status).toBe(2)
+    const bad = run('manual', r.id, 'M1', '--result', 'maybe')
+    expect(bad.status).toBe(2)
+    expect(bad.stderr).toContain('unknown --result maybe: use one of pass, fail, skip')
+    const noNote = run('manual', r.id, 'M1', '--result', 'fail')
+    expect(noNote.status).toBe(1)
+    expect(noNote.stderr).toContain('a fail needs --note')
+    expect(run('manual', r.id, 'M9', '--result', 'pass').stderr).toContain(`run ${r.id} has no manual check M9; its checks are M1`)
+    env.CODEX_THREAD_ID = 'thread'
+    const recorded = run('manual', r.id, 'M1', '--result', 'fail', '--note', 'Two tasks.')
+    expect(recorded.status, recorded.stderr).toBe(0)
+    expect(recorded.stdout).toBe(`run ${r.id}: M1 recorded as fail (Two tasks.)\n`)
+    expect(run('manual', r.id).stdout).toContain('M1  fail     [H] Offline retry  (Two tasks.)  via Codex\n')
+    const listed = JSON.parse(run('manual', r.id, '--json').stdout)
+    expect(listed).toMatchObject({ run: r.id, checks: [{ id: 'M1', status: 'fail', note: 'Two tasks.', from: 'recorded', by: { via: 'Codex' } }] })
+    // Never in the run's files.
+    expect(JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8')).manualChecks[0]).not.toHaveProperty('result')
   })
 
   it('refuses a dismissal without a valid --kind, and a contradicted one that cites no path:line', () => {

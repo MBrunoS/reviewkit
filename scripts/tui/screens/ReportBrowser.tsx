@@ -41,6 +41,7 @@ export const ACTIONS = [
   { key: 'f', command: 'finding file', does: 'record that you filed the finding, and where' },
   { key: 'd', command: 'finding dismiss', does: 'dismiss it: contradicted, decided or not worth it' },
   { key: 'U', command: 'finding reopen', does: 'undo your decision on it: open again' },
+  { key: 'm', command: 'manual', does: 'record a manual check\'s result: pass, fail or skip, with a note' },
   { key: 'r', command: 'status', does: 'history: pick another review, finished or still going' },
   { key: 's', command: 'settings', does: 'settings and doctor, read-only' },
 ] as const
@@ -57,6 +58,12 @@ const KINDS = [
   { key: 'n', kind: 'not-worth-it', ask: 'Why (optional)' },
 ] as const
 
+const RESULTS = [
+  { key: 'p', status: 'pass', ask: 'What you saw (optional)' },
+  { key: 'f', status: 'fail', ask: 'What you saw (required)' },
+  { key: 's', status: 'skip', ask: 'Why you skipped it (optional)' },
+] as const
+
 /** Where a decision is recorded: the run, and the finding's id there. */
 type DecideOn = { run: string; findingId: string }
 
@@ -66,6 +73,8 @@ type Mode =
   | { name: 'filter' }
   | { name: 'kind'; on: DecideOn }
   | { name: 'reopen'; on: DecideOn }
+  | { name: 'result'; run: string; check: string }
+  | { name: 'note'; run: string; check: string; status: 'pass' | 'fail' | 'skip'; ask: string; text: string }
   | { name: 'reason'; on: DecideOn; action: 'file' | 'dismiss'; kind?: string; ask: string; text: string }
 
 /** The body's rows from which the selected row's details get a pane under the list. */
@@ -213,6 +222,14 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       .finally(() => setBusy(false))
   }
 
+  const recordCheck = (run: string, check: string, status: 'pass' | 'fail' | 'skip', note?: string) => {
+    setBusy(true)
+    source.recordCheck(run, check, status, note)
+      .then((lines) => { setMessage({ text: lines.join(' · '), tone: 'good' }); onReload() })
+      .catch((error: unknown) => setMessage({ text: `refused: ${(error as Error).message}`, tone: 'bad' }))
+      .finally(() => setBusy(false))
+  }
+
   const openEditor = async () => {
     const at = selected?.location
     if (!at) return setMessage({ text: 'Nothing to open here: this row has no path:line.' })
@@ -251,6 +268,12 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     : !finding.decideOn ? 'no finished run still has it to record it on' : undefined
   const startFile = () => finding?.decideOn && setMode({ name: 'reason', on: finding.decideOn, action: 'file', ask: 'Where you filed it: a link or a short note (optional)', text: '' })
   const startDismiss = () => finding?.decideOn && setMode({ name: 'kind', on: finding.decideOn })
+  /** The manual check selected on Manual checks or Hand-off, by its id (`M2`). */
+  const checkId = (tabName === 'Manual checks' || tabName === 'Hand-off') && selected?.id.startsWith('check:') ? selected.id.slice('check:'.length) : undefined
+  const checkRun = target.latest?.review ? target.latest.run.id : undefined
+  /** Why m can't record a result on the selected row, or undefined. */
+  const uncheckable = !checkId ? 'select a manual check' : !checkRun ? 'no finished run with a report' : undefined
+  const startCheck = () => checkId && checkRun && setMode({ name: 'result', run: checkRun, check: checkId })
   /** Why U can't undo a decision on the selected row, or undefined. */
   const unreopenable = tabName !== 'Findings' ? 'not a finding' : !finding ? 'select a finding' : !finding.decision ? 'no decision on it to undo' : undefined
   const startReopen = () => finding?.decision && setMode({ name: 'reopen', on: { run: finding.decision.run, findingId: finding.decision.findingId } })
@@ -272,6 +295,23 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       if (key.ctrl || key.meta) return
       const choice = KINDS.find((k, i) => input === k.key || input === String(i + 1))
       if (choice) setMode({ name: 'reason', on: mode.on, action: 'dismiss', kind: choice.kind, ask: choice.ask, text: '' })
+      return
+    }
+    if (mode.name === 'result') {
+      if (key.escape) return setMode({ name: 'browse' })
+      if (key.ctrl || key.meta) return
+      const choice = RESULTS.find((r, i) => input === r.key || input === String(i + 1))
+      if (choice) setMode({ name: 'note', run: mode.run, check: mode.check, status: choice.status, ask: choice.ask, text: '' })
+      return
+    }
+    if (mode.name === 'note') {
+      if (key.escape) return setMode({ name: 'browse' })
+      if (key.return) {
+        setMode({ name: 'browse' })
+        return recordCheck(mode.run, mode.check, mode.status, mode.text.trim() || undefined)
+      }
+      const next = edited(mode.text, input, key)
+      if (next !== undefined) setMode({ ...mode, text: next })
       return
     }
     if (mode.name === 'reopen') {
@@ -333,6 +373,11 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       if (busy) return setMessage({ text: 'still recording the last decision' })
       return input === 'f' ? startFile() : startDismiss()
     }
+    if (input === 'm' && (tabName === 'Manual checks' || tabName === 'Hand-off')) {
+      if (uncheckable) return setMessage({ text: `can't record a result here: ${uncheckable}`, tone: 'warn' })
+      if (busy) return setMessage({ text: 'still recording the last result' })
+      return startCheck()
+    }
     if (input === 'U' && tabName === 'Findings') {
       if (unreopenable) return setMessage({ text: `can't reopen here: ${unreopenable}`, tone: 'warn' })
       if (busy) return setMessage({ text: 'still recording the last decision' })
@@ -361,6 +406,8 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     if (runCommands.prompt) return runCommands.prompt
     if (mode.name === 'filter') return <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse>{' '}</Text><Text color={MUTED}>  enter keep · esc clear</Text></Text>
     if (mode.name === 'reopen') return <Text><Text bold>Reopen it?</Text> Undoes your decision in run {mode.on.run}<Text color={MUTED}> · y reopen · any key keeps it</Text></Text>
+    if (mode.name === 'result') return <Text><Text bold>{mode.check} result:</Text> {RESULTS.map((r) => `${r.key} ${r.status}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
+    if (mode.name === 'note') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
     if (mode.name === 'kind') return <Text><Text bold>Dismiss as:</Text> {KINDS.map((k) => `${k.key} ${k.kind}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
     if (mode.name === 'reason') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
     return undefined
@@ -381,6 +428,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     ] : [
       { id: 'copy-one', label: tabName === RUNS ? 'Copy this run' : 'Copy this row as Markdown', key: 'c', ...(selected ? {} : { reason: 'select a row' }), run: copyOne },
       { id: 'copy-all', label: `Copy the ${tabName.toLowerCase()} as Markdown`, key: 'C', ...(rows.length ? {} : { reason: 'nothing on this tab' }), run: copyAll },
+      ...(tabName === 'Manual checks' || tabName === 'Hand-off' ? [{ id: 'check', label: 'Record this check\'s result', key: 'm', ...(uncheckable ? { reason: uncheckable } : {}), run: startCheck }] : []),
       ...(tabName === RUNS ? [{ id: 'stages', label: selected ? `Show the stages of run ${selected.id}` : 'Show the stages of the selected run', key: 'enter', ...(selected ? {} : { reason: 'select a run' }), run: () => selected && onStages(selected.id) }] : []),
     ]),
     ...runCommands.commands,
@@ -411,7 +459,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       crumb={crumb}
       headerRight={headerRight}
       headerRightWidth={headerRightWidth}
-      mode={runCommands.asking || mode.name === 'reopen' ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' ? 'DECIDE' : 'BROWSE'}
+      mode={runCommands.asking || mode.name === 'reopen' ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' || mode.name === 'result' || mode.name === 'note' ? 'DECIDE' : 'BROWSE'}
       keys={tabName === 'Findings' ? HELP.findings : tabName === RUNS ? HELP.runs : HELP.other}
       hide={hide}
       statusLeft={statusLeft}

@@ -11,7 +11,7 @@ const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
 function open(review: ReturnType<typeof codeReview>, size: Size) {
-  const { source, decisions } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
+  const { source, decisions, checked } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
   const app = render(<App source={source} initial={{ pr: 7 }} size={size} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
@@ -21,7 +21,7 @@ function open(review: ReturnType<typeof codeReview>, size: Size) {
     }
     return frame()
   }
-  return { app, frame, press, decisions }
+  return { app, frame, press, decisions, checked }
 }
 
 /** Every line of a frame fits the width, and the frame the height. */
@@ -120,6 +120,23 @@ describe('report browser actions', () => {
     expect(decisions.at(-1)).toEqual({ id: '7-1', findingIds: ['22222222-1111-4111-8111-222222222222'], decision: 'reopen', reason: undefined, kind: undefined })
     expect(after).toContain('run 7-1: 1 finding reopened')
     expect(after).not.toContain('[dismissed')
+    app.unmount()
+  })
+
+  it('records a manual check\'s result with m, a status and a note, on the newest finished run (#158)', async () => {
+    const { app, press, checked } = open(qaReview(), size)
+    await settle()
+    expect(await press('m')).toContain("can't record a result here: select a manual check")
+    expect(await press('G', 'm')).toContain('M2 result: p pass · f fail · s skip · esc cancel')
+    await press(KEY.escape)
+    expect(checked).toEqual([])
+    expect(await press('m', 's')).toContain('Why you skipped it (optional):')
+    const after = await press('n', 'o', ' ', 'a', 'p', 'p', KEY.enter)
+    expect(checked).toEqual([{ id: '7-1', checkId: 'M2', status: 'skip', note: 'no app' }])
+    expect(after).toContain('run 7-1: M2 recorded as skip (no app)')
+    // A fail needs what you saw: the source refuses it, and the screen says so.
+    await press('m', 'f')
+    expect(await press(KEY.enter)).toContain('refused: a fail needs --note')
     app.unmount()
   })
 

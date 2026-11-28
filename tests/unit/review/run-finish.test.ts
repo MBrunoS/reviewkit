@@ -9,6 +9,7 @@ import { FINISH_REASON, finishRefusal, finishRun } from '../../../scripts/review
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, stagesOf, type Run } from '../../../scripts/review/run-records'
 import { Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { recordCheckResult } from '../../../scripts/review/manual'
 import { lastFinished, saveUsageCollection, usageCollectionOf } from '../../../scripts/review/history'
 import type { UsageCollection } from '../../../scripts/review/usage'
 
@@ -153,9 +154,14 @@ describe('run finish', () => {
 
     const summary = 'Trivial: sets the value to 1.'
     const unchecked = delivered({ prose: { trivial: summary, manualChecks: [CHECK] } })
-    expect(refusalOf(unchecked)).toBe('manual check M1 has no result; record pass or skip in checklist.md, or finish it in your agent')
+    expect(refusalOf(unchecked)).toBe(`manual check M1 has no result; record pass or skip with \`reviewkit manual ${unchecked.id} <check> --result pass|skip\` or in checklist.md, or finish it in your agent`)
     expect(() => finish(unchecked)).toThrow('manual check M1 has no result')
     expect(getRun(db, repo, unchecked.id)!.state).toBe('active')
+    // A result recorded with `reviewkit manual` answers it (#158): a fail still takes the agent, a pass lets it finish.
+    recordCheckResult(db, unchecked, 'M1', 'fail', 'Two tasks appeared.', { origin: 'cli' })
+    expect(refusalOf(unchecked)).toMatch(/^manual check M1 failed; your agent turns a failure into a finding/)
+    recordCheckResult(db, unchecked, 'M1', 'pass', undefined, { origin: 'agent', host: 'codex' })
+    expect(refusalOf(unchecked)).toBeUndefined()
 
     const failed = delivered({ prose: { trivial: summary, manualChecks: [{ ...CHECK, result: { status: 'fail', notes: 'Two tasks appeared.' } }] } })
     expect(refusalOf(failed)).toMatch(/^manual check M1 failed; your agent turns a failure into a finding/)

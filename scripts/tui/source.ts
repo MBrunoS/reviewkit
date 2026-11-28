@@ -28,6 +28,7 @@ import type { UsageSummary } from '../review/attribution'
 import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
 import { runGroup, withoutSession } from '../review/process-group'
 import { actionsOf, actionText, originText } from '../review/actions'
+import { recordCheckResult, withRecorded, type CheckResultStatus } from '../review/manual'
 import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
 /** One run, as the run picker lists it: a finished review (the rows of `reviewkit status`), or one still going. */
@@ -145,6 +146,11 @@ export interface ReviewSource {
   measure(id: string, signal?: AbortSignal): Promise<Usage>
   /** Record a decision as `finding file|dismiss|reopen` does, as the TUI; returns the lines that command prints. Throws when refused. */
   decide(id: string, findingIds: string[], decision: Decision, reason?: string, kind?: string): Promise<string[]>
+  /**
+   * Record a manual check's result as `reviewkit manual <run> <check> --result …` does, as the TUI;
+   * returns the line that command prints. Throws when refused.
+   */
+  recordCheck(id: string, checkId: string, status: CheckResultStatus, note?: string): Promise<string[]>
   /** Every target of this repository with a run, in any state, by when it was last active. */
   targets(): TargetSummary[]
   /** One target's review, by its run number key (`pr`). Throws when it has no run here. */
@@ -424,7 +430,9 @@ export function openSource(root = repoRoot()): ReviewSource {
         })
       }
     }
-    return { run: summaryOf(run, db), review, marks }
+    // A check's result recorded after the report (`reviewkit manual`, #158) is the one to show.
+    const checked = review?.manualChecks?.length ? { ...review, manualChecks: withRecorded(db, run, review.manualChecks) } : review
+    return { run: summaryOf(run, db), review: checked, marks }
   }
   /**
    * A target's findings, merged (targetFindings), each with its details from
@@ -482,6 +490,10 @@ export function openSource(root = repoRoot()): ReviewSource {
     async decide(id, findingIds, decision, reason, kind) {
       const { recorded, suggestions } = await decideFindings(db, { run: finished(id), repo, root }, findingIds, decision, reason, kind, { origin: 'tui' })
       return [recorded, ...(suggestions.length ? ['Dismissed on two or more PRs now: `reviewkit status --verbose` shows the suggested non-findings entry'] : [])]
+    },
+    async recordCheck(id, checkId, status, note) {
+      const saved = recordCheckResult(db, finished(id), checkId, status, note, { origin: 'tui' })
+      return [`run ${id}: ${saved.id} recorded as ${saved.status}${saved.note ? ` (${saved.note})` : ''}`]
     },
     targets() {
       // Every target with a run, whatever state its runs are in: interrupted only (a headless lease ran out) or
@@ -586,6 +598,10 @@ export function safeSource(source: ReviewSource): ReviewSource {
       )
     },
     decide: (id, findingIds, decision, reason, kind) => source.decide(id, findingIds, decision, reason, kind).then(
+      (lines) => sanitize(lines),
+      (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
+    ),
+    recordCheck: (id, checkId, status, note) => source.recordCheck(id, checkId, status, note).then(
       (lines) => sanitize(lines),
       (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
     ),

@@ -241,6 +241,13 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { json: flag, reason: value, kind: value },
     load: () => import('./findings'),
   }),
+  manual: {
+    usage: 'manual <run> [<check-id> --result pass|fail|skip [--note <text>]] [--json]',
+    summary: "a run's manual checks, or record one's result (pass, fail or skip) and a note",
+    audience: 'user',
+    options: { result: value, note: value, json: flag },
+    load: () => import('./manual'),
+  },
   check: {
     usage: 'check <config|review|report|trace> [options]',
     summary: "validate a repo's .reviewkit/ files, or a run's review.json, report.md or session logs",

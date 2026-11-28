@@ -57,6 +57,7 @@ export interface FixtureRun {
 export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals = {} }: { undecidable?: string[]; refusals?: Record<string, string> } = {}) {
   const decisions: { id: string; findingIds: string[]; decision: Decision; reason?: string; kind?: string }[] = []
   const acted: { id: string; command: RunCommand }[] = []
+  const checked: { id: string; checkId: string; status: string; note?: string }[] = []
   const marks = new Map<string, Map<string, Mark>>()
   const prOf = (run: FixtureRun) => Number(run.id.split('-')[0]) || (run.review.subject.pullRequest ?? -1)
   const summary = (run: FixtureRun): RunSummary => {
@@ -100,6 +101,15 @@ export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals =
       for (const f of findingIds) byRun.set(f, { decision: decision === 'file' ? 'filed' : 'dismissed', ...(kind ? { kind } : {}), ...(reason ? { reason } : {}) })
       marks.set(id, byRun)
       return [`run ${id}: ${findingIds.length} finding ${decision === 'file' ? 'filed' : 'dismissed'}${kind ? ` (${kind})` : ''}`]
+    },
+    async recordCheck(id, checkId, status, note) {
+      const run = runs.find((r) => r.id === id)
+      const check = run?.review.manualChecks?.find((one) => one.id === checkId)
+      if (!run || !check) throw new Error(`run ${id} has no manual check ${checkId}`)
+      if (status === 'fail' && !note) throw new Error('a fail needs --note: say what you saw')
+      checked.push({ id, checkId, status, ...(note ? { note } : {}) })
+      check.result = { status, notes: note ?? '', checkedBy: 'via the TUI' }
+      return [`run ${id}: ${checkId} recorded as ${status}${note ? ` (${note})` : ''}`]
     },
     targets() {
       const prs = [...new Set(runs.map(prOf))]
@@ -154,7 +164,7 @@ export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals =
     },
     close() {},
   }
-  return { source, decisions, acted }
+  return { source, decisions, acted, checked }
 }
 
 /**
