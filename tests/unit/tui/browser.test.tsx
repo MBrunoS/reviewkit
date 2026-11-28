@@ -543,16 +543,15 @@ describe('run commands on a review', () => {
     again.unmount()
   })
 
-  it('copies and shows how to hand the run back to an agent, which only the agent can resume', async () => {
+  it('has no resume key: nothing hands a run back to an agent (#158)', async () => {
     const { source, acted } = twoRuns([going])
     const copied: string[] = []
     const app = render(<App source={source} initial={{ pr: 7, run: '7-1' }} size={{ columns: 160, rows: 30 }} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
     const { press } = drive(app)
     await settle()
     const shown = await press('1', 'R')
-    expect(shown).toContain('/reviewkit:review resume run 7-3 (Claude Code) · $review resume run 7-3 (Codex)')
-    expect(copied[0]).toContain('Claude Code: /reviewkit:review resume run 7-3')
-    expect(copied[0]).toContain('Codex: $review resume run 7-3')
+    expect(shown).not.toContain('resume run')
+    expect(copied).toEqual([])
     expect(acted).toEqual([])
     app.unmount()
   })

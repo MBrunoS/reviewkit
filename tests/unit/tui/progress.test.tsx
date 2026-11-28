@@ -442,24 +442,24 @@ describe('the budget, as checkpoint() checks it', () => {
   })
 })
 
-describe('a run no agent has picked up', () => {
-  it('says at once that nothing runs it and how to resume it, and stops saying so once a stage begins', async () => {
+describe('a run nothing runs', () => {
+  it('says at once that nothing runs it and what runs a review (#161), and stops saying so once a stage begins', async () => {
     const run = seedActive(dbFile, root)
     const view = watch(run, SIZES[0])
     await view.start()
     const idle = await view.tick()
-    expect(idle).toContain('Not started: no agent is running this review yet')
+    expect(idle).toContain('Not started: nothing runs this review')
     const text = flat(paneText(idle))
-    expect(text).toContain('No agent session has picked this run up, so no stage will start')
-    expect(text).toContain(`/reviewkit:review resume run ${run.id}`)
-    expect(text).toContain(`$review resume run ${run.id}`)
+    expect(text).toContain('Nothing runs this review, so no stage will start')
+    expect(text).toContain(`reviewkit review ${run.pr} --headless`)
+    expect(text).not.toContain('resume run')
     // Never the two-hour "may have stopped": no session ever ran it.
     later(3 * 60 * 60)
     expect(await view.tick()).not.toContain('Nothing has happened')
     step(dbFile, run, 'begin', 'plan')
     const running = await view.tick()
     expect(running).toContain('▶ Running plan')
-    expect(running).not.toContain('No agent session has picked this run up')
+    expect(running).not.toContain('Nothing runs this review')
     view.close()
   })
 
@@ -473,7 +473,7 @@ describe('a run no agent has picked up', () => {
 })
 
 describe('a run nobody moves', () => {
-  it('says so after two hours with no stage running, and points at the keys that resume, finish or cancel it', async () => {
+  it('says so after two hours with no stage running, and points at the keys that finish or cancel it', async () => {
     const run = seedActive(dbFile, root)
     step(dbFile, run, 'begin', 'plan')
     step(dbFile, run, 'done', 'plan')
@@ -483,7 +483,8 @@ describe('a run nobody moves', () => {
     later(3 * 60 * 60)
     const quiet = paneText(await view.tick())
     expect(quiet).toContain('Nothing has happened for 3h')
-    expect(quiet).toContain('R copies how to resume it in your agent; F finishes it once its report is done and nothing needs you; x cancels it, keeping its work.')
+    expect(quiet).toContain('F finishes it once its report is done; x cancels it, keeping its work.')
+    expect(quiet).not.toContain('R copies')
     view.close()
   })
 })
@@ -514,13 +515,13 @@ describe('run progress entry points', () => {
     await settle()
     // Its review opens on the stages of its run still going, named on the tab.
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain(`Stages run ${active.seq} ·`)
-    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Not started: no agent is running this review yet')
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Not started: nothing runs this review')
     // History, and enter on the run still going (first) follows it again.
     app.stdin.write('r')
     await settle()
     app.stdin.write('\r')
     await settle()
-    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Not started: no agent is running this review yet')
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Not started: nothing runs this review')
     app.unmount()
     picking.close()
   })

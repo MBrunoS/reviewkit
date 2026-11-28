@@ -1,8 +1,8 @@
 // The start wizard rendered with ink-testing-library over seeded git repositories, at
 // 100×30 and 60×20: each step as a snapshot, the prompts refusing hostile values, QA
-// offered only when the project can run the app, and the whole way through to a run
-// that run progress then follows. The preview and run start run as the TUI runs them,
-// in child processes from dist/ (`pnpm build` first).
+// offered only when the project can run the app, and the whole way through to the
+// headless review command it copies, the only review ReviewKit runs itself until #161.
+// The preview runs as the TUI runs it, in a child process from dist/ (`pnpm build` first).
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +11,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { App, type Size } from '../../../scripts/tui/app'
 import { openSource } from '../../../scripts/tui/source'
-import { commandLine } from '../../../scripts/tui/start'
+import { commandLine, NOT_YET } from '../../../scripts/tui/start'
 import { openStarter, type Starter } from '../../../scripts/tui/start-preview'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
 import { codeReview, INJECTED, paneLines, paneText, PAYLOADS } from './fixtures'
@@ -46,9 +46,16 @@ function branchWork() {
   return repo.commit('List tasks', { 'src/list.ts': edit(LIST, [5]) })
 }
 
-function open(size: Size, { start = true, starter }: { start?: boolean; starter?: Starter } = {}) {
+/** The branch's work as PR 7: what the wizard runs a review of. */
+function prWork() {
+  const head = branchWork()
+  repo.openPr(head)
+  return head
+}
+
+function open(size: Size, { start = true, starter, copied = [] }: { start?: boolean; starter?: Starter; copied?: string[] } = {}) {
   const source = openSource(repo.root)
-  const app = render(<App source={source} starter={starter ?? openStarter(repo.root)} start={start} size={size} pollMs={200} measureMs={60_000} />)
+  const app = render(<App source={source} starter={starter ?? openStarter(repo.root)} start={start} size={size} pollMs={200} measureMs={60_000} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
     for (const key of keys) {
@@ -89,48 +96,54 @@ const stable = (frame: string) => frame.split(dir).join('<dir>')
 describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
   const name = `${size.columns}x${size.rows}`
 
-  it('walks target, purpose, level and confirm, then starts the run and follows it', async () => {
-    branchWork()
-    const view = open(size)
+  it('walks target, purpose, level and confirm, then copies the headless review that runs it', async () => {
+    prWork()
+    const copied: string[] = []
+    const view = open(size, { copied })
     const frames: Record<string, string> = {}
     frames.looking = view.frame()
-    frames.what = await view.until('(found)')
-    // The cursor starts on the first option, as on Home; the kind run start found is only marked.
-    await pick(view, 'Commits')
+    frames.what = await view.until('A pull request (found)')
     frames.target = await view.press(KEY.enter)
-    // Cut at 60 columns, so its details keep their column.
-    expect(frames.target).toContain(size.columns >= 100 ? 'The whole branch: origin/main..HEAD (found)' : 'The whole branch: origin/main')
     frames.purpose = await view.press(KEY.enter)
     frames.qaUnavailable = await view.press('j')
     expect(paneText(frames.qaUnavailable)).toContain('Unavailable: --qa needs a "## Running the app" section')
     // QA can't be chosen: enter stays on the step.
     expect(await view.press(KEY.enter)).toContain(size.rows >= 18 ? 'step 3 of 5' : 'Code review, or QA?')
     await view.press('k', KEY.enter)
-    frames.level = await view.until('Automatic → Lite')
+    frames.level = await view.until((now) => now.includes('Automatic →') && !now.includes('Working out'))
     frames.deep = await view.press('j', 'j', 'j')
     frames.confirm = await view.press(KEY.enter)
-    expect(paneLines(frames.confirm).join('')).toContain('$ reviewkit run start --range origin/main..HEAD --deep')
+    expect(paneLines(frames.confirm).join('')).toContain('$ reviewkit review 7 --headless --deep')
     frames.advanced = await view.press('j', KEY.enter)
-    frames.excludePrompt = await view.press('j', KEY.enter)
-    await view.type('src/list.ts')
-    await view.press(KEY.enter)
-    // A new exclude is a new preview: wait for it, so the frame doesn't depend on its timing.
-    frames.excluded = await view.until((now) => !now.includes('Working out'))
-    const rows = paneLines(frames.excluded)
-    const at = rows.findIndex((line) => line.startsWith('$ '))
-    expect(rows[at] + rows[at + 1]).toContain('--exclude src/list.ts')
-    frames.full = await view.press('j')
-    expect(frames.full).toContain('Unavailable: commits, ranges')
-    await view.press('k', 'x', 'k', 'k', KEY.enter)
-    frames.done = stable(await view.until(/Started run|refused|made no run/))
-    expect(frames.done).toMatch(/✓ Started run range-[0-9a-f]{12}-[0-9a-f]{12}-1/)
-    expect(frames.done).toMatch(/Claude Code: \/reviewkit:review resume run[\s\S]*Codex: \$review resume run/)
+    frames.full = await view.press('j', KEY.enter)
+    // A full review is a new preview: wait for it, so the frame doesn't depend on its timing.
+    frames.full = await view.until((now) => now.includes('--full') && !now.includes('Working out'))
+    expect(paneLines(frames.full).join('')).toContain('$ reviewkit review 7 --headless --deep --full')
+    frames.copied = await view.press('k', 'k', KEY.enter)
+    expect(copied).toEqual(['reviewkit review 7 --headless --deep --full\n'])
+    expect(frames.copied).toContain('copied the review command')
     for (const frame of Object.values(frames)) fits(frame, size)
-    for (const [step, frame] of Object.entries(frames)) expect(frame).toMatchSnapshot(`${name} ${step}`)
-    // enter follows the run it started.
-    const progress = await view.press(KEY.enter)
-    expect(progress).toMatch(/review  ›  [0-9a-f]{7}\.\.[0-9a-f]{7}/)
-    expect(progress).toContain('Not started: no agent is running this review yet')
+    for (const [step, frame] of Object.entries(frames)) expect(stable(frame)).toMatchSnapshot(`${name} ${step}`)
+    // Nothing started: the wizard runs no command.
+    const after = openSource(repo.root)
+    expect([...after.recent(), ...after.active()]).toEqual([])
+    after.close()
+    view.close()
+  }, 60_000)
+
+  it('says ReviewKit can\'t run a review of commits yet (#161), and copies nothing', async () => {
+    branchWork()
+    const copied: string[] = []
+    const view = open(size, { copied })
+    await view.until('(found)')
+    await pick(view, 'Commits')
+    await view.press(KEY.enter, KEY.enter, KEY.enter)
+    await view.until('Automatic → Lite')
+    const confirm = await view.press(KEY.enter)
+    expect(paneText(confirm)).toContain("can't run yet")
+    expect(paneLines(confirm).join('')).not.toContain('$ reviewkit')
+    await view.press(KEY.enter, 'c')
+    expect(copied).toEqual([])
     view.close()
   }, 60_000)
 })
@@ -161,7 +174,7 @@ describe('the start wizard', () => {
     expect(typed).not.toMatch(INJECTED)
     const purpose = await view.press(KEY.enter)
     expect(purpose).toContain('step 3 of 5')
-    expect(await view.press('v')).toContain("$ reviewkit run start --range 'HEAD~2..HEADred'")
+    expect(purpose).toContain('range HEAD~2..HEADred')
     view.close()
   }, 60_000)
 
@@ -185,43 +198,8 @@ describe('the start wizard', () => {
     expect(level).toContain('QA runs at Standard unless you pick Deep')
     expect(await view.press('j')).toContain('Unavailable: QA runs at Standard, or Deep')
     await view.press('k', KEY.enter)
-    expect(view.frame()).toContain(`$ reviewkit run start --uncommitted --intent 'Retry saves once' --qa`)
+    expect(paneText(view.frame())).toContain("can't run yet")
     view.close()
-  }, 60_000)
-
-  it('replaces the review it was opened from with the run it starts, so esc and the sidebar\'s Review find the new one', async () => {
-    seedRun(join(dir, 'state.db'), repo.root, codeReview())
-    branchWork()
-    // 60 columns: no sidebar, so esc goes back down the stack.
-    const narrow = { columns: 60, rows: 20 }
-    const source = openSource(repo.root)
-    const app = render(<App source={source} starter={openStarter(repo.root)} initial={{ pr: 7 }} size={narrow} pollMs={200} measureMs={60_000} />)
-    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
-    const view = { frame, press: async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() } }
-    const until = async (text: string | RegExp) => {
-      const deadline = Date.now() + 20_000
-      while (!(typeof text === 'string' ? frame().includes(text) : text.test(frame()))) {
-        if (Date.now() > deadline) throw new Error(`timed out waiting for ${String(text)} in:\n${frame()}`)
-        await settle(50)
-      }
-      return frame()
-    }
-    expect(frame()).toContain('PR #7')
-    await view.press('\u000E')
-    await until('(found)')
-    await pick(view, 'Commits')
-    await view.press(KEY.enter, KEY.enter, KEY.enter)
-    await until('Automatic → Lite')
-    await view.press(KEY.enter)
-    await view.press(KEY.enter)
-    await until(/Started run range-/)
-    expect(await view.press(KEY.enter)).toMatch(/review  ›  [0-9a-f]{7}\.\.[0-9a-f]{7}/)
-    // PR 7's review went from under it: esc goes to history, not back to PR 7.
-    const under = await view.press(KEY.escape)
-    expect(under).toContain('reviewkit  history')
-    expect(under).not.toMatch(/review  ›  PR #7/)
-    app.unmount()
-    source.close()
   }, 60_000)
 
   it('opens from the run picker with n, and esc goes back to it', async () => {
@@ -234,85 +212,69 @@ describe('the start wizard', () => {
     view.close()
   }, 60_000)
 
-  it('draws no escape sequence from what git, gh or run start say', async () => {
+  it('draws no escape sequence from what git or gh say', async () => {
     repo.git('checkout', '-q', '-b', 'task')
     const head = repo.commit('Save tasks', { 'src/task.ts': edit(TASK, [1]) })
-    repo.openPr(head, { headRefName: `task${PAYLOADS.clipboard}${PAYLOADS.link}` })
-    const hostile: Starter = {
-      ...openStarter(repo.root),
-      start: async () => ({ code: 1, stdout: `PR #7 ${PAYLOADS.title}`, stderr: `reviewkit run refused: ${PAYLOADS.clear}${PAYLOADS.format}` }),
-    }
-    const view = open(size, { starter: hostile })
+    repo.openPr(head, { headRefName: `task${PAYLOADS.clipboard}${PAYLOADS.link}`, title: `Save ${PAYLOADS.title}${PAYLOADS.clear}${PAYLOADS.format}` })
+    const view = open(size)
     await view.until('A pull request (found)')
     const found = await view.press(KEY.enter)
     expect(view.app.lastFrame()).not.toMatch(INJECTED)
     expect(found).toContain('(found)')
     await view.press(KEY.enter, KEY.enter)
     await view.until('Automatic →')
-    await view.press(KEY.enter)
-    const refused = await view.press(KEY.enter)
-    expect(refused).toContain('run start refused (exit 1)')
+    const confirm = await view.press(KEY.enter)
+    expect(confirm).toContain('reviewkit review 7 --headless')
     expect(view.app.lastFrame()).not.toMatch(INJECTED)
     view.close()
   }, 60_000)
 })
 
 describe('the command the wizard shows', () => {
-  /** The real preview, and a run start that records the arguments it was given instead of running. */
-  function recording() {
-    const ran: string[][] = []
-    const starter: Starter = { ...openStarter(repo.root), start: async (argv) => { ran.push(argv); return { code: 1, stdout: '', stderr: 'recorded' } } }
-    return { starter, ran }
-  }
-  const intent = `Retry  the save  once; don't  lose $(it) ${'x'.repeat(120)}`
-
   async function toConfirm(view: ReturnType<typeof open>) {
-    await view.until('Uncommitted work (found)')
-    await pick(view, 'Uncommitted work')
-    await view.press(KEY.enter, KEY.enter)
-    await view.press(intent)
-    await view.press(KEY.enter, KEY.enter)
-    await view.until('Automatic → Lite')
-    return view.press('j', 'j', KEY.enter)
+    await view.until('would pick PR #7')
+    await view.press(KEY.enter, KEY.enter, KEY.enter)
+    await view.until('Automatic →')
+    // Standard, then the full review: the longest command the wizard shows.
+    await view.press('j', 'j', KEY.enter, 'j', KEY.enter, 'j', KEY.enter)
+    return view.until('--full')
   }
 
-  it('is drawn whole and exact, and a shell reads what is drawn back to the arguments run start gets', async () => {
-    repo.put('src/task.ts', edit(TASK, [4]))
+  it('is drawn whole and exact, and a shell reads what is drawn back to the arguments the copied command has', async () => {
+    prWork()
     const size = { columns: 60, rows: 20 }
-    const { starter, ran } = recording()
-    const view = open(size, { starter })
-    const confirm = await toConfirm(view)
-    // Too long for the rows under the body: the start of it, and a marker.
-    expect(confirm).toMatch(/… \d+ more rows?: v shows the whole command/)
+    const copied: string[] = []
+    const view = open(size, { copied })
+    await toConfirm(view)
     const whole = await view.press('v')
     fits(whole, size)
     const lines = paneLines(whole)
-    const count = Number(/the whole command, above: (\d+) rows/.exec(whole)![1])
+    const count = Number(/the whole command, above: (\d+) rows?/.exec(whole)![1])
     // Every row but the last is the pane's full width, so a row ending in a space keeps it.
     const first = lines.findIndex((line) => line.startsWith('$ '))
     const drawn = lines.slice(first, first + count).map((line, i) => (i < count - 1 ? line : line.trimEnd())).join('')
-    await view.press('v')
-    await view.press(KEY.enter)
-    expect(ran).toHaveLength(1)
-    expect(drawn).toBe(`$ ${commandLine(ran[0])}`)
-    expect(drawn).toContain(`'Retry  the save  once; don'\\''t  lose $(it) x`)
+    await view.press('v', 'c')
+    expect(copied).toHaveLength(1)
+    expect(drawn).toBe(`$ ${copied[0].trimEnd()}`)
+    const argv = ['review', '7', '--headless', '--standard', '--full']
+    expect(drawn).toBe(`$ ${commandLine(argv)}`)
     const shell = spawnSync('sh', ['-c', `set -- ${drawn.replace(/^\$ reviewkit /, '')}; printf '%s\\0' "$@"`], { encoding: 'utf8' })
-    expect(shell.stdout.split('\0').slice(0, -1)).toEqual(ran[0])
-    expect(ran[0]).toContain(intent)
+    expect(shell.stdout.split('\0').slice(0, -1)).toEqual(argv)
     view.close()
   }, 60_000)
 
-  it('marks what it leaves out at 40×10, and the rest scrolls into view', async () => {
-    repo.put('src/task.ts', edit(TASK, [4]))
+  it('fits 40×10, and v shows the whole command', async () => {
+    prWork()
     const size = { columns: 40, rows: 10 }
-    const view = open(size, recording())
-    const confirm = await toConfirm(view)
-    fits(confirm, size)
-    expect(confirm).toMatch(/… \d+ more rows?: v shows/)
-    expect(paneLines(confirm).join('')).not.toContain('--standard')
-    let seen = await view.press('v')
-    for (let i = 0; i < 10 && !paneLines(seen).join('').includes('--standard'); i++) seen = await view.press('j')
-    expect(paneLines(seen).join('')).toContain('--standard')
+    const view = open(size)
+    fits(await toConfirm(view), size)
+    const whole = await view.press('v')
+    fits(whole, size)
+    expect(paneLines(whole).join('')).toContain('--standard')
     view.close()
   }, 60_000)
+
+  it('names why it has no command for what ReviewKit can\'t run yet', () => {
+    expect(NOT_YET).toContain('#161')
+  })
 })

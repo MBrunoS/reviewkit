@@ -606,13 +606,13 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │    A                   open Claude Code or Codex here with that prompt; the review is back …
     │    x                   run cancel: cancel the run still going (on Runs, the selected one), …
     │    F                   run finish: finish a delivered run that needs nothing more from you;…
-    │    R                   resume: copy and show the line that hands the run back to your agent
     │    u                   usage: tokens, runs, findings, yield and more, over every review here
     │    r                   history: every review here, finished or still going
     │    esc                 clear the filter, else back to the list, else fold the row, else the…
     │    ctrl-p, :           the command palette: type to filter, enter runs, esc closes
     │    tab                 move between the list and the details pane under it
     │    esc (sidebar)       in the sidebar: back to the screen; enter opens the selected one
+    │    ?                   this help; esc or ? closes it
  HELP  ↑/↓ scroll · esc close · ? help · q quit"
 `;
 

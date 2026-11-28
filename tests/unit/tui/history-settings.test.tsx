@@ -195,7 +195,7 @@ describe('moving between the screens', () => {
   })
 
   it('opens ? on every screen, lists only that screen\'s keys, and leaves the screen as it was', async () => {
-    const starter: Starter = { runsApp: () => false, preview: () => new Promise(() => {}), start: async () => ({ code: 0, stdout: '', stderr: '' }) }
+    const starter: Starter = { runsApp: () => false, preview: () => new Promise(() => {}) }
     const { app, press } = open(size, { starter })
     await settle()
     const report = await press('?')
@@ -283,7 +283,7 @@ describe('copying with c and C', () => {
 })
 
 describe('ctrl-n', () => {
-  const starter: Starter = { runsApp: () => false, preview: () => new Promise(() => {}), start: () => new Promise(() => {}) }
+  const starter: Starter = { runsApp: () => false, preview: () => new Promise(() => {}) }
 
   it('starts a new review from history, a review and settings, and esc comes back', async () => {
     const { app, frame, press } = open(SIZES[0], { starter })

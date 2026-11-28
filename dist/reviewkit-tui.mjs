@@ -37239,7 +37239,7 @@ function revertSetting() {
     return DEFAULT_SETTINGS.stages.revertCheck;
   }
 }
-var unclaimed = (run3, state, stages) => state === "active" && run3.mode === "interactive" && !run3.coordinatorSession && !stages.some((s) => s.startedAt);
+var unclaimed = (run3, state, stages) => state === "active" && run3.mode === "interactive" && !stages.some((s) => s.startedAt);
 function progressOf(db, run3, measured, settingOn) {
   const stages = stagesOf(db, run3.key);
   const details = runDetails(db, run3, stages);
@@ -37902,9 +37902,9 @@ var HELP = {
   home: ["\u2191/\u2193 move", "enter open", "1-5 jump", "ctrl-p commands", "n new review", "s settings"],
   findings: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "enter details", "c copy", "C copy all", "f file", "d dismiss", "e editor", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
   other: ["\u2191/\u2193 move", "enter details", "\u2190/\u2192 tabs", "e editor", "c copy", "C copy all", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
-  runs: ["\u2191/\u2193 move", "enter stages", "\u2190/\u2192 tabs", "c copy", "x cancel", "F finish", "R resume", "C copy all", "/ filter", "r history", "esc back"],
-  picker: ["\u2191/\u2193 move", "enter open", "n new review", "s settings", "/ filter", "esc back", "c copy", "C copy all", "x cancel", "F finish", "R resume"],
-  progress: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "c copy", "x cancel", "R resume", "F finish", "r history", "s settings", "esc back", "C copy all", "updates every second"],
+  runs: ["\u2191/\u2193 move", "enter stages", "\u2190/\u2192 tabs", "c copy", "x cancel", "F finish", "C copy all", "/ filter", "r history", "esc back"],
+  picker: ["\u2191/\u2193 move", "enter open", "n new review", "s settings", "/ filter", "esc back", "c copy", "C copy all", "x cancel", "F finish"],
+  progress: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "c copy", "x cancel", "F finish", "r history", "s settings", "esc back", "C copy all", "updates every second"],
   progressDone: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "r history", "s settings", "esc back", "c copy", "C copy all"],
   usage: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "c copy", "C copy all", "r history", "s settings", "esc back"],
   settings: ["\u2191/\u2193 scroll", "\u2190/\u2192 switch", "c copy", "R check again", "r history", "esc back"],
@@ -37958,11 +37958,10 @@ var KEYS = [
   { keys: "A", does: "open Claude Code or Codex here with that prompt; the review is back when it exits", on: ["report"] },
   { keys: "x", does: "run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first", on: ["history", "report", "progress"] },
   { keys: "F", does: "run finish: finish a delivered run that needs nothing more from you; asks first, and says why when it can't", on: ["history", "report", "progress"] },
-  { keys: "R", does: "resume: copy and show the line that hands the run back to your agent", on: ["history", "report", "progress"] },
   { keys: "n", does: "start a new review", on: ["home", "history"] },
   { keys: "ctrl-n", does: "start a new review, from any screen", on: ["home", "history", "report", "progress", "settings"] },
   { keys: "u", does: "usage: tokens, runs, findings, yield and more, over every review here", on: ["home", "history", "report", "progress"] },
-  { keys: "c", does: "copy the command, once there is a target; once the run is made, how to hand it to your agent", on: ["start"] },
+  { keys: "c", does: "copy the review command, once there is one: run it in a terminal", on: ["start"] },
   { keys: "v", does: "show the whole command; v or esc goes back", on: ["start"] },
   { keys: "x", does: "remove the last exclude", on: ["start"] },
   { keys: "space", does: "in the commits: mark one end of a range; enter on the other takes the range", on: ["start"] },
@@ -38518,576 +38517,7 @@ init_actions();
 
 // scripts/tui/run-commands.tsx
 var import_react41 = __toESM(require_react(), 1);
-
-// scripts/tui/start.ts
-init_depth();
-init_paths();
-init_runs();
-init_rates();
-
-// scripts/review/start-target.ts
-init_args();
-init_paths();
-init_proc();
-init_repo();
-init_settled();
-init_target();
-import { copyFileSync, existsSync as existsSync18, mkdtempSync as mkdtempSync3, rmSync as rmSync4, statSync as statSync2, utimesSync } from "node:fs";
-import { tmpdir as tmpdir2 } from "node:os";
-import { join as join22 } from "node:path";
-var TargetUnresolved = class extends Error {
-};
-var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
-function inferTarget(args) {
-  const { positionals, values } = args;
-  if (positionals.length || values.commit !== void 0 || values.range !== void 0 || values.uncommitted === true) return args;
-  const git2 = (...cmd) => git(cmd);
-  const picked = (note, target) => {
-    console.log(`No target given: ${note}`);
-    return target;
-  };
-  if (values.staged === true || values.intent !== void 0) {
-    return picked("reviewing uncommitted work.", { positionals: [], values: { ...values, uncommitted: true } });
-  }
-  let dirty;
-  try {
-    dirty = git2("status", "--porcelain", "--untracked-files=normal") !== "";
-  } catch {
-    usageError("reviewkit run start: run it inside the repository to review, or name a target");
-  }
-  let lookup;
-  try {
-    lookup = { ok: true, stdout: gh(["pr", "view", "--json", "number,state,headRefOid,headRefName"], { stderr: "pipe" }) };
-  } catch (error) {
-    lookup = error instanceof ProcError ? { ok: false, stderr: error.stderr, why: error.reason } : { ok: false, stderr: "", why: error.message };
-  }
-  if (lookup.ok) {
-    const found = JSON.parse(lookup.stdout);
-    if (found.state === "OPEN") {
-      const notes = [`reviewing PR #${found.number}, the open PR for branch ${found.headRefName}.`];
-      let unpushed = 0;
-      try {
-        unpushed = Number(git2("rev-list", "--count", `${found.headRefOid}..HEAD`));
-      } catch {
-      }
-      if (unpushed) notes.push(`This branch has ${unpushed} commit${unpushed === 1 ? "" : "s"} the PR doesn't: push to include ${unpushed === 1 ? "it" : "them"}.`);
-      if (dirty) notes.push("You also have uncommitted changes: --uncommitted reviews those.");
-      return picked(notes.join(" "), { positionals: [String(found.number)], values });
-    }
-  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr)) {
-    const why = lookup.why;
-    console.warn(`warning: couldn't look up this branch's PR (${why}); looking for local work instead`);
-  }
-  if (dirty) {
-    return picked(
-      'no open PR for this branch, so reviewing uncommitted work. Without --intent "<one line>" it runs at Lite.',
-      { positionals: [], values: { ...values, uncommitted: true } }
-    );
-  }
-  let upstream;
-  try {
-    upstream = git2("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
-  } catch {
-    usageError("reviewkit run start: no open PR for this branch, no uncommitted changes, and origin has no default branch set (`git remote set-head origin --auto`). Name a target: <pr>, --commit, --range or --uncommitted");
-  }
-  let ahead = 0;
-  try {
-    ahead = Number(git2("rev-list", "--count", `${upstream}..HEAD`));
-  } catch {
-  }
-  if (!ahead) usageError(`reviewkit run start: nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond ${upstream}`);
-  return picked(
-    `no open PR for this branch and no uncommitted changes, so reviewing its ${ahead} commit${ahead === 1 ? "" : "s"} since ${upstream}.`,
-    { positionals: [], values: { ...values, range: `${upstream}..HEAD` } }
-  );
-}
-function parseRange(range) {
-  const ends = range.includes("...") ? null : /^(.+?)\.\.(.+)$/.exec(range);
-  return ends ? { from: ends[1], to: ends[2] } : null;
-}
-function parseCommitLog(log) {
-  return log.split("").map((entry) => entry.replace(/^\n/, "")).filter(Boolean).map((entry) => {
-    const [sha, subject, body] = entry.split("\0");
-    return { sha, subject, body: (body ?? "").trim() };
-  });
-}
-function repositoryUrlOf(remote) {
-  const [host, owner, name] = normaliseRemote(remote).split("/");
-  if (host === "file" || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`);
-  return `https://${host}/${owner}/${name}`;
-}
-function resolveLocal(request, sh, pinned, take = snapshot2) {
-  const rev = (name) => {
-    if (!name || name.startsWith("-")) throw new TargetUnresolved(`${JSON.stringify(name)} is not a commit`);
-    try {
-      return sh("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`]);
-    } catch {
-      throw new TargetUnresolved(`${name} is not a commit in this repository`);
-    }
-  };
-  let base;
-  let head;
-  let key;
-  let uncommitted;
-  if ("uncommitted" in request) {
-    base = rev(pinned?.base ?? "HEAD");
-    head = pinned ? rev(pinned.head) : take(base, request.staged);
-    key = uncommittedKey(head);
-    uncommitted = { staged: request.staged, ...request.intent ? { intent: request.intent } : {} };
-  } else if ("commit" in request) {
-    head = rev(request.commit);
-    const [, parent] = sh("git", ["rev-list", "--parents", "-n", "1", head]).split(" ");
-    if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`);
-    base = parent;
-    key = commitKey(head);
-  } else {
-    const ends = parseRange(request.range);
-    if (!ends) throw new TargetUnresolved(`--range takes <base>..<head>, not ${JSON.stringify(request.range)}`);
-    head = rev(ends.to);
-    const from = rev(ends.from);
-    try {
-      base = sh("git", ["merge-base", from, head]);
-    } catch {
-      throw new TargetUnresolved(`${ends.from} and ${ends.to} share no history`);
-    }
-    if (base === head) throw new TargetUnresolved(`${request.range} has no commits: ${ends.to} is already in ${ends.from}`);
-    key = rangeKey(base, head);
-  }
-  const commits = uncommitted ? [] : parseCommitLog(sh("git", ["log", "--reverse", "--format=%H%x00%s%x00%b%x1e", `${base}..${head}`]));
-  let remote;
-  try {
-    remote = sh("git", ["remote", "get-url", "origin"]);
-  } catch {
-    throw new TargetUnresolved("this repository has no origin remote; report links need its GitHub repository");
-  }
-  return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {} };
-}
-function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
-  const fixed = "ReviewKit", at3 = "@0 +0000";
-  const run3 = (args, env3) => git(args, { env: env3 });
-  let tree;
-  if (staged && !privateIndex) tree = run3(["write-tree"]);
-  else {
-    const dir = mkdtempSync3(join22(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
-    try {
-      const index = run3(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-      const copy = join22(dir, "index");
-      if (existsSync18(index)) {
-        const stat = statSync2(index);
-        copyFileSync(index, copy);
-        utimesSync(copy, stat.atime, stat.mtime);
-      }
-      const env3 = { ...process.env, GIT_INDEX_FILE: copy };
-      if (!staged) run3(["add", "-A", "--", ":/"], env3);
-      tree = run3(["write-tree"], env3);
-    } finally {
-      rmSync4(dir, { recursive: true, force: true });
-    }
-  }
-  if (tree === run3(["rev-parse", `${parent}^{tree}`])) {
-    throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
-  }
-  return run3(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
-    ...process.env,
-    GIT_AUTHOR_NAME: fixed,
-    GIT_AUTHOR_EMAIL: "reviewkit@localhost",
-    GIT_AUTHOR_DATE: at3,
-    GIT_COMMITTER_NAME: fixed,
-    GIT_COMMITTER_EMAIL: "reviewkit@localhost",
-    GIT_COMMITTER_DATE: at3
-  });
-}
-var snapshot2 = (parent, staged) => snapshotCommit(parent, staged);
-function viewPr(pr, sh) {
-  return JSON.parse(sh("gh", ["pr", "view", pr, "--json", PR_VIEW_FIELDS]));
-}
-
-// scripts/tui/start.ts
-init_testing();
-init_profiles();
-
-// scripts/review/start-routing.ts
-init_depth();
-init_lite_misses();
-init_runs();
-
-// scripts/review/shared-paths.ts
-init_path_rules();
-
-// scripts/review/workspaces.ts
-init_proc();
-init_scope();
-import { lstatSync as lstatSync2, readFileSync as readFileSync20 } from "node:fs";
-import { join as join23, posix as posix2 } from "node:path";
-var ROOT_UNIT = ".";
-var MANIFEST = "package.json";
-var PNPM_WORKSPACE = "pnpm-workspace.yaml";
-function workspaceFiles(root, revision) {
-  const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
-  return git(args, { cwd: root, trim: false, maxBuffer: 256 * 1024 * 1024 }).split("\0").filter(Boolean);
-}
-function readManifest(root, file, revision) {
-  try {
-    if (revision) return git(["show", `${revision}:${file}`], { cwd: root, trim: false, maxBuffer: 1024 * 1024 });
-    const path = join23(root, file);
-    if (lstatSync2(path).isFile()) return readFileSync20(path, "utf8");
-  } catch {
-  }
-}
-function record2(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function readPackage(root, file, revision) {
-  const text2 = readManifest(root, file, revision);
-  if (text2 === void 0) return void 0;
-  try {
-    const value = JSON.parse(text2);
-    if (record2(value)) return value;
-  } catch {
-  }
-}
-function packageUnit(root, manifest) {
-  const names = (value) => record2(value) ? Object.keys(value) : [];
-  return {
-    root,
-    name: typeof manifest?.name === "string" ? manifest.name : void 0,
-    dependencies: [.../* @__PURE__ */ new Set([...names(manifest?.dependencies), ...names(manifest?.devDependencies)])].sort()
-  };
-}
-function npmPatterns(workspaces) {
-  const value = record2(workspaces) ? workspaces.packages : workspaces;
-  return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
-}
-function pnpmPatterns(text2) {
-  const lines = text2.replace(/^\uFEFF/, "").split(/\r?\n/);
-  const key = /^ *(?:packages|"packages"|'packages')\s*:\s*/;
-  const start = lines.findIndex((line) => key.test(line));
-  if (start < 0) return [];
-  const scalar = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,[\]\r\n]+/y;
-  const string = (text3) => {
-    if (text3.startsWith("'")) return text3.slice(1, -1).replace(/''/g, "'");
-    if (text3.startsWith('"')) {
-      try {
-        return JSON.parse(text3);
-      } catch {
-        return "";
-      }
-    }
-    return text3.replace(/\s+#.*$/, "").trim();
-  };
-  const tail = lines[start].replace(key, "");
-  if (tail.startsWith("[")) {
-    const body = [tail.slice(1), ...lines.slice(start + 1)].join("\n");
-    const patterns2 = [];
-    let offset = 0;
-    while (offset < body.length) {
-      const trivia = /^(?:\s|,|#[^\n]*)*/.exec(body.slice(offset))?.[0] ?? "";
-      offset += trivia.length;
-      if (body[offset] === "]") return patterns2;
-      scalar.lastIndex = offset;
-      const item = scalar.exec(body);
-      if (!item) break;
-      const pattern2 = string(item[0]);
-      if (pattern2) patterns2.push(pattern2);
-      offset = scalar.lastIndex;
-    }
-    return [];
-  }
-  if (tail && !tail.startsWith("#")) return [];
-  const patterns = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^\s*(?:#|$)/.test(line)) continue;
-    const entry = /^\s*-\s+(.+)/.exec(line);
-    if (!entry) break;
-    scalar.lastIndex = 0;
-    const value = entry[1].trim();
-    const item = value.startsWith('"') || value.startsWith("'") ? scalar.exec(value)?.[0] ?? "" : value;
-    const pattern2 = string(item);
-    if (pattern2) patterns.push(pattern2);
-  }
-  return patterns;
-}
-function discoverWorkspaces(root, paths, unitPatterns = [], revision) {
-  const rootManifest = paths.includes(MANIFEST) ? readPackage(root, MANIFEST, revision) : void 0;
-  const pnpm = paths.includes(PNPM_WORKSPACE) ? readManifest(root, PNPM_WORKSPACE, revision) : void 0;
-  const patterns = pnpm === void 0 ? npmPatterns(rootManifest?.workspaces) : pnpmPatterns(pnpm);
-  const includes = patterns.filter((pattern2) => !pattern2.startsWith("!"));
-  const excludes = patterns.filter((pattern2) => pattern2.startsWith("!")).map((pattern2) => pattern2.slice(1));
-  const matches2 = (path, globs) => globs.some((glob) => matchesPath(path, glob.replace(/^\.\//, "").replace(/\/$/, "")));
-  const units = [];
-  if (includes.length) for (const file of new Set(paths)) {
-    const path = posix2.dirname(file);
-    if (posix2.basename(file) !== MANIFEST || path === ROOT_UNIT) continue;
-    if (path.split("/").includes("node_modules") || !matches2(path, includes) || matches2(path, excludes)) continue;
-    units.push(packageUnit(path, readPackage(root, file, revision)));
-  }
-  units.sort((a, b) => b.root.length - a.root.length || a.root.localeCompare(b.root));
-  const overrides = unitPatterns.map((pattern2) => new RegExp(pattern2));
-  return {
-    units,
-    rootPackage: rootManifest ? packageUnit(ROOT_UNIT, rootManifest) : void 0,
-    overrides,
-    unmatchedPatterns: unitPatterns.filter((_, i) => !paths.some((file) => overrides[i].test(file)))
-  };
-}
-function workspacePackage(path, map) {
-  return map.units.find(({ root }) => path.startsWith(`${root}/`));
-}
-function workspaceUnit(path, map) {
-  const override = map.overrides.find((pattern2) => pattern2.test(path));
-  return override ? `/${override.source}/` : workspacePackage(path, map)?.root ?? ROOT_UNIT;
-}
-
-// scripts/review/shared-paths.ts
-var sharedDirectory = /^(?:shared|common|lib|utils|util)\//;
-function sharedPathRules(notes) {
-  const include = pathRules(notes, "Shared paths");
-  const exclude = pathRules(notes, "Not shared");
-  return { include: include.patterns, exclude: exclude.patterns, errors: [...include.errors, ...exclude.errors] };
-}
-function sharedWorkspacePackages(workspaces) {
-  const packages = workspaces.rootPackage ? [...workspaces.units, workspaces.rootPackage] : workspaces.units;
-  const rootsByName = new Map(workspaces.units.filter(({ name }) => name).map(({ name, root }) => [name, root]));
-  const dependents = /* @__PURE__ */ new Map();
-  for (const { dependencies, root } of packages) {
-    for (const name of dependencies) {
-      const dependencyRoot = rootsByName.get(name);
-      if (!dependencyRoot || dependencyRoot === root) continue;
-      const roots = dependents.get(dependencyRoot) ?? /* @__PURE__ */ new Set();
-      roots.add(root);
-      dependents.set(dependencyRoot, roots);
-    }
-  }
-  return new Map([...dependents].sort(([a], [b]) => a.localeCompare(b)).map(([root, roots]) => [root, [...roots].sort()]));
-}
-function sharedPaths(paths, workspaces, rules) {
-  const sharedPackages = sharedWorkspacePackages(workspaces);
-  const matches2 = [];
-  for (const path of new Set(paths)) {
-    const unit = workspacePackage(path, workspaces);
-    const dependents = unit ? sharedPackages.get(unit.root) ?? [] : [];
-    const builtIn = sharedDirectory.test(path) || unit && sharedDirectory.test(path.slice(unit.root.length + 1));
-    if (dependents.length || rules.include.some((pattern2) => pattern2.test(path)) || builtIn && !rules.exclude.some((pattern2) => pattern2.test(path))) matches2.push({ path, dependents });
-  }
-  return matches2;
-}
-
-// scripts/review/start-routing.ts
-init_skip_reasons();
-function workspacesTouched(root, candidates, units, head, base) {
-  const headInventory = candidates.length ? workspaceFiles(root, head) : [];
-  const headMap = discoverWorkspaces(root, headInventory, units, head);
-  const headPaths = new Set(headInventory);
-  const baseMap = candidates.some((path) => !headPaths.has(path)) ? discoverWorkspaces(root, workspaceFiles(root, base), units, base) : headMap;
-  return { headPaths, head: headMap, base: baseMap };
-}
-function unitsTouched(candidates, workspaces, rules) {
-  const { headPaths, head, base } = workspaces;
-  const units = [...new Set(candidates.map((path) => workspaceUnit(path, headPaths.has(path) ? head : base)))].sort();
-  const shared = [
-    ...sharedPaths(candidates.filter((path) => headPaths.has(path)), head, rules),
-    ...base === head ? [] : sharedPaths(candidates.filter((path) => !headPaths.has(path)), base, rules)
-  ].sort((a, b) => a.path.localeCompare(b.path));
-  return { units, shared };
-}
-var UNSTATED_LEVEL = "lite";
-function routeRun(input) {
-  const { changes, riskPaths, patterns, renames, units, shared, unstated, defaultLevel, override } = input;
-  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? UNSTATED_LEVEL : override ?? defaultLevel, renames, units, shared);
-  const automatic = chooseDepth(changes, riskPaths, patterns, void 0, renames, units, shared);
-  const routing = { source: unstated || override || defaultLevel ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
-  return { depth, automatic, routing };
-}
-function startSkips(input) {
-  const skip = plannedSkips(input.plan, input.effective);
-  if (input.headless) {
-    skip.execute = HEADLESS_NO_PR_CODE;
-    skip.handoff = HEADLESS_PHASE_A;
-  }
-  return skip;
-}
-
-// scripts/tui/start.ts
-var MAX_VALUE = 200;
-var REV = /^[A-Za-z0-9._/~^@{}+:-]+$/;
-var hasControl = (value) => safeText(value) !== value || /[\u0000-\u001F\u007F-\u009F]/.test(value);
-function plainProblem(value, what) {
-  if (!value) return `${what} is empty`;
-  if (value.length > MAX_VALUE) return `${what} is longer than ${MAX_VALUE} characters`;
-  if (hasControl(value)) return `${what} has control or invisible characters`;
-  if (value.startsWith("-")) return `${what} can't start with "-": it would be read as a flag`;
-  return void 0;
-}
-function prProblem(value) {
-  return /^[1-9]\d{0,8}$/.test(value) ? void 0 : "a PR is a number, such as 42";
-}
-function revProblem(value, what = "a commit") {
-  return plainProblem(value, what) ?? (REV.test(value) ? void 0 : `${what} is a revision such as abc1234, HEAD~1 or origin/main, with no spaces or quotes`);
-}
-function rangeProblem(value) {
-  const plain5 = plainProblem(value, "a range");
-  if (plain5) return plain5;
-  const ends = parseRange(value);
-  if (!ends) return "a range is <base>..<head>, such as origin/main..HEAD";
-  return revProblem(ends.from, "its base") ?? revProblem(ends.to, "its head");
-}
-function intentProblem(value) {
-  if (!value.trim()) return void 0;
-  return plainProblem(value.trim(), "the intent") ?? (/[\r\n]/.test(value) ? "the intent is one line" : void 0);
-}
-function excludeGlobProblem(value) {
-  return plainProblem(value, "the glob") ?? (/\s/.test(value) ? "the glob has a space: add one pattern at a time" : excludeProblem(value));
-}
-var isUnstated = (target) => target.kind === "uncommitted" && !target.intent;
-function levelProblem(level, target, purpose) {
-  if (level === "auto") return void 0;
-  const levels = startLevels(purpose);
-  if (!levels.includes(level)) return `${purposeText(purpose)} runs at ${levels.map(levelName).join(", or ")}`;
-  if (isUnstated(target) && level !== UNSTATED_LEVEL) return `uncommitted work without an intent runs at ${levelName(UNSTATED_LEVEL)} only: give a one-line intent with the target`;
-  return void 0;
-}
-function qaProblem(runsApp, target) {
-  if (!runsApp) return NEEDS_RUNNING_THE_APP.replace(/^reviewkit run start: /, "");
-  if (target && isUnstated(target)) return `${TESTING_NAME} on uncommitted work needs a one-line intent: it tests against a stated intent`;
-  return void 0;
-}
-function purposeProblem(purpose, runsApp, target) {
-  return purpose === TESTING_PURPOSE ? qaProblem(runsApp, target) : void 0;
-}
-var PURPOSE_DETAILS = {
-  [DEFAULT_PURPOSE]: { label: "Code review", details: "Problems in the code: findings ready to paste as PR comments." },
-  [TESTING_PURPOSE]: { label: TESTING_NAME, details: "Plans test cases, tries the riskiest on a private copy of the app, and leaves a checklist for what only a person can check. No code review." }
-};
-function purposeOptions(runsApp, target) {
-  return PURPOSES.map((purpose) => {
-    const problem = purposeProblem(purpose, runsApp, target);
-    return { id: purpose, label: PURPOSE_DETAILS[purpose].label, details: [PURPOSE_DETAILS[purpose].details], ...problem ? { disabled: problem } : {} };
-  });
-}
-var purposeFor = (purpose, runsApp, target) => purposeProblem(purpose, runsApp, target) ? DEFAULT_PURPOSE : purpose;
-var fullProblem = (target) => target.kind === "pr" ? void 0 : "commits, ranges and uncommitted work are always reviewed whole";
-function fixedLevel(target, purpose) {
-  if (isUnstated(target)) return { level: UNSTATED_LEVEL, why: "uncommitted work without an intent" };
-  const level = purposeDefinition(purpose).defaultLevel;
-  const others = startLevels(purpose).filter((other) => other !== level);
-  if (level) return { level, why: `${purposeText(purpose)} runs at ${levelName(level)}${others.length ? ` unless you pick ${others.map(levelName).join(" or ")}` : ""}` };
-  return void 0;
-}
-function startArgv(choice) {
-  const { target, level, purpose, full, existing, exclude } = choice;
-  const fail = (problem) => {
-    throw new Error(`can't start: ${problem}`);
-  };
-  const check2 = (problem) => {
-    if (problem) fail(problem);
-  };
-  const argv = ["run", "start"];
-  switch (target.kind) {
-    case "pr":
-      check2(prProblem(String(target.pr)));
-      argv.push(String(target.pr));
-      break;
-    case "commit":
-      check2(revProblem(target.rev));
-      argv.push("--commit", target.rev);
-      break;
-    case "range":
-      check2(rangeProblem(target.range));
-      argv.push("--range", target.range);
-      break;
-    case "uncommitted":
-      argv.push("--uncommitted");
-      if (target.staged) argv.push("--staged");
-      if (target.intent !== void 0) {
-        check2(intentProblem(target.intent));
-        if (target.intent.trim()) argv.push("--intent", target.intent.trim());
-      }
-      break;
-    default:
-      fail("unknown target");
-  }
-  if (level !== "auto") {
-    if (!LEVELS.includes(level)) fail(`unknown level ${String(level)}`);
-    check2(levelProblem(level, target, purpose));
-    argv.push(`--${level}`);
-  }
-  const { flag } = purposeDefinition(purpose);
-  if (purpose === TESTING_PURPOSE) {
-    const intent = target.kind === "uncommitted" ? target.intent?.trim() || void 0 : void 0;
-    check2(testingOptionProblem({ level: level === "auto" ? void 0 : level, startsAt: startLevels(TESTING_PURPOSE), uncommitted: target.kind === "uncommitted", intent }));
-  }
-  if (flag) argv.push(`--${flag}`);
-  if (full) {
-    check2(fullProblem(target));
-    argv.push("--full");
-  }
-  if (existing === "join") argv.push("--join");
-  else if (existing === "replace") argv.push("--replace");
-  for (const glob of exclude) {
-    check2(excludeGlobProblem(glob));
-    argv.push("--exclude", glob);
-  }
-  for (const [i, arg] of argv.entries()) {
-    const isValue = i >= 2 && !/^--[a-z-]+$/.test(arg);
-    if (isValue && arg.startsWith("-")) fail(`${JSON.stringify(arg)} would be read as a flag`);
-  }
-  return argv;
-}
-function shellQuote(arg) {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) && !arg.startsWith("=") ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
-}
-function commandRows(command, width) {
-  const size = Math.max(1, width);
-  const rows = [];
-  for (let at3 = 0; at3 < command.length; at3 += size) rows.push(command.slice(at3, at3 + size));
-  return rows.length ? rows : [""];
-}
-var commandLine = (argv) => ["reviewkit", ...argv].map(shellQuote).join(" ");
-function startedRun(stdout) {
-  const match = /→ (joined )?run (\S+?), workspace /.exec(stdout);
-  return match && parseRunId(match[2]) ? { id: match[2], joined: Boolean(match[1]) } : void 0;
-}
-function targetText(target) {
-  switch (target.kind) {
-    case "pr":
-      return `PR #${target.pr}`;
-    case "commit":
-      return `commit ${target.rev}`;
-    case "range":
-      return `range ${target.range}`;
-    case "uncommitted":
-      return `${target.staged ? "staged" : "uncommitted"} changes${target.intent?.trim() ? `: "${target.intent.trim()}"` : ""}`;
-  }
-}
-var levelText = (level) => level === "auto" ? "Automatic" : levelName(level);
-var purposeText = (purpose) => purposeDefinition(purpose).label ?? "code review";
-function nextSteps(id, { waiting } = {}) {
-  return [
-    `Run ${id} is set up, and nothing reviews it yet: an agent session does the review. In the repository, ask your agent to resume it:`,
-    ...resumeLines(id),
-    ...waiting ? ["The run waits for you to confirm its estimate: the agent asks before any stage begins."] : [],
-    "Run progress follows it here while the agent works. To cancel it instead: reviewkit run cancel " + id
-  ];
-}
-function resumeLines(id) {
-  return [
-    `  Claude Code: /reviewkit:review resume run ${id}   (/review with a manual install)`,
-    `  Codex: $review resume run ${id}`
-  ];
-}
-var tokens2 = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1e3))}k`;
-function estimateText(estimate) {
-  const basis = estimate.basis === "total" && !estimate.samples ? "a rough guess" : `${estimate.samples} past review${estimate.samples === 1 ? "" : "s"}`;
-  const cost = estimate.cost?.amount != null ? ` \xB7 ~${formatAmount(estimate.cost.amount)} ${estimate.cost.currency}` : "";
-  return `~${tokens2(estimate.inputTokens)} tokens \xB7 ${basis}${cost}${estimate.confirm ? " \xB7 asks first" : ""}`;
-}
-
-// scripts/tui/run-commands.tsx
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
-var RESUMABLE = ["active", "preparing", "interrupted"];
-function resumeRefusal(run3) {
-  return RESUMABLE.includes(run3.state) ? void 0 : `run ${run3.id} is ${runState(run3)}: there is nothing to resume`;
-}
 function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp }) {
   const [asking, setAsking] = (0, import_react41.useState)();
   const [busy, setBusy] = (0, import_react41.useState)(false);
@@ -39117,16 +38547,6 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
       onChanged();
     }).catch((error) => setToast({ text: `refused: ${error.message}`, tone: "bad" })).finally(() => setBusy(false));
   };
-  const resume = () => {
-    if (!run3) return;
-    const refused = resumeRefusal(run3);
-    if (refused) return setToast({ text: `can't resume: ${refused}`, tone: "warn" });
-    const lines = resumeLines(run3.id).map((line) => line.trim());
-    const copied = copy(`Ask your agent, in this repository:
-${lines.join("\n")}
-`, `reviewkit-${run3.id}-resume.txt`);
-    setToast({ text: `${copiedMessage(`how to resume run ${run3.id}`, copied)}: /reviewkit:review resume run ${run3.id} (Claude Code) \xB7 $review resume run ${run3.id} (Codex)`, tone: "good" });
-  };
   const handle = (input, key) => {
     if (asking) {
       setAsking(void 0);
@@ -39143,16 +38563,11 @@ ${lines.join("\n")}
       ask("finish");
       return true;
     }
-    if (input === "R") {
-      resume();
-      return true;
-    }
     return false;
   };
   const commands2 = run3 ? [
     { id: "run-cancel", label: `Cancel run ${run3.id}`, key: "x", reason: why("cancel"), run: () => ask("cancel") },
-    { id: "run-finish", label: `Finish run ${run3.id}`, key: "F", reason: why("finish"), run: () => ask("finish") },
-    { id: "run-resume", label: `Copy how to resume run ${run3.id} in your agent`, key: "R", reason: resumeRefusal(run3), run: resume }
+    { id: "run-finish", label: `Finish run ${run3.id}`, key: "F", reason: why("finish"), run: () => ask("finish") }
   ] : [];
   const prompt = asking ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: asking.command === "cancel" ? `Cancel run ${asking.id}? Its work is kept.` : `Finish run ${asking.id}?` }),
@@ -39898,7 +39313,7 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       return startReopen();
     }
   }, { isActive: active });
-  const hide = [...onSettings ? [] : ["s"], ...runOf ? [] : ["x", "F", "R"]];
+  const hide = [...onSettings ? [] : ["s"], ...runOf ? [] : ["x", "F"]];
   if (mode.name === "help") return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(KeyHelp, { screen: "report", width, height, hide, onClose: () => setMode({ name: "browse" }) });
   const listRows = rows.length ? rows : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: emptyText(tabName, target, filter) }) }];
   const focus = !ranges.length ? [0, 0] : ranges[cursor];
@@ -40123,7 +39538,7 @@ function targetCrumb(target) {
 var import_react43 = __toESM(require_react(), 1);
 var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
 function hidden({ back, start, settings, going }) {
-  return [...back ? [] : ["esc"], ...start ? [] : ["n"], ...settings ? [] : ["s"], ...going ? [] : ["x", "F", "R"]];
+  return [...back ? [] : ["esc"], ...start ? [] : ["n"], ...settings ? [] : ["s"], ...going ? [] : ["x", "F"]];
 }
 var GOING = ["active", "preparing", "interrupted"];
 var goingRun = (target) => target.runs.find((run3) => GOING.includes(run3.state));
@@ -40412,7 +39827,7 @@ function stateLine(progress, now2) {
     case "preparing":
       return { text: `Preparing the workspace \xB7 ${elapsed2}`, tone: "accent" };
     case "active":
-      if (progress.unclaimed) return { text: `Not started: no agent is running this review yet \xB7 ${elapsed2}`, tone: "warn" };
+      if (progress.unclaimed) return { text: `Not started: nothing runs this review \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.activity === "draft") return { text: `Headless draft ready; finish it from an agent session \xB7 ${elapsed2}`, tone: "accent" };
       if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}, in the agent session \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed2} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}`, tone: "warn" };
@@ -40451,14 +39866,13 @@ var REVERT_TONE = {
 function unclaimedLines(progress) {
   if (progress.state !== "active" || !progress.unclaimed) return [];
   return [
-    "No agent session has picked this run up, so no stage will start: this screen only follows a review, an agent runs it. In the repository, ask your agent to resume it (R copies the line):",
-    ...resumeLines(progress.run.id).map((line) => line.trim()),
-    "x cancels it instead, keeping its work."
+    `Nothing runs this review, so no stage will start: this screen only follows a review. ReviewKit runs a PR's review with reviewkit review ${progress.run.pr > 0 ? progress.run.pr : "<N>"} --headless until #161.`,
+    "x cancels it, keeping its work."
   ];
 }
 function deliveredLines(progress) {
   if (progress.state !== "active" || !progress.run.deliveredAt) return [];
-  return [progress.waitingReason ? `Closeout needs you for ${progress.waitingReason}: answer in your agent (R copies how to resume it), or say "--finish" there later.` : "Only closeout is left: F finishes it if nothing needs you; R copies how to resume it in your agent."];
+  return [progress.waitingReason ? `Closeout waits for ${progress.waitingReason}. x cancels it, keeping its work.` : "Only closeout is left: F finishes it."];
 }
 function checkpointLines(progress) {
   const { budget, run: run3 } = progress;
@@ -40574,7 +39988,7 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     ...unclaimedLines(progress),
     ...checkpointLines(progress),
     ...deliveredLines(progress),
-    ...quiet ? [`Nothing has happened for ${quiet}: the session running it may have stopped. R copies how to resume it in your agent; F finishes it once its report is done and nothing needs you; x cancels it, keeping its work.`] : []
+    ...quiet ? [`Nothing has happened for ${quiet}: whatever ran it may have stopped. F finishes it once its report is done; x cancels it, keeping its work.`] : []
   ].flatMap((text2) => wrap(text2, stagesWidth - PANE_X - 2)) : [];
   const split = body.height >= STAGE_PANE_FROM;
   const stageHeight = split ? Math.max(6, Math.min(9, Math.floor(body.height * 0.3))) : 0;
@@ -40640,7 +40054,7 @@ ${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([lab
     if (input === "g" || key.home) return pick(0);
     if (input === "G" || key.end) return pick(stageCount - 1);
   }, { isActive: active });
-  const hide = [...onSettings ? [] : ["s"], ...progress && ["active", "preparing", "interrupted"].includes(progress.run.state) ? [] : ["x", "F", "R"]];
+  const hide = [...onSettings ? [] : ["s"], ...progress && ["active", "preparing", "interrupted"].includes(progress.run.state) ? [] : ["x", "F"]];
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(KeyHelp, { screen: "progress", width, height, hide, onClose: () => setHelp(false) });
   if (!progress) {
     return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Shell, { width, height, crumb: crumb ?? `review  \u203A  run ${id}`, mode: "LIVE", keys: ["\u2190/\u2192 tabs", "r history"], hide: strip && strip.length > 1 ? [] : ["\u2190/\u2192"], statusLeft: state.error ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, children: state.error }) : void 0, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Pane, { ...strip && strip.length > 1 ? { tabs: strip, active: strip.length - 1 } : { title: "Run" }, width: body.width, height: body.height, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: state.error ?? `run ${id} can't be read` }) }) });
@@ -40812,6 +40226,169 @@ init_scope();
 init_run_context();
 init_settled();
 init_runners();
+
+// scripts/review/shared-paths.ts
+init_path_rules();
+
+// scripts/review/workspaces.ts
+init_proc();
+init_scope();
+import { lstatSync as lstatSync2, readFileSync as readFileSync20 } from "node:fs";
+import { join as join22, posix as posix2 } from "node:path";
+var ROOT_UNIT = ".";
+var MANIFEST = "package.json";
+var PNPM_WORKSPACE = "pnpm-workspace.yaml";
+function workspaceFiles(root, revision) {
+  const args = revision ? ["ls-tree", "-r", "-z", "--name-only", revision, "--"] : ["ls-files", "-z"];
+  return git(args, { cwd: root, trim: false, maxBuffer: 256 * 1024 * 1024 }).split("\0").filter(Boolean);
+}
+function readManifest(root, file, revision) {
+  try {
+    if (revision) return git(["show", `${revision}:${file}`], { cwd: root, trim: false, maxBuffer: 1024 * 1024 });
+    const path = join22(root, file);
+    if (lstatSync2(path).isFile()) return readFileSync20(path, "utf8");
+  } catch {
+  }
+}
+function record2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function readPackage(root, file, revision) {
+  const text2 = readManifest(root, file, revision);
+  if (text2 === void 0) return void 0;
+  try {
+    const value = JSON.parse(text2);
+    if (record2(value)) return value;
+  } catch {
+  }
+}
+function packageUnit(root, manifest) {
+  const names = (value) => record2(value) ? Object.keys(value) : [];
+  return {
+    root,
+    name: typeof manifest?.name === "string" ? manifest.name : void 0,
+    dependencies: [.../* @__PURE__ */ new Set([...names(manifest?.dependencies), ...names(manifest?.devDependencies)])].sort()
+  };
+}
+function npmPatterns(workspaces) {
+  const value = record2(workspaces) ? workspaces.packages : workspaces;
+  return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+}
+function pnpmPatterns(text2) {
+  const lines = text2.replace(/^\uFEFF/, "").split(/\r?\n/);
+  const key = /^ *(?:packages|"packages"|'packages')\s*:\s*/;
+  const start = lines.findIndex((line) => key.test(line));
+  if (start < 0) return [];
+  const scalar = /"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,[\]\r\n]+/y;
+  const string = (text3) => {
+    if (text3.startsWith("'")) return text3.slice(1, -1).replace(/''/g, "'");
+    if (text3.startsWith('"')) {
+      try {
+        return JSON.parse(text3);
+      } catch {
+        return "";
+      }
+    }
+    return text3.replace(/\s+#.*$/, "").trim();
+  };
+  const tail = lines[start].replace(key, "");
+  if (tail.startsWith("[")) {
+    const body = [tail.slice(1), ...lines.slice(start + 1)].join("\n");
+    const patterns2 = [];
+    let offset = 0;
+    while (offset < body.length) {
+      const trivia = /^(?:\s|,|#[^\n]*)*/.exec(body.slice(offset))?.[0] ?? "";
+      offset += trivia.length;
+      if (body[offset] === "]") return patterns2;
+      scalar.lastIndex = offset;
+      const item = scalar.exec(body);
+      if (!item) break;
+      const pattern2 = string(item[0]);
+      if (pattern2) patterns2.push(pattern2);
+      offset = scalar.lastIndex;
+    }
+    return [];
+  }
+  if (tail && !tail.startsWith("#")) return [];
+  const patterns = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s*(?:#|$)/.test(line)) continue;
+    const entry = /^\s*-\s+(.+)/.exec(line);
+    if (!entry) break;
+    scalar.lastIndex = 0;
+    const value = entry[1].trim();
+    const item = value.startsWith('"') || value.startsWith("'") ? scalar.exec(value)?.[0] ?? "" : value;
+    const pattern2 = string(item);
+    if (pattern2) patterns.push(pattern2);
+  }
+  return patterns;
+}
+function discoverWorkspaces(root, paths, unitPatterns = [], revision) {
+  const rootManifest = paths.includes(MANIFEST) ? readPackage(root, MANIFEST, revision) : void 0;
+  const pnpm = paths.includes(PNPM_WORKSPACE) ? readManifest(root, PNPM_WORKSPACE, revision) : void 0;
+  const patterns = pnpm === void 0 ? npmPatterns(rootManifest?.workspaces) : pnpmPatterns(pnpm);
+  const includes = patterns.filter((pattern2) => !pattern2.startsWith("!"));
+  const excludes = patterns.filter((pattern2) => pattern2.startsWith("!")).map((pattern2) => pattern2.slice(1));
+  const matches2 = (path, globs) => globs.some((glob) => matchesPath(path, glob.replace(/^\.\//, "").replace(/\/$/, "")));
+  const units = [];
+  if (includes.length) for (const file of new Set(paths)) {
+    const path = posix2.dirname(file);
+    if (posix2.basename(file) !== MANIFEST || path === ROOT_UNIT) continue;
+    if (path.split("/").includes("node_modules") || !matches2(path, includes) || matches2(path, excludes)) continue;
+    units.push(packageUnit(path, readPackage(root, file, revision)));
+  }
+  units.sort((a, b) => b.root.length - a.root.length || a.root.localeCompare(b.root));
+  const overrides = unitPatterns.map((pattern2) => new RegExp(pattern2));
+  return {
+    units,
+    rootPackage: rootManifest ? packageUnit(ROOT_UNIT, rootManifest) : void 0,
+    overrides,
+    unmatchedPatterns: unitPatterns.filter((_, i) => !paths.some((file) => overrides[i].test(file)))
+  };
+}
+function workspacePackage(path, map) {
+  return map.units.find(({ root }) => path.startsWith(`${root}/`));
+}
+function workspaceUnit(path, map) {
+  const override = map.overrides.find((pattern2) => pattern2.test(path));
+  return override ? `/${override.source}/` : workspacePackage(path, map)?.root ?? ROOT_UNIT;
+}
+
+// scripts/review/shared-paths.ts
+var sharedDirectory = /^(?:shared|common|lib|utils|util)\//;
+function sharedPathRules(notes) {
+  const include = pathRules(notes, "Shared paths");
+  const exclude = pathRules(notes, "Not shared");
+  return { include: include.patterns, exclude: exclude.patterns, errors: [...include.errors, ...exclude.errors] };
+}
+function sharedWorkspacePackages(workspaces) {
+  const packages = workspaces.rootPackage ? [...workspaces.units, workspaces.rootPackage] : workspaces.units;
+  const rootsByName = new Map(workspaces.units.filter(({ name }) => name).map(({ name, root }) => [name, root]));
+  const dependents = /* @__PURE__ */ new Map();
+  for (const { dependencies, root } of packages) {
+    for (const name of dependencies) {
+      const dependencyRoot = rootsByName.get(name);
+      if (!dependencyRoot || dependencyRoot === root) continue;
+      const roots = dependents.get(dependencyRoot) ?? /* @__PURE__ */ new Set();
+      roots.add(root);
+      dependents.set(dependencyRoot, roots);
+    }
+  }
+  return new Map([...dependents].sort(([a], [b]) => a.localeCompare(b)).map(([root, roots]) => [root, [...roots].sort()]));
+}
+function sharedPaths(paths, workspaces, rules) {
+  const sharedPackages = sharedWorkspacePackages(workspaces);
+  const matches2 = [];
+  for (const path of new Set(paths)) {
+    const unit = workspacePackage(path, workspaces);
+    const dependents = unit ? sharedPackages.get(unit.root) ?? [] : [];
+    const builtIn = sharedDirectory.test(path) || unit && sharedDirectory.test(path.slice(unit.root.length + 1));
+    if (dependents.length || rules.include.some((pattern2) => pattern2.test(path)) || builtIn && !rules.exclude.some((pattern2) => pattern2.test(path))) matches2.push({ path, dependents });
+  }
+  return matches2;
+}
+
+// scripts/review/check-config.ts
 init_scope();
 
 // scripts/review/doctor.ts
@@ -41458,11 +41035,405 @@ function safeSetup(setup) {
 init_profiles();
 var import_react46 = __toESM(require_react(), 1);
 init_depth();
+
+// scripts/tui/start.ts
+init_depth();
+init_paths();
+init_rates();
+
+// scripts/review/start-target.ts
+init_args();
+init_paths();
+init_proc();
+init_repo();
+init_settled();
+init_target();
+import { copyFileSync, existsSync as existsSync18, mkdtempSync as mkdtempSync3, rmSync as rmSync4, statSync as statSync2, utimesSync } from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
+import { join as join23 } from "node:path";
+var TargetUnresolved = class extends Error {
+};
+var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
+function inferTarget(args) {
+  const { positionals, values } = args;
+  if (positionals.length || values.commit !== void 0 || values.range !== void 0 || values.uncommitted === true) return args;
+  const git2 = (...cmd) => git(cmd);
+  const picked = (note, target) => {
+    console.log(`No target given: ${note}`);
+    return target;
+  };
+  if (values.staged === true || values.intent !== void 0) {
+    return picked("reviewing uncommitted work.", { positionals: [], values: { ...values, uncommitted: true } });
+  }
+  let dirty;
+  try {
+    dirty = git2("status", "--porcelain", "--untracked-files=normal") !== "";
+  } catch {
+    usageError("reviewkit run start: run it inside the repository to review, or name a target");
+  }
+  let lookup;
+  try {
+    lookup = { ok: true, stdout: gh(["pr", "view", "--json", "number,state,headRefOid,headRefName"], { stderr: "pipe" }) };
+  } catch (error) {
+    lookup = error instanceof ProcError ? { ok: false, stderr: error.stderr, why: error.reason } : { ok: false, stderr: "", why: error.message };
+  }
+  if (lookup.ok) {
+    const found = JSON.parse(lookup.stdout);
+    if (found.state === "OPEN") {
+      const notes = [`reviewing PR #${found.number}, the open PR for branch ${found.headRefName}.`];
+      let unpushed = 0;
+      try {
+        unpushed = Number(git2("rev-list", "--count", `${found.headRefOid}..HEAD`));
+      } catch {
+      }
+      if (unpushed) notes.push(`This branch has ${unpushed} commit${unpushed === 1 ? "" : "s"} the PR doesn't: push to include ${unpushed === 1 ? "it" : "them"}.`);
+      if (dirty) notes.push("You also have uncommitted changes: --uncommitted reviews those.");
+      return picked(notes.join(" "), { positionals: [String(found.number)], values });
+    }
+  } else if (!/no (?:open )?pull requests? found/i.test(lookup.stderr)) {
+    const why = lookup.why;
+    console.warn(`warning: couldn't look up this branch's PR (${why}); looking for local work instead`);
+  }
+  if (dirty) {
+    return picked(
+      'no open PR for this branch, so reviewing uncommitted work. Without --intent "<one line>" it runs at Lite.',
+      { positionals: [], values: { ...values, uncommitted: true } }
+    );
+  }
+  let upstream;
+  try {
+    upstream = git2("symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD");
+  } catch {
+    usageError("reviewkit run start: no open PR for this branch, no uncommitted changes, and origin has no default branch set (`git remote set-head origin --auto`). Name a target: <pr>, --commit, --range or --uncommitted");
+  }
+  let ahead = 0;
+  try {
+    ahead = Number(git2("rev-list", "--count", `${upstream}..HEAD`));
+  } catch {
+  }
+  if (!ahead) usageError(`reviewkit run start: nothing to review: no open PR for this branch, no uncommitted changes, and no commits beyond ${upstream}`);
+  return picked(
+    `no open PR for this branch and no uncommitted changes, so reviewing its ${ahead} commit${ahead === 1 ? "" : "s"} since ${upstream}.`,
+    { positionals: [], values: { ...values, range: `${upstream}..HEAD` } }
+  );
+}
+function parseRange(range) {
+  const ends = range.includes("...") ? null : /^(.+?)\.\.(.+)$/.exec(range);
+  return ends ? { from: ends[1], to: ends[2] } : null;
+}
+function parseCommitLog(log) {
+  return log.split("").map((entry) => entry.replace(/^\n/, "")).filter(Boolean).map((entry) => {
+    const [sha, subject, body] = entry.split("\0");
+    return { sha, subject, body: (body ?? "").trim() };
+  });
+}
+function repositoryUrlOf(remote) {
+  const [host, owner, name] = normaliseRemote(remote).split("/");
+  if (host === "file" || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`);
+  return `https://${host}/${owner}/${name}`;
+}
+function resolveLocal(request, sh, pinned, take = snapshot2) {
+  const rev = (name) => {
+    if (!name || name.startsWith("-")) throw new TargetUnresolved(`${JSON.stringify(name)} is not a commit`);
+    try {
+      return sh("git", ["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`]);
+    } catch {
+      throw new TargetUnresolved(`${name} is not a commit in this repository`);
+    }
+  };
+  let base;
+  let head;
+  let key;
+  let uncommitted;
+  if ("uncommitted" in request) {
+    base = rev(pinned?.base ?? "HEAD");
+    head = pinned ? rev(pinned.head) : take(base, request.staged);
+    key = uncommittedKey(head);
+    uncommitted = { staged: request.staged, ...request.intent ? { intent: request.intent } : {} };
+  } else if ("commit" in request) {
+    head = rev(request.commit);
+    const [, parent] = sh("git", ["rev-list", "--parents", "-n", "1", head]).split(" ");
+    if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`);
+    base = parent;
+    key = commitKey(head);
+  } else {
+    const ends = parseRange(request.range);
+    if (!ends) throw new TargetUnresolved(`--range takes <base>..<head>, not ${JSON.stringify(request.range)}`);
+    head = rev(ends.to);
+    const from = rev(ends.from);
+    try {
+      base = sh("git", ["merge-base", from, head]);
+    } catch {
+      throw new TargetUnresolved(`${ends.from} and ${ends.to} share no history`);
+    }
+    if (base === head) throw new TargetUnresolved(`${request.range} has no commits: ${ends.to} is already in ${ends.from}`);
+    key = rangeKey(base, head);
+  }
+  const commits = uncommitted ? [] : parseCommitLog(sh("git", ["log", "--reverse", "--format=%H%x00%s%x00%b%x1e", `${base}..${head}`]));
+  let remote;
+  try {
+    remote = sh("git", ["remote", "get-url", "origin"]);
+  } catch {
+    throw new TargetUnresolved("this repository has no origin remote; report links need its GitHub repository");
+  }
+  return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {} };
+}
+function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
+  const fixed = "ReviewKit", at3 = "@0 +0000";
+  const run3 = (args, env3) => git(args, { env: env3 });
+  let tree;
+  if (staged && !privateIndex) tree = run3(["write-tree"]);
+  else {
+    const dir = mkdtempSync3(join23(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
+    try {
+      const index = run3(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+      const copy = join23(dir, "index");
+      if (existsSync18(index)) {
+        const stat = statSync2(index);
+        copyFileSync(index, copy);
+        utimesSync(copy, stat.atime, stat.mtime);
+      }
+      const env3 = { ...process.env, GIT_INDEX_FILE: copy };
+      if (!staged) run3(["add", "-A", "--", ":/"], env3);
+      tree = run3(["write-tree"], env3);
+    } finally {
+      rmSync4(dir, { recursive: true, force: true });
+    }
+  }
+  if (tree === run3(["rev-parse", `${parent}^{tree}`])) {
+    throw new TargetUnresolved(staged ? "nothing is staged" : "there are no uncommitted changes");
+  }
+  return run3(["commit-tree", tree, "-p", parent, "-m", `ReviewKit snapshot of ${staged ? "staged" : "uncommitted"} changes`], {
+    ...process.env,
+    GIT_AUTHOR_NAME: fixed,
+    GIT_AUTHOR_EMAIL: "reviewkit@localhost",
+    GIT_AUTHOR_DATE: at3,
+    GIT_COMMITTER_NAME: fixed,
+    GIT_COMMITTER_EMAIL: "reviewkit@localhost",
+    GIT_COMMITTER_DATE: at3
+  });
+}
+var snapshot2 = (parent, staged) => snapshotCommit(parent, staged);
+function viewPr(pr, sh) {
+  return JSON.parse(sh("gh", ["pr", "view", pr, "--json", PR_VIEW_FIELDS]));
+}
+
+// scripts/tui/start.ts
+init_testing();
+init_profiles();
+
+// scripts/review/start-routing.ts
+init_depth();
+init_lite_misses();
+init_runs();
+init_skip_reasons();
+function workspacesTouched(root, candidates, units, head, base) {
+  const headInventory = candidates.length ? workspaceFiles(root, head) : [];
+  const headMap = discoverWorkspaces(root, headInventory, units, head);
+  const headPaths = new Set(headInventory);
+  const baseMap = candidates.some((path) => !headPaths.has(path)) ? discoverWorkspaces(root, workspaceFiles(root, base), units, base) : headMap;
+  return { headPaths, head: headMap, base: baseMap };
+}
+function unitsTouched(candidates, workspaces, rules) {
+  const { headPaths, head, base } = workspaces;
+  const units = [...new Set(candidates.map((path) => workspaceUnit(path, headPaths.has(path) ? head : base)))].sort();
+  const shared = [
+    ...sharedPaths(candidates.filter((path) => headPaths.has(path)), head, rules),
+    ...base === head ? [] : sharedPaths(candidates.filter((path) => !headPaths.has(path)), base, rules)
+  ].sort((a, b) => a.path.localeCompare(b.path));
+  return { units, shared };
+}
+var UNSTATED_LEVEL = "lite";
+function routeRun(input) {
+  const { changes, riskPaths, patterns, renames, units, shared, unstated, defaultLevel, override } = input;
+  const depth = chooseDepth(changes, riskPaths, patterns, unstated ? UNSTATED_LEVEL : override ?? defaultLevel, renames, units, shared);
+  const automatic = chooseDepth(changes, riskPaths, patterns, void 0, renames, units, shared);
+  const routing = { source: unstated || override || defaultLevel ? "override" : "automatic", automatic: automatic.level, reason: automatic.reason };
+  return { depth, automatic, routing };
+}
+function startSkips(input) {
+  const skip = plannedSkips(input.plan, input.effective);
+  if (input.headless) {
+    skip.execute = HEADLESS_NO_PR_CODE;
+    skip.handoff = HEADLESS_PHASE_A;
+  }
+  return skip;
+}
+
+// scripts/tui/start.ts
+var MAX_VALUE = 200;
+var REV = /^[A-Za-z0-9._/~^@{}+:-]+$/;
+var hasControl = (value) => safeText(value) !== value || /[\u0000-\u001F\u007F-\u009F]/.test(value);
+function plainProblem(value, what) {
+  if (!value) return `${what} is empty`;
+  if (value.length > MAX_VALUE) return `${what} is longer than ${MAX_VALUE} characters`;
+  if (hasControl(value)) return `${what} has control or invisible characters`;
+  if (value.startsWith("-")) return `${what} can't start with "-": it would be read as a flag`;
+  return void 0;
+}
+function prProblem(value) {
+  return /^[1-9]\d{0,8}$/.test(value) ? void 0 : "a PR is a number, such as 42";
+}
+function revProblem(value, what = "a commit") {
+  return plainProblem(value, what) ?? (REV.test(value) ? void 0 : `${what} is a revision such as abc1234, HEAD~1 or origin/main, with no spaces or quotes`);
+}
+function rangeProblem(value) {
+  const plain5 = plainProblem(value, "a range");
+  if (plain5) return plain5;
+  const ends = parseRange(value);
+  if (!ends) return "a range is <base>..<head>, such as origin/main..HEAD";
+  return revProblem(ends.from, "its base") ?? revProblem(ends.to, "its head");
+}
+function intentProblem(value) {
+  if (!value.trim()) return void 0;
+  return plainProblem(value.trim(), "the intent") ?? (/[\r\n]/.test(value) ? "the intent is one line" : void 0);
+}
+function excludeGlobProblem(value) {
+  return plainProblem(value, "the glob") ?? (/\s/.test(value) ? "the glob has a space: add one pattern at a time" : excludeProblem(value));
+}
+var isUnstated = (target) => target.kind === "uncommitted" && !target.intent;
+function levelProblem(level, target, purpose) {
+  if (level === "auto") return void 0;
+  const levels = startLevels(purpose);
+  if (!levels.includes(level)) return `${purposeText(purpose)} runs at ${levels.map(levelName).join(", or ")}`;
+  if (isUnstated(target) && level !== UNSTATED_LEVEL) return `uncommitted work without an intent runs at ${levelName(UNSTATED_LEVEL)} only: give a one-line intent with the target`;
+  return void 0;
+}
+function qaProblem(runsApp, target) {
+  if (!runsApp) return NEEDS_RUNNING_THE_APP.replace(/^reviewkit run start: /, "");
+  if (target && isUnstated(target)) return `${TESTING_NAME} on uncommitted work needs a one-line intent: it tests against a stated intent`;
+  return void 0;
+}
+function purposeProblem(purpose, runsApp, target) {
+  return purpose === TESTING_PURPOSE ? qaProblem(runsApp, target) : void 0;
+}
+var PURPOSE_DETAILS = {
+  [DEFAULT_PURPOSE]: { label: "Code review", details: "Problems in the code: findings ready to paste as PR comments." },
+  [TESTING_PURPOSE]: { label: TESTING_NAME, details: "Plans test cases, tries the riskiest on a private copy of the app, and leaves a checklist for what only a person can check. No code review." }
+};
+function purposeOptions(runsApp, target) {
+  return PURPOSES.map((purpose) => {
+    const problem = purposeProblem(purpose, runsApp, target);
+    return { id: purpose, label: PURPOSE_DETAILS[purpose].label, details: [PURPOSE_DETAILS[purpose].details], ...problem ? { disabled: problem } : {} };
+  });
+}
+var purposeFor = (purpose, runsApp, target) => purposeProblem(purpose, runsApp, target) ? DEFAULT_PURPOSE : purpose;
+var fullProblem = (target) => target.kind === "pr" ? void 0 : "commits, ranges and uncommitted work are always reviewed whole";
+function fixedLevel(target, purpose) {
+  if (isUnstated(target)) return { level: UNSTATED_LEVEL, why: "uncommitted work without an intent" };
+  const level = purposeDefinition(purpose).defaultLevel;
+  const others = startLevels(purpose).filter((other) => other !== level);
+  if (level) return { level, why: `${purposeText(purpose)} runs at ${levelName(level)}${others.length ? ` unless you pick ${others.map(levelName).join(" or ")}` : ""}` };
+  return void 0;
+}
+function startArgv(choice) {
+  const { target, level, purpose, full, existing, exclude } = choice;
+  const fail = (problem) => {
+    throw new Error(`can't start: ${problem}`);
+  };
+  const check2 = (problem) => {
+    if (problem) fail(problem);
+  };
+  const argv = ["run", "start"];
+  switch (target.kind) {
+    case "pr":
+      check2(prProblem(String(target.pr)));
+      argv.push(String(target.pr));
+      break;
+    case "commit":
+      check2(revProblem(target.rev));
+      argv.push("--commit", target.rev);
+      break;
+    case "range":
+      check2(rangeProblem(target.range));
+      argv.push("--range", target.range);
+      break;
+    case "uncommitted":
+      argv.push("--uncommitted");
+      if (target.staged) argv.push("--staged");
+      if (target.intent !== void 0) {
+        check2(intentProblem(target.intent));
+        if (target.intent.trim()) argv.push("--intent", target.intent.trim());
+      }
+      break;
+    default:
+      fail("unknown target");
+  }
+  if (level !== "auto") {
+    if (!LEVELS.includes(level)) fail(`unknown level ${String(level)}`);
+    check2(levelProblem(level, target, purpose));
+    argv.push(`--${level}`);
+  }
+  const { flag } = purposeDefinition(purpose);
+  if (purpose === TESTING_PURPOSE) {
+    const intent = target.kind === "uncommitted" ? target.intent?.trim() || void 0 : void 0;
+    check2(testingOptionProblem({ level: level === "auto" ? void 0 : level, startsAt: startLevels(TESTING_PURPOSE), uncommitted: target.kind === "uncommitted", intent }));
+  }
+  if (flag) argv.push(`--${flag}`);
+  if (full) {
+    check2(fullProblem(target));
+    argv.push("--full");
+  }
+  if (existing === "join") argv.push("--join");
+  else if (existing === "replace") argv.push("--replace");
+  for (const glob of exclude) {
+    check2(excludeGlobProblem(glob));
+    argv.push("--exclude", glob);
+  }
+  for (const [i, arg] of argv.entries()) {
+    const isValue = i >= 2 && !/^--[a-z-]+$/.test(arg);
+    if (isValue && arg.startsWith("-")) fail(`${JSON.stringify(arg)} would be read as a flag`);
+  }
+  return argv;
+}
+var NOT_YET = "ReviewKit runs only a PR's code review itself until #161 (reviewkit review <N> --headless)";
+function headlessArgv(choice) {
+  startArgv(choice);
+  const { target, level, purpose, full, existing, exclude } = choice;
+  const fail = (problem) => {
+    throw new Error(`can't start: ${problem}`);
+  };
+  if (target.kind !== "pr") return fail(`${NOT_YET}: a ${target.kind === "uncommitted" ? "review of uncommitted work" : `${target.kind}'s review`} can't run yet`);
+  if (purpose !== DEFAULT_PURPOSE) fail(`${NOT_YET}: a ${purposeText(purpose)} can't run yet`);
+  if (exclude.length) fail("a headless review takes no excludes for one run: put them in the project's config");
+  if (existing !== "refuse") fail("a headless review never joins or replaces a run: cancel the one going first");
+  return ["review", String(target.pr), "--headless", ...level === "auto" ? [] : [`--${level}`], ...full ? ["--full"] : []];
+}
+function shellQuote(arg) {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) && !arg.startsWith("=") ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
+}
+function commandRows(command, width) {
+  const size = Math.max(1, width);
+  const rows = [];
+  for (let at3 = 0; at3 < command.length; at3 += size) rows.push(command.slice(at3, at3 + size));
+  return rows.length ? rows : [""];
+}
+var commandLine = (argv) => ["reviewkit", ...argv].map(shellQuote).join(" ");
+function targetText(target) {
+  switch (target.kind) {
+    case "pr":
+      return `PR #${target.pr}`;
+    case "commit":
+      return `commit ${target.rev}`;
+    case "range":
+      return `range ${target.range}`;
+    case "uncommitted":
+      return `${target.staged ? "staged" : "uncommitted"} changes${target.intent?.trim() ? `: "${target.intent.trim()}"` : ""}`;
+  }
+}
+var levelText = (level) => level === "auto" ? "Automatic" : levelName(level);
+var purposeText = (purpose) => purposeDefinition(purpose).label ?? "code review";
+var tokens2 = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1e3))}k`;
+function estimateText(estimate) {
+  const basis = estimate.basis === "total" && !estimate.samples ? "a rough guess" : `${estimate.samples} past review${estimate.samples === 1 ? "" : "s"}`;
+  const cost = estimate.cost?.amount != null ? ` \xB7 ~${formatAmount(estimate.cost.amount)} ${estimate.cost.currency}` : "";
+  return `~${tokens2(estimate.inputTokens)} tokens \xB7 ${basis}${cost}${estimate.confirm ? " \xB7 asks first" : ""}`;
+}
+
+// scripts/tui/screens/StartWizard.tsx
 var import_jsx_runtime14 = __toESM(require_jsx_runtime(), 1);
 var STEPS = ["what", "which", "purpose", "level", "confirm"];
 var KIND_OF = { pr: 0, commit: 1, range: 1, uncommitted: 2 };
-var EXISTING = ["refuse", "join", "replace"];
-var EXISTING_TEXT = { refuse: "stop and say so (default)", join: "join it (--join)", replace: "replace it (--replace)" };
 var previewInput = (choice) => ({
   target: choice.target.kind === "uncommitted" ? { kind: "uncommitted", staged: choice.target.staged } : choice.target,
   purpose: choice.purpose,
@@ -41474,10 +41445,9 @@ var FIELD = {
   pr: { ask: "PR number", check: prProblem },
   commit: { ask: "Commit (a SHA, HEAD~1, a branch)", check: (text2) => revProblem(text2) },
   range: { ask: "Range <base>..<head>", check: rangeProblem },
-  intent: { ask: "What it is for, one line (enter alone: Lite only)", check: intentProblem },
-  exclude: { ask: "Leave out files matching (a glob such as vendor/**)", check: excludeGlobProblem }
+  intent: { ask: "What it is for, one line (enter alone: Lite only)", check: intentProblem }
 };
-function StartWizard({ starter, width, height, onBack, onStarted }) {
+function StartWizard({ starter, width, height, onBack }) {
   const { exit } = useApp();
   const { active, copy } = useShell();
   const [toast, setShownToast] = (0, import_react46.useState)();
@@ -41494,8 +41464,8 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const [purpose, setPurpose] = (0, import_react46.useState)(DEFAULT_PURPOSE);
   const [level, setLevel] = (0, import_react46.useState)("auto");
   const [full, setFull] = (0, import_react46.useState)(false);
-  const [existing, setExisting] = (0, import_react46.useState)("refuse");
-  const [exclude, setExclude] = (0, import_react46.useState)([]);
+  const existing = "refuse";
+  const exclude = [];
   const [advanced, setAdvanced] = (0, import_react46.useState)(false);
   const [showCommand, setShowCommand] = (0, import_react46.useState)(false);
   const [commandTop, setCommandTop] = (0, import_react46.useState)(0);
@@ -41507,7 +41477,6 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     setShownPrompt(next);
   };
   const [previews, setPreviews] = (0, import_react46.useState)({});
-  const [outcome, setOutcome] = (0, import_react46.useState)();
   const [runsApp] = (0, import_react46.useState)(() => starter.runsApp());
   const abort = (0, import_react46.useRef)(new AbortController());
   const lastRow = (0, import_react46.useRef)(0);
@@ -41554,7 +41523,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   let argv;
   let argvProblem;
   try {
-    argv = choice && startArgv(choice);
+    argv = choice && headlessArgv(choice);
   } catch (error) {
     argvProblem = error.message;
   }
@@ -41690,12 +41659,10 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     if (step === "confirm") {
       const fullWhy = target && fullProblem(target);
       return [
-        { id: "start", label: "Start the review", details: argvProblem ? [argvProblem] : ["Runs the command below, then says how to hand the run to your agent."], ...argvProblem ? { disabled: argvProblem } : {} },
-        { id: "advanced", label: `${advanced ? GLYPH.open : GLYPH.closed} Advanced`, note: advanced ? void 0 : "exclude files, full review, a run already going" },
+        { id: "start", label: "Copy the review command", details: argvProblem ? [argvProblem] : ["Copies the command below: run it in a terminal in this repository. It runs the review to its report, and history follows it here."], ...argvProblem ? { disabled: argvProblem } : {} },
+        { id: "advanced", label: `${advanced ? GLYPH.open : GLYPH.closed} Advanced`, note: advanced ? void 0 : "full review" },
         ...advanced ? [
-          { id: "exclude", label: "  Exclude", note: exclude.length ? exclude.join(" ") : "none", details: ["enter adds a glob; x removes the last. Added to the project's own exclude, for this run only."] },
-          { id: "full", label: "  Full review", note: full ? "on (--full)" : "off", details: ["A reviewed PR gets only the commits since its last finished review; --full reviews all of it again."], ...fullWhy ? { disabled: fullWhy } : {} },
-          { id: "existing", label: "  A run already going", note: EXISTING_TEXT[existing], details: ["For the same head of this change. Replace only once you know its agent has stopped."] }
+          { id: "full", label: "  Full review", note: full ? "on (--full)" : "off", details: ["A reviewed PR gets only the commits since its last finished review; --full reviews all of it again."], ...fullWhy ? { disabled: fullWhy } : {} }
         ] : []
       ];
     }
@@ -41703,32 +41670,12 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   })();
   const at3 = Math.min(cursor, Math.max(0, options.length - 1));
   const selected = options[at3];
-  const begin = () => {
-    if (!argv) return;
-    go("starting");
-    starter.start(argv).then(
-      (result) => {
-        setOutcome(result);
-        go("done");
-      },
-      (error) => {
-        setOutcome({ code: 1, stdout: "", stderr: "", error: safeText(error.message) });
-        go("done");
-      }
-    );
-  };
-  const started = outcome && outcome.code === 0 ? startedRun(outcome.stdout) : void 0;
   const copyCommand = () => {
-    if (step === "done" && started) {
-      const text3 = `${nextSteps(started.id).map((line) => line.trim()).join("\n")}
-`;
-      return setToast({ text: copiedMessage(`how to hand run ${started.id} to your agent`, copy(text3, `reviewkit-${started.id}-next.txt`)), tone: "good" });
-    }
-    if (!argv) return setToast({ text: "Nothing to copy yet: pick a target first." });
-    setToast({ text: copiedMessage("the command", copy(`${commandLine(argv)}
-`, "reviewkit-run-start.txt")), tone: "good" });
+    if (!argv) return setToast({ text: argvProblem ? safeText(argvProblem) : "Nothing to copy yet: pick a target first.", tone: argvProblem ? "warn" : void 0 });
+    setToast({ text: `${copiedMessage("the review command", copy(`${commandLine(argv)}
+`, "reviewkit-review.txt"))}: run it in a terminal in this repository`, tone: "good" });
   };
-  const canCopy = Boolean(argv) || Boolean(step === "done" && started);
+  const canCopy = Boolean(argv);
   const choose = () => {
     if (!selected || selected.disabled) return;
     if (step === "what") {
@@ -41762,11 +41709,9 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       return go("confirm");
     }
     if (step === "confirm") {
-      if (selected.id === "start") return begin();
+      if (selected.id === "start") return copyCommand();
       if (selected.id === "advanced") return setAdvanced((open) => !open);
-      if (selected.id === "exclude") return setPrompt({ field: "exclude", ask: FIELD.exclude.ask, text: "" });
       if (selected.id === "full") return setFull((on) => !on);
-      if (selected.id === "existing") return setExisting((now2) => EXISTING[(EXISTING.indexOf(now2) + 1) % EXISTING.length]);
     }
   };
   const submit = (entry) => {
@@ -41778,7 +41723,6 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     if (entry.field === "commit") return pickTarget({ kind: "commit", rev: text3 });
     if (entry.field === "range") return pickTarget({ kind: "range", range: text3 });
     if (entry.field === "intent") return pickTarget({ kind: "uncommitted", staged: entry.staged === true, ...text3 ? { intent: text3 } : {} });
-    if (entry.field === "exclude" && !exclude.includes(text3)) setExclude([...exclude, text3]);
   };
   use_input_default((input, key) => {
     if (help) return;
@@ -41791,7 +41735,6 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       if (next !== void 0) setPrompt({ ...now2, text: next, error: void 0 });
       return;
     }
-    if (step === "starting") return;
     if (input === "?") return setHelp(true);
     if (showCommand) {
       if (input === "q") return exit();
@@ -41799,15 +41742,6 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       if (input === "v" || key.escape || key.return) return setShowCommand(false);
       if (input === "j" || key.downArrow) return setCommandTop((top) => Math.min(top + 1, lastRow.current));
       if (input === "k" || key.upArrow) return setCommandTop((top) => Math.max(0, top - 1));
-      return;
-    }
-    if (step === "done") {
-      if (input === "c") return copyCommand();
-      if (input === "q") return exit();
-      if (key.return && started) return onStarted(started.id);
-      if (key.escape || key.return) return go("confirm");
-      if (input === "j" || key.downArrow) return setCursor((c) => Math.min(c + 1, lastRow.current));
-      if (input === "k" || key.upArrow) return setCursor((c) => Math.max(0, c - 1));
       return;
     }
     if (filtering) {
@@ -41840,21 +41774,19 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     }
     if (input === "j" || key.downArrow) return setCursor(Math.min(at3 + 1, options.length - 1));
     if (input === "k" || key.upArrow) return setCursor(Math.max(at3 - 1, 0));
-    if (input === "x" && step === "confirm" && selected?.id === "exclude") return setExclude(exclude.slice(0, -1));
     if (key.return || input === " ") return choose();
   }, { isActive: active });
-  if (help) return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(KeyHelp, { screen: "start", width, height, hide: step === "confirm" && selected?.id === "exclude" ? [] : ["x"], onClose: () => setHelp(false) });
+  if (help) return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(KeyHelp, { screen: "start", width, height, hide: ["x"], onClose: () => setHelp(false) });
   const body = shellBody(width, height, false);
   const W = Math.max(10, Math.min(COLUMN, body.width - 4));
   const compact = body.height < 16;
   const stepIndex = STEPS.indexOf(step);
   const summary = [
     target ? targetText(target) : void 0,
-    stepIndex > 2 || step === "starting" || step === "done" ? purposeText(purpose) : void 0,
-    step === "confirm" || step === "starting" || step === "done" ? levelText(level) : void 0
+    stepIndex > 2 ? purposeText(purpose) : void 0,
+    step === "confirm" ? levelText(level) : void 0
   ].filter(Boolean).join(" \xB7 ");
-  const ok = outcome?.code === 0;
-  const question = step === "done" && outcome ? { text: started ? `${TONE_GLYPH.good} ${started.joined ? "Joined" : "Started"} run ${started.id}` : ok ? `${TONE_GLYPH.warn} run start made no run` : `${TONE_GLYPH.bad} run start refused (exit ${outcome.code})`, color: started ? TONE.good : ok ? TONE.warn : TONE.bad } : { text: QUESTION[step === "which" ? `which:${kind}` : step] ?? "", color: void 0 };
+  const question = { text: QUESTION[step === "which" ? `which:${kind}` : step] ?? "", color: void 0 };
   const info = [];
   const footnote = [];
   let changed;
@@ -41895,21 +41827,6 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     lastRow.current = Math.max(0, rows.length - 1);
     const top = Math.min(commandTop, lastRow.current);
     focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (compact ? 6 : 10)) - 1)];
-  } else if (step === "starting") {
-    for (const [i, line] of wrap("run start fetches a PR first, captures the diff, routes it and writes the run's workspace. It takes a few seconds; nothing reviews it yet.", W).entries()) text2(`about:${i}`, line, MUTED);
-  } else if (step === "done" && outcome) {
-    if (started) {
-      for (const [n, entry] of nextSteps(started.id, { waiting: /Confirmation required/.test(outcome.stdout) }).entries()) {
-        const command = entry.startsWith("  ");
-        for (const [w, line] of wrap(entry.trim(), W - (command ? 4 : 0)).entries()) text2(`next:${n}:${w}`, `${command ? "    " : ""}${line}`, command ? ACCENT : void 0);
-      }
-      text2("gap2", " ");
-    }
-    const printed = [outcome.error, outcome.stderr, outcome.stdout].filter(Boolean).join("\n").trim();
-    for (const [i, line] of printed.split("\n").flatMap((l) => wrap(l, W)).entries()) text2(`out:${i}`, line, started ? MUTED : void 0);
-    lastRow.current = Math.max(0, rows.length - 1);
-    const top = Math.min(cursor, lastRow.current);
-    focus = [top, Math.min(rows.length - 1, top + Math.max(1, body.height - (compact ? 6 : 10)) - 1)];
   } else {
     const spaced = step !== "which" && !compact && body.height >= options.length * 2 + 17;
     if (spaced) rows.push({ key: "gap:top", node: null });
@@ -41949,7 +41866,7 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
   const commandRoom = Math.max(1, Math.min(3, body.height - (compact ? 6 : 14)));
   const room = allCommandRows.length > commandRoom ? Math.max(2, commandRoom) : commandRoom;
   const elided = allCommandRows.length > room;
-  const showCommandBlock = !showCommand && (step === "confirm" || step === "starting");
+  const showCommandBlock = !showCommand && step === "confirm";
   const commandLines = showCommand ? [truncate(`the whole command, above: ${allCommandRows.length} rows`, W)] : !showCommandBlock ? [] : !commandText ? argvProblem ? [truncate(argvProblem, W)] : [] : elided ? [...allCommandRows.slice(0, room - 1), truncate(`\u2026 ${allCommandRows.length - room + 1} more row${allCommandRows.length - room + 1 === 1 ? "" : "s"}: v shows the whole command`, W)] : allCommandRows;
   const promptRows = prompt ? [
     { key: "p:ask", node: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: prompt.ask }) },
@@ -41966,13 +41883,13 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
     filtering ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { inverse: true, children: " " }) : null,
     /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, children: filtering ? "   enter keep \xB7 esc clear" : "   esc clears it" })
   ] }) : null;
-  const stepper = STEPS.map((name, i) => ({ name, i, here: name === step, past: stepIndex > i || step === "starting" || step === "done" }));
+  const stepper = STEPS.map((name, i) => ({ name, i, here: name === step, past: stepIndex > i }));
   const above = (compact ? 0 : 3) + 1 + (summary && step !== "confirm" ? 1 : 0) + (step === "confirm" && info.length ? 1 : 0) + info.length + (filterRow ? 1 : 0) + (compact ? 0 : 1);
   const below = (footnote.length && !compact ? footnote.length + 1 : 0) + (promptRows.length ? promptRows.length + 1 : 0) + (commandLines.length ? commandLines.length + (showCommand ? 0 : compact ? 1 : 2) : 0);
   const listHeight = Math.max(1, Math.min(rows.length, body.height - above - below));
-  const statusKeys = prompt ? ["enter ok", "esc cancel"] : showCommand ? HELP.startCommand : step === "done" ? started ? HELP.startDone : HELP.startFailed : step === "which" ? HELP.startWhich : HELP.start;
+  const statusKeys = prompt ? ["enter ok", "esc cancel"] : showCommand ? HELP.startCommand : step === "which" ? HELP.startWhich : HELP.start;
   const statusHide = [
-    ...prompt || showCommand || step === "done" ? [] : step === "which" ? [...kind === "commits" ? [] : ["space"], ...kind === "uncommitted" ? ["/"] : []] : [...step === "confirm" && selected?.id === "exclude" ? [] : ["x"], ...elided ? [] : ["v"]],
+    ...prompt || showCommand ? [] : step === "which" ? [...kind === "commits" ? [] : ["space"], ...kind === "uncommitted" ? ["/"] : []] : ["x", ...elided ? [] : ["v"]],
     ...canCopy ? [] : ["c"]
   ];
   return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
@@ -41981,15 +41898,14 @@ function StartWizard({ starter, width, height, onBack, onStarted }) {
       width,
       height,
       crumb: "new review",
-      mode: prompt ? "TYPE" : filtering ? "FILTER" : step === "starting" ? "STARTING" : step === "done" ? "DONE" : "START",
+      mode: prompt ? "TYPE" : filtering ? "FILTER" : "START",
       keys: statusKeys,
       hide: statusHide,
-      statusLeft: step === "starting" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, children: "run start is working\u2026" }) : void 0,
       toast,
       typing: Boolean(prompt) || filtering,
       commands: [
-        ...canCopy ? [{ id: "copy-command", label: step === "done" && started ? "Copy how to hand the run to your agent" : "Copy the command", key: "c", run: copyCommand }] : [],
-        ...argv && step !== "done" ? [{ id: "command", label: "Show the whole command", key: "v", run: () => {
+        ...canCopy ? [{ id: "copy-command", label: "Copy the review command", key: "c", run: copyCommand }] : [],
+        ...argv ? [{ id: "command", label: "Show the whole command", key: "v", run: () => {
           setCommandTop(0);
           setShowCommand(true);
         } }] : []
@@ -42050,8 +41966,7 @@ var QUESTION = {
   "which:uncommitted": "Which changes?",
   purpose: "Code review, or QA?",
   level: "How deep should it go?",
-  confirm: "Ready to start",
-  starting: "Starting the run\u2026"
+  confirm: "Ready to review"
 };
 
 // scripts/tui/screens/Usage.tsx
@@ -43196,25 +43111,10 @@ function previewInChild2(root, input, signal, bundle = tuiBundle(), timeoutMs = 
     }
   });
 }
-var RUN_START_WAITING = waitingMessage(["run start"]);
-var START_TIMEOUT_MS = 30 * 6e4;
-function runCli(root, argv, signal, bundle = cliBundle(), timeoutMs = START_TIMEOUT_MS) {
-  return runGroup(
-    process.execPath,
-    ["--disable-warning=ExperimentalWarning", bundle, ...argv],
-    { cwd: root, env: withoutSession(process.env), signal, timeoutMs, killOnExit: false, label: argv.slice(0, 2).join(" ") }
-  ).then(({ code, stdout, stderr, error, stopped }) => {
-    const name = `reviewkit ${argv.slice(0, 2).join(" ")}`;
-    if (stopped) return { code: code || 1, stdout, stderr: [stderr.trimEnd(), `${name} ${stopped}`].filter(Boolean).join("\n") };
-    const failed = error?.message ?? (code === 0 ? void 0 : `${name} exited with ${code ?? "a signal"}`);
-    return { code: code === 0 ? 0 : code || 1, stdout, stderr: stderr || (failed && !stdout ? failed : "") };
-  });
-}
 function openStarter(root) {
   return {
     runsApp: () => projectRunsApp(root),
     preview: (input, signal) => previewInChild2(root, input, signal),
-    start: (argv, signal) => runCli(root, argv, signal),
     targets: (signal) => readTargets(root, signal)
   };
 }
@@ -43227,13 +43127,6 @@ function safeStarter(starter) {
     preview: (input, signal) => {
       try {
         return starter.preview(input, signal).then(sanitize, clean2);
-      } catch (error) {
-        return Promise.reject(new Error(safeText(error.message)));
-      }
-    },
-    start: (argv, signal) => {
-      try {
-        return starter.start(argv, signal).then(sanitize, clean2);
       } catch (error) {
         return Promise.reject(new Error(safeText(error.message)));
       }
@@ -43552,20 +43445,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           onBack: back(() => {
             list2();
             setStack([{ name: "picker" }]);
-          }),
-          onStarted: (id) => {
-            list2();
-            let pr;
-            try {
-              pr = source.progress(id).run.pr;
-            } catch {
-            }
-            const target = pr === void 0 ? void 0 : load(pr);
-            const instead = (next) => setStack((all) => [...all.slice(0, -1).filter((s) => s.name !== next.name), next]);
-            if (pr === void 0 || !target) return instead({ name: "picker" });
-            lastReview.current = pr;
-            instead({ name: "run", pr, tab: STAGES3, run: id });
-          }
+          })
         }
       );
     }

@@ -9,7 +9,6 @@ import type { RunState, Stage, StageState } from '../review/runs'
 import { formatTokens } from '../review/usage-format'
 import type { Tone } from './model'
 import type { RunSummary } from './source'
-import { resumeLines } from './start'
 
 export interface StageProgress {
   stage: Stage
@@ -78,9 +77,9 @@ export interface RunProgress {
   /** What it waits for, in words ("hand-off pending"), when the CLI recorded it (#153). */
   waitingReason?: string
   /**
-   * Active and interactive, with no agent session holding it and no stage ever
-   * begun: `run start` (the TUI's wizard, or a terminal) set it up and nobody
-   * has resumed it yet. Nothing will move until an agent does.
+   * Active and interactive, with no session holding it and no stage ever
+   * begun: `run start` set it up, and nothing runs it (until #161, only the
+   * headless launcher runs a review). Nothing will move.
    */
   unclaimed?: boolean
   disposition?: string
@@ -230,7 +229,7 @@ function stateLine(progress: RunProgress, now: number): { text: string; tone: To
     case 'preparing':
       return { text: `Preparing the workspace · ${elapsed}`, tone: 'accent' }
     case 'active':
-      if (progress.unclaimed) return { text: `Not started: no agent is running this review yet · ${elapsed}`, tone: 'warn' }
+      if (progress.unclaimed) return { text: `Not started: nothing runs this review · ${elapsed}`, tone: 'warn' }
       if (progress.activity === 'draft') return { text: `Headless draft ready; finish it from an agent session · ${elapsed}`, tone: 'accent' }
       if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}, in the agent session · ${elapsed}`, tone: 'warn' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
@@ -276,15 +275,15 @@ export const REVERT_TONE: Record<RevertState, Tone | 'muted' | 'accent'> = {
 }
 
 /**
- * What to do about a run no agent has picked up: the TUI only follows a
- * review, so say at once how to hand it to an agent rather than look busy.
+ * What to do about a run nothing runs: the TUI only follows a review, so say
+ * at once that nothing will start rather than look busy. Until #161, only
+ * the headless launcher runs a review, and only a PR's.
  */
 export function unclaimedLines(progress: RunProgress): string[] {
   if (progress.state !== 'active' || !progress.unclaimed) return []
   return [
-    'No agent session has picked this run up, so no stage will start: this screen only follows a review, an agent runs it. In the repository, ask your agent to resume it (R copies the line):',
-    ...resumeLines(progress.run.id).map((line) => line.trim()),
-    'x cancels it instead, keeping its work.',
+    `Nothing runs this review, so no stage will start: this screen only follows a review. ReviewKit runs a PR's review with reviewkit review ${progress.run.pr > 0 ? progress.run.pr : '<N>'} --headless until #161.`,
+    'x cancels it, keeping its work.',
   ]
 }
 
@@ -292,8 +291,8 @@ export function unclaimedLines(progress: RunProgress): string[] {
 export function deliveredLines(progress: RunProgress): string[] {
   if (progress.state !== 'active' || !progress.run.deliveredAt) return []
   return [progress.waitingReason
-    ? `Closeout needs you for ${progress.waitingReason}: answer in your agent (R copies how to resume it), or say "--finish" there later.`
-    : 'Only closeout is left: F finishes it if nothing needs you; R copies how to resume it in your agent.']
+    ? `Closeout waits for ${progress.waitingReason}. x cancels it, keeping its work.`
+    : 'Only closeout is left: F finishes it.']
 }
 
 /**

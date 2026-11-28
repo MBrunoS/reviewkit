@@ -22,7 +22,6 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const starter: Starter = {
   runsApp: () => false,
   preview: () => new Promise(() => {}),
-  start: () => new Promise(() => {}),
 }
 
 function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], active = [] as RunSummary[], withStarter = true } = {}) {

@@ -1,15 +1,15 @@
 /**
  * The start wizard's model (#124): what a person picks (target, purpose,
- * level, and the advanced options), checked and turned into the arguments of
- * `reviewkit run start`. Pure: no terminal, no git, no database.
+ * level, and the advanced options), checked as `reviewkit run start` would
+ * check them, and turned into the command that runs the review:
+ * `reviewkit review <N> --headless` for a PR's code review, the only review
+ * ReviewKit runs itself until #161. Pure: no terminal, no git, no database.
  *
- * The wizard never builds a shell line. It runs the CLI with `startArgv`'s
- * array, so nothing typed is ever parsed by a shell, and `commandLine` only
- * shows that array, quoted, so it can be copied into a shell as it is.
+ * The wizard never runs a shell line. `commandLine` only shows the argument
+ * array, quoted, so it can be copied into a shell as it is.
  */
 import { LEVELS, levelName, type ReviewLevel } from '../review/depth'
 import { excludeProblem } from '../review/paths'
-import { parseRunId } from '../review/runs'
 import { formatAmount } from '../review/rates'
 import { parseRange } from '../review/start-target'
 import { NEEDS_RUNNING_THE_APP, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from '../review/testing'
@@ -42,7 +42,7 @@ export interface StartChoice {
 
 /** The commands the wizard runs, by COMMAND_REGISTRY name. Only commands a person types (`audience: 'user'`); a test checks it. */
 export const WIZARD_ACTIONS = [
-  { command: 'run start', does: 'start the run the wizard shows' },
+  { command: 'review', does: 'the review the wizard shows, copied to run in a terminal' },
 ] as const
 
 /** A value typed into the wizard that can't go into the command, and why; undefined when it can. */
@@ -206,6 +206,26 @@ export function startArgv(choice: StartChoice): string[] {
   return argv
 }
 
+/** Why ReviewKit can't run reviews other than a PR's code review by itself: until #161, only the headless launcher runs one. */
+export const NOT_YET = 'ReviewKit runs only a PR\'s code review itself until #161 (reviewkit review <N> --headless)'
+
+/**
+ * The command that runs this choice's review, as an array: `['review', N,
+ * '--headless', …]`. Throws when a value fails run start's checks, or when
+ * the review is one ReviewKit can't run itself yet (a commit, a range,
+ * uncommitted work, QA, excludes for this run, joining or replacing a run).
+ */
+export function headlessArgv(choice: StartChoice): string[] {
+  startArgv(choice)
+  const { target, level, purpose, full, existing, exclude } = choice
+  const fail = (problem: string): never => { throw new Error(`can't start: ${problem}`) }
+  if (target.kind !== 'pr') return fail(`${NOT_YET}: a ${target.kind === 'uncommitted' ? 'review of uncommitted work' : `${target.kind}'s review`} can't run yet`)
+  if (purpose !== DEFAULT_PURPOSE) fail(`${NOT_YET}: a ${purposeText(purpose)} can't run yet`)
+  if (exclude.length) fail('a headless review takes no excludes for one run: put them in the project\'s config')
+  if (existing !== 'refuse') fail('a headless review never joins or replaces a run: cancel the one going first')
+  return ['review', String(target.pr), '--headless', ...(level === 'auto' ? [] : [`--${level}`]), ...(full ? ['--full'] : [])]
+}
+
 /** An argument as a POSIX shell reads it: bare when it is plain, else in single quotes. */
 export function shellQuote(arg: string): string {
   // `~` and `^` are quoted too (zsh's EXTENDED_GLOB reads them), and a leading `=` (zsh's `=cmd` expansion).
@@ -226,12 +246,6 @@ export function commandRows(command: string, width: number): string[] {
 /** The exact command the wizard runs, as a person would type it. */
 export const commandLine = (argv: string[]): string => ['reviewkit', ...argv].map(shellQuote).join(' ')
 
-/** The run `run start` started or joined, from its first line (`PR #7 → run 7-2, workspace …`), or undefined. */
-export function startedRun(stdout: string): { id: string; joined: boolean } | undefined {
-  const match = /→ (joined )?run (\S+?), workspace /.exec(stdout)
-  return match && parseRunId(match[2]) ? { id: match[2], joined: Boolean(match[1]) } : undefined
-}
-
 /** The target in a few words, before the preview names it. */
 export function targetText(target: TargetChoice): string {
   switch (target.kind) {
@@ -244,33 +258,6 @@ export function targetText(target: TargetChoice): string {
 
 export const levelText = (level: 'auto' | ReviewLevel): string => (level === 'auto' ? 'Automatic' : levelName(level))
 export const purposeText = (purpose: Purpose): string => purposeDefinition(purpose).label ?? 'code review'
-
-/**
- * What to do once `run start` has made the run. It only sets the run up: an
- * agent drives its stages, in Claude Code or Codex, and asks the questions
- * along the way (confirmation, the budget, the hand-off). The review skill
- * takes over a run nobody owns when asked to resume it (references/resume.md).
- */
-export function nextSteps(id: string, { waiting }: { waiting?: boolean } = {}): string[] {
-  return [
-    `Run ${id} is set up, and nothing reviews it yet: an agent session does the review. In the repository, ask your agent to resume it:`,
-    ...resumeLines(id),
-    ...(waiting ? ['The run waits for you to confirm its estimate: the agent asks before any stage begins.'] : []),
-    'Run progress follows it here while the agent works. To cancel it instead: reviewkit run cancel ' + id,
-  ]
-}
-
-/**
- * How to hand a run back to an agent: the line to give it in Claude Code and
- * in Codex. Resuming is the review skill's (an agent command), so the TUI
- * only shows and copies this.
- */
-export function resumeLines(id: string): string[] {
-  return [
-    `  Claude Code: /reviewkit:review resume run ${id}   (/review with a manual install)`,
-    `  Codex: $review resume run ${id}`,
-  ]
-}
 
 const tokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1e3))}k`)
 

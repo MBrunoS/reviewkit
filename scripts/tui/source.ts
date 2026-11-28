@@ -295,9 +295,9 @@ function revertSetting(): boolean {
   }
 }
 
-/** An interactive run still going that no agent session holds and that has never begun a stage: set up, and waiting for an agent to resume it. */
+/** An interactive run still going that has never begun a stage: set up, and nothing runs it (until #161, only the headless launcher runs a review). */
 const unclaimed = (run: Run, state: string, stages: ReturnType<typeof stagesOf>): boolean =>
-  state === 'active' && run.mode === 'interactive' && !run.coordinatorSession && !stages.some((s) => s.startedAt)
+  state === 'active' && run.mode === 'interactive' && !stages.some((s) => s.startedAt)
 
 /** A run's progress, read from the database: what `status <run>` shows, `assess` for the budget (never `checkpoint`, which writes), and the revert check. */
 export function progressOf(db: Db, run: Run, measured: number | null | undefined, settingOn: boolean): RunProgress {
