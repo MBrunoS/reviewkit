@@ -27,7 +27,7 @@ import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import { OUTPUT, STAGES as RUN_STAGES } from './runs'
 import { NON_PR_KEY } from './target'
-import { APPLY_PATCH, EXEC_CMD, jsLiteral, programAt, programOf, shellCommands, shellLine, writesOf } from './shell'
+import { APPLY_PATCH, EXEC_CMD, jsLiteral, programAt, programOf, SHELL, shellCommands, shellLine, writesOf } from './shell'
 
 export const RUN_STEM = String.raw`(?:\d+|${NON_PR_KEY})`
 export const RUN_ID = String.raw`${RUN_STEM}-\d+`
@@ -139,7 +139,8 @@ const SPAWN = /^(?:Task|Agent|spawn_agent)$/
 const SPAWNED = ['prompt', 'message']
 /** A line a matcher could read: a CLI command, the workspace, a skill, a close-out. */
 const MARKER = new RegExp(String.raw`${CLI}\s|\.review/|skills/review-|review/context\.ts|check(?:-|\s+)report|cleanup`)
-const SHELL = /^(?:ba|z|da|k)?sh$/
+/** How deep `keptCommand` follows heredocs that shells run: past it, a body keeps its marker lines only. */
+const NESTING = 8
 
 /** The lines of `text` a matcher could read, each with its newline: what a subagent prompt or a heredoc keeps. */
 function markerLines(text: string): string {
@@ -160,7 +161,7 @@ function markerLines(text: string): string {
  *   - `printf` and `echo` writing into a file keep no arguments but those a
  *     matcher could read, unless the file is one a rule reads.
  */
-export function keptCommand(line: string): string {
+export function keptCommand(line: string, depth = 0): string {
   if (!line.includes('<<') && !/\b(?:printf|echo)\b/.test(line)) return line
   const edits: { from: number; to: number; text: string }[] = []
   for (const cmd of shellCommands(line)) {
@@ -169,13 +170,14 @@ export function keptCommand(line: string): string {
     const { program } = programOf(cmd.words)
     for (const [from, to] of cmd.bodies ?? []) {
       const body = line.slice(from, to)
-      const kept = read ? body : SHELL.test(program) ? keptCommand(body) : body.includes('*** Begin Patch') ? keptPatch(body) : markerLines(body)
+      const kept = read ? body : SHELL.test(program) && depth < NESTING ? keptCommand(body, depth + 1)
+        : body.includes('*** Begin Patch') ? keptPatch(body) : markerLines(body)
       if (kept !== body) edits.push({ from, to, text: kept })
     }
-    if ((program === 'printf' || program === 'echo') && written.length && !read) {
-      cmd.spans.slice(programAt(cmd.words) + 1).forEach(([from, to], i) => {
-        if (!MARKER.test(cmd.words[programAt(cmd.words) + 1 + i])) edits.push({ from, to, text: '' })
-      })
+    // Read as the shell would print it: an unquoted `echo reviewkit stage begin …` is one command line, word by word.
+    const at = programAt(cmd.words)
+    if ((program === 'printf' || program === 'echo') && written.length && !read && !MARKER.test(cmd.words.slice(at + 1).join(' '))) {
+      for (const [from, to] of cmd.spans.slice(at + 1)) edits.push({ from, to, text: '' })
     }
   }
   let out = line
@@ -218,8 +220,20 @@ function keptScript(script: string): string {
   return out
 }
 
-/** A call's arguments as kept: the same value when nothing in them was left out. */
+/**
+ * A call's arguments as kept: the same value when nothing in them was left
+ * out. Should reducing them fail, nothing of them is kept, rather than the
+ * parse of the whole log.
+ */
 export function keptInput(name: string, input: unknown): unknown {
+  try {
+    return reducedInput(name, input)
+  } catch {
+    return typeof input === 'string' ? '' : {}
+  }
+}
+
+function reducedInput(name: string, input: unknown): unknown {
   if (typeof input === 'string') {
     if (/^\s*\*\*\* Begin Patch/.test(input)) return keptPatch(input)
     return input.includes('tools.') ? keptScript(input) : input
@@ -236,10 +250,10 @@ export function keptInput(name: string, input: unknown): unknown {
   }
   if (typeof args.command === 'string') set('command', keptCommand(args.command))
   else if (Array.isArray(args.command) && args.command.every((a) => typeof a === 'string')) {
-    // `["bash", "-lc", script]` runs a command line; `["apply_patch", patch]`, Codex's older shell form, writes a patch.
+    // `["apply_patch", patch]`, Codex's older shell form, writes a patch. Any other argument may be a
+    // script (`bash -lc`, `timeout 600 bash -lc`, `env bash -e -c`): kept as a command line is.
     const command = args.command as string[]
-    const shell = SHELL.test(basename(command[0] ?? '')) && /^-\w*c$/.test(command[1] ?? '')
-    const kept = command.map((a, i) => (i === 0 ? a : shell && i >= 2 ? keptCommand(a) : keptPatch(a)))
+    const kept = command.map((a, i) => (i === 0 ? a : /^\s*\*\*\* Begin Patch/.test(a) ? keptPatch(a) : keptCommand(a)))
     if (kept.some((a, i) => a !== command[i])) set('command', kept)
   }
   if (typeof args.cmd === 'string') set('cmd', keptCommand(args.cmd))

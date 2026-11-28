@@ -58,20 +58,14 @@ export function shellCommands(line: string): ShellCommand[] {
     reads = []
     writes = []
   }
+  const arithmetic = arithmeticIn(line)
   for (let i = 0; i < line.length; i++) {
     const c = line[i]
     at = i
     if (word === null) from = i
-    if (c === '$' && line[i + 1] === '(' && line[i + 2] === '(') {
-      // Arithmetic, `$((1 << 2))`: one word, and its `<<` no heredoc.
-      let depth = 0
-      let j = i + 1
-      for (; j < line.length; j++) {
-        if (line[j] === '(') depth++
-        else if (line[j] === ')' && --depth === 0) break
-      }
-      word = (word ?? '') + line.slice(i, j + 1)
-      i = j
+    if ((c === '<' || c === '>') && arithmetic[i]) {
+      // A shift or comparison in `$((…))`, not a heredoc or redirect.
+      word = (word ?? '') + c
     } else if (c === '#' && word === null) {
       // A comment, to the end of the line: the shell runs the next line, whatever quote or heredoc the comment holds.
       const j = line.indexOf('\n', i)
@@ -163,13 +157,50 @@ export function shellCommands(line: string): ShellCommand[] {
   return out
 }
 
+/**
+ * Which characters of `line` are arithmetic, `$((…))`, outside any command
+ * substitution in it: there `<` and `>` are operators. Everything else is
+ * parsed as it was, so `$(( $(wc -l < f) + 1 ))` still reads `f`. A `$((`
+ * never closed marks nothing.
+ */
+function arithmeticIn(line: string): Uint8Array {
+  const out = new Uint8Array(line.length)
+  for (let i = line.indexOf('$(('); i >= 0; i = line.indexOf('$((', i + 1)) {
+    if (out[i]) continue
+    // Each open parenthesis, and whether it opened a command substitution.
+    const open: boolean[] = []
+    let end = -1
+    for (let j = i + 1; j < line.length; j++) {
+      if (line[j] === '(') open.push(line[j - 1] === '$' && j !== i + 1 && line[j + 1] !== '(')
+      else if (line[j] === ')') {
+        open.pop()
+        if (!open.length) {
+          end = j
+          break
+        }
+      }
+    }
+    if (end < 0) continue
+    open.length = 0
+    for (let j = i + 1; j <= end; j++) {
+      if (line[j] === '(') open.push(line[j - 1] === '$' && j !== i + 1 && line[j + 1] !== '(')
+      else if (line[j] === ')') open.pop()
+      else if (!open.includes(true)) out[j] = 1
+    }
+  }
+  return out
+}
+
+/** A shell, which runs its script or heredoc as commands. */
+export const SHELL = /^(?:ba|z|da|k)?sh$/
+
 const PREFIXES = ['sudo', 'command', 'env', 'exec', 'time', 'nice', '!', '{', 'if', 'then', 'else', 'elif', 'while', 'until', 'do']
 
 /** Wrappers that run the command after their own options (and, for `timeout`, its duration), and the options that take a value. */
 const WRAPPERS: Record<string, { value: RegExp; operand?: true }> = {
-  timeout: { value: /^-[sk]$/, operand: true },
+  timeout: { value: /^(?:-[sk]|--signal|--kill-after)$/, operand: true },
   nohup: { value: /^$/ },
-  xargs: { value: /^-[IndPLEsa]$/ },
+  xargs: { value: /^(?:-[IndPLEsa]|--(?:max-args|max-procs|max-lines|max-chars|delimiter|arg-file|eof|process-slot-var))$/ },
 }
 
 /** The program a simple command runs, past variable assignments, wrappers and shell keywords. */
@@ -180,7 +211,11 @@ export function programOf(words: string[]): { program: string; args: string[] } 
     const wrapper = WRAPPERS[basename(words[i] ?? '')]
     if (!wrapper) break
     i++
-    while (words[i]?.startsWith('-')) i += wrapper.value.test(words[i]) ? 2 : 1
+    // Its options, a value after those that take one (`--signal KILL`; `--signal=KILL` is one word), up to `--`.
+    while (words[i]?.startsWith('-')) {
+      if (words[i++] === '--') break
+      if (wrapper.value.test(words[i - 1])) i++
+    }
     if (wrapper.operand) i++
   }
   return { program: basename(words[i] ?? ''), args: words.slice(i + 1) }
@@ -261,7 +296,7 @@ export function shellLine(input: unknown): string | undefined {
   const c = args?.command
   if (typeof c === 'string') return c
   if (!Array.isArray(c) || !c.length || !c.every((a) => typeof a === 'string')) return undefined
-  if (/^(ba|z|da)?sh$/.test(basename(c[0])) && /^-\w*c$/.test(c[1] ?? '')) return c.slice(2).join(' ')
+  if (SHELL.test(basename(c[0])) && /^-\w*c$/.test(c[1] ?? '')) return c.slice(2).join(' ')
   return c.map((a) => (/[\s'"]/.test(a) ? `'${a.replace(/'/g, `'\\''`)}'` : a)).join(' ')
 }
 

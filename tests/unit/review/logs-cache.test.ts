@@ -9,7 +9,9 @@ import { claudeLines, codexLines } from '../../../scripts/dev/bench-logs'
 import { ensureRepo, openDb } from '../../../scripts/review/db'
 import { LOG_CHUNK, logCacheDir, logCacheFiles, logReads, MAX_SEGMENTS, PARSER_SOURCES, parserCode, pruneLogCache, readLog, removeLogCache, type LogCache } from '../../../scripts/review/log-cache'
 import { ClaudeLog, CodexLog, logCache, parseClaudeLog, parseCodexLog, readLogs, type LogStream } from '../../../scripts/review/logs'
-import { summarize } from '../../../scripts/review/attribution'
+import { stageMarker, summarize } from '../../../scripts/review/attribution'
+import { keptCommand, keptInput } from '../../../scripts/review/log-reduce'
+import { shellLine } from '../../../scripts/review/shell'
 import { checkTrace, noPolling, outsideWorkspace, programOf, readTrace, shellCommands, specModes, subagentPlan, traceOf } from '../../../scripts/review/trace-check'
 import { repoKey } from '../../../scripts/review/repo'
 import { startRun } from '../../../scripts/review/run-lifecycle'
@@ -761,10 +763,64 @@ describe('what a call keeps (#168 review)', () => {
     expect(specModes(readTrace(streams, 7, '/repo')!)).toEqual({ explain: 'subagent' })
   })
 
-  it('reads arithmetic as a word and runs past timeout, nohup and xargs to the program', () => {
-    expect(shellCommands('echo $((1 << 2)) > n.txt').map((c) => [c.words, c.writes, c.heredocs])).toEqual([[['echo', '$((1 << 2))'], ['n.txt'], undefined]])
-    expect(['timeout -k 5 600 bash -c x', 'nohup bash x', 'xargs -n 1 rm', 'timeout 10 nohup sleep 5'].map((line) => programOf(shellCommands(line)[0].words).program))
-      .toEqual(['bash', 'bash', 'rm', 'sleep'])
+  it('reads a shift in arithmetic as no heredoc, and still the commands substituted in it', () => {
+    const shift = shellCommands('echo $((1 << 2)) > n.txt\nreviewkit work 7-1')
+    expect(shift.some((c) => c.heredocs)).toBe(false)
+    expect(shift.flatMap((c) => c.writes)).toEqual(['n.txt'])
+    expect(shift.at(-1)!.words).toEqual(['reviewkit', 'work', '7-1'])
+    // A read inside `$(…)` in arithmetic is still a read: blind-paraphrase sees it.
+    expect(shellCommands('n=$(( $(wc -l < .review/pr-7/runs/1/intent.md) + 1 ))').flatMap((c) => c.reads)).toEqual(['.review/pr-7/runs/1/intent.md'])
+    // A `$((` never closed changes nothing: the heredoc is one, as before.
+    expect(shellCommands('echo $((1 <<EOF\nx\nEOF').flatMap((c) => c.heredocs ?? [])).toEqual(['x'])
+  })
+
+  it('runs past timeout, nohup and xargs, and their options, to the program', () => {
+    expect([
+      'timeout -k 5 600 bash -c x', 'nohup bash x', 'xargs -n 1 rm', 'timeout 10 nohup sleep 5',
+      'timeout --signal KILL 60 cat x', 'timeout --kill-after 5 60 cat x', 'timeout --signal=KILL 60 cat x', 'xargs --max-args 1 cat', 'xargs --max-args=1 cat', 'xargs -- cat',
+    ].map((line) => programOf(shellCommands(line)[0].words).program))
+      .toEqual(['bash', 'bash', 'rm', 'sleep', 'cat', 'cat', 'cat', 'cat', 'cat', 'cat'])
+  })
+
+  it('reduces a script in any argv shape, as a command line', () => {
+    const script = "cat > notes.md <<EOF\nSECRET\nEOF\n"
+    for (const command of [['timeout', '600', 'bash', '-lc', script], ['env', 'bash', '-lc', script], ['bash', '-e', '-c', script], ['ksh', '-c', script]]) {
+      const kept = JSON.stringify(keptInput('shell', { command }))
+      expect(kept, command.join(' ')).not.toContain('SECRET')
+      expect(kept).toContain('cat > notes.md <<EOF')
+    }
+    // ksh's script is read as a command line, as bash's is.
+    expect(shellCommands(shellLine({ command: ['ksh', '-c', 'cat a.md'] })!)[0].words).toEqual(['cat', 'a.md'])
+  })
+
+  it('keeps an echo or printf into a file when its arguments, together, are a CLI command', () => {
+    const line = 'echo reviewkit stage begin 7-1 explain >> /tmp/go.sh && bash /tmp/go.sh'
+    expect(keptCommand(line)).toBe(line)
+    expect(stageMarker(JSON.stringify({ command: keptCommand(line) }), 7)).toBe('explain')
+    expect(keptCommand("printf '%s' SECRET >> /tmp/go.sh")).toBe('printf   >> /tmp/go.sh')
+  })
+
+  it('keeps nothing of arguments it fails to reduce, rather than failing the log', () => {
+    const broken = new Proxy({}, { get: () => { throw new Error('unreadable') } })
+    expect(keptInput('Bash', broken)).toEqual({})
+  })
+
+  it('follows heredocs that shells run only so deep, and a log nested past it still parses', () => {
+    const depth = 3000
+    let cmd = 'echo SECRET > notes.md\nreviewkit work 7-1'
+    for (let i = depth; i > 0; i--) cmd = `bash <<'E${i}'\n${cmd}\nE${i}`
+    expect(() => keptCommand(cmd)).not.toThrow()
+    const path = join(dir, 'deep.jsonl')
+    const base = { sessionId: 'S', cwd: '/repo', timestamp: '2026-11-10T12:00:00.000Z' }
+    writeFileSync(path, jsonl([
+      { ...base, type: 'assistant', message: { id: 'm0', model: 'claude-opus-4-1', usage: { input_tokens: 1, output_tokens: 1 }, content: [{ type: 'tool_use', id: 't0', name: 'Bash', input: { command: cmd } }] } },
+      { ...base, type: 'user', message: { content: 'after --finish' } },
+    ]))
+    const { streams } = read(path)
+    expect(streams).toStrictEqual(whole(path))
+    expect(streams[0].events.map((e) => e.kind)).toEqual(['usage', 'call', 'prompt'])
+    expect(cached()).not.toContain('SECRET')
+    expect(cached()).toContain('reviewkit work 7-1')
   })
 
   it('keeps no written content from a Codex shell patch, a spawn message, printf or echo into a file, or a heredoc fed to another program', () => {

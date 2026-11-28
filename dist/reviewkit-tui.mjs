@@ -20852,19 +20852,13 @@ function shellCommands(line) {
     reads = [];
     writes = [];
   };
+  const arithmetic = arithmeticIn(line);
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
     at3 = i;
     if (word2 === null) from = i;
-    if (c === "$" && line[i + 1] === "(" && line[i + 2] === "(") {
-      let depth = 0;
-      let j = i + 1;
-      for (; j < line.length; j++) {
-        if (line[j] === "(") depth++;
-        else if (line[j] === ")" && --depth === 0) break;
-      }
-      word2 = (word2 ?? "") + line.slice(i, j + 1);
-      i = j;
+    if ((c === "<" || c === ">") && arithmetic[i]) {
+      word2 = (word2 ?? "") + c;
     } else if (c === "#" && word2 === null) {
       const j = line.indexOf("\n", i);
       i = (j < 0 ? line.length : j) - 1;
@@ -20951,6 +20945,32 @@ function shellCommands(line) {
   endCommand();
   return out;
 }
+function arithmeticIn(line) {
+  const out = new Uint8Array(line.length);
+  for (let i = line.indexOf("$(("); i >= 0; i = line.indexOf("$((", i + 1)) {
+    if (out[i]) continue;
+    const open = [];
+    let end = -1;
+    for (let j = i + 1; j < line.length; j++) {
+      if (line[j] === "(") open.push(line[j - 1] === "$" && j !== i + 1 && line[j + 1] !== "(");
+      else if (line[j] === ")") {
+        open.pop();
+        if (!open.length) {
+          end = j;
+          break;
+        }
+      }
+    }
+    if (end < 0) continue;
+    open.length = 0;
+    for (let j = i + 1; j <= end; j++) {
+      if (line[j] === "(") open.push(line[j - 1] === "$" && j !== i + 1 && line[j + 1] !== "(");
+      else if (line[j] === ")") open.pop();
+      else if (!open.includes(true)) out[j] = 1;
+    }
+  }
+  return out;
+}
 function programOf(words) {
   let i = 0;
   for (; ; ) {
@@ -20958,7 +20978,10 @@ function programOf(words) {
     const wrapper = WRAPPERS[basename(words[i] ?? "")];
     if (!wrapper) break;
     i++;
-    while (words[i]?.startsWith("-")) i += wrapper.value.test(words[i]) ? 2 : 1;
+    while (words[i]?.startsWith("-")) {
+      if (words[i++] === "--") break;
+      if (wrapper.value.test(words[i - 1])) i++;
+    }
     if (wrapper.operand) i++;
   }
   return { program: basename(words[i] ?? ""), args: words.slice(i + 1) };
@@ -21009,18 +21032,19 @@ function shellLine(input) {
   const c = args?.command;
   if (typeof c === "string") return c;
   if (!Array.isArray(c) || !c.length || !c.every((a) => typeof a === "string")) return void 0;
-  if (/^(ba|z|da)?sh$/.test(basename(c[0])) && /^-\w*c$/.test(c[1] ?? "")) return c.slice(2).join(" ");
+  if (SHELL.test(basename(c[0])) && /^-\w*c$/.test(c[1] ?? "")) return c.slice(2).join(" ");
   return c.map((a) => /[\s'"]/.test(a) ? `'${a.replace(/'/g, `'\\''`)}'` : a).join(" ");
 }
-var PREFIXES, WRAPPERS, jsString, EXEC_CMD, APPLY_PATCH;
+var SHELL, PREFIXES, WRAPPERS, jsString, EXEC_CMD, APPLY_PATCH;
 var init_shell = __esm({
   "scripts/review/shell.ts"() {
     "use strict";
+    SHELL = /^(?:ba|z|da|k)?sh$/;
     PREFIXES = ["sudo", "command", "env", "exec", "time", "nice", "!", "{", "if", "then", "else", "elif", "while", "until", "do"];
     WRAPPERS = {
-      timeout: { value: /^-[sk]$/, operand: true },
+      timeout: { value: /^(?:-[sk]|--signal|--kill-after)$/, operand: true },
       nohup: { value: /^$/ },
-      xargs: { value: /^-[IndPLEsa]$/ }
+      xargs: { value: /^(?:-[IndPLEsa]|--(?:max-args|max-procs|max-lines|max-chars|delimiter|arg-file|eof|process-slot-var))$/ }
     };
     jsString = (text2, at3, cut = false) => jsLiteral(text2, at3, cut)?.value;
     EXEC_CMD = /\btools\.exec_command\s*\(\s*\{[^]*?\bcmd["']?\s*:\s*/g;
@@ -21069,7 +21093,7 @@ function markerLines(text2) {
   return lines.filter((line) => MARKER.test(line)).map((line) => `${line}
 `).join("") + (MARKER.test(last) ? last : "");
 }
-function keptCommand(line) {
+function keptCommand(line, depth = 0) {
   if (!line.includes("<<") && !/\b(?:printf|echo)\b/.test(line)) return line;
   const edits = [];
   for (const cmd of shellCommands(line)) {
@@ -21078,13 +21102,12 @@ function keptCommand(line) {
     const { program } = programOf(cmd.words);
     for (const [from, to] of cmd.bodies ?? []) {
       const body = line.slice(from, to);
-      const kept2 = read2 ? body : SHELL.test(program) ? keptCommand(body) : body.includes("*** Begin Patch") ? keptPatch(body) : markerLines(body);
+      const kept2 = read2 ? body : SHELL.test(program) && depth < NESTING ? keptCommand(body, depth + 1) : body.includes("*** Begin Patch") ? keptPatch(body) : markerLines(body);
       if (kept2 !== body) edits.push({ from, to, text: kept2 });
     }
-    if ((program === "printf" || program === "echo") && written.length && !read2) {
-      cmd.spans.slice(programAt(cmd.words) + 1).forEach(([from, to], i) => {
-        if (!MARKER.test(cmd.words[programAt(cmd.words) + 1 + i])) edits.push({ from, to, text: "" });
-      });
+    const at3 = programAt(cmd.words);
+    if ((program === "printf" || program === "echo") && written.length && !read2 && !MARKER.test(cmd.words.slice(at3 + 1).join(" "))) {
+      for (const [from, to] of cmd.spans.slice(at3 + 1)) edits.push({ from, to, text: "" });
     }
   }
   let out = line;
@@ -21122,6 +21145,13 @@ function keptScript(script) {
   return out;
 }
 function keptInput(name, input) {
+  try {
+    return reducedInput(name, input);
+  } catch {
+    return typeof input === "string" ? "" : {};
+  }
+}
+function reducedInput(name, input) {
   if (typeof input === "string") {
     if (/^\s*\*\*\* Begin Patch/.test(input)) return keptPatch(input);
     return input.includes("tools.") ? keptScript(input) : input;
@@ -21139,8 +21169,7 @@ function keptInput(name, input) {
   if (typeof args.command === "string") set("command", keptCommand(args.command));
   else if (Array.isArray(args.command) && args.command.every((a) => typeof a === "string")) {
     const command = args.command;
-    const shell = SHELL.test(basename2(command[0] ?? "")) && /^-\w*c$/.test(command[1] ?? "");
-    const kept2 = command.map((a, i) => i === 0 ? a : shell && i >= 2 ? keptCommand(a) : keptPatch(a));
+    const kept2 = command.map((a, i) => i === 0 ? a : /^\s*\*\*\* Begin Patch/.test(a) ? keptPatch(a) : keptCommand(a));
     if (kept2.some((a, i) => a !== command[i])) set("command", kept2);
   }
   if (typeof args.cmd === "string") set("cmd", keptCommand(args.cmd));
@@ -21150,7 +21179,7 @@ function keptInput(name, input) {
   }
   return out ?? input;
 }
-var RUN_STEM, RUN_ID, STAGE_NAMES, CLI, REPLY_LINE, NO_REPLY, OUTPUT_HEAD, CLI_CALL, HEADLESS_LAUNCH, FINISH_WINDOW, CONTENT_READ, readByRule, WRITERS, WRITTEN, SPAWN, SPAWNED, MARKER, SHELL, callHash;
+var RUN_STEM, RUN_ID, STAGE_NAMES, CLI, REPLY_LINE, NO_REPLY, OUTPUT_HEAD, CLI_CALL, HEADLESS_LAUNCH, FINISH_WINDOW, CONTENT_READ, readByRule, WRITERS, WRITTEN, SPAWN, SPAWNED, MARKER, NESTING, callHash;
 var init_log_reduce = __esm({
   "scripts/review/log-reduce.ts"() {
     "use strict";
@@ -21174,7 +21203,7 @@ var init_log_reduce = __esm({
     SPAWN = /^(?:Task|Agent|spawn_agent)$/;
     SPAWNED = ["prompt", "message"];
     MARKER = new RegExp(String.raw`${CLI}\s|\.review/|skills/review-|review/context\.ts|check(?:-|\s+)report|cleanup`);
-    SHELL = /^(?:ba|z|da|k)?sh$/;
+    NESTING = 8;
     callHash = (text2) => createHash5("sha256").update(text2).digest("base64url").slice(0, 22);
   }
 });
