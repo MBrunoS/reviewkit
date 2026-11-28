@@ -100,8 +100,8 @@ describe('the headless Bash guard (#105)', () => {
     ['git show --outp=../x a', /git --outp writes/],
     ['git grep --open-files-in-pager=sh x', /--open-files-in-pager/],
     ['git -c core.pager=sh show a', /runs git -c/],
-    [`${cli} status --html --out ../x.html`, /reviewkit --html/],
-    [`${cli} status --open`, /reviewkit --open/],
+    [`${cli} render review.json --out ../x.md`, /reviewkit --out writes a file/],
+    [`${cli} export 42-1 --sarif --out=../x.sarif`, /reviewkit --out writes a file/],
     [`echo 'unclosed`, /unclosed quote/],
   ])('refuses: %s', (command, reason) => {
     expect(refusal(command)).toMatch(reason)

@@ -11,10 +11,9 @@ import { repoRoot } from './run-context'
 import { nonFindingHeadings } from './settled'
 import { openDb, openRepoDb, type Db } from './db'
 import type { RunFilter } from './history'
-import { ANALYTICS_FLAGS, analyticsMain } from './analytics'
 import { CSV_KINDS, statsCsv, statsExport, statsSummary, type CsvKind } from './stats-export'
 
-export const STATS_USAGE = `usage: reviewkit status [--verbose | --json | --csv ${CSV_KINDS.join('|')} | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]`
+export const STATS_USAGE = `usage: reviewkit status [--verbose | --json | --csv ${CSV_KINDS.join('|')}] [--since <date>] [--pr <n>] [--all-repos]`
 
 /**
  * `--since` as an ISO timestamp to compare with finish times. A bare date
@@ -31,10 +30,6 @@ export function parseSince(value: string): string | undefined {
 }
 
 export function main({ positionals, values }: Args): void {
-  if (values.html || values.open || values.out !== undefined) {
-    if (values.json || values.csv !== undefined) usageError(`reviewkit status: choose one of --json, --csv or the page (--html, --open)\n${STATS_USAGE}`)
-    return analyticsMain({ positionals, values: Object.fromEntries(ANALYTICS_FLAGS.filter((flag) => values[flag] !== undefined).map((flag) => [flag, values[flag]])) })
-  }
   if (positionals.length) usageError(STATS_USAGE)
   const csv = values.csv
   if (csv !== undefined && (typeof csv !== 'string' || !(CSV_KINDS as string[]).includes(csv))) {

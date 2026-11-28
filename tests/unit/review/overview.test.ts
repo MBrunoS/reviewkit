@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
 import { findingStats, recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
-import { repoOverview } from '../../../scripts/review/overview'
+import { repoAnalytics, repoOverview } from '../../../scripts/review/overview'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
+import { SETTINGS_OFF, TURNED_OFF } from '../../../scripts/review/skip-reasons'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import type { Run, RunConfig } from '../../../scripts/review/run-records'
 import { abandonRun, cancelRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { saveUsageCollection } from '../../../scripts/review/history'
-import { statsExport } from '../../../scripts/review/stats-export'
+import { stageOutcomes, statsExport, statsSummary } from '../../../scripts/review/stats-export'
 import type { UsageRow } from '../../../scripts/review/attribution'
 import type { UsageCollection } from '../../../scripts/review/usage'
 
@@ -45,11 +46,11 @@ function finish(run: Run, { track = true }: { track?: boolean } = {}) {
     stageStep(db, run.key, 'begin', stage)
     stageStep(db, run.key, 'done', stage, undefined, { model: 'claude-test' })
   }
-  stageStep(db, run.key, 'skip', 'execute', 'off')
-  stageStep(db, run.key, 'skip', 'nearby', 'off')
+  stageStep(db, run.key, 'skip', 'execute', SETTINGS_OFF)
+  stageStep(db, run.key, 'skip', 'nearby', TURNED_OFF)
   stageStep(db, run.key, 'begin', 'report')
   stageStep(db, run.key, 'done', 'report')
-  stageStep(db, run.key, 'skip', 'handoff', 'off')
+  stageStep(db, run.key, 'skip', 'handoff', SETTINGS_OFF)
   stageStep(db, run.key, 'begin', 'finish')
   stageStep(db, run.key, 'done', 'finish', undefined, { beforeDone: (current) => track && recordLifecycle(db, current) })
 }
@@ -75,6 +76,11 @@ const usage = (rows: UsageRow[]): UsageCollection => {
 
 describe('repoOverview', () => {
   it('counts nothing for a repository without runs', () => {
+    // The stats export's part, as `status --json` has it.
+    const { yield: stageYield, outcomes, stages, lite } = repoAnalytics(db, repo)
+    const doc = statsExport(db, { repo })
+    expect({ stageYield, findingOutcomes: outcomes, lite }).toEqual({ stageYield: doc.stageYield, findingOutcomes: doc.findingOutcomes, lite: doc.lite })
+    expect(stages).toEqual({ reviews: 0, rows: [] })
     expect(repoOverview(db, repo)).toEqual({
       repository: 'example.com/o/r',
       runs: {
@@ -209,5 +215,35 @@ describe('repoOverview', () => {
     const fromYield = stageYield!.levels.map(({ level, total, stages }) => [level, total.inputTokens, stages.filter(({ inputTokens }) => inputTokens !== null).map(({ stage, inputTokens }) => [stage, inputTokens])])
     const fromOverview = overview.tokens.levels.map(({ level, total, stages }) => [level, total.inputTokens, stages.map(({ stage, inputTokens }) => [stage, inputTokens])])
     expect(fromOverview).toEqual(fromYield)
+  })
+})
+
+describe('repoAnalytics', () => {
+  it('is the stats export’s, without the non-findings suggestions; `status --json` keeps them', () => {
+    const run = start({ pr: 1 })
+    const noise = addFinding(db, repo, run.id, input({ rule: 'noise' }))
+    finish(run)
+    recordDecision(db, run, [noise.findingId], 'dismissed', 'Intended.', 'decided')
+    const { generatedAt: _a, ...full } = statsExport(db, { repo })
+    const { generatedAt: _b, ...lean } = statsExport(db, { repo }, { suggestions: false })
+    expect(full.nonFindingSuggestions).toEqual([])
+    expect('nonFindingSuggestions' in lean).toBe(false)
+    const { nonFindingSuggestions: _s, ...rest } = full
+    expect(lean).toEqual(rest)
+    // The same keys in the same order otherwise: `status --json` is unchanged.
+    expect(Object.keys(full)).toEqual(['version', 'generatedBy', 'filters', 'repositories', 'runs', 'findingOutcomes', 'stageYield', 'nonFindingSuggestions', 'lite'])
+    const analytics = repoAnalytics(db, repo)
+    expect(analytics.outcomes).toEqual(full.findingOutcomes)
+    expect(analytics.stages).toEqual({ reviews: 1, rows: stageOutcomes(full.runs) })
+  })
+
+  it('lists stages in workflow order, as `status --verbose` lists the ones left failed', () => {
+    const run = start({ pr: 1 })
+    finish(run)
+    // nearby comes after audit and execute in a run, though usage attribution lists it before them.
+    db.prepare("UPDATE stages SET state = 'failed', reason = 'boom' WHERE run = ? AND stage IN ('nearby', 'audit', 'execute')").run(run.key)
+    const { rows } = repoAnalytics(db, repo).stages
+    expect(rows.map(({ stage }) => stage)).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'])
+    expect(statsSummary(statsExport(db, { repo }))).toContain('Stages left failed: audit 1 of 1 (100%), execute 1 of 1 (100%), nearby 1 of 1 (100%)')
   })
 })

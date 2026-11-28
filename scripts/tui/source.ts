@@ -11,7 +11,7 @@ import { assess, budgetRowOf, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
 import { runStatus, targetFindings, type TargetFinding } from '../review/lifecycle'
-import { repoOverview, type RepoOverview } from '../review/overview'
+import { repoAnalytics, repoOverview, type RepoAnalytics, type RepoOverview } from '../review/overview'
 import { profileOf, type RunProfile } from '../review/profiles'
 import { liveJob, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
@@ -148,6 +148,12 @@ export interface ReviewSource {
    * none (a fixture): the screen then says it can't be read.
    */
   overview?(): RepoOverview
+  /**
+   * The stats export's stage yield, rule and model outcomes, stage states and
+   * Lite block for this repository (overview.ts), for Usage's other tabs. Slower
+   * than `overview`: the screen reads it only when one of those tabs first shows.
+   */
+  analytics?(): RepoAnalytics
   close(): void
 }
 
@@ -500,6 +506,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
     overview: () => repoOverview(db, repo),
+    analytics: () => repoAnalytics(db, repo),
     close: () => db.close(),
   }
 }
@@ -579,6 +586,7 @@ export function safeSource(source: ReviewSource): ReviewSource {
       )
     },
     ...(source.overview ? { overview: () => clean(() => source.overview!()) } : {}),
+    ...(source.analytics ? { analytics: () => clean(() => source.analytics!()) } : {}),
     close: () => source.close(),
   }
 }

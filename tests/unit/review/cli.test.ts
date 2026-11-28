@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import reviewSchema from '../../../spec/review.schema.json'
-import { defaultReportPath } from '../../../scripts/review/analytics'
 import { verdictOf } from '../../../scripts/review/check-review'
 import { COMMAND_REGISTRY, COMMANDS, helpText } from '../../../scripts/review/cli'
 import { mergeConfig } from '../../../scripts/review/config'
@@ -187,7 +186,7 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding status',
+      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding status',
       'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
@@ -271,10 +270,8 @@ describe('the bundled CLI', () => {
       expect(run(old).status, old).toBe(2)
       expect(run(old).stderr, old).toContain(`unknown command '${old}'`)
     }
-    expect(run('report', '--html').status).toBe(2)
     expect(run('help', 'bogus').status).toBe(2)
     expect(run('cleanup', '--purge', '--all').stderr).toMatch(/--purge takes only --history and --dry-run, not --all/)
-    expect(run('status', '--json', '--open').stderr).toMatch(/choose one of --json, --csv or the page/)
   })
 
   it('takes run ids where a command works on one run', () => {
@@ -293,79 +290,83 @@ describe('the bundled CLI', () => {
   })
 })
 
-describe('the analytics page', () => {
-  // Outside the test repository: the page never goes into a checkout's tracked tree.
+describe('the removed web pages', () => {
+  // No command writes or opens HTML any more (#167): each old flag gets one line naming what replaced it.
   let data: string
-  const dataFile = () => defaultReportPath(repoKey(repo), env)
   beforeEach(() => {
     data = mkdtempSync(join(tmpdir(), 'reviewkit-data-'))
     env.REVIEWKIT_DATA_DIR = data
+    // An opener that would leave a mark if anything still ran it.
+    env.REVIEWKIT_OPENER = join(repo, 'opener.sh')
+    writeFileSync(env.REVIEWKIT_OPENER, `#!/bin/sh\ntouch "${join(repo, 'opened')}"\n`, { mode: 0o755 })
   })
-  afterEach(() => rmSync(data, { recursive: true, force: true }))
-
-  it('writes one page to the data folder from an empty database, and prints its path when no opener works', () => {
-    env.REVIEWKIT_OPENER = join(repo, 'no-such-opener')
-    const result = run('status', '--open')
-    expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toBe(`Wrote ${dataFile()} (0 finished reviews)\n` +
-      `Could not open a browser: ${env.REVIEWKIT_OPENER} could not run (ENOENT). Open the file yourself: ${dataFile()}\n`)
-    const html = readFileSync(dataFile(), 'utf8')
-    expect(html.startsWith('<!DOCTYPE html>')).toBe(true)
-    expect(html).not.toMatch(/(?:src|href)\s*=\s*["']?(?:https?:)?\/\/|url\(|fetch\(|import\(|<link|<img/i)
-    expect(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' })).not.toContain('.html')
-
-    env.REVIEWKIT_OPENER = '' // none: headless
-    expect(run('status', '--open').stdout).toContain(`Could not open a browser: REVIEWKIT_OPENER is empty. Open the file yourself: ${dataFile()}`)
+  afterEach(() => {
+    rmSync(data, { recursive: true, force: true })
+    delete env.REVIEWKIT_DATA_DIR
+    delete env.REVIEWKIT_OPENER
   })
+  const htmlFiles = (dir: string): string[] => readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.html'))
 
-  it('hands the page to the opener', () => {
-    const opener = join(repo, 'opener.sh')
-    writeFileSync(opener, `#!/bin/sh\nprintf '%s' "$1" > "${join(repo, 'opened')}"\n`, { mode: 0o755 })
-    env.REVIEWKIT_OPENER = opener
-    const out = join(data, 'elsewhere', 'page.html')
-    const result = run('status', '--open', '--out', out)
-    expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toBe(`Wrote ${out} (0 finished reviews)\n`)
-    expect(readFileSync(join(repo, 'opened'), 'utf8')).toBe(out)
-  })
-
-  it('keeps run reports and the page apart, and never writes into the tracked tree', () => {
-    for (const args of [['status', '--html', '--pr', 'x'], ['status', '--html', '--since', 'soon'], ['status', '--html', '--csv', 'runs']]) {
+  it('refuses report --html, --open and --out with one line naming the replacement', () => {
+    const line = (flag: string) => `reviewkit report: --${flag} was removed; read the review with \`reviewkit ui <run>\` or \`reviewkit report <run> --show\`\n`
+    for (const args of [['report', '7-1', '--html'], ['report', '7', '--html'], ['report', '--html'], ['report', '7-1', '--html', '--open'], ['report', '7-1', '--html', '--final']]) {
       const result = run(...args)
       expect(result.status, args.join(' ')).toBe(2)
-      expect(result.stderr, args.join(' ')).toMatch(/usage: reviewkit status/)
+      expect(result.stderr, args.join(' ')).toBe(line('html'))
     }
-    expect(run('status', '7', '--html').stderr).toContain('--html is about every finished review')
-    expect(run('report').stderr).toContain('usage: reviewkit report <run>')
-    // A run's own page is `report <run|pr> --html`; it renders no report.md alongside.
-    const missing = run('report', '7-1', '--html')
-    expect(missing.status).toBe(1)
-    expect(missing.stderr).toContain('no run 7-1 in this repository')
-    expect(run('report', '7-1', '--html', '--final').stderr).toContain('--final renders report.md; the page takes only --open and --out')
-    const tracked = run('status', '--html', '--out', join(repo, 'docs', 'page.html'))
-    expect(tracked.status).toBe(2)
-    expect(tracked.stderr).toContain('is inside this repository and git does not ignore it')
-    expect(existsSync(join(repo, 'docs'))).toBe(false)
-    writeFileSync(join(repo, '.gitignore'), 'reports/\n')
-    expect(run('status', '--html', '--out', join(repo, 'reports', 'page.html')).status).toBe(0)
+    expect(run('report', '7-1', '--open').stderr).toBe(line('open'))
+    expect(run('report', '7-1', '--out', join(data, 'page.html')).stderr).toBe(line('out'))
+    expect(run('report', '7-1', '--out=page.html').stderr).toBe(line('out'))
+    // With or without a value, before or after other arguments: the same line, never parseArgs' own error.
+    for (const [flag, args] of [
+      ['out', ['report', '--out']], ['out', ['report', '7-1', '--out']], ['out', ['report', '--out', '7-1']], ['out', ['report', '--out=']],
+      ['html', ['report', '--html=1']], ['html', ['report', '--html=1', '7-1']], ['open', ['report', '--open=yes', '7-1']], ['out', ['report', '--final', '--out']],
+    ] as const) {
+      const result = run(...args)
+      expect(result.status, args.join(' ')).toBe(2)
+      expect(result.stderr, args.join(' ')).toBe(line(flag))
+    }
+    // After `--` it is an argument, not the removed flag.
+    expect(run('report', '--', '--html').stderr).not.toContain('was removed')
+    expect(htmlFiles(data)).toEqual([])
+    expect(htmlFiles(repo)).toEqual([])
+    expect(existsSync(join(repo, 'opened'))).toBe(false)
   })
 
-  it('covers every repository with --all-repos, even outside a checkout', () => {
-    const outside = mkdtempSync(join(tmpdir(), 'reviewkit-outside-'))
-    try {
-      const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status', '--html', '--all-repos'], { encoding: 'utf8', cwd: outside, env })
-      expect(result.status, result.stderr).toBe(0)
-      expect(result.stdout).toBe(`Wrote ${join(data, 'reports', 'analytics-all-repos.html')} (0 finished reviews)\n`)
-      const inside = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status', '--html'], { encoding: 'utf8', cwd: outside, env })
-      expect(inside.status).toBe(2)
-      expect(inside.stderr).toContain('run it inside a repository, or pass --all-repos')
-    } finally {
-      rmSync(outside, { recursive: true, force: true })
+  it('refuses status --html, --open and --out with one line naming the exports', () => {
+    const line = (flag: string) => `reviewkit status: --${flag} was removed; export with \`reviewkit status --json\` or \`reviewkit status --csv runs|stages|findings\`, or see Usage in \`reviewkit ui\`\n`
+    for (const args of [['status', '--html'], ['status', '--html', '--all-repos'], ['status', '--json', '--html'], ['status', '7', '--html'], ['status', '--html', '--pr', 'x']]) {
+      const result = run(...args)
+      expect(result.status, args.join(' ')).toBe(2)
+      expect(result.stderr, args.join(' ')).toBe(line('html'))
     }
+    expect(run('status', '--open').stderr).toBe(line('open'))
+    expect(run('status', '--open', '--out', join(data, 'page.html')).stderr).toBe(line('open'))
+    expect(run('status', '--out', join(repo, 'docs', 'page.html')).stderr).toBe(line('out'))
+    for (const [flag, args] of [
+      ['out', ['status', '--out']], ['out', ['status', '--json', '--out']], ['html', ['status', '--html=1']], ['html', ['status', '--pr', '3', '--html=yes']],
+      ['open', ['status', '--open=1', '--all-repos']], ['out', ['status', '--out=x.html', '--csv', 'runs']],
+    ] as const) {
+      const result = run(...args)
+      expect(result.status, args.join(' ')).toBe(2)
+      expect(result.stderr, args.join(' ')).toBe(line(flag))
+    }
+    // A removed flag as the value of an option isn't one: --pr refuses it as a number.
+    expect(run('status', '--pr', '--html').stderr).not.toContain('was removed')
+    expect(run('status', '--', '--open').stderr).not.toContain('was removed')
+    expect(htmlFiles(data)).toEqual([])
+    expect(htmlFiles(repo)).toEqual([])
+    expect(existsSync(join(repo, 'docs'))).toBe(false)
+    expect(existsSync(join(repo, 'opened'))).toBe(false)
+    // What replaced them still works.
+    expect(run('status', '--json').status).toBe(0)
+    expect(run('status', '--csv', 'runs').status).toBe(0)
+    // Help no longer offers them.
+    for (const command of ['status', 'report']) expect(run('help', command).stdout, command).not.toMatch(/--html|--open|--out/)
   })
 })
 
-describe('saved review analytics', () => {
+describe('saved review stats', () => {
   const logPath = () => join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
   const mockUsage = (review: ReturnType<typeof seed>, model?: string, input = 100) => {
     const path = logPath()
@@ -1753,7 +1754,7 @@ require('node:module').syncBuiltinESMExports()
     expect(findingsCsv.status, findingsCsv.stderr).toBe(0)
     expect(findingsCsv.stdout.split('\n')[0]).toBe(CSV_COLUMNS.findings.join(','))
     expect(findingsCsv.stdout).toContain(`${saved.findingId},Should fix,M,${finding.rule},src/task.ts,12,12,return save(task),,,new,dismissed,Covered by the queue in src/queue.ts:12.,`)
-    expect(findingsCsv.stdout.split('\n')[1]).toMatch(/,contradicted$/)
+    expect(findingsCsv.stdout.split('\n')[1]).toMatch(/,contradicted,[^,]*$/)
     expect(run('status', '--csv', 'runs').stdout.split('\n').filter(Boolean)).toHaveLength(2)
     expect(run('status', '--csv', 'stages').stdout.split('\n')[0]).toBe(CSV_COLUMNS.stages.join(','))
     expect(run('status', '--csv', 'nope').status).toBe(2)
@@ -1762,15 +1763,11 @@ require('node:module').syncBuiltinESMExports()
     expect(JSON.parse(run('status', '--json', '--pr', '8').stdout).runs).toEqual([])
     expect(JSON.parse(run('status', '--json', '--since', '2999-01-01').stdout).runs).toEqual([])
     expect(JSON.parse(run('status', '--json', '--all-repos').stdout)).toMatchObject({ filters: { allRepos: true }, runs: [{ id: first.id }] })
-    const data = mkdtempSync(join(tmpdir(), 'reviewkit-data-'))
-    env.REVIEWKIT_DATA_DIR = data
-    const page = run('status', '--html')
-    expect(page.status, page.stderr).toBe(0)
-    const html = readFileSync(defaultReportPath(repoKey(repo), env), 'utf8')
-    rmSync(data, { recursive: true, force: true })
-    expect(JSON.parse(/id="reviewkit-data">([\s\S]*?)<\/script>/.exec(html)![1])).toMatchObject({
+    // The findings timeline across a PR's runs is the export's: each finding's lifecycle track, in JSON and CSV.
+    expect(JSON.parse(run('status', '--json').stdout)).toMatchObject({
       runs: [{ id: first.id, findings: { items: [{ findingId: saved.findingId, decision: 'dismissed', track: saved.findingId }] } }],
     })
+    expect(findingsCsv.stdout.split('\n')[1].split(',').at(CSV_COLUMNS.findings.indexOf('track'))).toBe(saved.findingId)
 
     const final = artifact(first.id, 'report.md')
     rmSync(join(repo, '.review'), { recursive: true })

@@ -24,7 +24,6 @@ import { runsOf, saveReviewRecord, stagesOf, type Run, type RunConfig } from '..
 import { reviewOfHead, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { finishedRuns, lastFinished, recordUsage, retentionCandidates, saveRunEstimate, saveUsageCollection, stageHistory, usageHistory } from '../../../scripts/review/history'
 import { statsCsv, statsExport, statsSummary } from '../../../scripts/review/stats-export'
-import { pageViews } from '../../../scripts/review/analytics'
 
 const root = resolve(__dirname, '../../..')
 const SQL = join(root, 'tests', 'fixtures', 'profiles', 'history.sql')
@@ -268,7 +267,6 @@ function queries(db: Db): Record<string, unknown> {
   out.statsExport = doc
   out.statsSummary = statsSummary(doc)
   out.statsCsv = Object.fromEntries((['runs', 'stages', 'findings'] as const).map((kind) => [kind, statsCsv(doc, kind)]))
-  out.analytics = pageViews(doc)
   out.statsByRepo = Object.fromEntries(repos.map(({ id, key }) => [key, statsExport(db, { repo: id })]))
   return out
 }
