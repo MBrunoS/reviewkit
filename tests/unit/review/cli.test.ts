@@ -1417,6 +1417,14 @@ describe('a run, through the CLI', () => {
     expect(reopened.status, reopened.stderr).toBe(0)
     expect(reopened.stdout).toBe(`run ${r.id}: 1 finding reopened: open again, as if never decided
 `)
+    // status <run> lists what was done to the run, oldest first, with where each came from (#158).
+    const lines = run('status', r.id).stdout.split('\n')
+    expect(lines.filter((line) => / via /.test(line)).map((line) => line.replace(/^  \d{4}-\d\d-\d\d \d\d:\d\d  /, ''))).toEqual([
+      `dismissed ${findingId} (not-worth-it)  via the CLI`,
+      `filed ${findingId} (https://example.com/1)  via Claude Code`,
+      `reopened ${findingId}  via Claude Code`,
+    ])
+    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].actions.map((a: { kind: string; via: string }) => [a.kind, a.via])).toEqual([['dismiss', 'the CLI'], ['file', 'Claude Code'], ['reopen', 'Claude Code']])
     const status = JSON.parse(run('finding', 'status', r.id, '--json').stdout)
     expect(status.findings[0]).toMatchObject({ findingId, decision: null })
     expect(status.findings[0]).not.toHaveProperty('decidedBy')

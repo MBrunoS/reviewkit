@@ -24975,6 +24975,18 @@ var init_profiles = __esm({
   }
 });
 
+// scripts/review/safe-text.ts
+var ESCAPE_SEQUENCE, CONTROL, FORMAT, safeText;
+var init_safe_text = __esm({
+  "scripts/review/safe-text.ts"() {
+    "use strict";
+    ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g;
+    CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
+    FORMAT = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+    safeText = (text2) => text2.replace(ESCAPE_SEQUENCE, "").replace(CONTROL, "").replace(FORMAT, "");
+  }
+});
+
 // scripts/review/stage-yield.ts
 function byStage(a, b) {
   const order = (stage) => {
@@ -25310,6 +25322,8 @@ var init_stage = __esm({
     init_run_context();
     init_report();
     init_timings();
+    init_actions();
+    init_safe_text();
     init_finish_refusal();
     init_check_report();
     init_runs();
@@ -35430,13 +35444,8 @@ function findingText(finding) {
   return lines.join("\n");
 }
 
-// scripts/review/safe-text.ts
-var ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g;
-var CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
-var FORMAT = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
-var safeText = (text2) => text2.replace(ESCAPE_SEQUENCE, "").replace(CONTROL, "").replace(FORMAT, "");
-
 // scripts/tui/model.ts
+init_safe_text();
 var SECTIONS = [
   { name: "Blockers", categories: ["Blocker"] },
   { name: "Should fix", categories: ["Should fix"] },
@@ -35877,6 +35886,7 @@ init_report();
 init_run_context();
 init_run_lifecycle();
 init_run_records();
+init_safe_text();
 function assertActionable(db, run3, what) {
   const current = db.prepare("SELECT state, headless_lease_until FROM runs WHERE key = ?").get(run3.key);
   if (!current || current.state !== "active" && current.state !== "finished") throw new Refused(`run ${run3.id} is ${current?.state ?? "missing"}`);
@@ -36302,7 +36312,10 @@ function openSource(root = repoRoot()) {
       const counts = new Map(finishedRuns(db, repo).map((run3) => [run3.id, run3.findingCount]));
       const prs = db.prepare("SELECT DISTINCT pr FROM runs WHERE repo = ?").all(repo).map((row) => row.pr);
       return prs.map((pr) => {
-        const runs = runsOf(db, repo, pr).map((run3) => summaryOf({ ...run3, findingCount: counts.get(run3.id) ?? 0 }, db));
+        const runs = runsOf(db, repo, pr).map((run3) => {
+          const last = actionsOf(db, run3).at(-1);
+          return { ...summaryOf({ ...run3, findingCount: counts.get(run3.id) ?? 0 }, db), ...last ? { lastAction: { text: actionText(last), via: originText(last), at: last.at } } : {} };
+        });
         const { view, findings } = mergedOf(pr, { details: false });
         const reviewed = view.runs.some((run3) => run3.state === "finished");
         return {
@@ -39046,7 +39059,8 @@ function runLine(run3) {
     runState(run3),
     run3.head.slice(0, 7),
     ...run3.codeFindings && run3.state === "finished" ? [`${run3.findings} finding${run3.findings === 1 ? "" : "s"}`] : [],
-    runDate(run3.finishedAt ?? run3.createdAt)
+    runDate(run3.finishedAt ?? run3.createdAt),
+    ...run3.lastAction ? [`${run3.lastAction.text} via ${run3.lastAction.via}`] : []
   ].join(" \xB7 ");
 }
 function standOf(target) {

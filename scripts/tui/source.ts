@@ -62,6 +62,8 @@ export interface RunSummary {
   deliveredAt?: string
   /** How a stopped run stopped (cancelled, replaced, stale…). */
   disposition?: string
+  /** The newest thing a person did to it after its report, and where it came from (#158): what history shows. Set by `targets()`. */
+  lastAction?: RunActivity
 }
 
 export interface OpenedRun {
@@ -564,7 +566,10 @@ export function openSource(root = repoRoot()): ReviewSource {
       const counts = new Map(finishedRuns(db, repo).map((run) => [run.id, run.findingCount]))
       const prs = (db.prepare('SELECT DISTINCT pr FROM runs WHERE repo = ?').all(repo) as { pr: number }[]).map((row) => row.pr)
       return prs.map((pr): TargetSummary => {
-        const runs = runsOf(db, repo, pr).map((run) => summaryOf({ ...run, findingCount: counts.get(run.id) ?? 0 }, db))
+        const runs = runsOf(db, repo, pr).map((run) => {
+          const last = actionsOf(db, run).at(-1)
+          return { ...summaryOf({ ...run, findingCount: counts.get(run.id) ?? 0 }, db), ...(last ? { lastAction: { text: actionText(last), via: originText(last), at: last.at } } : {}) }
+        })
         // Counting needs no finding's details: they aren't joined here.
         const { view, findings } = mergedOf(pr, { details: false })
         const reviewed = view.runs.some((run) => run.state === 'finished')

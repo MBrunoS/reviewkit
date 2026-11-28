@@ -14807,6 +14807,20 @@ function originText(who2) {
   if (who2.origin === "cli") return "the CLI";
   return who2.host === "claude" ? "Claude Code" : who2.host === "codex" ? "Codex" : "an agent";
 }
+function actionText(action) {
+  const subject = action.subject ?? "";
+  const detail = action.detail;
+  if (action.kind === "file") return `filed ${subject}${typeof detail.reason === "string" ? ` (${detail.reason})` : ""}`;
+  if (action.kind === "dismiss") return `dismissed ${subject}${typeof detail.dismissalKind === "string" ? ` (${detail.dismissalKind})` : ""}`;
+  if (action.kind === "reopen") return `reopened ${subject}`;
+  if (action.kind === "post" || action.kind === "issue") {
+    const ids2 = Array.isArray(detail.findingIds) ? detail.findingIds : [];
+    const what = action.kind === "issue" ? `filed issue draft ${subject}` : ids2.length ? `posted ${ids2.join(", ")}` : "posted the report";
+    const where = typeof detail.url === "string" ? ` (${detail.url})` : detail.status === "pending" ? " (sending, or interrupted: check GitHub)" : "";
+    return `${what}${where}`;
+  }
+  return `${subject}: ${String(detail.status)}${typeof detail.note === "string" && detail.note ? ` (${detail.note})` : ""}`;
+}
 var ACTION_KINDS, HOST_ENV, toAction;
 var init_actions = __esm({
   "scripts/review/actions.ts"() {
@@ -20978,6 +20992,18 @@ var init_stage_spec = __esm({
   }
 });
 
+// scripts/review/safe-text.ts
+var ESCAPE_SEQUENCE, CONTROL, FORMAT, safeText;
+var init_safe_text = __esm({
+  "scripts/review/safe-text.ts"() {
+    "use strict";
+    ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g;
+    CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
+    FORMAT = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
+    safeText = (text4) => text4.replace(ESCAPE_SEQUENCE, "").replace(CONTROL, "").replace(FORMAT, "");
+  }
+});
+
 // scripts/review/stage.ts
 var stage_exports = {};
 __export(stage_exports, {
@@ -21222,7 +21248,16 @@ function runsOfPr({ positionals, values: values2 }) {
         ...state === "failed" && endedAt ? { endedAt } : {}
       })),
       // Where its time went (timings.ts, #152); null for runs before it was recorded.
-      timings: timingsOf(db, run3.key)
+      timings: timingsOf(db, run3.key),
+      // What people did to it after its report, oldest first, and where each came from (actions.ts, #158).
+      actions: actionsOf(db, run3).map((action) => ({
+        kind: action.kind,
+        subject: action.subject,
+        text: actionText(action),
+        via: originText(action),
+        at: action.at,
+        ...typeof action.detail.url === "string" ? { url: action.detail.url } : {}
+      }))
     };
   });
   if (values2.json) {
@@ -21240,6 +21275,7 @@ function runsOfPr({ positionals, values: values2 }) {
     console.log(`  ${r2.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ""}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ""}${s.endedAt ? ` at ${s.endedAt}` : ""}`).join(" \xB7 ")}`);
     const time = timingLine(r2.timings);
     if (time) console.log(`  time: ${time}`);
+    for (const action of r2.actions) console.log(`  ${action.at.slice(0, 16).replace("T", " ")}  ${safeText(action.text)}  via ${action.via}`);
   }
 }
 function listRuns({ positionals }) {
@@ -21276,6 +21312,8 @@ var init_stage = __esm({
     init_run_context();
     init_report();
     init_timings();
+    init_actions();
+    init_safe_text();
     init_finish_refusal();
     init_check_report();
     init_runs();
@@ -25754,18 +25792,6 @@ var init_finding_text = __esm({
     lineOf = (line) => typeof line === "number" && Number.isInteger(line) && line > 0 ? line : 1;
     locationText = (at3) => at3 ? `${at3.path}:${at3.line ?? 1}` : "";
     titleOf2 = (finding) => finding.title ?? finding.rule;
-  }
-});
-
-// scripts/review/safe-text.ts
-var ESCAPE_SEQUENCE, CONTROL, FORMAT, safeText;
-var init_safe_text = __esm({
-  "scripts/review/safe-text.ts"() {
-    "use strict";
-    ESCAPE_SEQUENCE = /\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)?|[PX^_][^\u001B]*(?:\u001B\\)?|[ -/]*[0-~])/g;
-    CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
-    FORMAT = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
-    safeText = (text4) => text4.replace(ESCAPE_SEQUENCE, "").replace(CONTROL, "").replace(FORMAT, "");
   }
 });
 

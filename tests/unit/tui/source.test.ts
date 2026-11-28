@@ -217,6 +217,8 @@ describe('the TUI data source', () => {
     try {
       await source.decide(run.id, [BLOCKER], 'dismiss', 'not worth it', 'not-worth-it')
       expect(source.targets()[0].findings).toEqual({ open: 4, dismissed: 1, resolved: 0 })
+      // History shows the newest thing done to each run, and through what (#158).
+      expect(source.targets()[0].runs[0].lastAction).toMatchObject({ text: `dismissed ${BLOCKER} (not-worth-it)`, via: 'the TUI' })
       expect(countOf('Findings', source.openTarget(7))).toBe(4)
     } finally {
       source.close()

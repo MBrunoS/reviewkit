@@ -32,6 +32,8 @@ import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { needsDeep, renderRecord } from './report'
 import { timingLine, timingsOf } from './timings'
+import { actionsOf, actionText, originText } from './actions'
+import { safeText } from './safe-text'
 import { guardFinish } from './finish-refusal'
 export { guardFinish }
 import { copiedTextProblem } from './check-report'
@@ -305,6 +307,11 @@ function runsOfPr({ positionals, values }: Args): void {
       })),
       // Where its time went (timings.ts, #152); null for runs before it was recorded.
       timings: timingsOf(db, run.key),
+      // What people did to it after its report, oldest first, and where each came from (actions.ts, #158).
+      actions: actionsOf(db, run).map((action) => ({
+        kind: action.kind, subject: action.subject, text: actionText(action), via: originText(action), at: action.at,
+        ...(typeof action.detail.url === 'string' ? { url: action.detail.url } : {}),
+      })),
     }
   })
   if (values.json) {
@@ -324,6 +331,7 @@ function runsOfPr({ positionals, values }: Args): void {
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)
     const time = timingLine(r.timings)
     if (time) console.log(`  time: ${time}`)
+    for (const action of r.actions) console.log(`  ${action.at.slice(0, 16).replace('T', ' ')}  ${safeText(action.text)}  via ${action.via}`)
   }
 }
 
