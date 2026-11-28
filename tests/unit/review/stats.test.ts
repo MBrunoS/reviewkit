@@ -515,7 +515,7 @@ describe('stats export', () => {
     ])
     expect(doc.runs[0].findings!.items.map(({ dismissalKind }) => dismissalKind)).toEqual(['contradicted', 'decided', 'unknown'])
     expect(table(statsCsv(doc, 'findings')).map(({ dismissal_kind }) => dismissal_kind)).toEqual(['contradicted', 'decided', 'unknown'])
-    // Columns added later go at the end: the dismissal kind, then the lifecycle track (#167).
+    // Columns added later go at the end: the dismissal kind, then the lifecycle track.
     expect(CSV_COLUMNS.findings.slice(-2)).toEqual(['dismissal_kind', 'track'])
     const summary = statsSummary(doc)
     expect(summary).toContain('RULE\tFINDINGS\tFILED\tDISMISSED\tRESOLVED\tUNKNOWN\tCONTRADICTED\tDECIDED\tNOT WORTH IT\tUNTYPED')
