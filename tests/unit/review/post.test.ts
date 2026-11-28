@@ -8,7 +8,9 @@ import { actionsOf, actionText } from '../../../scripts/review/actions'
 import { openDb, type Db } from '../../../scripts/review/db'
 import { recordDecision } from '../../../scripts/review/lifecycle'
 import { recordCheckResult } from '../../../scripts/review/manual'
-import { BODY_MAX, confirmIssue, confirmPost, confirmToken, issueDrafts, issuePreview, postPreview, type GhApi } from '../../../scripts/review/post'
+import { stageStep } from '../../../scripts/review/run-lifecycle'
+import { BODY_MAX, confirmIssue, confirmPost, confirmToken, IN_FLIGHT_MS, issueDrafts, issuePreview, postPreview, surelyRefused, type GhApi, type PrLookup } from '../../../scripts/review/post'
+import { ProcError } from '../../../scripts/review/proc'
 import { renderRecord } from '../../../scripts/review/report'
 import { getRun, reviewRecordOf, type Run } from '../../../scripts/review/run-records'
 import { codeReview, qaReview } from '../tui/fixtures'
@@ -25,7 +27,8 @@ beforeEach(() => {
   dbFile = join(dir, 'state.db')
 })
 afterEach(() => {
-  db?.close()
+  // A test may have closed it already.
+  try { db?.close() } catch { /* closed */ }
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -52,6 +55,26 @@ function stub(answer = (args: string[]) => JSON.stringify({ html_url: args.inclu
 
 const who = { origin: 'agent', host: 'codex' } as const
 
+/** A stand-in for GitHub that creates what is POSTed, lists it back, and can lose its answer the first time. */
+function github({ lose = 0, url = true } = {}) {
+  const created: { body: string; title?: string; html_url?: string; id: number; number: number }[] = []
+  const calls: string[][] = []
+  const api: GhApi = (_host, args, input) => {
+    calls.push(args)
+    if (args.includes('--method')) {
+      const item = { ...(JSON.parse(input!) as { body: string; title?: string }), id: 100 + created.length, number: 41 + created.length }
+      const made = url ? { ...item, html_url: args.some((a) => a.endsWith('/issues')) ? `https://github.com/example/tasks/issues/${item.number}` : `https://github.com/example/tasks/pull/7#issuecomment-${item.id}` } : item
+      created.push(made)
+      if (lose-- > 0) throw new Error(`gh api ${args.join(' ')} failed: timed out after 1m`)
+      return JSON.stringify(made)
+    }
+    if (/labels/.test(args[0])) return '{}'
+    if (/(comments|issues)\?/.test(args[0])) return JSON.stringify(created)
+    throw new Error(`gh: Not Found (HTTP 404)`)
+  }
+  return { api, calls, created, posts: () => calls.filter((call) => call.includes('--method')).length }
+}
+
 describe('reviewkit post', () => {
   it('previews the whole report as report --show prints it, without its Usage line, with the results recorded since, and a stable token', () => {
     const review = codeReview()
@@ -65,12 +88,17 @@ describe('reviewkit post', () => {
     expect(preview.body).not.toMatch(/^Usage: /m)
     expect(preview.files).toEqual(review.findings.map((f) => f.findingId))
     expect(preview.token).toMatch(/^[0-9a-f]{10}$/)
-    expect(preview.token).toBe(confirmToken('post', ['github.com', 'example/tasks', '7', preview.body]))
+    expect(preview.token).toBe(confirmToken('post', ['github.com', 'example/tasks', '7', preview.body, preview.files.join(',')]))
     expect(preview.command).toBe(`reviewkit post ${run.id} --confirm ${preview.token}`)
     expect(postPreview(db, run, []).token).toBe(preview.token)
     // A decision drops a finding from what posting files; a recorded result changes the text, so the token.
     recordDecision(db, run, [F3], 'dismissed', undefined, 'not-worth-it')
-    expect(postPreview(db, run, []).files).not.toContain(F3)
+    const decided = postPreview(db, run, [])
+    expect(decided.files).not.toContain(F3)
+    // What a post records is part of what was approved: the same text, recording other findings, is another token.
+    expect(decided.body).toBe(preview.body)
+    expect(decided.token).not.toBe(preview.token)
+    expect(() => confirmPost(db, run, [], preview.token, who, stub().api)).toThrow(/what it records changed since that token was printed/)
     db.close()
     const withChecks = finished({ ...codeReview(), manualChecks: [{ id: 'M1', title: 'Save on Safari', risk: 'H', kind: 'web', startingState: 'Signed in.', steps: ['Save'], expected: 'One task.', breakCondition: { notApplicable: 'n/a' } }] } as Review)
     const before = postPreview(db, withChecks, [])
@@ -133,11 +161,104 @@ describe('reviewkit post', () => {
     expect(actionsOf(db, run, ['post'])).toEqual([])
     const ok = stub()
     expect(confirmPost(db, run, [F1], preview.token, who, ok.api).filed).toEqual([F1])
-    // A claim that never heard back (the process died mid-send) blocks the token: it may have posted.
+    // A claim that never heard back (the process died mid-send), when GitHub can't be asked whether it arrived: refused.
     const next = postPreview(db, run, [F2])
     db.prepare("INSERT INTO run_actions (run, kind, subject, detail, origin, at) VALUES (?, 'post', NULL, ?, 'cli', '2026-11-28T10:00:00.000Z')")
       .run(run.key, JSON.stringify({ token: next.token, findingIds: [F2], status: 'pending' }))
-    expect(() => confirmPost(db, run, [F2], next.token, who, ok.api)).toThrow(/began at 2026-11-28T10:00:00.000Z and never recorded GitHub's answer: check PR #7/)
+    const offline = stub(undefined, /comments\?since/)
+    expect(() => confirmPost(db, run, [F2], next.token, who, offline.api)).toThrow(/began at 2026-11-28T10:00:00.000Z and never recorded GitHub's answer, and GitHub couldn't be asked whether it arrived \(.*HTTP 404\): check PR #7 in example\/tasks, then confirm again/)
+    expect(offline.calls.filter((call) => call.args.includes('--method'))).toEqual([])
+  })
+
+  it('keeps the claim when the answer is lost after GitHub may have posted, and finds it instead of posting twice (#158 review)', () => {
+    const run = finished()
+    const preview = postPreview(db, run, [F1])
+    const gh = github({ lose: 1 })
+    expect(() => confirmPost(db, run, [F1], preview.token, who, gh.api)).toThrow(/timed out after 1m\. GitHub may have received it: confirm again with the same token/)
+    expect(actionsOf(db, run, ['post'])[0].detail).toMatchObject({ token: preview.token, status: 'unknown', error: expect.stringMatching(/timed out/) })
+    expect(gh.created).toHaveLength(1)
+    // Confirming again finds the comment it made, records it, and posts nothing.
+    const again = confirmPost(db, run, [F1], preview.token, who, gh.api)
+    expect(again).toMatchObject({ url: 'https://github.com/example/tasks/pull/7#issuecomment-100', filed: [F1], warning: expect.stringMatching(/already posted .* recorded it, and sent nothing again/) })
+    expect(gh.posts()).toBe(1)
+    expect(actionsOf(db, run, ['post'])).toHaveLength(1)
+    expect(actionsOf(db, run, ['post'])[0].detail).toMatchObject({ status: 'sent', url: again.url })
+    expect(() => confirmPost(db, run, [F1], preview.token, who, gh.api)).toThrow(/already posted with this token: https:\/\/github.com\/example\/tasks\/pull\/7#issuecomment-100/)
+  })
+
+  it('sends again only once a lost send can no longer be on its way and GitHub has nothing like it', () => {
+    const run = finished()
+    const preview = postPreview(db, run, [F1])
+    db.prepare("INSERT INTO run_actions (run, kind, subject, detail, origin, at) VALUES (?, 'post', NULL, ?, 'cli', ?)")
+      .run(run.key, JSON.stringify({ token: preview.token, findingIds: [F1], status: 'unknown' }), new Date().toISOString())
+    const gh = github()
+    expect(() => confirmPost(db, run, [F1], preview.token, who, gh.api)).toThrow(/may still be on its way: confirm again in a couple of minutes/)
+    expect(gh.posts()).toBe(0)
+    db.prepare("UPDATE run_actions SET at = ? WHERE kind = 'post'").run(new Date(Date.now() - IN_FLIGHT_MS - 1000).toISOString())
+    expect(confirmPost(db, run, [F1], preview.token, who, gh.api).url).toBe('https://github.com/example/tasks/pull/7#issuecomment-100')
+    expect(gh.posts()).toBe(1)
+    expect(actionsOf(db, run, ['post']).map((action) => action.detail.status)).toEqual(['sent'])
+  })
+
+  it('tells a sure refusal from a lost answer', () => {
+    expect(surelyRefused(new Error('gh: Validation Failed (HTTP 422)'))).toBe(true)
+    expect(surelyRefused(new ProcError('gh api', 'not found', 1, '', 'gh: Not Found (HTTP 404)\n'))).toBe(true)
+    expect(surelyRefused(new ProcError('gh api', 'spawn gh ENOENT', null, '', '', 'ENOENT'))).toBe(true)
+    expect(surelyRefused(new ProcError('gh api', 'To get started with GitHub CLI, please run:  gh auth login', 4, '', ''))).toBe(true)
+    expect(surelyRefused(new ProcError('gh api', 'timed out after 1m', null, '', '', 'ETIMEDOUT'))).toBe(false)
+    expect(surelyRefused(new ProcError('gh api', 'gh: Bad Gateway (HTTP 502)', 1, '', ''))).toBe(false)
+    expect(surelyRefused(new ProcError('gh api', 'killed by SIGTERM', null, '', ''))).toBe(false)
+  })
+
+  it('records a post whose answer has no URL from its id, and refuses the token again on what it sent', () => {
+    const run = finished()
+    const preview = postPreview(db, run, [F1])
+    const gh = github({ url: false })
+    expect(confirmPost(db, run, [F1], preview.token, who, gh.api).url).toBe('https://github.com/example/tasks/pull/7#issuecomment-100')
+    const bare = postPreview(db, run, [F2])
+    const empty: GhApi = () => '{}'
+    expect(confirmPost(db, run, [F2], bare.token, who, empty)).toMatchObject({ url: null, filed: [F2] })
+    expect(() => confirmPost(db, run, [F2], bare.token, who, empty)).toThrow(/already posted with this token \(run .*\); GitHub's answer had no URL: see PR #7/)
+  })
+
+  it("sends only to the run's repository: the one it belongs to, the checkout's origin or the PR's", () => {
+    const review = codeReview()
+    review.subject = { ...review.subject, repository: 'other/place' }
+    const run = finished(review)
+    const nowhere: PrLookup = () => { throw new Error('no PR') }
+    expect(() => postPreview(db, run, [], nowhere)).toThrow(`run ${run.id}'s review names github.com/other/place, but the run belongs to github.com/example/tasks: nothing is sent to a repository the run didn't review`)
+    expect(() => postPreview(db, run, [], () => 'https://github.com/example/tasks/pull/7')).toThrow(/, and its PR is in github.com\/example\/tasks: nothing is sent/)
+    // A fork's checkout: the PR is upstream's, as gh pr view finds it.
+    expect(postPreview(db, run, [], () => 'https://github.com/other/place/pull/7').repository).toBe('other/place')
+    review.subject = { ...review.subject, repository: '../..' }
+    db.close()
+    const dotted = finished(review)
+    expect(() => postPreview(db, dotted, [], nowhere)).toThrow("names a repository that isn't `owner/name`: ../..")
+  })
+
+  it('posts an older JSON export as its report.md, and files its drafts', () => {
+    const run = finished(codeReview(), { finish: false })
+    for (const stage of ['plan', 'explain', 'audit'] as const) {
+      stageStep(db, run.key, 'begin', stage)
+      stageStep(db, run.key, 'done', stage)
+    }
+    stageStep(db, run.key, 'skip', 'execute', 'off')
+    stageStep(db, run.key, 'skip', 'nearby', 'off')
+    stageStep(db, run.key, 'begin', 'report')
+    stageStep(db, run.key, 'done', 'report')
+    const ws = join(root, run.workspace)
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'review.json'), JSON.stringify({ specVersion: '0.6', findings: [] }))
+    writeFileSync(join(ws, 'report.md'), '**1 should fix**\n\nUsage: 3k tokens\n')
+    const lookup: PrLookup = () => 'https://github.com/example/tasks/pull/7'
+    const preview = postPreview(db, run, [], lookup)
+    expect(preview).toMatchObject({ repository: 'example/tasks', body: '**1 should fix**\n' })
+    mkdirSync(join(ws, 'issues'), { recursive: true })
+    writeFileSync(join(ws, 'issues', 'one.md'), '# One\n\nBody.\n')
+    expect(issuePreview(db, run, 'one.md', stub().api, lookup)).toMatchObject({ title: 'One', repository: 'example/tasks', files: [] })
+    // A broken complete review is still refused, not swapped for report.md.
+    writeFileSync(join(ws, 'review.json'), JSON.stringify({ specVersion: '0.8' }))
+    expect(() => postPreview(db, run, [], lookup)).toThrow(/review.json can't be sent/)
   })
 
   it('refuses a run that is no PR, has no report yet, is held by a headless launcher, or was cancelled', () => {
@@ -192,7 +313,7 @@ describe('reviewkit issue', () => {
     expect(unlabelled.label).toBeNull()
     expect(unlabelled.token).not.toBe(preview.token)
     // Filing asks for the label again: the token says which it saw.
-    expect(() => confirmIssue(db, run, 'retry-twice.md', unlabelled.token, who, labelled.api)).toThrow(/its label or where it goes changed/)
+    expect(() => confirmIssue(db, run, 'retry-twice.md', unlabelled.token, who, labelled.api)).toThrow(/its label, where it goes or what it records changed/)
     const sent = confirmIssue(db, run, 'retry-twice.md', preview.token, who, labelled.api)
     expect(sent).toEqual({ url: 'https://github.com/example/tasks/issues/41', filed: [F2] })
     expect(labelled.calls.at(-1)).toEqual({ host: 'github.com', args: ['--method', 'POST', 'repos/example/tasks/issues', '--input', '-'], input: JSON.stringify({ title: preview.title, body: preview.body, labels: ['found-in-review'] }) })
@@ -202,6 +323,27 @@ describe('reviewkit issue', () => {
     const decision = db.prepare("SELECT status, reason FROM finding_status WHERE run = ? AND kind = 'decision' AND finding_id = ?").get(run.key, F2)
     expect(decision).toEqual({ status: 'filed', reason: 'https://github.com/example/tasks/issues/41' })
     expect(() => issuePreview(db, run, 'retry-twice.md', labelled.api)).toThrow('issues/retry-twice.md is already filed: https://github.com/example/tasks/issues/41')
+  })
+
+  it('finds an issue whose answer was lost by its title and body, marks the draft filed, and files nothing twice', () => {
+    const { run, file } = withDraft()
+    const gh = github({ lose: 1 })
+    const preview = issuePreview(db, run, 'retry-twice.md', gh.api)
+    expect(() => confirmIssue(db, run, 'retry-twice.md', preview.token, who, gh.api)).toThrow(/GitHub may have received it/)
+    expect(readFileSync(file, 'utf8')).not.toMatch(/^Filed:/m)
+    const again = confirmIssue(db, run, 'retry-twice.md', preview.token, who, gh.api)
+    expect(again).toMatchObject({ url: 'https://github.com/example/tasks/issues/41', filed: [F2] })
+    expect(gh.posts()).toBe(1)
+    expect(readFileSync(file, 'utf8')).toMatch(/\nFiled: https:\/\/github.com\/example\/tasks\/issues\/41\n$/)
+    expect(() => confirmIssue(db, run, 'retry-twice.md', preview.token, who, gh.api)).toThrow(/already filed with this token: https:\/\/github.com\/example\/tasks\/issues\/41/)
+  })
+
+  it('records an issue whose answer has no URL from its number, so the draft is marked filed', () => {
+    const { run, file } = withDraft()
+    const gh = github({ url: false })
+    const preview = issuePreview(db, run, 'retry-twice.md', gh.api)
+    expect(confirmIssue(db, run, 'retry-twice.md', preview.token, who, gh.api).url).toBe('https://github.com/example/tasks/issues/41')
+    expect(readFileSync(file, 'utf8')).toMatch(/Filed: https:\/\/github.com\/example\/tasks\/issues\/41\n$/)
   })
 
   it('refuses a path for a name, a missing draft or workspace, and a draft without a title line', () => {

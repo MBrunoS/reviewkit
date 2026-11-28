@@ -3,9 +3,9 @@
  * post <run> [<finding-id>…]` puts the review, or chosen findings, on the PR as
  * a comment, and `reviewkit issue <run> <draft>` files an issue draft. Without
  * `--confirm`, each prints the exact text it would send and a short token;
- * `--confirm <token>` sends it, and only while the text and where it goes
- * still give that token. A token that was used once is refused, so a retry
- * never sends twice.
+ * `--confirm <token>` sends it, and only while the text, where it goes and
+ * the findings it records as filed still give that token. A token that sent
+ * once is refused, so a retry never sends twice.
  *
  * The token proves that what is sent is exactly what was printed, not that a
  * person read it: the agent guide carries the rule "show it and get a yes".
@@ -13,9 +13,13 @@
  * person approves in a terminal is the text GitHub gets.
  *
  * Each send is claimed in `run_actions` before it is sent (status `pending`),
- * so two confirmations can't both send, and gets its URL once GitHub answers;
- * a failed send deletes its claim. The findings it sends are recorded as
- * filed there, unless the reviewer already decided on them.
+ * so two confirmations can't both send, and gets its URL once GitHub answers.
+ * A send GitHub surely refused (a 4xx, gh missing or logged out) deletes its
+ * claim. One that may have arrived (a timeout, a lost connection, a 5xx, a
+ * killed process) keeps it: confirming again looks for it on GitHub, records
+ * it when found, and sends again only once it can no longer be on its way and
+ * isn't there. The findings it sends are recorded as filed there, unless the
+ * reviewer already decided on them.
  */
 import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -30,7 +34,7 @@ import { findingsOf } from './findings'
 import { recordDecision, resolvedSection, runFindings } from './lifecycle'
 import { checkResults } from './manual'
 import { escapeInline } from './markdown'
-import { git, gh } from './proc'
+import { git, gh, ProcError } from './proc'
 import { profileOf } from './profiles'
 import { normaliseRemote } from './repo'
 import { renderRecord, renderReview } from './report'
@@ -59,18 +63,71 @@ export function confirmToken(kind: 'post' | 'issue', fields: readonly string[]):
 /** Where a run's text goes: the GitHub host and `owner/name`. */
 interface Where { host: string; repository: string }
 
-function whereOf(run: Run, review: Review | undefined): Where {
-  if (review) return { host: new URL(review.subject.origin ?? 'https://github.com').host, repository: review.subject.repository }
-  // A review saved before complete reviews names no repository: the checkout's origin does.
-  let remote: string
+/**
+ * The URL of PR `pr` as `gh pr view` finds it from the run's checkout: the PR
+ * `run start` reviewed, upstream's in a fork's checkout. Injected in tests.
+ */
+export type PrLookup = (root: string, pr: number) => string
+
+export const ghPrUrl: PrLookup = (root, pr) =>
+  (JSON.parse(gh(['pr', 'view', String(pr), '--json', 'url'], { cwd: root, stderr: 'pipe', timeout: 60_000 })) as { url?: unknown }).url as string
+
+/** One path segment of `owner/name`: what GitHub allows, never `.` or `..`. */
+const SEGMENT = /^(?!\.{1,2}$)[A-Za-z0-9_.-]+$/
+
+/** `host/owner/name` from a remote or PR URL, or undefined when it isn't one. */
+function whereFromUrl(url: string): Where | undefined {
+  const [host, owner, name] = normaliseRemote(url).split('/')
+  if (!host || host === 'file' || !owner || !name || !SEGMENT.test(owner) || !SEGMENT.test(name)) return undefined
+  return { host, repository: `${owner}/${name}` }
+}
+
+const keyOf = (where: Where) => `${where.host}/${where.repository}`.toLowerCase()
+
+function prWhere(run: Run, lookup: PrLookup): Where | undefined {
   try {
-    remote = normaliseRemote(git(['remote', 'get-url', 'origin'], { cwd: run.root, stderr: 'pipe' }))
+    const url = lookup(run.root, run.pr)
+    return typeof url === 'string' ? whereFromUrl(url) : undefined
   } catch {
-    throw new Refused(`run ${run.id}'s review names no repository, and this checkout has no origin remote to send it to`)
+    return undefined
   }
-  const [host, ...path] = remote.split('/')
-  if (host === 'file' || path.length !== 2) throw new Refused(`run ${run.id}'s review names no repository, and the origin remote (${remote}) isn't a GitHub repository`)
-  return { host, repository: path.join('/') }
+}
+
+/**
+ * Where the run's text goes. A complete review names its repository, but an
+ * agent wrote that file: it is sent there only when that is the repository the
+ * run belongs to (its key, from the checkout's origin when it started), the
+ * checkout's origin now, or the repository `gh pr view` finds the PR in, as a
+ * fork's checkout does. A review saved before complete reviews names none:
+ * the PR's repository, as `gh pr view` finds it, is used.
+ */
+function whereOf(db: Db, run: Run, review: Review | undefined, lookup: PrLookup): Where {
+  if (!review) {
+    const found = prWhere(run, lookup)
+    if (!found) throw new Refused(`run ${run.id}'s review names no repository, and \`gh pr view ${run.pr}\` didn't find the PR from ${run.root}`)
+    return found
+  }
+  let host: string
+  try {
+    host = new URL(review.subject.origin ?? 'https://github.com').host.toLowerCase()
+  } catch {
+    throw new Refused(`run ${run.id}'s review names an origin that isn't a URL: ${review.subject.origin}`)
+  }
+  const [owner, name, ...rest] = review.subject.repository.split('/')
+  if (rest.length || !owner || !name || !SEGMENT.test(owner) || !SEGMENT.test(name)) throw new Refused(`run ${run.id}'s review names a repository that isn't \`owner/name\`: ${review.subject.repository}`)
+  const where = { host, repository: `${owner}/${name}` }
+  const repoKey = (db.prepare('SELECT key FROM repos WHERE id = ?').get(run.repo) as { key: string } | undefined)?.key.toLowerCase()
+  if (repoKey === keyOf(where)) return where
+  let origin: Where | undefined
+  try {
+    origin = whereFromUrl(git(['remote', 'get-url', 'origin'], { cwd: run.root, stderr: 'pipe' }))
+  } catch {
+    origin = undefined
+  }
+  if (origin && keyOf(origin) === keyOf(where)) return where
+  const pr = prWhere(run, lookup)
+  if (pr && keyOf(pr) === keyOf(where)) return where
+  throw new Refused(`run ${run.id}'s review names ${keyOf(where)}, but the run belongs to ${repoKey ?? 'another repository'}${pr ? `, and its PR is in ${keyOf(pr)}` : ''}: nothing is sent to a repository the run didn't review`)
 }
 
 /** Refuses unless people may act on the run now: finished, or active with its report done and no headless launcher holding it. */
@@ -97,7 +154,8 @@ function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review
     return { text, ...(review ? { review } : {}) }
   }
   const ws = join(run.root, run.workspace)
-  if (existsSync(join(ws, 'review.json'))) {
+  const legacy = join(ws, 'report.md')
+  if (existsSync(join(ws, 'review.json')) && !(olderExport(join(ws, 'review.json')) && existsSync(legacy))) {
     let review: Review
     try {
       review = reviewOfRun(db, { ...run, state })
@@ -106,8 +164,18 @@ function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review
     }
     return { text: renderReview(review), review }
   }
-  if (existsSync(join(ws, 'report.md'))) return { text: readFileSync(join(ws, 'report.md'), 'utf8') }
+  if (existsSync(legacy)) return { text: readFileSync(legacy, 'utf8') }
   throw new Refused(`run ${run.id} has no report to send`)
+}
+
+/** Whether review.json is an export from before complete reviews (v0.7): its draft is report.md, as the finish skill posts it. */
+function olderExport(file: string): boolean {
+  try {
+    const version = (JSON.parse(readFileSync(file, 'utf8')) as { specVersion?: unknown }).specVersion
+    return version === undefined || (typeof version === 'string' && !completeSpec(version as Review['specVersion']))
+  } catch {
+    return false
+  }
 }
 
 const decided = (db: Db, run: Run): Map<string, string> => new Map((db.prepare("SELECT finding_id, status FROM finding_status WHERE run = ? AND kind = 'decision'")
@@ -148,7 +216,7 @@ export interface PostPreview {
  * the findings it resolves (`finding resolved`) and the manual check results
  * recorded since. With ids, those findings, as the TUI copies them.
  */
-export function postPreview(db: Db, run: Run, findingIds: readonly string[]): PostPreview {
+export function postPreview(db: Db, run: Run, findingIds: readonly string[], lookup: PrLookup = ghPrUrl): PostPreview {
   if (run.pr <= 0) throw new Refused(`run ${run.id} reviewed ${run.target.split('-')[0] === 'uncommitted' ? 'uncommitted work' : `a ${run.target.split('-')[0]}`}; there's no PR to post on`)
   const state = assertActionable(db, run, 'post')
   const { text, review } = reportOf(db, run, state)
@@ -173,49 +241,147 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[]): Po
   }
   body = safeText(body)
   if (body.length > BODY_MAX) throw new Refused(`the comment would be ${body.length} characters, over GitHub's ${BODY_MAX}: post findings on their own (reviewkit post ${run.id} <finding-id>…)`)
-  const where = whereOf(run, review)
+  const where = whereOf(db, run, review, lookup)
   const done = decided(db, run)
-  const token = confirmToken('post', [where.host, where.repository, String(run.pr), body])
+  const files = shown.filter((id) => !done.has(id))
+  // What it records is part of what was approved: a decision undone since the preview changes the token.
+  const token = confirmToken('post', [where.host, where.repository, String(run.pr), body, files.join(',')])
   return {
     kind: 'post', run: run.id, pr: run.pr, ...where, findingIds: chosen, body,
-    files: shown.filter((id) => !done.has(id)), token,
+    files, token,
     command: `reviewkit post ${run.id}${chosen.map((id) => ` ${id}`).join('')} --confirm ${token}`,
   }
 }
 
+/** How long a send may still be on its way: gh's timeout and some. A claim older than this, with nothing on GitHub, was never sent. */
+export const IN_FLIGHT_MS = 120_000
+
+/** What a send is: where it goes and how to find it on GitHub when its answer was lost. */
+interface Sending {
+  kind: 'post' | 'issue'
+  host: string
+  /** `PR #7`, or `the issues of owner/name`: what to check by hand. */
+  place: string
+  /** The `gh api` endpoint it is POSTed to. */
+  endpoint: string
+  payload: Record<string, unknown>
+  /** The endpoint that lists what was created since an ISO time, newest last or first. */
+  listSince: (since: string) => string
+  /** Whether an item GitHub lists is this send. */
+  isIt: (item: Record<string, unknown>) => boolean
+  /** The URL of what was created, from GitHub's answer for it. */
+  urlOf: (item: Record<string, unknown>) => string | null
+}
+
+const sameText = (a: unknown, b: string) => typeof a === 'string' && a.replace(/\r\n?/g, '\n').trimEnd() === b.replace(/\r\n?/g, '\n').trimEnd()
+
 /**
- * Claim a send under `token`, inside a write transaction: refused when the
- * token was used before, whether it sent (with its URL) or never heard back.
+ * Whether GitHub surely refused a send, so nothing was created: gh wasn't
+ * there to run, isn't logged in, or GitHub answered 4xx. A timeout, a lost
+ * connection or a 5xx may come after GitHub created it.
  */
-function claim(db: Db, run: Run, kind: 'post' | 'issue', subject: string | null, detail: Record<string, unknown>, who: ActionOrigin, where: string): number {
-  return transaction(db, () => {
-    assertActionable(db, run, kind === 'post' ? 'post' : 'file issues')
-    const earlier = actionWithToken(db, kind, detail.token as string)
-    if (earlier) {
-      throw new Refused(typeof earlier.detail.url === 'string'
-        ? `already ${kind === 'post' ? 'posted' : 'filed'} with this token: ${earlier.detail.url} (run ${earlier.run}, ${earlier.at})`
-        : `a ${kind === 'post' ? 'post' : 'filing'} with this token began at ${earlier.at} and never recorded GitHub's answer: check ${where} before you preview again`)
+export function surelyRefused(error: unknown): boolean {
+  if (error instanceof ProcError && error.code === 'ENOENT') return true
+  const text = error instanceof ProcError ? `${error.reason}\n${error.stderr}` : error instanceof Error ? error.message : String(error)
+  return /\bHTTP 4\d\d\b/.test(text) || /gh auth login/.test(text)
+}
+
+/**
+ * Look on GitHub for an earlier send under this token whose answer was lost:
+ * its URL when found, null when it isn't there. Throws when GitHub can't be asked.
+ */
+function findSent(api: GhApi, sending: Sending, since: string): string | null {
+  // A few minutes early, for a clock that differs from GitHub's.
+  const from = new Date(Date.parse(since) - 5 * 60_000).toISOString()
+  const items = JSON.parse(api(sending.host, [sending.listSince(from)])) as unknown
+  if (!Array.isArray(items)) throw new Error('GitHub answered with something other than a list')
+  const found = items.find((item) => item && typeof item === 'object' && sending.isIt(item as Record<string, unknown>)) as Record<string, unknown> | undefined
+  return found ? sending.urlOf(found) ?? sending.place : null
+}
+
+/**
+ * Refuse a token that already sent, with its URL. Checked before the preview
+ * is compared: a send records its findings as filed, which changes the token
+ * a new preview gives.
+ */
+function refuseSent(db: Db, kind: 'post' | 'issue', token: string, place: string): void {
+  const earlier = actionWithToken(db, kind, token)
+  if (earlier?.detail.status !== 'sent') return
+  const verb = kind === 'post' ? 'posted' : 'filed'
+  throw new Refused(typeof earlier.detail.url === 'string'
+    ? `already ${verb} with this token: ${earlier.detail.url} (run ${earlier.run}, ${earlier.at})`
+    : `already ${verb} with this token (run ${earlier.run}, ${earlier.at}); GitHub's answer had no URL: see ${place}`)
+}
+
+type Claimed = { claimed: number } | { url: string | null; already: string }
+
+/**
+ * Claim a send under `token`, in a write transaction. A token that sent
+ * before is refused, with its URL. One whose send never recorded GitHub's
+ * answer (a timeout, a lost connection, a killed process) is looked for on
+ * GitHub first: found, it is recorded as sent and nothing is sent again; not
+ * there once the send can no longer be on its way, the token is claimed anew.
+ */
+function claim(db: Db, run: Run, sending: Sending, subject: string | null, detail: Record<string, unknown>, who: ActionOrigin, api: GhApi, now = Date.now()): Claimed {
+  const verb = sending.kind === 'post' ? 'posted' : 'filed'
+  const token = detail.token as string
+  const earlier = actionWithToken(db, sending.kind, token)
+  let stale: number | undefined
+  if (earlier) {
+    refuseSent(db, sending.kind, token, sending.place)
+    let found: string | null
+    try {
+      found = findSent(api, sending, earlier.at)
+    } catch (error) {
+      throw new Refused(`a send with this token began at ${earlier.at} and never recorded GitHub's answer, and GitHub couldn't be asked whether it arrived (${(error as Error).message.split('\n')[0]}): check ${sending.place}, then confirm again`)
     }
-    return recordAction(db, run, kind, subject, { ...detail, status: 'pending' }, who)
+    if (found !== null) {
+      transaction(db, () => updateActionDetail(db, earlier.id, { ...earlier.detail, status: 'sent', url: found.startsWith('http') ? found : null }))
+      return { url: found.startsWith('http') ? found : null, already: `it was already ${verb} (${earlier.at}), though its answer was lost: recorded it, and sent nothing again` }
+    }
+    if (now - Date.parse(earlier.at) < IN_FLIGHT_MS) {
+      throw new Refused(`a send with this token began at ${earlier.at} and may still be on its way: confirm again in a couple of minutes, or check ${sending.place}`)
+    }
+    stale = earlier.id
+  }
+  return transaction(db, () => {
+    assertActionable(db, run, sending.kind === 'post' ? 'post' : 'file issues')
+    const current = actionWithToken(db, sending.kind, token)
+    if (current && current.id !== stale) throw new Refused(`another send with this token began at ${current.at}: see ${sending.place}`)
+    if (current) deleteAction(db, current.id)
+    return { claimed: recordAction(db, run, sending.kind, subject, { ...detail, status: 'pending' }, who) }
   })
 }
 
-/** Send under a claim: on failure the claim is deleted, so the token can be confirmed again. Returns GitHub's `html_url`, or null if its answer had none. */
-function send(db: Db, claimed: number, api: GhApi, host: string, args: string[], payload: object): string | null {
+/**
+ * Send under a claim, and record GitHub's answer. When GitHub surely refused
+ * it, the claim is deleted, so the token can be confirmed again. Otherwise it
+ * may have arrived: the claim stays, and confirming again looks for it first.
+ */
+function send(db: Db, claimed: number, api: GhApi, sending: Sending, detail: Record<string, unknown>): string | null {
   let out: string
   try {
-    out = api(host, ['--method', 'POST', ...args, '--input', '-'], JSON.stringify(payload))
+    out = api(sending.host, ['--method', 'POST', sending.endpoint, '--input', '-'], JSON.stringify(sending.payload))
   } catch (error) {
-    transaction(db, () => deleteAction(db, claimed))
-    throw error
+    if (surelyRefused(error)) {
+      transaction(db, () => deleteAction(db, claimed))
+      throw error
+    }
+    const why = (error as Error).message.split('\n')[0]
+    transaction(db, () => updateActionDetail(db, claimed, { ...detail, status: 'unknown', error: why }))
+    throw new Refused(`${why}. GitHub may have received it: confirm again with the same token, which looks for it on GitHub first and sends only if it isn't there, or check ${sending.place}`)
   }
+  let url: string | null = null
   try {
-    const url = (JSON.parse(out) as { html_url?: unknown }).html_url
-    return typeof url === 'string' && /^https?:\/\/\S+$/.test(url) ? url : null
+    url = sending.urlOf(JSON.parse(out) as Record<string, unknown>)
   } catch {
-    return null
+    url = null
   }
+  transaction(db, () => updateActionDetail(db, claimed, { ...detail, status: 'sent', url }))
+  return url
 }
+
+const httpUrl = (value: unknown) => typeof value === 'string' && /^https?:\/\/\S+$/.test(value) ? value : null
 
 /** Record the findings a send showed as filed there; a refusal is a warning, since the send itself went through. */
 function fileSent(db: Db, run: Run, findingIds: string[], reason: string, who: ActionOrigin): { filed: string[]; warning?: string } {
@@ -231,15 +397,27 @@ function fileSent(db: Db, run: Run, findingIds: string[], reason: string, who: A
 export interface Sent { url: string | null; filed: string[]; warning?: string }
 
 /** Post exactly what `postPreview` shows now, when it still gives `token`. */
-export function confirmPost(db: Db, run: Run, findingIds: readonly string[], token: string, who: ActionOrigin, api: GhApi = ghApi): Sent {
-  const preview = postPreview(db, run, findingIds)
+export function confirmPost(db: Db, run: Run, findingIds: readonly string[], token: string, who: ActionOrigin, api: GhApi = ghApi, lookup: PrLookup = ghPrUrl): Sent {
+  refuseSent(db, 'post', token, `PR #${run.pr}`)
+  const preview = postPreview(db, run, findingIds, lookup)
   if (token !== preview.token) {
-    throw new Refused(`the comment, or where it goes, changed since that token was printed, or the token is wrong: run \`reviewkit post ${run.id}${preview.findingIds.map((id) => ` ${id}`).join('')}\` again and confirm what it shows`)
+    throw new Refused(`the comment, where it goes or what it records changed since that token was printed, or the token is wrong: run \`reviewkit post ${run.id}${preview.findingIds.map((id) => ` ${id}`).join('')}\` again and confirm what it shows`)
+  }
+  const repo = `repos/${preview.repository}`
+  const sending: Sending = {
+    kind: 'post', host: preview.host, place: `PR #${run.pr} in ${preview.repository}`,
+    endpoint: `${repo}/issues/${run.pr}/comments`, payload: { body: preview.body },
+    listSince: (since) => `${repo}/issues/${run.pr}/comments?since=${encodeURIComponent(since)}&per_page=100`,
+    isIt: (item) => sameText(item.body, preview.body),
+    urlOf: (item) => httpUrl(item.html_url) ?? (typeof item.id === 'number' ? `https://${preview.host}/${preview.repository}/pull/${run.pr}#issuecomment-${item.id}` : null),
   }
   const detail = { token, findingIds: preview.findingIds }
-  const claimed = claim(db, run, 'post', null, detail, who, `PR #${run.pr}`)
-  const url = send(db, claimed, api, preview.host, [`repos/${preview.repository}/issues/${run.pr}/comments`], { body: preview.body })
-  transaction(db, () => updateActionDetail(db, claimed, { ...detail, status: 'sent', url }))
+  const claimed = claim(db, run, sending, null, detail, who, api)
+  if ('already' in claimed) {
+    const sent = fileSent(db, run, preview.files, claimed.url ? `PR comment ${claimed.url}` : 'PR comment', who)
+    return { url: claimed.url, filed: sent.filed, warning: [claimed.already, sent.warning].filter(Boolean).join('; ') }
+  }
+  const url = send(db, claimed.claimed, api, sending, detail)
   return { url, ...fileSent(db, run, preview.files, url ? `PR comment ${url}` : 'PR comment', who) }
 }
 
@@ -308,7 +486,7 @@ export interface IssuePreview {
 }
 
 /** The issue `issue` would file from a draft of the run. Asks GitHub whether the repository has the `found-in-review` label. */
-export function issuePreview(db: Db, run: Run, name: string, api: GhApi = ghApi): IssuePreview {
+export function issuePreview(db: Db, run: Run, name: string, api: GhApi = ghApi, lookup: PrLookup = ghPrUrl): IssuePreview {
   if (!DRAFT_NAME.test(name)) throw new Refused(`not a draft's name: ${name}. \`reviewkit issue ${run.id}\` lists them`)
   const state = assertActionable(db, run, 'file issues')
   const file = join(draftsDir(run), name)
@@ -322,8 +500,15 @@ export function issuePreview(db: Db, run: Run, name: string, api: GhApi = ghApi)
   if (filed) throw new Refused(`issues/${name} is already filed: ${filed}`)
   const { title, body } = parseDraft(run, name, text)
   if (body.length > BODY_MAX) throw new Refused(`issues/${name} is ${body.length} characters, over GitHub's ${BODY_MAX}`)
-  const { review } = reportOf(db, run, state)
-  const where = whereOf(run, review)
+  // Filing needs the review only for the findings that link to the draft and where it goes: a report
+  // that can't be rendered (an older export) doesn't stop it.
+  let review: Review | undefined
+  try {
+    review = reportOf(db, run, state).review
+  } catch {
+    review = undefined
+  }
+  const where = whereOf(db, run, review, lookup)
   let label: string | null = null
   try {
     api(where.host, [`repos/${where.repository}/labels/${ISSUE_LABEL}`])
@@ -332,24 +517,34 @@ export function issuePreview(db: Db, run: Run, name: string, api: GhApi = ghApi)
     label = null
   }
   const done = decided(db, run)
-  const token = confirmToken('issue', [where.host, where.repository, title, body, label ?? ''])
+  const files = linkedFindings(review, name).filter((id) => done.get(id) !== 'dismissed')
+  const token = confirmToken('issue', [where.host, where.repository, title, body, label ?? '', files.join(',')])
   return {
     kind: 'issue', run: run.id, draft: name, ...where, title, body, label,
-    files: linkedFindings(review, name).filter((id) => done.get(id) !== 'dismissed'), token,
+    files, token,
     command: `reviewkit issue ${run.id} ${name} --confirm ${token}`,
   }
 }
 
 /** File exactly what `issuePreview` shows now, when it still gives `token`; then mark the draft `Filed: <url>`. */
-export function confirmIssue(db: Db, run: Run, name: string, token: string, who: ActionOrigin, api: GhApi = ghApi): Sent {
-  const preview = issuePreview(db, run, name, api)
+export function confirmIssue(db: Db, run: Run, name: string, token: string, who: ActionOrigin, api: GhApi = ghApi, lookup: PrLookup = ghPrUrl): Sent {
+  refuseSent(db, 'issue', token, 'the issues of the repository')
+  const preview = issuePreview(db, run, name, api, lookup)
   if (token !== preview.token) {
-    throw new Refused(`the draft, its label or where it goes changed since that token was printed, or the token is wrong: run \`reviewkit issue ${run.id} ${name}\` again and confirm what it shows`)
+    throw new Refused(`the draft, its label, where it goes or what it records changed since that token was printed, or the token is wrong: run \`reviewkit issue ${run.id} ${name}\` again and confirm what it shows`)
+  }
+  const repo = `repos/${preview.repository}`
+  const sending: Sending = {
+    kind: 'issue', host: preview.host, place: `the issues of ${preview.repository}`,
+    endpoint: `${repo}/issues`, payload: { title: preview.title, body: preview.body, ...(preview.label ? { labels: [preview.label] } : {}) },
+    listSince: (since) => `${repo}/issues?state=all&since=${encodeURIComponent(since)}&per_page=100`,
+    isIt: (item) => item.title === preview.title && sameText(item.body, preview.body),
+    urlOf: (item) => httpUrl(item.html_url) ?? (typeof item.number === 'number' ? `https://${preview.host}/${preview.repository}/issues/${item.number}` : null),
   }
   const detail = { token, title: preview.title }
-  const claimed = claim(db, run, 'issue', name, detail, who, `the issues of ${preview.repository}`)
-  const url = send(db, claimed, api, preview.host, [`repos/${preview.repository}/issues`], { title: preview.title, body: preview.body, ...(preview.label ? { labels: [preview.label] } : {}) })
-  transaction(db, () => updateActionDetail(db, claimed, { ...detail, status: 'sent', url }))
+  const claimed = claim(db, run, sending, name, detail, who, api)
+  const already = 'already' in claimed ? claimed.already : undefined
+  const url = 'already' in claimed ? claimed.url : send(db, claimed.claimed, api, sending, detail)
   let warning: string | undefined
   if (url) {
     const file = join(draftsDir(run), name)
@@ -360,10 +555,10 @@ export function confirmIssue(db: Db, run: Run, name: string, token: string, who:
       warning = `filed, but issues/${name} couldn't be marked filed: ${(error as Error).message}`
     }
   } else {
-    warning = `filed, but GitHub's answer had no URL: issues/${name} isn't marked filed`
+    warning = `filed, but GitHub's answer had no URL: find the issue in ${preview.repository} and add a \`Filed: <url>\` line to issues/${name}`
   }
   const sent = fileSent(db, run, preview.files, url ?? 'issue filed', who)
-  const warnings = [warning, sent.warning].filter(Boolean)
+  const warnings = [already, warning, sent.warning].filter(Boolean)
   return { url, filed: sent.filed, ...(warnings.length ? { warning: warnings.join('; ') } : {}) }
 }
 

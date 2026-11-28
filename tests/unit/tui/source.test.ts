@@ -261,7 +261,7 @@ describe('the TUI data source', () => {
       const request: SendRequest = { kind: 'post', run: run.id, findingIds: [BLOCKER] }
       const preview = await source.preview!(request)
       expect(preview).toEqual({ kind: 'post', run: run.id, pr: 7, repository: 'example/tasks', body: expected.body, files: [BLOCKER], token: expected.token })
-      await expect(source.send!(request, '0000000000')).rejects.toThrow(/^the comment, or where it goes, changed since that token was printed/)
+      await expect(source.send!(request, '0000000000')).rejects.toThrow(/^the comment, where it goes or what it records changed since that token was printed/)
       expect(await source.send!(request, preview.token)).toEqual([`run ${run.id}: posted on PR #7: https://github.com/example/tasks/pull/7#issuecomment-3`, `recorded ${BLOCKER} as filed`])
       expect(JSON.parse(readFileSync(join(dir, 'gh.stdin'), 'utf8'))).toEqual({ body: expected.body })
       // Recorded as the TUI's.

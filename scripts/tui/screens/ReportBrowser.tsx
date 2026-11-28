@@ -16,6 +16,7 @@
  */
 import { useRef, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
+import stringWidth from 'string-width'
 import { checkoutFile, openInEditor } from '../editor'
 import { copiedMessage } from '../clipboard'
 import { findingCounts, layoutOf, mergedFindingMarkdown, mergedFindingsMarkdown, mergedTitle, safeText, subjectText, verdictOf, wrap, type Review } from '../model'
@@ -87,14 +88,50 @@ type Mode =
 /** A draft a finding links to: `issues/<name>.md` in its `draft` text. */
 const DRAFT = /issues\/([A-Za-z0-9_][\w.-]*\.md)/
 
-/** `text` cut into rows of at most `width` characters, every character kept: the preview shows exactly what is sent. */
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/** A tab as the spaces to the next stop of 8 columns, so a row's width is what the terminal draws. */
+function expandTabs(line: string): string {
+  if (!line.includes('\t')) return line
+  let out = ''
+  let column = 0
+  for (const { segment } of graphemes.segment(line)) {
+    if (segment === '\t') {
+      const pad = 8 - (column % 8)
+      out += ' '.repeat(pad)
+      column += pad
+    } else {
+      out += segment
+      column += stringWidth(segment)
+    }
+  }
+  return out
+}
+
+/**
+ * `text` cut into rows at most `width` columns wide, as the terminal draws
+ * them (a CJK character or an emoji takes two), every character kept: the
+ * preview shows exactly what is sent, and no row is cut off by the pane.
+ */
 export function hardWrap(text: string, width: number): string[] {
-  const size = Math.max(1, width)
-  return text.split('\n').flatMap((line) => {
-    const chars = [...line]
-    if (!chars.length) return ['']
+  const size = Math.max(2, width)
+  return text.split('\n').flatMap((raw) => {
+    const line = expandTabs(raw)
+    if (!line) return ['']
     const rows: string[] = []
-    for (let i = 0; i < chars.length; i += size) rows.push(chars.slice(i, i + size).join(''))
+    let row = ''
+    let used = 0
+    for (const { segment } of graphemes.segment(line)) {
+      const cells = stringWidth(segment)
+      if (used + cells > size && row) {
+        rows.push(row)
+        row = ''
+        used = 0
+      }
+      row += segment
+      used += cells
+    }
+    rows.push(row)
     return rows
   })
 }
@@ -557,12 +594,18 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   const listFocus: readonly [number, number] = [focus[0] === 0 ? 0 : focus[0] + shift, focus[1] + shift]
 
   // The preview: where it goes and what it records, then the exact text, every character kept.
+  // Every row wrapped to the pane, where it goes included: nothing that is sent, or says where, is cut off.
+  const wrapped = (key: string, text: string, color?: string, bold?: string): Row[] => hardWrap(text, listInner).map((line, i): Row => ({
+    key: `${key}:${i}`,
+    node: i === 0 && bold ? <Text color={color}><Text bold>{bold}</Text>{line.slice(bold.length)}</Text> : <Text color={color}>{line || ' '}</Text>,
+  }))
   const previewRows: Row[] = mode.name !== 'preview' ? [] : [
+    ...wrapped('where', previewTitle(mode.preview), undefined, previewTitle(mode.preview).startsWith('Post') ? 'Post' : 'File'),
     ...(mode.preview.kind === 'issue' ? [
-      { key: 'title', node: <Text><Text bold>Title:</Text> {mode.preview.title}</Text> },
-      { key: 'label', node: <Text color={MUTED}>{mode.preview.label ? `Label: ${mode.preview.label}` : 'No label: the repository has no found-in-review label, and none is created'}</Text> },
+      ...wrapped('title', `Title: ${mode.preview.title}`, undefined, 'Title:'),
+      ...wrapped('label', mode.preview.label ? `Label: ${mode.preview.label}` : 'No label: the repository has no found-in-review label, and none is created', MUTED),
     ] : []),
-    ...(mode.preview.files.length ? [{ key: 'files', node: <Text color={MUTED}>Records {mode.preview.files.join(', ')} as filed</Text> }] : []),
+    ...(mode.preview.files.length ? wrapped('files', `Records ${mode.preview.files.join(', ')} as filed`, MUTED) : []),
     { key: 'begin', node: <Text color={MUTED}>----- begin -----</Text> },
     ...hardWrap(mode.preview.body.replace(/\n$/, ''), listInner).map((line, i): Row => ({ key: `body:${i}`, node: <Text>{line || ' '}</Text> })),
     { key: 'end', node: <Text color={MUTED}>----- end -----</Text> },
@@ -589,7 +632,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       typing={mode.name !== 'browse' || runCommands.asking}
     >
       {mode.name === 'preview' ? (
-        <Pane title={previewTitle(mode.preview)} right={previewMore || undefined} width={body.width} height={body.height} focused={active}>
+        <Pane title={mode.preview.kind === 'post' ? 'Post exactly this' : 'File exactly this'} right={previewMore || undefined} width={body.width} height={body.height} focused={active}>
           <Viewport rows={previewRows.slice(previewTop)} focus={[0, 0]} height={Math.min(previewRoom, Math.max(1, previewRows.length - previewTop))} width={listInner} />
         </Pane>
       ) : <Box flexDirection="column" width={body.width} height={body.height}>

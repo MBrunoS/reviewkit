@@ -1468,8 +1468,9 @@ describe('a run, through the CLI', () => {
   it('posts a review and files an issue draft only with the token of the text it printed, once, through gh (#158)', () => {
     const r = seedRun(env.REVIEWKIT_STATE_DB!, repo, { ...codeReview(), findings: codeReview().findings.map((f, i) => i === 1 ? { ...f, draft: 'Draft: `issues/retry.md`' } : f) })
     mkdirSync(join(repo, 'tools'))
-    // A stand-in for gh: it logs each call and its stdin, and answers as GitHub's API would.
-    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\nprintf '%s ' "$@" >> "${join(repo, 'gh.log')}"\necho >> "${join(repo, 'gh.log')}"\ncase "$*" in *--input*) cat > "${join(repo, 'gh.stdin')}";; esac\ncase "$*" in *labels*) echo '{}';; */issues\\ *) echo '{"html_url":"https://github.com/example/tasks/issues/41"}';; *) echo '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-9"}';; esac\n`, { mode: 0o755 })
+    // A stand-in for gh: it logs each call and its stdin, and answers as GitHub's API would. This repository has no
+    // origin, so the PR's repository is the one \`gh pr view\` finds (not logged: it sends nothing).
+    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\nif [ "$1" = pr ]; then echo '{"url":"https://github.com/example/tasks/pull/7"}'; exit 0; fi\nprintf '%s ' "$@" >> "${join(repo, 'gh.log')}"\necho >> "${join(repo, 'gh.log')}"\ncase "$*" in *--input*) cat > "${join(repo, 'gh.stdin')}";; esac\ncase "$*" in *labels*) echo '{}';; */issues\\ *) echo '{"html_url":"https://github.com/example/tasks/issues/41"}';; *) echo '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-9"}';; esac\n`, { mode: 0o755 })
     env.PATH = `${join(repo, 'tools')}:${env.PATH}`
     const preview = run('post', r.id)
     expect(preview.status, preview.stderr).toBe(0)
@@ -1482,7 +1483,7 @@ describe('a run, through the CLI', () => {
     expect(existsSync(join(repo, 'gh.log'))).toBe(false)
     const wrong = run('post', r.id, '--confirm', '0000000000')
     expect(wrong.status).toBe(1)
-    expect(wrong.stderr).toContain('reviewkit post refused: the comment, or where it goes, changed since that token was printed, or the token is wrong')
+    expect(wrong.stderr).toContain('reviewkit post refused: the comment, where it goes or what it records changed since that token was printed, or the token is wrong')
     expect(run('post', r.id, '--confirm', '').status).toBe(2)
     expect(existsSync(join(repo, 'gh.log'))).toBe(false)
     env.CODEX_THREAD_ID = 'thread'
@@ -2006,7 +2007,8 @@ require('node:module').syncBuiltinESMExports()
     expect(readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')).toContain('A legacy draft (Markdown-only or an older JSON export) posts its saved report.md the same way.')
     const posted = join(repo, 'posted-comment.json')
     mkdirSync(join(repo, 'tools'), { recursive: true })
-    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\ncat > "${posted}"\necho '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-2"}'\n`, { mode: 0o755 })
+    // A review that names no repository goes to the PR's, as \`gh pr view\` finds it.
+    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\nif [ "$1" = pr ]; then echo '{"url":"https://github.com/example/tasks/pull/7"}'; exit 0; fi\ncat > "${posted}"\necho '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-2"}'\n`, { mode: 0o755 })
     env.PATH = `${join(repo, 'tools')}:${env.PATH}`
     write(id, 'report.md', markdown + '\nUsage: private cost details\n')
     const shown = run('post', id, '--json')

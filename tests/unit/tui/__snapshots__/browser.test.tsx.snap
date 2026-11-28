@@ -35,15 +35,15 @@ exports[`report browser actions > picks another run with r, and opens the picker
 
 exports[`report browser actions > posts a finding or the review only after showing exactly what it sends, and y sends that (#158) > 100x30 post preview 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
-  ⌂ │  Post on PR #7 in example/tasks
+  ⌂ │  Post exactly this
 ▌ ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  ↺ │  Records 22222222-1111-4111-8111-222222222222 as filed
-  ∑ │  ----- begin -----
-  ⚙ │  ## Review of PR #7
+  ↺ │  Post on PR #7 in example/tasks
+  ∑ │  Records 22222222-1111-4111-8111-222222222222 as filed
+  ⚙ │  ----- begin -----
+    │  ## Review of PR #7
     │
     │  - 22222222-1111-4111-8111-222222222222
     │  ----- end -----
-    │
     │
     │
     │

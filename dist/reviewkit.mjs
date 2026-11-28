@@ -496,7 +496,8 @@ var init_package = __esm({
         "@clack/prompts": "^1.8.1",
         ajv: "^8.20.0",
         ink: "8.0.0",
-        react: "19.3.1"
+        react: "19.3.1",
+        "string-width": "8.3.0"
       }
     };
   }
@@ -25765,16 +25766,19 @@ var init_safe_text = __esm({
 var post_exports = {};
 __export(post_exports, {
   BODY_MAX: () => BODY_MAX,
+  IN_FLIGHT_MS: () => IN_FLIGHT_MS,
   ISSUE_LABEL: () => ISSUE_LABEL,
   confirmIssue: () => confirmIssue,
   confirmPost: () => confirmPost,
   confirmToken: () => confirmToken,
   ghApi: () => ghApi,
+  ghPrUrl: () => ghPrUrl,
   issueDrafts: () => issueDrafts,
   issueMain: () => issueMain,
   issuePreview: () => issuePreview,
   postMain: () => postMain,
-  postPreview: () => postPreview
+  postPreview: () => postPreview,
+  surelyRefused: () => surelyRefused
 });
 import { appendFileSync as appendFileSync2, existsSync as existsSync30, readdirSync as readdirSync7, readFileSync as readFileSync33 } from "node:fs";
 import { join as join40 } from "node:path";
@@ -25782,17 +25786,46 @@ import { createHash as createHash9 } from "node:crypto";
 function confirmToken(kind, fields) {
   return createHash9("sha256").update(JSON.stringify([kind, ...fields])).digest("hex").slice(0, 10);
 }
-function whereOf(run3, review) {
-  if (review) return { host: new URL(review.subject.origin ?? "https://github.com").host, repository: review.subject.repository };
-  let remote;
+function whereFromUrl(url) {
+  const [host, owner, name] = normaliseRemote(url).split("/");
+  if (!host || host === "file" || !owner || !name || !SEGMENT.test(owner) || !SEGMENT.test(name)) return void 0;
+  return { host, repository: `${owner}/${name}` };
+}
+function prWhere(run3, lookup) {
   try {
-    remote = normaliseRemote(git(["remote", "get-url", "origin"], { cwd: run3.root, stderr: "pipe" }));
+    const url = lookup(run3.root, run3.pr);
+    return typeof url === "string" ? whereFromUrl(url) : void 0;
   } catch {
-    throw new Refused(`run ${run3.id}'s review names no repository, and this checkout has no origin remote to send it to`);
+    return void 0;
   }
-  const [host, ...path2] = remote.split("/");
-  if (host === "file" || path2.length !== 2) throw new Refused(`run ${run3.id}'s review names no repository, and the origin remote (${remote}) isn't a GitHub repository`);
-  return { host, repository: path2.join("/") };
+}
+function whereOf(db, run3, review, lookup) {
+  if (!review) {
+    const found = prWhere(run3, lookup);
+    if (!found) throw new Refused(`run ${run3.id}'s review names no repository, and \`gh pr view ${run3.pr}\` didn't find the PR from ${run3.root}`);
+    return found;
+  }
+  let host;
+  try {
+    host = new URL(review.subject.origin ?? "https://github.com").host.toLowerCase();
+  } catch {
+    throw new Refused(`run ${run3.id}'s review names an origin that isn't a URL: ${review.subject.origin}`);
+  }
+  const [owner, name, ...rest] = review.subject.repository.split("/");
+  if (rest.length || !owner || !name || !SEGMENT.test(owner) || !SEGMENT.test(name)) throw new Refused(`run ${run3.id}'s review names a repository that isn't \`owner/name\`: ${review.subject.repository}`);
+  const where = { host, repository: `${owner}/${name}` };
+  const repoKey2 = db.prepare("SELECT key FROM repos WHERE id = ?").get(run3.repo)?.key.toLowerCase();
+  if (repoKey2 === keyOf(where)) return where;
+  let origin;
+  try {
+    origin = whereFromUrl(git(["remote", "get-url", "origin"], { cwd: run3.root, stderr: "pipe" }));
+  } catch {
+    origin = void 0;
+  }
+  if (origin && keyOf(origin) === keyOf(where)) return where;
+  const pr = prWhere(run3, lookup);
+  if (pr && keyOf(pr) === keyOf(where)) return where;
+  throw new Refused(`run ${run3.id}'s review names ${keyOf(where)}, but the run belongs to ${repoKey2 ?? "another repository"}${pr ? `, and its PR is in ${keyOf(pr)}` : ""}: nothing is sent to a repository the run didn't review`);
 }
 function assertActionable(db, run3, what) {
   const current = db.prepare("SELECT state, headless_lease_until FROM runs WHERE key = ?").get(run3.key);
@@ -25810,7 +25843,8 @@ function reportOf(db, run3, state) {
     return { text: text4, ...review ? { review } : {} };
   }
   const ws = join40(run3.root, run3.workspace);
-  if (existsSync30(join40(ws, "review.json"))) {
+  const legacy = join40(ws, "report.md");
+  if (existsSync30(join40(ws, "review.json")) && !(olderExport(join40(ws, "review.json")) && existsSync30(legacy))) {
     let review;
     try {
       review = reviewOfRun(db, { ...run3, state });
@@ -25819,8 +25853,16 @@ function reportOf(db, run3, state) {
     }
     return { text: renderReview(review), review };
   }
-  if (existsSync30(join40(ws, "report.md"))) return { text: readFileSync33(join40(ws, "report.md"), "utf8") };
+  if (existsSync30(legacy)) return { text: readFileSync33(legacy, "utf8") };
   throw new Refused(`run ${run3.id} has no report to send`);
+}
+function olderExport(file) {
+  try {
+    const version = JSON.parse(readFileSync33(file, "utf8")).specVersion;
+    return version === void 0 || typeof version === "string" && !completeSpec(version);
+  } catch {
+    return false;
+  }
 }
 function recordedChecks(db, run3, state) {
   const recorded = checkResults(db, { ...run3, state }).filter((check) => check.from === "recorded");
@@ -25833,7 +25875,7 @@ function recordedChecks(db, run3, state) {
     ""
   ].join("\n");
 }
-function postPreview(db, run3, findingIds) {
+function postPreview(db, run3, findingIds, lookup = ghPrUrl) {
   if (run3.pr <= 0) throw new Refused(`run ${run3.id} reviewed ${run3.target.split("-")[0] === "uncommitted" ? "uncommitted work" : `a ${run3.target.split("-")[0]}`}; there's no PR to post on`);
   const state = assertActionable(db, run3, "post");
   const { text: text4, review } = reportOf(db, run3, state);
@@ -25857,9 +25899,10 @@ ${resolvedSection(db, { ...run3, state })}${recordedChecks(db, run3, state)}`;
   }
   body = safeText(body);
   if (body.length > BODY_MAX) throw new Refused(`the comment would be ${body.length} characters, over GitHub's ${BODY_MAX}: post findings on their own (reviewkit post ${run3.id} <finding-id>\u2026)`);
-  const where = whereOf(run3, review);
+  const where = whereOf(db, run3, review, lookup);
   const done = decided(db, run3);
-  const token = confirmToken("post", [where.host, where.repository, String(run3.pr), body]);
+  const files = shown.filter((id) => !done.has(id));
+  const token = confirmToken("post", [where.host, where.repository, String(run3.pr), body, files.join(",")]);
   return {
     kind: "post",
     run: run3.id,
@@ -25867,35 +25910,81 @@ ${resolvedSection(db, { ...run3, state })}${recordedChecks(db, run3, state)}`;
     ...where,
     findingIds: chosen,
     body,
-    files: shown.filter((id) => !done.has(id)),
+    files,
     token,
     command: `reviewkit post ${run3.id}${chosen.map((id) => ` ${id}`).join("")} --confirm ${token}`
   };
 }
-function claim2(db, run3, kind, subject, detail, who2, where) {
-  return transaction(db, () => {
-    assertActionable(db, run3, kind === "post" ? "post" : "file issues");
-    const earlier = actionWithToken(db, kind, detail.token);
-    if (earlier) {
-      throw new Refused(typeof earlier.detail.url === "string" ? `already ${kind === "post" ? "posted" : "filed"} with this token: ${earlier.detail.url} (run ${earlier.run}, ${earlier.at})` : `a ${kind === "post" ? "post" : "filing"} with this token began at ${earlier.at} and never recorded GitHub's answer: check ${where} before you preview again`);
+function surelyRefused(error) {
+  if (error instanceof ProcError && error.code === "ENOENT") return true;
+  const text4 = error instanceof ProcError ? `${error.reason}
+${error.stderr}` : error instanceof Error ? error.message : String(error);
+  return /\bHTTP 4\d\d\b/.test(text4) || /gh auth login/.test(text4);
+}
+function findSent(api, sending, since) {
+  const from = new Date(Date.parse(since) - 5 * 6e4).toISOString();
+  const items = JSON.parse(api(sending.host, [sending.listSince(from)]));
+  if (!Array.isArray(items)) throw new Error("GitHub answered with something other than a list");
+  const found = items.find((item) => item && typeof item === "object" && sending.isIt(item));
+  return found ? sending.urlOf(found) ?? sending.place : null;
+}
+function refuseSent(db, kind, token, place) {
+  const earlier = actionWithToken(db, kind, token);
+  if (earlier?.detail.status !== "sent") return;
+  const verb = kind === "post" ? "posted" : "filed";
+  throw new Refused(typeof earlier.detail.url === "string" ? `already ${verb} with this token: ${earlier.detail.url} (run ${earlier.run}, ${earlier.at})` : `already ${verb} with this token (run ${earlier.run}, ${earlier.at}); GitHub's answer had no URL: see ${place}`);
+}
+function claim2(db, run3, sending, subject, detail, who2, api, now2 = Date.now()) {
+  const verb = sending.kind === "post" ? "posted" : "filed";
+  const token = detail.token;
+  const earlier = actionWithToken(db, sending.kind, token);
+  let stale;
+  if (earlier) {
+    refuseSent(db, sending.kind, token, sending.place);
+    let found;
+    try {
+      found = findSent(api, sending, earlier.at);
+    } catch (error) {
+      throw new Refused(`a send with this token began at ${earlier.at} and never recorded GitHub's answer, and GitHub couldn't be asked whether it arrived (${error.message.split("\n")[0]}): check ${sending.place}, then confirm again`);
     }
-    return recordAction(db, run3, kind, subject, { ...detail, status: "pending" }, who2);
+    if (found !== null) {
+      transaction(db, () => updateActionDetail(db, earlier.id, { ...earlier.detail, status: "sent", url: found.startsWith("http") ? found : null }));
+      return { url: found.startsWith("http") ? found : null, already: `it was already ${verb} (${earlier.at}), though its answer was lost: recorded it, and sent nothing again` };
+    }
+    if (now2 - Date.parse(earlier.at) < IN_FLIGHT_MS) {
+      throw new Refused(`a send with this token began at ${earlier.at} and may still be on its way: confirm again in a couple of minutes, or check ${sending.place}`);
+    }
+    stale = earlier.id;
+  }
+  return transaction(db, () => {
+    assertActionable(db, run3, sending.kind === "post" ? "post" : "file issues");
+    const current = actionWithToken(db, sending.kind, token);
+    if (current && current.id !== stale) throw new Refused(`another send with this token began at ${current.at}: see ${sending.place}`);
+    if (current) deleteAction(db, current.id);
+    return { claimed: recordAction(db, run3, sending.kind, subject, { ...detail, status: "pending" }, who2) };
   });
 }
-function send(db, claimed2, api, host, args, payload) {
+function send(db, claimed2, api, sending, detail) {
   let out;
   try {
-    out = api(host, ["--method", "POST", ...args, "--input", "-"], JSON.stringify(payload));
+    out = api(sending.host, ["--method", "POST", sending.endpoint, "--input", "-"], JSON.stringify(sending.payload));
   } catch (error) {
-    transaction(db, () => deleteAction(db, claimed2));
-    throw error;
+    if (surelyRefused(error)) {
+      transaction(db, () => deleteAction(db, claimed2));
+      throw error;
+    }
+    const why = error.message.split("\n")[0];
+    transaction(db, () => updateActionDetail(db, claimed2, { ...detail, status: "unknown", error: why }));
+    throw new Refused(`${why}. GitHub may have received it: confirm again with the same token, which looks for it on GitHub first and sends only if it isn't there, or check ${sending.place}`);
   }
+  let url = null;
   try {
-    const url = JSON.parse(out).html_url;
-    return typeof url === "string" && /^https?:\/\/\S+$/.test(url) ? url : null;
+    url = sending.urlOf(JSON.parse(out));
   } catch {
-    return null;
+    url = null;
   }
+  transaction(db, () => updateActionDetail(db, claimed2, { ...detail, status: "sent", url }));
+  return url;
 }
 function fileSent(db, run3, findingIds, reason, who2) {
   if (!findingIds.length) return { filed: [] };
@@ -25906,15 +25995,30 @@ function fileSent(db, run3, findingIds, reason, who2) {
     return { filed: [], warning: `sent, but ${ids(findingIds)} weren't recorded as filed: ${error.message}` };
   }
 }
-function confirmPost(db, run3, findingIds, token, who2, api = ghApi) {
-  const preview = postPreview(db, run3, findingIds);
+function confirmPost(db, run3, findingIds, token, who2, api = ghApi, lookup = ghPrUrl) {
+  refuseSent(db, "post", token, `PR #${run3.pr}`);
+  const preview = postPreview(db, run3, findingIds, lookup);
   if (token !== preview.token) {
-    throw new Refused(`the comment, or where it goes, changed since that token was printed, or the token is wrong: run \`reviewkit post ${run3.id}${preview.findingIds.map((id) => ` ${id}`).join("")}\` again and confirm what it shows`);
+    throw new Refused(`the comment, where it goes or what it records changed since that token was printed, or the token is wrong: run \`reviewkit post ${run3.id}${preview.findingIds.map((id) => ` ${id}`).join("")}\` again and confirm what it shows`);
   }
+  const repo = `repos/${preview.repository}`;
+  const sending = {
+    kind: "post",
+    host: preview.host,
+    place: `PR #${run3.pr} in ${preview.repository}`,
+    endpoint: `${repo}/issues/${run3.pr}/comments`,
+    payload: { body: preview.body },
+    listSince: (since) => `${repo}/issues/${run3.pr}/comments?since=${encodeURIComponent(since)}&per_page=100`,
+    isIt: (item) => sameText(item.body, preview.body),
+    urlOf: (item) => httpUrl(item.html_url) ?? (typeof item.id === "number" ? `https://${preview.host}/${preview.repository}/pull/${run3.pr}#issuecomment-${item.id}` : null)
+  };
   const detail = { token, findingIds: preview.findingIds };
-  const claimed2 = claim2(db, run3, "post", null, detail, who2, `PR #${run3.pr}`);
-  const url = send(db, claimed2, api, preview.host, [`repos/${preview.repository}/issues/${run3.pr}/comments`], { body: preview.body });
-  transaction(db, () => updateActionDetail(db, claimed2, { ...detail, status: "sent", url }));
+  const claimed2 = claim2(db, run3, sending, null, detail, who2, api);
+  if ("already" in claimed2) {
+    const sent = fileSent(db, run3, preview.files, claimed2.url ? `PR comment ${claimed2.url}` : "PR comment", who2);
+    return { url: claimed2.url, filed: sent.filed, warning: [claimed2.already, sent.warning].filter(Boolean).join("; ") };
+  }
+  const url = send(db, claimed2.claimed, api, sending, detail);
   return { url, ...fileSent(db, run3, preview.files, url ? `PR comment ${url}` : "PR comment", who2) };
 }
 function linkedFindings(review, name) {
@@ -25952,7 +26056,7 @@ function issueDrafts(db, run3) {
     return { name, title, ...filed ? { filed } : {}, findingIds: linkedFindings(review, name) };
   });
 }
-function issuePreview(db, run3, name, api = ghApi) {
+function issuePreview(db, run3, name, api = ghApi, lookup = ghPrUrl) {
   if (!DRAFT_NAME.test(name)) throw new Refused(`not a draft's name: ${name}. \`reviewkit issue ${run3.id}\` lists them`);
   const state = assertActionable(db, run3, "file issues");
   const file = join40(draftsDir(run3), name);
@@ -25965,8 +26069,13 @@ function issuePreview(db, run3, name, api = ghApi) {
   if (filed) throw new Refused(`issues/${name} is already filed: ${filed}`);
   const { title, body } = parseDraft(run3, name, text4);
   if (body.length > BODY_MAX) throw new Refused(`issues/${name} is ${body.length} characters, over GitHub's ${BODY_MAX}`);
-  const { review } = reportOf(db, run3, state);
-  const where = whereOf(run3, review);
+  let review;
+  try {
+    review = reportOf(db, run3, state).review;
+  } catch {
+    review = void 0;
+  }
+  const where = whereOf(db, run3, review, lookup);
   let label2 = null;
   try {
     api(where.host, [`repos/${where.repository}/labels/${ISSUE_LABEL}`]);
@@ -25975,7 +26084,8 @@ function issuePreview(db, run3, name, api = ghApi) {
     label2 = null;
   }
   const done = decided(db, run3);
-  const token = confirmToken("issue", [where.host, where.repository, title, body, label2 ?? ""]);
+  const files = linkedFindings(review, name).filter((id) => done.get(id) !== "dismissed");
+  const token = confirmToken("issue", [where.host, where.repository, title, body, label2 ?? "", files.join(",")]);
   return {
     kind: "issue",
     run: run3.id,
@@ -25984,20 +26094,32 @@ function issuePreview(db, run3, name, api = ghApi) {
     title,
     body,
     label: label2,
-    files: linkedFindings(review, name).filter((id) => done.get(id) !== "dismissed"),
+    files,
     token,
     command: `reviewkit issue ${run3.id} ${name} --confirm ${token}`
   };
 }
-function confirmIssue(db, run3, name, token, who2, api = ghApi) {
-  const preview = issuePreview(db, run3, name, api);
+function confirmIssue(db, run3, name, token, who2, api = ghApi, lookup = ghPrUrl) {
+  refuseSent(db, "issue", token, "the issues of the repository");
+  const preview = issuePreview(db, run3, name, api, lookup);
   if (token !== preview.token) {
-    throw new Refused(`the draft, its label or where it goes changed since that token was printed, or the token is wrong: run \`reviewkit issue ${run3.id} ${name}\` again and confirm what it shows`);
+    throw new Refused(`the draft, its label, where it goes or what it records changed since that token was printed, or the token is wrong: run \`reviewkit issue ${run3.id} ${name}\` again and confirm what it shows`);
   }
+  const repo = `repos/${preview.repository}`;
+  const sending = {
+    kind: "issue",
+    host: preview.host,
+    place: `the issues of ${preview.repository}`,
+    endpoint: `${repo}/issues`,
+    payload: { title: preview.title, body: preview.body, ...preview.label ? { labels: [preview.label] } : {} },
+    listSince: (since) => `${repo}/issues?state=all&since=${encodeURIComponent(since)}&per_page=100`,
+    isIt: (item) => item.title === preview.title && sameText(item.body, preview.body),
+    urlOf: (item) => httpUrl(item.html_url) ?? (typeof item.number === "number" ? `https://${preview.host}/${preview.repository}/issues/${item.number}` : null)
+  };
   const detail = { token, title: preview.title };
-  const claimed2 = claim2(db, run3, "issue", name, detail, who2, `the issues of ${preview.repository}`);
-  const url = send(db, claimed2, api, preview.host, [`repos/${preview.repository}/issues`], { title: preview.title, body: preview.body, ...preview.label ? { labels: [preview.label] } : {} });
-  transaction(db, () => updateActionDetail(db, claimed2, { ...detail, status: "sent", url }));
+  const claimed2 = claim2(db, run3, sending, name, detail, who2, api);
+  const already = "already" in claimed2 ? claimed2.already : void 0;
+  const url = "already" in claimed2 ? claimed2.url : send(db, claimed2.claimed, api, sending, detail);
   let warning;
   if (url) {
     const file = join40(draftsDir(run3), name);
@@ -26010,10 +26132,10 @@ Filed: ${url}
       warning = `filed, but issues/${name} couldn't be marked filed: ${error.message}`;
     }
   } else {
-    warning = `filed, but GitHub's answer had no URL: issues/${name} isn't marked filed`;
+    warning = `filed, but GitHub's answer had no URL: find the issue in ${preview.repository} and add a \`Filed: <url>\` line to issues/${name}`;
   }
   const sent = fileSent(db, run3, preview.files, url ?? "issue filed", who2);
-  const warnings = [warning, sent.warning].filter(Boolean);
+  const warnings = [already, warning, sent.warning].filter(Boolean);
   return { url, filed: sent.filed, ...warnings.length ? { warning: warnings.join("; ") } : {} };
 }
 function refusedAs(command, error) {
@@ -26095,7 +26217,7 @@ function issueMain({ positionals, values: values2 }) {
     db.close();
   }
 }
-var ghApi, BODY_MAX, ISSUE_LABEL, decided, plain6, ids, DRAFT_NAME, FILED, draftsDir, POST_USAGE, ISSUE_USAGE, between;
+var ghApi, BODY_MAX, ISSUE_LABEL, ghPrUrl, SEGMENT, keyOf, decided, plain6, ids, IN_FLIGHT_MS, sameText, httpUrl, DRAFT_NAME, FILED, draftsDir, POST_USAGE, ISSUE_USAGE, between;
 var init_post = __esm({
   "scripts/review/post.ts"() {
     "use strict";
@@ -26120,9 +26242,15 @@ var init_post = __esm({
     ghApi = (host, args, input) => gh(["api", "--hostname", host, ...args], { trim: false, ...input === void 0 ? {} : { input }, stderr: "pipe", timeout: 6e4 });
     BODY_MAX = 65536;
     ISSUE_LABEL = "found-in-review";
+    ghPrUrl = (root, pr) => JSON.parse(gh(["pr", "view", String(pr), "--json", "url"], { cwd: root, stderr: "pipe", timeout: 6e4 })).url;
+    SEGMENT = /^(?!\.{1,2}$)[A-Za-z0-9_.-]+$/;
+    keyOf = (where) => `${where.host}/${where.repository}`.toLowerCase();
     decided = (db, run3) => new Map(db.prepare("SELECT finding_id, status FROM finding_status WHERE run = ? AND kind = 'decision'").all(run3.key).map((row) => [row.finding_id, row.status]));
     plain6 = (text4) => escapeInline(text4, { collapse: true, trim: true });
     ids = (list2) => list2.join(", ");
+    IN_FLIGHT_MS = 12e4;
+    sameText = (a2, b3) => typeof a2 === "string" && a2.replace(/\r\n?/g, "\n").trimEnd() === b3.replace(/\r\n?/g, "\n").trimEnd();
+    httpUrl = (value2) => typeof value2 === "string" && /^https?:\/\/\S+$/.test(value2) ? value2 : null;
     DRAFT_NAME = /^[A-Za-z0-9_][\w.-]*\.md$/;
     FILED = /^Filed: (https?:\/\/\S+)/m;
     draftsDir = (run3) => join40(run3.root, run3.workspace, "issues");

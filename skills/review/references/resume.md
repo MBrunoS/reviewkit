@@ -15,7 +15,7 @@ A review that needed nothing more from the reviewer finishes when its report is 
 1. Run `reviewkit post R`. It prints the comment exactly as it would be posted: the report as `report R --show` prints it, without its `Usage:` line, then a `## Resolved since run …` section when it resolves earlier findings, then the manual check results recorded since. Show it as printed, and ask "Post this as a comment on #N?". `reviewkit post R <finding-id>…` posts only those findings, when that's what they asked for.
 2. On yes to that exact text, run the command it ended with: `reviewkit post R --confirm <token>`. It posts once, and records the findings the comment shows as filed (`PR comment <url>`). If they want other wording, say ReviewKit posts its own text: offer the findings on their own, or a new review. A token that no longer matches the text is refused: preview again and ask again. Never post with `gh` yourself.
 
-Unfiled issue drafts of a finished run are offered the same way as in closeout, one at a time: `reviewkit issue R` lists them, `reviewkit issue R <draft>` shows the issue it would file, and only after a yes to that text `reviewkit issue R <draft> --confirm <token>` files it and records the findings that link to it as filed.
+Unfiled issue drafts of a finished run are offered the same way as in closeout, one at a time: `reviewkit issue R` lists them, `reviewkit issue R <draft>` shows the issue it would file, and only after a yes to that text `reviewkit issue R <draft> --confirm <token>` files it and records the findings that link to it as filed. A legacy run links none: after filing, run `reviewkit finding file R <ID> --reason <url>` for each finding the draft covers.
 
 ## Results for a run that already finished
 

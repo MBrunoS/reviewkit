@@ -2,7 +2,9 @@
 // frames compared to snapshots at 100×30 and 60×20 with the colours stripped.
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
+import stringWidth from 'string-width'
 import { App, type Size } from '../../../scripts/tui/app'
+import { hardWrap } from '../../../scripts/tui/screens/ReportBrowser'
 import { codeReview, fixtureSource, hostileReview, INJECTED, paneText, qaReview, type FixtureRun } from './fixtures'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
@@ -633,5 +635,22 @@ describe('a reload under the cursor', () => {
     // Moving goes on from the row drawn selected.
     expect(chosen(await press(KEY.down))).toContain('Timeout error is swallowed')
     app.unmount()
+  })
+})
+
+describe('the send preview wraps by what the terminal draws (#158 review)', () => {
+  it('keeps every character and never makes a row wider than the pane: wide characters, emoji and tabs', () => {
+    const width = 10
+    const text = '日本語のテキストです\n👩‍👩‍👧 family 🎉🎉🎉\n\tindented\tcell\n\nend'
+    const rows = hardWrap(text, width)
+    for (const row of rows) expect(stringWidth(row)).toBeLessThanOrEqual(width)
+    // Every character is kept, in order, a tab as the spaces to its next stop of 8.
+    const expanded = text.replace('\tindented\tcell', `${' '.repeat(8)}indented${' '.repeat(8)}cell`)
+    expect(rows.join('')).toBe(expanded.split('\n').join(''))
+    expect(rows.slice(0, 2)).toEqual(['日本語のテ', 'キストです'])
+    expect(rows).toContain('')
+    expect(rows.some((row) => row.includes('👩‍👩‍👧'))).toBe(true)
+    // An odd width never splits a wide character: the row stops short.
+    expect(hardWrap('日本語', 5)).toEqual(['日本', '語'])
   })
 })

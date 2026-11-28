@@ -20170,7 +20170,8 @@ var init_package = __esm({
         "@clack/prompts": "^1.8.1",
         ajv: "^8.20.0",
         ink: "8.0.0",
-        react: "19.3.1"
+        react: "19.3.1",
+        "string-width": "8.3.0"
       }
     };
   }
@@ -29194,16 +29195,16 @@ function tokenizeAnsiWithVisibleSegmentation(string, { endCharacter = Infinity }
     tokens3.push({ type: "text", value, visibleEnd: visibleString.length });
     index += value.length;
   }
-  const graphemes = [];
+  const graphemes2 = [];
   let tokenIndex = 0;
   let visibleCount = 0;
   for (const { segment, index: segmentIndex } of GRAPHEME_SEGMENTER.segment(visibleString)) {
     while (tokens3[tokenIndex].type !== "text") {
-      graphemes.push(tokens3[tokenIndex]);
+      graphemes2.push(tokens3[tokenIndex]);
       tokenIndex++;
     }
     if (segmentIndex > 0 && visibleCount >= endCharacter) {
-      return graphemes;
+      return graphemes2;
     }
     const startIndex = tokenIndex;
     const visibleEnd = segmentIndex + segment.length;
@@ -29211,7 +29212,7 @@ function tokenizeAnsiWithVisibleSegmentation(string, { endCharacter = Infinity }
       tokenIndex++;
     } while (tokens3[tokenIndex - 1].visibleEnd !== visibleEnd);
     const visibleWidth = stringWidth(segment);
-    graphemes.push({
+    graphemes2.push({
       type: "character",
       value: segment,
       visibleWidth,
@@ -29220,10 +29221,10 @@ function tokenizeAnsiWithVisibleSegmentation(string, { endCharacter = Infinity }
     visibleCount += visibleWidth;
   }
   while (tokenIndex < tokens3.length) {
-    graphemes.push(tokens3[tokenIndex]);
+    graphemes2.push(tokens3[tokenIndex]);
     tokenIndex++;
   }
-  return graphemes;
+  return graphemes2;
 }
 function areValuesInSameGrapheme(leftValue, rightValue) {
   const segment = GRAPHEME_SEGMENTER.segment(leftValue + rightValue).containing(leftValue.length);
@@ -38038,13 +38039,42 @@ var RESULTS2 = [
   { key: "s", status: "skip", ask: "Why you skipped it (optional)" }
 ];
 var DRAFT = /issues\/([A-Za-z0-9_][\w.-]*\.md)/;
+var graphemes = new Intl.Segmenter(void 0, { granularity: "grapheme" });
+function expandTabs2(line) {
+  if (!line.includes("	")) return line;
+  let out = "";
+  let column = 0;
+  for (const { segment } of graphemes.segment(line)) {
+    if (segment === "	") {
+      const pad = 8 - column % 8;
+      out += " ".repeat(pad);
+      column += pad;
+    } else {
+      out += segment;
+      column += stringWidth(segment);
+    }
+  }
+  return out;
+}
 function hardWrap(text2, width) {
-  const size = Math.max(1, width);
-  return text2.split("\n").flatMap((line) => {
-    const chars = [...line];
-    if (!chars.length) return [""];
+  const size = Math.max(2, width);
+  return text2.split("\n").flatMap((raw) => {
+    const line = expandTabs2(raw);
+    if (!line) return [""];
     const rows = [];
-    for (let i = 0; i < chars.length; i += size) rows.push(chars.slice(i, i + size).join(""));
+    let row = "";
+    let used = 0;
+    for (const { segment } of graphemes.segment(line)) {
+      const cells2 = stringWidth(segment);
+      if (used + cells2 > size && row) {
+        rows.push(row);
+        row = "";
+        used = 0;
+      }
+      row += segment;
+      used += cells2;
+    }
+    rows.push(row);
     return rows;
   });
 }
@@ -38474,20 +38504,20 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
   const allRows2 = [...verdictRow, ...listRows];
   const shift = verdictRow.length;
   const listFocus = [focus[0] === 0 ? 0 : focus[0] + shift, focus[1] + shift];
+  const wrapped = (key, text2, color, bold) => hardWrap(text2, listInner).map((line, i) => ({
+    key: `${key}:${i}`,
+    node: i === 0 && bold ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: bold }),
+      line.slice(bold.length)
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color, children: line || " " })
+  }));
   const previewRows = mode.name !== "preview" ? [] : [
+    ...wrapped("where", previewTitle(mode.preview), void 0, previewTitle(mode.preview).startsWith("Post") ? "Post" : "File"),
     ...mode.preview.kind === "issue" ? [
-      { key: "title", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Title:" }),
-        " ",
-        mode.preview.title
-      ] }) },
-      { key: "label", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: mode.preview.label ? `Label: ${mode.preview.label}` : "No label: the repository has no found-in-review label, and none is created" }) }
+      ...wrapped("title", `Title: ${mode.preview.title}`, void 0, "Title:"),
+      ...wrapped("label", mode.preview.label ? `Label: ${mode.preview.label}` : "No label: the repository has no found-in-review label, and none is created", MUTED)
     ] : [],
-    ...mode.preview.files.length ? [{ key: "files", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: MUTED, children: [
-      "Records ",
-      mode.preview.files.join(", "),
-      " as filed"
-    ] }) }] : [],
+    ...mode.preview.files.length ? wrapped("files", `Records ${mode.preview.files.join(", ")} as filed`, MUTED) : [],
     { key: "begin", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "----- begin -----" }) },
     ...hardWrap(mode.preview.body.replace(/\n$/, ""), listInner).map((line, i) => ({ key: `body:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: line || " " }) })),
     { key: "end", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: "----- end -----" }) }
@@ -38512,7 +38542,7 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       toast: message,
       commands: commands2,
       typing: mode.name !== "browse" || runCommands.asking,
-      children: mode.name === "preview" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: previewTitle(mode.preview), right: previewMore || void 0, width: body.width, height: body.height, focused: active, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: previewRows.slice(previewTop), focus: [0, 0], height: Math.min(previewRoom, Math.max(1, previewRows.length - previewTop)), width: listInner }) }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
+      children: mode.name === "preview" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: mode.preview.kind === "post" ? "Post exactly this" : "File exactly this", right: previewMore || void 0, width: body.width, height: body.height, focused: active, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: previewRows.slice(previewTop), focus: [0, 0], height: Math.min(previewRoom, Math.max(1, previewRows.length - previewTop)), width: listInner }) }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
         /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { tabs: strip, active: tab, right: filter ? `/${filter}` : void 0, width: body.width, height: listHeight, focused: active && pane === "list", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: allRows2, focus: listFocus, height: bodyHeight, width: listInner }) }),
         split ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: finding ? mergedTitle(finding) : tabName === RUNS && selected ? `Run ${selected.id}` : "Details", right: more || void 0, width: body.width, height: detailHeight, focused: active && pane === "detail", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: detailShown.slice(top), focus: [0, 0], height: Math.min(detailRoom, Math.max(1, detailShown.length - top)), width: detailInner }) }) : null
       ] })
