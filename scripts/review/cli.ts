@@ -174,7 +174,6 @@ export const CHECK_COMMANDS: Record<string, Command> = {
 /** `reviewkit help`'s one row for the reviewer's decisions on a finding. */
 const DECISION_ROW: HelpRow = { name: 'finding file|dismiss|reopen', summary: 'record that you filed or dismissed a finding, and why, or undo it' }
 /** `reviewkit help`'s one row for a finished review's two views. */
-const SHOW_ROW: HelpRow = { name: 'report --show|--html', summary: 'print a finished review, even after cleanup, or write it as a web page' }
 /** `reviewkit help`'s one row for sending a review's text to GitHub. */
 /** `reviewkit help`'s one row for handing a review to your own agent. */
 const GUIDE_ROW: HelpRow = { name: 'guide agent|run', summary: 'hand a review to your agent: the prompt to paste, and what the agent needs' }
@@ -202,8 +201,8 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
   },
   status: withForms({
     status: {
-      usage: 'status [<pr|run>] [--verbose] [--json | --line] | status [--verbose | --json | --csv runs|stages|findings | --html [--out <file>] | --open] [--since <date>] [--pr <n>] [--all-repos]',
-      summary: "your reviews, or one PR's runs; --verbose for usage, --open for analytics",
+      usage: 'status [<pr|run>] [--verbose] [--json | --line] | status [--verbose | --json | --csv runs|stages|findings] [--since <date>] [--pr <n>] [--all-repos]',
+      summary: "your reviews, or one PR's runs; --verbose for usage, --json or --csv export",
       audience: 'user',
     },
     'status --record': {
@@ -212,7 +211,7 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
       audience: 'agent',
     },
   }, {
-    options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, html: flag, open: flag, out: value, since: value, pr: value, 'all-repos': flag },
+    options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, since: value, pr: value, 'all-repos': flag },
     load: async () => ({ main: (await import('./stage')).status }),
   }),
   ui: {
@@ -231,16 +230,9 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
       usage: 'report <run> --show',
       summary: 'print a finished review, even after cleanup',
       audience: 'user',
-      row: SHOW_ROW,
-    },
-    'report --html': {
-      usage: 'report <run|pr> --html [--open] [--out <file>]',
-      summary: 'write a review as a self-contained web page; --open shows it',
-      audience: 'user',
-      row: SHOW_ROW,
     },
   }, {
-    options: { final: flag, show: flag, 'verification-input': flag, host: value, html: flag, open: flag, out: value },
+    options: { final: flag, show: flag, 'verification-input': flag, host: value },
     load: () => import('./report'),
   }),
   finding: withForms({

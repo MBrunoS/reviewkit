@@ -240,7 +240,7 @@ function dispositionText({ disposition, dispositionAt, dispositionDetail, replac
 }
 
 /** Flags about every finished review, not one PR: `--verbose` and the exports, from stats.ts. */
-const ALL_REVIEWS_FLAGS = ['verbose', 'csv', 'html', 'open', 'out', 'since', 'pr', 'all-repos'] as const
+const ALL_REVIEWS_FLAGS = ['verbose', 'csv', 'since', 'pr', 'all-repos'] as const
 
 /**
  * With a PR or run: its runs, newest first (stale: an active run that a newer
@@ -249,9 +249,6 @@ const ALL_REVIEWS_FLAGS = ['verbose', 'csv', 'html', 'open', 'out', 'since', 'pr
  */
 export function status({ positionals, values }: Args): void {
   const oneRun = (['line', 'record'] as const).find((flag) => values[flag] !== undefined)
-  // A headless session may run status, but not write or open a file with it (#105).
-  const writes = (['out', 'open', 'html'] as const).find((flag) => values[flag] !== undefined)
-  if (writes && process.env.REVIEWKIT_HEADLESS_RUN) usageError(`reviewkit status: --${writes} writes or opens a file, which a headless review doesn't do`)
   if (!positionals.length) {
     if (oneRun) usageError(`reviewkit status: --${oneRun} needs a PR or run`)
     if (ALL_REVIEWS_FLAGS.some((flag) => values[flag] !== undefined) || values.json) return statsMain({ positionals, values })
@@ -273,7 +270,7 @@ export function status({ positionals, values }: Args): void {
 
 function runsOfPr({ positionals, values }: Args): void {
   const target = positionals[0]
-  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) usageError('usage: reviewkit status [<pr|target|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv <table> | --open] [--since <date>] [--pr <n>] [--all-repos]')
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) usageError('usage: reviewkit status [<pr|target|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv <table>] [--since <date>] [--pr <n>] [--all-repos]')
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   const key = parseRunId(target)?.target ?? (isTargetKey(target) ? target : prKey(Number(target)))

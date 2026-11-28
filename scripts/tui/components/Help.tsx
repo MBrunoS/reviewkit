@@ -106,16 +106,16 @@ export const KEYS: readonly Key[] = [
   { keys: 'R', does: 'resume: copy and show the line that hands the run back to your agent', on: ['history', 'report', 'progress'] },
   { keys: 'n', does: 'start a new review', on: ['home', 'history'] },
   { keys: 'ctrl-n', does: 'start a new review, from any screen', on: ['home', 'history', 'report', 'progress', 'settings'] },
-  { keys: 'u', does: 'usage: tokens, runs and findings over every review here', on: ['home', 'history', 'report', 'progress'] },
+  { keys: 'u', does: 'usage: tokens, runs, findings, yield and more, over every review here', on: ['home', 'history', 'report', 'progress'] },
   { keys: 'c', does: 'copy the command, once there is a target; once the run is made, how to hand it to your agent', on: ['start'] },
   { keys: 'v', does: 'show the whole command; v or esc goes back', on: ['start'] },
   { keys: 'x', does: 'remove the last exclude', on: ['start'] },
   { keys: 'space', does: 'in the commits: mark one end of a range; enter on the other takes the range', on: ['start'] },
   { keys: '/', does: 'in the PRs and commits: filter the list', on: ['start'] },
   { keys: '↑ / ↓, j / k', does: 'select a row', on: ['usage'] },
-  { keys: '← / →, h / l', does: 'switch tabs: tokens, runs, findings; 1-3 and [ / ] too', on: ['usage'] },
+  { keys: '← / →, h / l', does: 'switch tabs; 1-7 and [ / ] too', on: ['usage'] },
   { keys: 'g / G', does: 'first, last', on: ['usage'] },
-  { keys: 'c', does: 'copy the selected row: a level or a stage\'s tokens, a count of runs or findings', on: ['usage'] },
+  { keys: 'c', does: 'copy the selected row, with what it counts', on: ['usage'] },
   { keys: 'C', does: 'copy the whole tab', on: ['usage'] },
   { keys: 'r', does: 'history: every run here, finished or still going', on: ['usage'] },
   { keys: 's', does: 'settings and doctor, read-only', on: ['usage'] },
@@ -148,7 +148,7 @@ export function helpRows(width: number, screen: HelpScreen, hide: readonly strin
     history: ['  The same list from a shell: reviewkit status', '  Shell: reviewkit status'],
     progress: ['  The same from a shell: reviewkit status <run>, reviewkit run cancel|finish <run>', '  Shell: reviewkit status, run cancel|finish'],
     settings: ['  The same from a shell: reviewkit settings, reviewkit doctor', '  Shell: reviewkit settings, doctor'],
-    usage: ['  More from a shell: reviewkit status --verbose, and --open for the analytics page', '  Shell: reviewkit status --verbose'],
+    usage: ['  More from a shell: reviewkit status --verbose, and every number in --json or --csv', '  Shell: reviewkit status --verbose'],
   }
   const shell = cli[screen]
   return [

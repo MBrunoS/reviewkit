@@ -11,7 +11,6 @@ import { closeoutLines } from '../../../scripts/review/delivery'
 import { addFinding } from '../../../scripts/review/findings'
 import { renderReport, renderReview } from '../../../scripts/review/report'
 import { resolveProfile } from '../../../scripts/review/profiles'
-import { reviewPageDoc } from '../../../scripts/review/review-page'
 import { mergeSettings } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, type RunConfig } from '../../../scripts/review/run-records'
@@ -69,8 +68,8 @@ function texts() {
 
 /**
  * Saved reviews: each fixture under reviews-v0.7 and reviews-v0.8 at every stored level (and none),
- * through everything that reads a review.json: its checks, the Markdown view, closeout, the adapters
- * and the web page's labels. A level the schema refuses for a fixture records the refusal. The Lite
+ * through everything that reads a review.json: its checks, the Markdown view, closeout and the adapters.
+ * A level the schema refuses for a fixture records the refusal. The Lite
  * fixture also comes with a fast-approval verdict, which only a Lite review may carry.
  */
 function savedView(ref: (text: string) => string, dir: string): Record<string, unknown> {
@@ -95,7 +94,6 @@ function savedView(ref: (text: string) => string, dir: string): Record<string, u
         const result = capture(() => exportMain({ positionals: [path], values: { [format]: true } } as never))
         return [format, { ...result, out: ref(result.out) }]
       }))
-      const labels = reviewPageDoc(review, null, new Date(0)).labels
       view[`${folder}/${name} ${level ?? 'no level'}`] = {
         problems: reviewProblems(review),
         rendered: ref(rendered),
@@ -103,7 +101,6 @@ function savedView(ref: (text: string) => string, dir: string): Record<string, u
         lengthWarning: lengthWarningAt(level, rendered),
         closeout: ref(closeoutLines(review, '/tmp/report.md')),
         exports,
-        labels: { ...labels, outcomes: JSON.stringify(labels.outcomes) },
       }
     }
   }

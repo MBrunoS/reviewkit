@@ -67,7 +67,7 @@ It's a label, not authentication: anything that sets those variables changes it.
 | `decided` | Decided outside the code: a design doc, an issue, a team call | Required: where it was decided, as a link or a short note |
 | `not-worth-it` | Valid, but not worth acting on | Optional |
 
-Dismissals recorded before kinds existed (state schema 21 and earlier) read as `unknown`. The kind shows in `finding status`, the stats export and the analytics page. Contradicted and decided dismissals also [suggest non-findings entries](#suggested-non-findings).
+Dismissals recorded before kinds existed (state schema 21 and earlier) read as `unknown`. The kind shows in `finding status` and the stats export. Contradicted and decided dismissals also [suggest non-findings entries](#suggested-non-findings).
 
 An incremental run's stage spec lists the PR's open and dismissed findings in `baselineFindings`, from execute onwards. Plan, explain and audit never see it. Each dismissed one carries its `reason` and `dismissalKind`. Report revalidates the open findings and does not raise a dismissed one again without new evidence: for a `contradicted` one, that's the cited code changing or no longer handling it.
 

@@ -1,10 +1,9 @@
 // Run timings (#152): spans in run_timings, from setup to each stage attempt, script work,
-// the checks and headless sessions, and what status, compare, the stats export, stage yield
-// and the analytics page make of them.
+// the checks and headless sessions, and what status, compare, the stats export and stage yield
+// make of them.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pageViews, renderViews } from '../../../scripts/review/analytics'
 import { reviewTiming } from '../../../scripts/review/compare'
 import { ensureRepo, openDb, SCHEMA_VERSION, type Db } from '../../../scripts/review/db'
 import { saveUsageCollection } from '../../../scripts/review/history'
@@ -251,7 +250,7 @@ describe('reviewTiming', () => {
   })
 })
 
-describe('the stats export and the analytics page', () => {
+describe('the stats export', () => {
   const tokens = (input: number) => ({ input, cacheWrite: 0, cacheRead: 0, output: 10 })
   const usage = (rows: { stage: UsageRow['stage']; input: number }[]): UsageCollection => {
     const summaryRows = rows.map(({ stage, input }) => ({ stage, agent: 'claude' as const, model: 'claude-test', calls: 1, tokens: tokens(input) }))
@@ -334,27 +333,14 @@ describe('the stats export and the analytics page', () => {
     expect(doc.stageYield!.levels[0].stages.find((r) => r.stage === 'setup')).toMatchObject({ elapsedMs: null, timeMs: null, setupMs: null })
     // Without attempts, the time over attempts is the last attempt's.
     expect(doc.stageYield!.levels[0].stages.find((r) => r.stage === 'plan')).toMatchObject({ elapsedMs: 20_000, timeMs: 20_000 })
-    expect(renderViews(pageViews(doc))).toContain('not recorded')
   })
 
-  it('shows per-stage time next to tokens on the analytics page', () => {
+  it('puts per-stage time next to tokens in the stage yield', () => {
     measuredRun()
-    const page = renderViews(pageViews(statsExport(db, { repo })))
-    const yieldTable = page.slice(page.indexOf('Findings per input token by stage'))
-    expect(yieldTable).toMatch(/<th[^>]*>Input tokens<\/th><th[^>]*>Time<\/th><th[^>]*>Script time<\/th>/)
+    const rows = statsExport(db, { repo }).stageYield!.levels[0].stages
     // Plan: 5k input tokens, 50 s over both attempts, as the tokens are; report: 4 s of script work; setup: run start's 30 s.
-    expect(yieldTable).toMatch(/plan<\/t[hd]>.*?5\.0k<\/td><td[^>]*>50\.0 s<\/td><td[^>]*>not recorded<\/td>/s)
-    expect(yieldTable).toMatch(/report<\/t[hd]>.*?3\.0k<\/td><td[^>]*>20\.0 s<\/td><td[^>]*>4\.0 s<\/td>/s)
-    expect(yieldTable).toMatch(/setup<\/t[hd]>.*?1\.0k<\/td><td[^>]*>30\.0 s<\/td>/s)
-  })
-
-  it('rolls time over to minutes instead of showing 60.0 s', () => {
-    measuredRun()
-    const doc = statsExport(db, { repo })
-    const plan = doc.stageYield!.levels[0].stages.find((r) => r.stage === 'plan')!
-    plan.timeMs = 59_960
-    const page = renderViews(pageViews(doc))
-    expect(page).toMatch(/plan<\/t[hd]>.*?5\.0k<\/td><td[^>]*>1\.0 min<\/td>/s)
-    expect(page).not.toContain('60.0 s')
+    expect(rows.find((r) => r.stage === 'plan')).toMatchObject({ inputTokens: 5000, timeMs: 50_000, scriptMs: null })
+    expect(rows.find((r) => r.stage === 'report')).toMatchObject({ inputTokens: 3000, timeMs: 20_000, scriptMs: 4000 })
+    expect(rows.find((r) => r.stage === 'setup')).toMatchObject({ inputTokens: 1000, timeMs: 30_000 })
   })
 })

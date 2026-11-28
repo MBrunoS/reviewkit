@@ -8,7 +8,7 @@ import { copiedTextProblem, gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, mar
 import { codeReviewProblems, completeSpec, hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
 import { codeReportProblems } from './check-report'
 import { checkOf } from './adapters'
-import { codeCloseout, codePageLabels } from './delivery'
+import { codeCloseout } from './delivery'
 import { reviewReportProfile, runReportProfile, type ReportProfile, type ReportView, type RunRender } from './profiles'
 import type { TestingCase } from './testing-report'
 import { isPrTarget, kindOf, short } from './target'
@@ -464,9 +464,7 @@ export function publish(ws: string, report: string, review: Review, checklist?: 
   }
 }
 
-export function main({ positionals, values }: Args): void | Promise<void> {
-  // The review's web page (review-page.ts), loaded only when asked for.
-  if (values.html || values.open || values.out !== undefined) return import('./review-page').then(({ reviewPageMain }) => reviewPageMain({ positionals, values }))
+export function main({ positionals, values }: Args): void {
   const host = values.host
   const validHost = host === 'claude' || host === 'codex'
   if (positionals.length !== 1 || [values.final, values.show, values['verification-input']].filter(Boolean).length > 1 ||
@@ -791,7 +789,5 @@ export const CODE_REVIEW_REPORT: ReportView = {
   closeout: (review, reportPath, command) => codeCloseout(review, reportPath, command),
   githubCheck: (review) => checkOf(review),
   exportRefusal: () => undefined,
-  pageLabels: (review) => codePageLabels(review),
   layout: 'findings',
-  pageLayout: { purposeRow: 'Code review', summary: 'What this change does', checks: 'Check manually' },
 }

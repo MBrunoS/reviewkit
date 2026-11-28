@@ -11,7 +11,7 @@ import { assess, budgetRowOf, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
 import { runStatus, targetFindings, type TargetFinding } from '../review/lifecycle'
-import { repoOverview, type RepoOverview } from '../review/overview'
+import { repoAnalytics, repoOverview, type RepoAnalytics, type RepoOverview } from '../review/overview'
 import { profileOf, type RunProfile } from '../review/profiles'
 import { liveJob, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
@@ -211,6 +211,12 @@ export interface ReviewSource {
    * Absent where there's no installation to point at (a fixture).
    */
   agentPrompt?(id: string, withReport?: boolean): string
+  /**
+   * The stats export's stage yield, rule and model outcomes, stage states and
+   * Lite block for this repository (overview.ts), for Usage's other tabs. Slower
+   * than `overview`: the screen reads it only when one of those tabs first shows.
+   */
+  analytics?(): RepoAnalytics
   close(): void
 }
 
@@ -612,6 +618,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     // Changes when another connection commits, never for this one's own writes: those reload as they happen.
     changeMark: () => String((db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version),
     agentPrompt: (id, withReport = false) => agentPrompt(db, known(id), { withReport }),
+    analytics: () => repoAnalytics(db, repo),
     close: () => db.close(),
   }
 }
@@ -713,6 +720,7 @@ export function safeSource(source: ReviewSource): ReviewSource {
     ...(source.overview ? { overview: () => clean(() => source.overview!()) } : {}),
     ...(source.changeMark ? { changeMark: () => source.changeMark!() } : {}),
     ...(source.agentPrompt ? { agentPrompt: (id: string, withReport?: boolean) => clean(() => source.agentPrompt!(id, withReport)) } : {}),
+    ...(source.analytics ? { analytics: () => clean(() => source.analytics!()) } : {}),
     close: () => source.close(),
   }
 }
