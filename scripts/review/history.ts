@@ -19,10 +19,25 @@ import { toRun, type Run, type RunConfig, type RunRow } from './run-records'
  * ancestor of the new head.
  */
 export function lastFinished(db: Db, repo: number, pr: number): Run | undefined {
-  // Before #158 a headless run finished only once a person confirmed it: one without a stored review counts as confirmed.
-  const unconfirmed = "mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = runs.key), '$.review.mode') IS 'headless'"
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND NOT (${unconfirmed}) ORDER BY seq DESC LIMIT 1`).get(repo, pr) as RunRow | undefined
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr) as RunRow | undefined
   return row && toRun(row)
+}
+
+/**
+ * SQL true for a run that is not an unconfirmed headless draft: a headless run
+ * finished without a person's confirmation keeps `mode: headless` in its final
+ * review (#158). Such a run is no baseline and its finding statuses feed no
+ * ledger, since no one confirmed what it found or missed. Before #158 a
+ * headless run finished only once a person confirmed it: one without a stored
+ * review counts as confirmed. `alias` names the runs table.
+ */
+export function confirmedSql(alias = 'runs'): string {
+  return `NOT (${alias}.mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = ${alias}.key), '$.review.mode') IS 'headless')`
+}
+
+/** Whether a finished run is a headless draft no person confirmed (confirmedSql). */
+export function unconfirmedDraft(db: Db, key: number): boolean {
+  return !db.prepare(`SELECT 1 FROM runs WHERE key = ? AND ${confirmedSql()}`).get(key)
 }
 
 export function usageCollectionOf(db: Db, run: number): UsageCollection | undefined {

@@ -123,6 +123,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   ] : [
     headlessPromptLine(run),
     `Read only the "Headless Phase A" section of the trusted ReviewKit reference at ${JSON.stringify(reference)} for coordination.`,
+    `Your host is ${host}: wherever the reference writes <host>, use ${host}.`,
     ...shared,
     `Apply the shared review input rule in ${JSON.stringify(join(root, 'skills', 'review-pr', 'output-rules.md'))}. ${untrusted}`,
     'Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done.',

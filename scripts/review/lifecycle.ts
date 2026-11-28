@@ -33,7 +33,7 @@ import { codeSpan, escapeInline } from './markdown'
 import { allRows, targetKeyOf, transaction, type Db } from './db'
 import { reviewRecordOf, runsOf, reportDone, type Run } from './run-records'
 import { Refused } from './run-lifecycle'
-import { runFilterSql, type RunFilter } from './history'
+import { confirmedSql, runFilterSql, type RunFilter } from './history'
 import { latestBySubject, originText, recordAction, type ActionOrigin, type RunAction } from './actions'
 
 export const LIFECYCLE = ['new', 'still there', 'resolved'] as const
@@ -152,19 +152,19 @@ const fromRow = (row: StatusRow): Snapshot => ({
   models: JSON.parse(row.models) as string[],
 })
 
-/** Status rows of finished runs, oldest first, with a run's decisions after its lifecycle. */
+/** Status rows of finished runs, oldest first, with a run's decisions after its lifecycle. An unconfirmed headless draft's rows are left out (confirmedSql). */
 function statusRows(db: Db, where: string, ...params: (number | string)[]): StatusRow[] {
   return allRows<StatusRow>(db.prepare(`
     SELECT s.*, r.id AS run_id, r.pr, r.repo FROM finding_status s JOIN runs r ON r.key = s.run
-    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
+    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${confirmedSql('r')} AND ${where}
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
   `), ...params)
 }
 
-/** Finished runs of this PR before `run`, newest first, and whether each recorded statuses. */
+/** Finished runs of this PR before `run`, newest first, and whether each recorded statuses. Unconfirmed headless drafts are left out (confirmedSql). */
 function earlierRuns(db: Db, run: Run) {
   return allRows<{ key: number; id: string; head: string; tracked: number }>(db.prepare(
-    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} ORDER BY seq DESC`,
+    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC`,
   ), run.repo, run.pr, run.seq)
 }
 

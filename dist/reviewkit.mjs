@@ -15291,9 +15291,14 @@ var init_usage_format = __esm({
 
 // scripts/review/history.ts
 function lastFinished(db, repo, pr) {
-  const unconfirmed = "mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = runs.key), '$.review.mode') IS 'headless'";
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND NOT (${unconfirmed}) ORDER BY seq DESC LIMIT 1`).get(repo, pr);
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
   return row && toRun(row);
+}
+function confirmedSql(alias = "runs") {
+  return `NOT (${alias}.mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = ${alias}.key), '$.review.mode') IS 'headless')`;
+}
+function unconfirmedDraft(db, key) {
+  return !db.prepare(`SELECT 1 FROM runs WHERE key = ? AND ${confirmedSql()}`).get(key);
 }
 function usageCollectionOf(db, run3) {
   const row = db.prepare("SELECT record FROM usage_collections WHERE run = ?").get(run3);
@@ -17335,13 +17340,13 @@ function runFindings(db, run3) {
 function statusRows(db, where, ...params) {
   return allRows(db.prepare(`
     SELECT s.*, r.id AS run_id, r.pr, r.repo FROM finding_status s JOIN runs r ON r.key = s.run
-    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
+    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${confirmedSql("r")} AND ${where}
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
   `), ...params);
 }
 function earlierRuns(db, run3) {
   return allRows(db.prepare(
-    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} ORDER BY seq DESC`
+    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC`
   ), run3.repo, run3.pr, run3.seq);
 }
 function tracksOf(rows) {
@@ -23433,7 +23438,7 @@ function startReview(db, repo, root, subject, options) {
   timer.step("context");
   const coverage = depth.level === "lite" ? coverageOf(shownDiff(diff, base, head, capture)) : void 0;
   const escalates = testing ? void 0 : findEscalation({
-    finished: runsOf(db, repo, number).filter((r2) => countsAsReview(r2) && r2.state === "finished").map((r2) => ({ id: r2.id, head: r2.head, level: r2.level, finishedAt: r2.finishedAt, coverage: r2.config?.coverage })),
+    finished: runsOf(db, repo, number).filter((r2) => countsAsReview(r2) && r2.state === "finished" && !unconfirmedDraft(db, r2.key)).map((r2) => ({ id: r2.id, head: r2.head, level: r2.level, finishedAt: r2.finishedAt, coverage: r2.config?.coverage })),
     run: { level: depth.level, incremental, head, override: routing2.source === "override" },
     isAncestor: isAncestor(root),
     moved: (lite) => coverageAt(lite, head, (from) => diff(["--find-renames", "--unified=0", from, head])),
@@ -24760,6 +24765,7 @@ function agentLaunch(run3, host, database, only) {
   ] : [
     headlessPromptLine(run3),
     `Read only the "Headless Phase A" section of the trusted ReviewKit reference at ${JSON.stringify(reference)} for coordination.`,
+    `Your host is ${host}: wherever the reference writes <host>, use ${host}.`,
     ...shared,
     `Apply the shared review input rule in ${JSON.stringify(join37(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
     "Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done."

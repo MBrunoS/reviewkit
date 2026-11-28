@@ -20,7 +20,7 @@ People ask in their own words, and need not know any command or flag. Arguments,
 | --- | --- |
 | "review PR 12", "I fixed it, review again", "go deeper", "just a quick look" | Run `reviewkit review 12 --headless`, adding `--lite`, `--standard`, `--deep` or `--ultra` when they asked for a depth, and `--full` for a review from scratch. It runs for minutes: run it in the background or with a timeout of 30 minutes or more, and ask for network and state access when the host sandboxes commands. When it ends, show what it printed, including the report path, and offer to discuss it with the reviewkit skill (`reviewkit guide agent`) |
 | "review this branch", "review my changes", "review commit abc", "QA this PR" | ReviewKit can't run reviews of a commit, a range, uncommitted work, or QA by itself yet. Say so in one line, and offer a review of the branch's PR if it has one |
-| A finished review: "why is this a problem?", "post it", "I did the checks" | The reviewkit skill's: run `reviewkit guide agent` and follow it |
+| A finished or delivered review: "why is this a problem?", "post it", "I did the checks", "finish the review" | The reviewkit skill's: run `reviewkit guide agent` and follow it |
 | "how much did that cost", "tokens", "settings", "stop the review", "clean up the reviews" | Read `references/utilities.md` and follow it |
 | "set up ReviewKit here" | Tell them to run `reviewkit init` in a terminal in this repository |
 

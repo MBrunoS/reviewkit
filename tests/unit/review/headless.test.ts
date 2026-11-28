@@ -239,6 +239,7 @@ describe('one agent session per stage (#91)', () => {
       expect(shared.args[promptAt]).toContain(section)
       expect(shared.args[promptAt]).not.toMatch(/Read only the "One stage per session"|output-rules\.md/)
       expect(whole.args[promptAt]).toContain('Read only the "Headless Phase A" section')
+      expect(whole.args[promptAt]).toMatch(/Your host is (claude|codex): wherever the reference writes <host>, use \1\./)
     }
   })
 

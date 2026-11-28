@@ -22026,9 +22026,11 @@ var init_run_records = __esm({
 
 // scripts/review/history.ts
 function lastFinished(db, repo, pr) {
-  const unconfirmed = "mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = runs.key), '$.review.mode') IS 'headless'";
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND NOT (${unconfirmed}) ORDER BY seq DESC LIMIT 1`).get(repo, pr);
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
   return row && toRun(row);
+}
+function confirmedSql(alias = "runs") {
+  return `NOT (${alias}.mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = ${alias}.key), '$.review.mode') IS 'headless')`;
 }
 function usageCollectionOf(db, run3) {
   const row = db.prepare("SELECT record FROM usage_collections WHERE run = ?").get(run3);
@@ -22598,13 +22600,13 @@ function runFindings(db, run3) {
 function statusRows(db, where, ...params) {
   return allRows(db.prepare(`
     SELECT s.*, r.id AS run_id, r.pr, r.repo FROM finding_status s JOIN runs r ON r.key = s.run
-    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
+    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${confirmedSql("r")} AND ${where}
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
   `), ...params);
 }
 function earlierRuns(db, run3) {
   return allRows(db.prepare(
-    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} ORDER BY seq DESC`
+    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC`
   ), run3.repo, run3.pr, run3.seq);
 }
 function tracksOf(rows) {

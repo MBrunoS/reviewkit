@@ -58,7 +58,7 @@ import { DEFAULT_CONTEXT_LIMITS, limitsFor, mutationStage, unfinishedDays, type 
 import { targetNumber, openRepoDb, type Db } from './db'
 import { getRun, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, stagesOf, type Run } from './run-records'
 import { cancelRun, reviewOfHead, startRun, type StartResult, type StartRun } from './run-lifecycle'
-import { saveRunEstimate } from './history'
+import { saveRunEstimate, unconfirmedDraft } from './history'
 import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from './testing'
 import {
   authorsWords, fetchPr, fetchPrContext, HeadChanged, HeadUnreachable, inferTarget, TargetUnresolved, viewPr,
@@ -306,7 +306,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const coverage = depth.level === 'lite' ? coverageOf(shownDiff(diff, base, head, capture)) : undefined
   // A testing run builds on no review.
   const escalates = testing ? undefined : findEscalation({
-    finished: runsOf(db, repo, number).filter((r) => countsAsReview(r) && r.state === 'finished')
+    finished: runsOf(db, repo, number).filter((r) => countsAsReview(r) && r.state === 'finished' && !unconfirmedDraft(db, r.key))
       .map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage })),
     run: { level: depth.level, incremental, head, override: routing.source === 'override' },
     isAncestor: isAncestor(root),
