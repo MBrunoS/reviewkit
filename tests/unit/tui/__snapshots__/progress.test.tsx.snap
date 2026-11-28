@@ -92,26 +92,26 @@ exports[`run progress at 60×20 > draws each stage state: pending, running, done
  LIVE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit"
 `;
 
-exports[`run progress at 60×20 > shows a budget checkpoint read-only, with who answers it and the command that records it > 60x20 checkpoint 1`] = `
+exports[`run progress at 60×20 > shows a budget checkpoint read-only, with the commands that answer it > 60x20 checkpoint 1`] = `
 "◆ reviewkit  review  ›  PR #7 · deep
   Runs 1   Stages 3/8
   ─────────━━━━━━━━━━─────────────────────────────────────
-  ! Budget checkpoint: the agent asks you before optional…
-  Tokens  ~640k of 500k input tokens · budget spent; the
-          agent asks at its next \`next\` or \`work\` call · …
+  ! Budget checkpoint: optional work waits for your answe…
+  Tokens  ~640k of 500k input tokens · budget spent;
+          optional work waits for your answer · measured …
   Revert  not run · the audit is done
 
   ! Budget checkpoint: spent with optional work left
-    (execute, nearby); the agent asks at its next \`next\`
-    or \`work\` call.
-    Answer the Claude Code or Codex session running this
-    review: continue with a higher budget, or finish now.
-    It records the answer with \`reviewkit budget 7-1
-    --continue <tokens>\` or \`--finish\`.
+    (execute, nearby).
+    Continue with \`reviewkit budget 7-1 --continue
+    <tokens>\`, or stop optional work with \`reviewkit
+    budget 7-1 --finish\`.
 
   › ✓ Plan        20s
     ✓ Explain     20s
     ✓ Audit       20s
+    · Execute          ready to begin
+    · Nearby           after execute
  LIVE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit"
 `;
 
@@ -247,20 +247,18 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
  LIVE  ↑/↓ move · ←/→ tabs · c copy · x cancel · ? help · q quit"
 `;
 
-exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who answers it and the command that records it > 100x30 checkpoint 1`] = `
+exports[`run progress at 100×30 > shows a budget checkpoint read-only, with the commands that answer it > 100x30 checkpoint 1`] = `
 "◆ reviewkit  review  ›  PR #7 · deep                                                      ! running
   ⌂ │  Runs 1   Stages 3/8
 ▌ ▤ │  ─────────━━━━━━━━━━────────────────────────────────────────────────────────────────────────
-  ↺ │  ! Budget checkpoint: the agent asks you before optional work · 1m 01s
-  ∑ │  Tokens  ~640k of 500k input tokens · budget spent; the agent asks at its next \`next\` or
-  ⚙ │          \`work\` call · measured 1s ago
+  ↺ │  ! Budget checkpoint: optional work waits for your answer · 1m 01s
+  ∑ │  Tokens  ~640k of 500k input tokens · budget spent; optional work waits for your answer ·
+  ⚙ │          measured 1s ago
     │  Revert  not run · the audit is done
     │
-    │  ! Budget checkpoint: spent with optional work left (execute, nearby); the agent asks at its
-    │    next \`next\` or \`work\` call.
-    │    Answer the Claude Code or Codex session running this review: continue with a higher
-    │    budget, or finish now.
-    │    It records the answer with \`reviewkit budget 7-1 --continue <tokens>\` or \`--finish\`.
+    │  ! Budget checkpoint: spent with optional work left (execute, nearby).
+    │    Continue with \`reviewkit budget 7-1 --continue <tokens>\`, or stop optional work with
+    │    \`reviewkit budget 7-1 --finish\`.
     │
     │  › ✓ Plan    done        20s
     │    ✓ Explain done        20s
@@ -269,6 +267,8 @@ exports[`run progress at 100×30 > shows a budget checkpoint read-only, with who
     │    · Nearby  pending                   after execute
     │    · Report  pending                   after execute, nearby
     │    · Handoff pending                   after report
+    │    · Finish  pending                   after report, handoff
+    │
     │  Plan                                                                                   done
     │  ───────────────────────────────────────────────────────────────────────────────────────────
     │  State     ✓ done

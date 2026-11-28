@@ -33,7 +33,7 @@ In Claude Code:
 
 Plugin skills are namespaced in Claude Code.
 
-You don't need the commands: ask the agent in your own words ("review PR 123", "review my changes before I commit", "I fixed it, check again") and it picks the right one.
+You don't need the commands: ask the agent in your own words ("review PR 123", "I fixed it, check again") and it picks the right one. The agent starts the review (`reviewkit review 123 --headless`) and ReviewKit runs it; the agent doesn't coordinate it. For now that reviews PRs only: commits, ranges and uncommitted work, and QA, can't run until ReviewKit runs them itself from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)).
 
 In Codex, add this repository as a marketplace (`codex plugin marketplace add MBrunoS/reviewkit`) and install ReviewKit from the desktop app's Plugins directory. Use `$review 123` in a repository. See [Getting started](docs/getting-started.md) for local marketplace setup and the manual installation.
 
@@ -41,8 +41,7 @@ The same entry point does the rest:
 
 | In the agent | What it does |
 | --- | --- |
-| `/reviewkit:review 123` | Review PR 123. Add `--lite`, `--standard`, `--deep` or `--ultra` to pick the level. Run it again after new commits to review only those, or with `--full` to review it all again |
-| `/reviewkit:review 123 --finish` | Merge your hand-off results into the final report. Add `--post` to offer posting it as a PR comment |
+| `/reviewkit:review 123` | Review PR 123. Add `--lite`, `--standard`, `--deep` or `--ultra` to pick the level. Run it again after new commits to review only those, or with `--full` to review it all again. The draft waits for you to read it: `reviewkit run finish <run>`, or F in `reviewkit`, finishes it |
 | `/reviewkit:review settings` | Show or change models and which optional stages run |
 | `/reviewkit:review cost 123` | Tokens the review used, per stage and model |
 | `/reviewkit:review clean` | Remove review workspaces |

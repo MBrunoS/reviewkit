@@ -45,7 +45,9 @@ The agent follows it literally, so every step must work from a fresh checkout wi
 
 ## The hand-off
 
-After the draft report, `/review-pr` shows the checklist and honors your earlier preparation choice or offers checklist only, worktree, seeded or running, with web/device selection. For running checks it:
+> **Not runnable for now (#158).** The hand-off ran in the plugins' review session, which no longer coordinates a review. Headless reviews skip it, so this section describes what returns once ReviewKit runs the hand-off itself from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)).
+
+After the draft report, the review shows the checklist and honors your earlier preparation choice or offers checklist only, worktree, seeded or running, with web/device selection. For running checks it:
 
 - starts the app, with the web client only if you picked web;
 - creates logins for every role the checks need;
@@ -53,7 +55,7 @@ After the draft report, `/review-pr` shows the checklist and honors your earlier
 - seeds the data each check starts from, through the API;
 - adds preparation details to `checklist.md`. Each check has a deep link, the login to use, exact steps and the expected result, plus a **"break a condition"** step: a second session, the network offline, a lesser role.
 
-You record each result as pass, fail or skip, in `checklist.md` or in chat; chat wins where they disagree. Then say "done", or run `/review-pr <N> --finish` later. A pass goes under "Checked by hand"; a fail becomes a finding.
+You record each result as pass, fail or skip, in `checklist.md` or with `reviewkit manual <run> <check> --result pass|fail|skip`. The run doesn't wait for them: a pass goes under "Checked by hand", and a fail is listed under Failed manual checks.
 
 **Mobile.** The checklist gives a command that starts the mobile bundler from the app's worktree, on its own port, pointed at the app's LAN address. Open your installed dev client on a phone or simulator on the same network. The bundler is your process: stop it before finishing.
 

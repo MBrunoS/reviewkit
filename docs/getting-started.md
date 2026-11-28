@@ -67,13 +67,13 @@ From inside the repository the PR belongs to:
 
 | Claude Code | Codex | What it does |
 | --- | --- | --- |
-| `/reviewkit:review <N>` | `$review <N>` | Every stage, then a draft report. It may offer a hand-off, which is checks only a person can do |
-| `/reviewkit:review <N> --finish` | `$review <N> --finish` | After the hand-off: merges your results into the final report, from any session |
-| `/reviewkit:review <N> --post` | `$review <N> --post` | Same, and at the end offers to post the report as a PR comment. Saying "post it" later works too, even once the review has finished |
+| `/reviewkit:review <N>` | `$review <N>` | Starts `reviewkit review <N> --headless`: every stage, then a draft report. It runs no PR code and has no hand-off |
+
+The agent starts the review and waits for it; it doesn't coordinate it (#158). Read the draft, then `reviewkit run finish <run>`, or F in `reviewkit`, finishes it. To post the report as a PR comment, `reviewkit post <run>` (or `p` in `reviewkit`) shows it first and sends it only on your yes.
 
 Which target, level and purpose fits a change, and what routing picks on its own: [Choosing a review](choosing-a-review.md).
 
-You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch", "I fixed it, check again" or "here's what I found in the manual checks", and it runs the matching command. With no PR number, it reviews the branch's open PR, or else your uncommitted changes, or else the branch's commits since the default branch, and says which it picked.
+You don't have to remember these. Ask the agent in your own words, such as "review PR 12", "review this branch" or "I fixed it, check again", and it runs the matching command. With no PR number, it reviews the branch's open PR, and says which it picked.
 
 **A review you walked away from.** Once the report is delivered, a review finishes on its own: it records the finding statuses and the usage, renders the final report and marks the run finished, so the next review builds on it. What it still asks of you (manual checks without a result, issue drafts, a post you asked for with `--post`) doesn't keep it open: `reviewkit closeout <run>` lists it on a `Waiting for you:` line, `reviewkit ui` shows it on the review and on Home, and `reviewkit manual`, `issue` and `post` do it on the finished run. A hand-off still pending is finished as not done, and the finish says so. A headless draft waits for you to read it: `reviewkit run finish <run>` (or F in `reviewkit ui`) finishes it, as it does any delivered run; it never posts or files anything, and says what it left undone. A run left waiting or idle for a week (`retention.unfinishedDays`), or whose PR closed or moved on, is settled at the next start or `reviewkit cleanup`: finished with what it left undone if its report was delivered, else abandoned as stale. `reviewkit run cancel <run>` abandons an unfinished run and keeps its work.
 
@@ -86,6 +86,8 @@ A review takes a few minutes. The report lands in the review run's folder, `.rev
 What happens during a review: [How it works](how-it-works.md). How to read the result: [Reading the report](the-report.md).
 
 ### Review a commit or a range
+
+> **Not runnable for now (#158).** Commits, ranges and uncommitted work were reviewed in the plugins' review session, which no longer coordinates a review, and the headless launcher reviews PRs only. They return once ReviewKit runs every target itself from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)). This section and the next describe them as they worked.
 
 To review work before it has a PR, name a commit or a range instead of a PR number:
 

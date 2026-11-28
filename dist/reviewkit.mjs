@@ -10971,7 +10971,7 @@ function assertCoordinator(run3, session) {
   if (run3.coordinatorSession !== void 0 && run3.coordinatorSession !== session) throw new Refused("another coordinator owns this run");
   if (leaseExpired(run3)) throw new Refused("the headless claim expired; resume the interrupted run or start a new review");
   const waiting = coordinatorWait(run3);
-  if (waiting) throw new Refused(`run ${run3.id} is waiting for ${waiting}; resume it first`);
+  if (waiting) throw new Refused(`run ${run3.id} is waiting for ${waiting}; nothing resumes it any more (#158): \`reviewkit run cancel ${run3.id}\` cancels it`);
 }
 function cancelRun(db, key) {
   return transaction(db, () => {

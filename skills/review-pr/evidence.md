@@ -46,7 +46,7 @@ A revert-check pass is recorded from the check's own report, not by hand. Its wo
 { "kind": "unchecked", "stage": "nearby", "what": "the second lead: stale cache on logout", "reason": "limit", "required": false }
 ```
 
-`reason` is `limit`, `budget`, `blocked` or `headless`. Set `required` when the review cannot be called complete without it. Never for `headless`: Phase A runs no PR code, and the reviewer runs that work at `--finish`, so `evidence add` refuses it. The report lists every open unchecked item under "Not checked", copying `what` as written, and a required one also marks the review incomplete. So describe the work itself: `evidence add` refuses a `what` with a plan case ID (`P3`) or a workspace file name (`plan.md`), which mean nothing once the trim runs. The CLI records the stages a spent budget skips the same way.
+`reason` is `limit`, `budget`, `blocked` or `headless`. Set `required` when the review cannot be called complete without it. Never for `headless`: Phase A runs no PR code, and the reviewer runs that work after reading the draft, so `evidence add` refuses it. The report lists every open unchecked item under "Not checked", copying `what` as written, and a required one also marks the review incomplete. So describe the work itself: `evidence add` refuses a `what` with a plan case ID (`P3`) or a workspace file name (`plan.md`), which mean nothing once the trim runs. The CLI records the stages a spent budget skips the same way.
 
 When a retry or a later stage does the work, record the evidence it produced, then close the item:
 

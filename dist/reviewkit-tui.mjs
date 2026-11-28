@@ -38279,12 +38279,12 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
   const { active } = useShell();
   const going = runs.find((run3) => run3.state !== "finished" && waitsForYou(run3)) ?? runs.find((run3) => run3.state !== "finished");
   const waiting = going && waitsForYou(going);
-  const delivered = Boolean(going?.deliveredAt);
   const finished = runs.find((run3) => run3.state === "finished");
   const verdict = latest?.review && verdictOf2(latest.review);
   const entries = [
     { kind: "start", label: "Start a new review", detail: "a PR, commits or uncommitted work", ...canStart ? {} : { off: "no review can start here" } },
-    going && waiting ? { kind: "follow", label: delivered && !going.waitingReason ? "Finish the review waiting for you" : "Answer the review waiting for you", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
+    // A delivered run or a headless draft is finished with F (#158); only an estimate to confirm is answered.
+    going && waiting ? { kind: "follow", label: going.waitingFor === "confirmation" ? "Answer the review waiting for you" : "Finish the review waiting for you", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
       going.subject,
       " \xB7 ",
       waiting,
@@ -39739,7 +39739,7 @@ function stateLine(progress, now2) {
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed2} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}`, tone: "warn" };
       if (progress.activity === "waiting") return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ""}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (running2.length) return { text: `Running ${running2.join(", ")} \xB7 ${elapsed2}`, tone: "accent" };
-      if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work \xB7 ${elapsed2}`, tone: "warn" };
+      if (progress.budget.checkpoint) return { text: `Budget checkpoint: optional work waits for your answer \xB7 ${elapsed2}`, tone: "warn" };
       return { text: `${ready.length ? `Next: ${ready.join(", ")}` : "Between stages"} \xB7 ${elapsed2}`, tone: "accent" };
   }
 }
@@ -39757,7 +39757,7 @@ function tokensLine(budget, gaps, measuredAgo) {
     case "within":
       return { text: `${used} of ${tokens3} input tokens \xB7 within the soft budget${when2}`, tone: "good" };
     case "spent": {
-      const next = budget.decision === "continue" ? "; continued past it" : budget.decision === "finish" ? "; optional work stopped" : budget.checkpoint ? "; the agent asks at its next `next` or `work` call" : "";
+      const next = budget.decision === "continue" ? "; continued past it" : budget.decision === "finish" ? "; optional work stopped" : budget.checkpoint ? "; optional work waits for your answer" : "";
       return { text: `${used} of ${tokens3} input tokens \xB7 budget spent${next}${when2}`, tone: budget.decision ? "warn" : "bad" };
     }
   }
@@ -39784,9 +39784,8 @@ function checkpointLines(progress) {
   const { budget, run: run3 } = progress;
   if (!budget.checkpoint) return [];
   return [
-    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(", ")}); the agent asks at its next \`next\` or \`work\` call.`,
-    "Answer the Claude Code or Codex session running this review: continue with a higher budget, or finish now.",
-    `It records the answer with \`reviewkit budget ${run3.id} --continue <tokens>\` or \`--finish\`.`
+    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(", ")}).`,
+    `Continue with \`reviewkit budget ${run3.id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${run3.id} --finish\`.`
   ];
 }
 

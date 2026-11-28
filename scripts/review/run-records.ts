@@ -142,7 +142,7 @@ export interface Run {
   headlessLeaseUntil?: number
   coordinatorSession?: string
   waitingFor?: WaitingFor
-  /** What the run waits for, in a few words ("hand-off pending"). Absent for a wait recorded without one, or before #153. */
+  /** What the run waits for, in a few words ("the headless draft is ready to finish"). Absent for a wait recorded without one, or before #153. */
   waitingReason?: string
   /** When the wait began. Absent for a wait recorded before #153. */
   waitingSince?: string

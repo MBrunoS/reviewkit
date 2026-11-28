@@ -53,7 +53,7 @@ export interface RunSummary {
   head: string
   /** A run still going that waits for a person: for its estimate's confirmation, or for you at closeout (#153). */
   waitingFor?: 'confirmation' | 'reviewer'
-  /** What it waits for, in words ("hand-off pending"), when the CLI recorded it. */
+  /** What it waits for, in words ("the headless draft is ready to finish"), when the CLI recorded it. */
   waitingReason?: string
   /**
    * When the review was delivered (its hand-off's end, else its report's), set

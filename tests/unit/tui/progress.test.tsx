@@ -152,7 +152,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     view.close()
   })
 
-  it('shows a budget checkpoint read-only, with who answers it and the command that records it', async () => {
+  it('shows a budget checkpoint read-only, with the commands that answer it', async () => {
     const run = seedActive(dbFile, root, { level: 'deep', tokens: 500_000 })
     for (const stage of ['plan', 'explain', 'audit'] as const) {
       step(dbFile, run, 'begin', stage)
@@ -425,7 +425,7 @@ describe('the budget, as checkpoint() checks it', () => {
     view.close()
   })
 
-  it('shows the checkpoint while a stage runs too, as next and work ask on their next call', async () => {
+  it('shows the checkpoint while a stage runs too, as next and work find it', async () => {
     const run = seedActive(dbFile, root, { level: 'deep', tokens: 1000 })
     step(dbFile, run, 'begin', 'plan')
     const view = watch(run, SIZES[0], 5000)
@@ -433,11 +433,11 @@ describe('the budget, as checkpoint() checks it', () => {
     const running = await view.tick()
     // The headline keeps the running stage; the box says when the agent asks.
     expect(running).toContain('▶ Running plan')
-    expect(paneText(running)).toContain('~5k of 1k input tokens · budget spent; the agent asks at its next `next` or `work` call')
+    expect(paneText(running)).toContain('~5k of 1k input tokens · budget spent; optional work waits for your answer')
     expect(running).toContain('Budget checkpoint: spent with optional work left (execute, nearby)')
     step(dbFile, run, 'done', 'plan')
     const between = await view.tick()
-    expect(between).toContain('! Budget checkpoint: the agent asks you before optional work')
+    expect(between).toContain('! Budget checkpoint: optional work waits for your answer')
     view.close()
   })
 })

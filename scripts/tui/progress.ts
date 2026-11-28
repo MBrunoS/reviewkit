@@ -74,7 +74,7 @@ export interface RunProgress {
   /** Active only: analyzing (a stage running), ready (one may begin), waiting (for a person), draft (a headless draft). */
   activity?: 'analyzing' | 'ready' | 'waiting' | 'draft'
   waitingFor?: string
-  /** What it waits for, in words ("hand-off pending"), when the CLI recorded it (#153). */
+  /** What it waits for, in words ("the headless draft is ready to finish"), when the CLI recorded it (#153). */
   waitingReason?: string
   /**
    * Active and interactive, with no session holding it and no stage ever
@@ -236,7 +236,7 @@ function stateLine(progress: RunProgress, now: number): { text: string; tone: To
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}`, tone: 'warn' }
       if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}; x cancels it · ${elapsed}`, tone: 'warn' }
       if (running.length) return { text: `Running ${running.join(', ')} · ${elapsed}`, tone: 'accent' }
-      if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work · ${elapsed}`, tone: 'warn' }
+      if (progress.budget.checkpoint) return { text: `Budget checkpoint: optional work waits for your answer · ${elapsed}`, tone: 'warn' }
       return { text: `${ready.length ? `Next: ${ready.join(', ')}` : 'Between stages'} · ${elapsed}`, tone: 'accent' }
   }
 }
@@ -263,7 +263,7 @@ export function tokensLine(budget: BudgetProgress, gaps: string[], measuredAgo?:
     case 'spent': {
       const next = budget.decision === 'continue' ? '; continued past it'
         : budget.decision === 'finish' ? '; optional work stopped'
-        : budget.checkpoint ? '; the agent asks at its next `next` or `work` call'
+        : budget.checkpoint ? '; optional work waits for your answer'
         : ''
       return { text: `${used} of ${tokens} input tokens · budget spent${next}${when}`, tone: budget.decision ? 'warn' : 'bad' }
     }
@@ -296,17 +296,16 @@ export function deliveredLines(progress: RunProgress): string[] {
 }
 
 /**
- * The budget checkpoint, read-only: who answers it and the command that
- * records the answer. `budget --continue|--finish` is an agent command
- * (COMMAND_REGISTRY), refused outside the run's coordinator session, so the
- * reviewer answers the agent that asks, not this screen.
+ * The budget checkpoint, read-only: what it waits for and the commands that
+ * answer it. No session asks it any more (#158): an interactive run's
+ * checkpoint waits for a person, and a headless run's is decided by its
+ * `budget.headless` policy, so it never shows. The keys don't answer it.
  */
 export function checkpointLines(progress: RunProgress): string[] {
   const { budget, run } = progress
   if (!budget.checkpoint) return []
   return [
-    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(', ')}); the agent asks at its next \`next\` or \`work\` call.`,
-    'Answer the Claude Code or Codex session running this review: continue with a higher budget, or finish now.',
-    `It records the answer with \`reviewkit budget ${run.id} --continue <tokens>\` or \`--finish\`.`,
+    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(', ')}).`,
+    `Continue with \`reviewkit budget ${run.id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${run.id} --finish\`.`,
   ]
 }
