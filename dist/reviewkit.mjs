@@ -43774,23 +43774,11 @@ function helpText({ audience = "user", all = false } = {}) {
   ].join("\n");
 }
 function parseCommand(command, argv) {
-  const { values: values2, positionals } = parseArgs({ args: argv, options: { ...command.options, ...command.removed?.options }, allowPositionals: true, strict: true });
+  const { values: values2, positionals } = parseArgs({ args: argv, options: command.options ?? {}, allowPositionals: true, strict: true });
   return { values: values2, positionals };
 }
-function removedFlagLine(name, command, argv) {
-  const removed = command.removed?.options ?? {};
-  for (let i2 = 0; i2 < argv.length; i2++) {
-    const arg = argv[i2];
-    if (arg === "--") return void 0;
-    if (!arg.startsWith("--")) continue;
-    const flag2 = arg.slice(2).split("=")[0];
-    if (Object.hasOwn(removed, flag2)) return `reviewkit ${name}: --${flag2} was removed; ${command.removed.instead}`;
-    if (!arg.includes("=") && command.options?.[flag2]?.type === "string") i2++;
-  }
-  return void 0;
-}
 function wantsHelp(command, argv) {
-  const options = { ...command.options, ...command.removed?.options };
+  const options = command.options ?? {};
   for (let i2 = 0; i2 < argv.length; i2++) {
     const arg = argv[i2];
     if (arg === "--") return false;
@@ -43852,11 +43840,6 @@ async function run2(argv) {
   if (wantsHelp(command, rest)) {
     console.log(commandHelp(command));
     return;
-  }
-  const removed = removedFlagLine(name, command, rest);
-  if (removed) {
-    console.error(removed);
-    process.exit(2);
   }
   let args;
   try {
@@ -44006,7 +43989,6 @@ var init_cli = __esm({
         }
       }, {
         options: { json: flag, verbose: flag, line: flag, record: flag, csv: value, since: value, pr: value, "all-repos": flag },
-        removed: { options: { html: flag, open: flag, out: value }, instead: "export with `reviewkit status --json` or `reviewkit status --csv runs|stages|findings`, or see Usage in `reviewkit ui`" },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_stage(), stage_exports))).status })
       }),
       ui: {
@@ -44028,7 +44010,6 @@ var init_cli = __esm({
         }
       }, {
         options: { final: flag, show: flag, "verification-input": flag, host: value },
-        removed: { options: { html: flag, open: flag, out: value }, instead: "read the review with `reviewkit ui <run>` or `reviewkit report <run> --show`" },
         load: () => Promise.resolve().then(() => (init_report(), report_exports))
       }),
       finding: withForms({
@@ -44203,6 +44184,5 @@ export {
   RUN_COMMANDS,
   helpText,
   parseCommand,
-  removedFlagLine,
   toolRoot
 };
