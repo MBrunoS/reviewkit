@@ -231,10 +231,10 @@ function stateLine(progress: RunProgress, now: number): { text: string; tone: To
     case 'active':
       if (progress.unclaimed) return { text: `Not started: nothing runs this review · ${elapsed}`, tone: 'warn' }
       if (progress.activity === 'draft') return { text: `Headless draft ready; finish it from an agent session · ${elapsed}`, tone: 'accent' }
-      if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}, in the agent session · ${elapsed}`, tone: 'warn' }
+      if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}; x cancels it · ${elapsed}`, tone: 'warn' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}`, tone: 'warn' }
-      if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}: answer in the agent session · ${elapsed}`, tone: 'warn' }
+      if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}; x cancels it · ${elapsed}`, tone: 'warn' }
       if (running.length) return { text: `Running ${running.join(', ')} · ${elapsed}`, tone: 'accent' }
       if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work · ${elapsed}`, tone: 'warn' }
       return { text: `${ready.length ? `Next: ${ready.join(', ')}` : 'Between stages'} · ${elapsed}`, tone: 'accent' }
@@ -291,7 +291,7 @@ export function unclaimedLines(progress: RunProgress): string[] {
 export function deliveredLines(progress: RunProgress): string[] {
   if (progress.state !== 'active' || !progress.run.deliveredAt) return []
   return [progress.waitingReason
-    ? `Closeout waits for ${progress.waitingReason}. x cancels it, keeping its work.`
+    ? `Closeout couldn't finish it: ${progress.waitingReason}. F tries again; x cancels it, keeping its work.`
     : 'Only closeout is left: F finishes it.']
 }
 

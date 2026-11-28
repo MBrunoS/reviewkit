@@ -11196,7 +11196,7 @@ function parseEvidence(input) {
       }
       if (rest.required !== void 0 && typeof rest.required !== "boolean") throw new Error("required must be a boolean");
       if (rest.reason === "headless" && rest.required === true) {
-        throw new Error('headless work is never required: Phase A never runs PR code, and the reviewer runs it at --finish. Record it with "required": false');
+        throw new Error('headless work is never required: Phase A never runs PR code, and the reviewer runs it after reading the draft. Record it with "required": false');
       }
       const what = text(rest.what, "what");
       const problem = copiedTextProblem(what);
@@ -12424,48 +12424,36 @@ var init_manual = __esm({
 // scripts/review/finish-refusal.ts
 import { existsSync as existsSync9, readdirSync, readFileSync as readFileSync10 } from "node:fs";
 import { join as join10 } from "node:path";
-function guardFinish(run3, action) {
+function guardFinish(run3, _action) {
   if (run3.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run3.id) {
-    throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
-  }
-  if (action === "begin" && run3.mode === "headless" && run3.headlessLeaseUntil === void 0) {
-    try {
-      requireHumanConfirmation(join10(run3.root, run3.workspace));
-    } catch (error) {
-      throw new Refused(error.message);
-    }
+    throw new Refused(`headless Phase A stops after report; \`reviewkit run finish ${run3.id}\` finishes the draft`);
   }
 }
 function finishRefusal(db, run3) {
-  return finishBlocker(db, run3)?.message;
-}
-function finishBlocker(db, run3) {
-  const state = deliveryBlocker(db, run3);
-  if (state) return state;
-  const stages = stagesOf(db, run3.key);
-  const handoff = stages.find(({ stage }) => stage === "handoff");
-  if (handoff && handoff.state !== "done" && handoff.state !== "skipped") {
-    return { message: `run ${run3.id}'s hand-off is ${handoff.state}; it needs the reviewer, so finish it in your agent`, waiting: `hand-off ${handoff.state}` };
-  }
-  const finish = stages.find(({ stage }) => stage === "finish");
-  if (finish && finish.state !== "pending") return { message: `run ${run3.id}'s finish stage is ${finish.state}; finish it in your agent`, waiting: `closeout ${finish.state}` };
-  try {
-    guardFinish(run3, "begin");
-  } catch (error) {
-    return { message: error.message, waiting: "your results on the headless draft" };
-  }
-  return personNeeded(db, run3);
+  return deliveryBlocker(db, run3);
 }
 function deliveryBlocker(db, run3) {
-  if (run3.state === "finished") return { message: `run ${run3.id} is already finished` };
-  if (run3.state !== "active") return { message: `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished` };
-  if (leaseExpired(run3)) return { message: `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it` };
-  if (run3.headlessLeaseUntil !== void 0) return { message: `the headless launcher still holds run ${run3.id}; wait for it to publish its draft, or cancel the run` };
-  if (run3.waitingFor === "confirmation") return { message: `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish` };
-  if (!reportDone(db, run3.key)) return { message: `run ${run3.id} has no finished report yet; resume it in your agent, or cancel it` };
+  const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
+  if (run3.state === "finished") return `run ${run3.id} is already finished`;
+  if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
+  if (leaseExpired(run3)) return `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; ${resume}`;
+  if (run3.headlessLeaseUntil !== void 0) return `the headless launcher still holds run ${run3.id}; wait for it to publish its draft, or cancel the run`;
+  if (run3.waitingFor === "confirmation") return `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run3.id}\` cancels it`;
+  if (!reportDone(db, run3.key)) return `run ${run3.id} has no finished report yet; ${resume}`;
   const running = stagesOf(db, run3.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
-  if (running.length) return { message: `${running.join(", ")} ${running.length === 1 ? "is" : "are"} still running in run ${run3.id}; let the session finish it, or cancel the run` };
+  if (running.length) return `${running.join(", ")} ${running.length === 1 ? "is" : "are"} still running in run ${run3.id}; let it finish, or cancel the run`;
   return void 0;
+}
+function leftUndone(db, run3) {
+  const open = stagesOf(db, run3.key).filter(({ stage, state }) => stage !== "finish" && (state === "running" || state === "pending" || state === "failed")).map(({ stage, state }) => `${stage} ${state}`);
+  if (!open.some((text4) => text4.startsWith("handoff "))) {
+    try {
+      const prose = JSON.parse(readFileSync10(join10(run3.root, run3.workspace, "report-prose.json"), "utf8"));
+      if (typeof prose?.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) open.push("hand-off pending");
+    } catch {
+    }
+  }
+  return open.length ? open.join(", ") : void 0;
 }
 function closeoutLeft(db, run3) {
   if (run3.mode !== "interactive" || deliveryBlocker(db, run3)) return false;
@@ -12473,20 +12461,6 @@ function closeoutLeft(db, run3) {
   const state = (name) => stages.find(({ stage }) => stage === name)?.state;
   const handoff = state("handoff");
   return (handoff === void 0 || handoff === "done" || handoff === "skipped") && state("finish") === "pending";
-}
-function personNeeded(db, run3) {
-  const ws = join10(run3.root, run3.workspace);
-  if (!hasStructuredReview(db, run3)) return { message: `run ${run3.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (an older report)" };
-  let prose;
-  try {
-    prose = JSON.parse(readFileSync10(join10(ws, "report-prose.json"), "utf8"));
-    if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("not an object");
-  } catch {
-    return { message: `run ${run3.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (report-prose.json unreadable)" };
-  }
-  if (typeof prose.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return { message: `run ${run3.id}'s hand-off is pending; give your agent the checklist results`, waiting: "hand-off pending" };
-  if (prose.manualChecks !== void 0 && manualCheckProblems(prose.manualChecks).length) return { message: `run ${run3.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: "closeout in your agent (manual checks unreadable)" };
-  return void 0;
 }
 function openTasks(db, run3) {
   const tasks2 = { checks: [], failed: [], drafts: [], post: false };
@@ -12527,12 +12501,9 @@ var POST_WAIT, plural2, listed2;
 var init_finish_refusal = __esm({
   "scripts/review/finish-refusal.ts"() {
     "use strict";
-    init_check_review();
     init_cleanup();
-    init_manual_checklist();
     init_manual();
     init_actions();
-    init_report();
     init_run_records();
     init_run_lifecycle();
     POST_WAIT = "post requested";
@@ -12646,12 +12617,6 @@ function waitingLine(id) {
       ...tasks2.drafts.length ? [`\`reviewkit issue ${id}\``] : [],
       ...tasks2.post ? [`\`reviewkit post ${id}\``] : []
     ];
-    const held = run3.state === "active" ? finishBlocker(db, run3)?.waiting : void 0;
-    if (held) {
-      const answer = /hand-off/.test(held) ? `give your agent the checklist results, and it finishes the run with them${tasks2.checks.length ? ` (results you record with \`reviewkit manual ${id}\` count; the hand-off stays pending until your agent merges them)` : ""}` : "your agent finishes the run";
-      const rest = [...tasks2.drafts.length ? [`\`reviewkit issue ${id}\``] : [], ...tasks2.post ? [`\`reviewkit post ${id}\``] : []];
-      return `Waiting for you: ${held}: ${answer}.${rest.length ? ` Also open: ${tasksText({ ...tasks2, checks: [] })}, ${rest.join(", ")} ${rest.length === 1 ? "does it" : "do them"}.` : ""}`;
-    }
     if (!text4) return void 0;
     return `Waiting for you: ${text4}. ${how.join(", ")} ${how.length === 1 ? "does it" : "do them"}; the run doesn't wait for them.`;
   } finally {
@@ -17128,7 +17093,7 @@ var init_profiles = __esm({
       lenses: "review-lenses",
       report: "review-report",
       handoff: "review-handoff",
-      finish: "review-finish"
+      finish: ""
     };
     inputs = () => ({
       plan: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", "callers.md", "project.md", "org-misses.md"],
@@ -20356,6 +20321,7 @@ function routing(run3, stage, host, settings2, trivialCandidate, noNearbyLeads) 
   return { background: true };
 }
 function stageSpec(run3, stage, host, settings2, root, trivialCandidate = false, previous, noNearbyLeads = false, baseline, earlierFindings, ledger2, planStarted = false, tests = testPatterns()) {
+  if (stage === "finish") throw new Refused(`finish has no stage spec: no session closes a run out (#158); \`reviewkit run finish ${run3.id}\` finishes it`);
   const findingsKnown = run3.incremental && earlierFindings && !EARLY_STAGES.includes(stage);
   if (!isStoredLevel(run3.level)) throw new Error(`invalid review level: ${run3.level}`);
   const profile = profileOf(run3);
@@ -20443,15 +20409,15 @@ function stageSpec(run3, stage, host, settings2, root, trivialCandidate = false,
       "Read skillPath and follow it with this run id as $ARGUMENTS. The run already exists. Use this workspace and the recorded base/head; never start a run.",
       "Bind <cli> to the absolute cli field and quote it in shell commands. Run it from the repository under review.",
       // Claude permission rules can't express a quoted path holding * or ?, so only there a headless worker falls back to PATH.
-      ...run3.mode === "headless" && stage !== "finish" && host === "claude" && /[*?]/.test(root) ? ["For headless Phase A, use reviewkit on PATH as <cli>: the installation path contains shell glob characters."] : [],
-      "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up except in finish.",
+      ...run3.mode === "headless" && host === "claude" && /[*?]/.test(root) ? ["For headless Phase A, use reviewkit on PATH as <cli>: the installation path contains shell glob characters."] : [],
+      "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up.",
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n3]) => `at most ${n3} ${limitWords(stage, key)}`).join("; ")}. These replace any number in the skill. Rank by risk and stop at the limit.${second ? " Note relevant areas you could not inspect in your explanation." : ' Record what remains with evidence add as kind "unchecked", reason "limit".'}`] : [],
       ...fullCallChains ? ["The additional-file limit applies to unrelated investigation. Reads needed to trace removed call chains or check callers of changed signatures follow the full call-chain instructions."] : [],
       ...profile.instructions[stage] ?? [],
       ...!second ? [`Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`] : [],
       ...blind ? [`${second ? "Work independently of test evidence even if another stage started reading tests." : `${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them.`} Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
-      ...run3.mode === "headless" && stage !== "finish" && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it at --finish.'] : [],
+      ...run3.mode === "headless" && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run3.id} ${STAGES.filter((s) => !REQUIRED.includes(s) && (!isOptInStage(s) || s === "lenses" && lenses.length > 0)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       ...!second ? ["For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only."] : [],
       ...stage === "report" && profile.readsSettled ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join24(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
@@ -20949,33 +20915,33 @@ function closeoutUsage(db, run3) {
     return void 0;
   }
 }
-function finishRun(db, repo, id, { usage, reason = FINISH_REASON, limits = false } = {}) {
+function finishRun(db, repo, id, { usage, reason = FINISH_REASON, stale = false } = {}) {
   const before = getRun(db, repo, id);
   if (!before) throw new Refused(`no run ${id} in this repository`);
-  const blocker = (run3) => limits ? run3.mode !== "interactive" ? `run ${run3.id} is a headless draft; finishing it needs the reviewer's results` : deliveryBlocker(db, run3)?.message : finishRefusal(db, run3);
-  const early = limits ? stagesOf(db, before.key).some(({ state }) => state === "running") ? void 0 : blocker(before) : blocker(before);
+  const early = stale && stagesOf(db, before.key).some(({ state }) => state === "running") ? void 0 : finishRefusal(db, before);
   if (early) throw new Refused(early);
   const collected = usage === void 0 ? closeoutUsage(db, before) : usage ?? void 0;
   return transaction(db, () => {
     const run3 = getRun(db, repo, id);
     if (!run3) throw new Refused(`run ${id} was removed`);
-    if (limits && run3.state === "active" && run3.headlessLeaseUntil === void 0) interruptStages(db, run3.key, "The run was settled as stale");
-    const why = blocker(run3);
+    const undone = leftUndone(db, run3);
+    if (stale && run3.state === "active" && run3.headlessLeaseUntil === void 0) interruptStages(db, run3.key, "The run was settled as stale");
+    const why = finishRefusal(db, run3);
     if (why) throw new Refused(why);
     releaseForCloseout(db, run3.key);
     const ws = join26(run3.root, run3.workspace);
     const published = snapshot2(ws);
     try {
-      if (limits) settleUndone(db, run3, ws);
+      settleUndone(db, run3, ws);
       try {
         renderReport(db, repo, id, { final: true });
       } catch (error) {
-        throw new Refused(`the final report doesn't render: ${error.message.split("\n")[0]}; finish it in your agent`);
+        throw new Refused(`the final report doesn't render: ${error.message.split("\n")[0]}`);
       }
       stageStep(db, run3.key, "begin", "finish");
       const usageRecorded = Boolean(collected?.summary) && recordCollection(db, run3, collected, { diffBytes: diffBytesOf(run3) }) === collected;
-      const after = completeStage(db, getRun(db, repo, id), run3.root, "finish", { reason });
-      return { run: after, usageRecorded };
+      const after = completeStage(db, getRun(db, repo, id), run3.root, "finish", { reason: undone ? `${reason}; left undone: ${undone}` : reason });
+      return { run: after, usageRecorded, undone };
     } catch (error) {
       restore(ws, published);
       throw error;
@@ -20984,7 +20950,7 @@ function finishRun(db, repo, id, { usage, reason = FINISH_REASON, limits = false
 }
 function settleUndone(db, run3, ws) {
   const handoff = stagesOf(db, run3.key).find(({ stage }) => stage === "handoff");
-  if (handoff && (handoff.state === "pending" || handoff.state === "failed")) stageStep(db, run3.key, "skip", "handoff", "not done before the run was settled as stale");
+  if (handoff && (handoff.state === "pending" || handoff.state === "failed")) stageStep(db, run3.key, "skip", "handoff", "not done before the run was finished");
   const file = join26(ws, "report-prose.json");
   let prose;
   try {
@@ -20993,7 +20959,7 @@ function settleUndone(db, run3, ws) {
     return;
   }
   if (typeof prose.header !== "string" || !/^\*\*Hand-off:\*\* pending/m.test(prose.header)) return;
-  prose.header = prose.header.replace(/^\*\*Hand-off:\*\* pending.*$/m, "**Hand-off:** not done: the run was settled as stale before the reviewer's results came in");
+  prose.header = prose.header.replace(/^\*\*Hand-off:\*\* pending.*$/m, "**Hand-off:** not done: the run was finished before the reviewer's results came in");
   writeFileSync8(file, JSON.stringify(prose, null, 2) + "\n");
 }
 function snapshot2(ws) {
@@ -21024,8 +20990,8 @@ function main14({ positionals }) {
   if (positionals.length !== 1 || !parseRunId(id)) usageError(`usage: reviewkit ${FINISH_USAGE}`);
   const { db, repo } = openRun(id);
   try {
-    const { usageRecorded } = finishRun(db, repo, id);
-    console.log(`run ${id}: finished. Finding statuses ${usageRecorded ? "and usage " : ""}recorded; \`reviewkit report ${id} --show\` prints the report`);
+    const { usageRecorded, undone } = finishRun(db, repo, id);
+    console.log(`run ${id}: finished${undone ? ` (left undone: ${undone})` : ""}. Finding statuses ${usageRecorded ? "and usage " : ""}recorded; \`reviewkit report ${id} --show\` prints the report`);
     console.log(handOffLine(id));
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
@@ -21052,7 +21018,7 @@ var init_run_finish = __esm({
     init_usage();
     init_timings();
     FINISH_USAGE = "run finish <run>";
-    FINISH_REASON = "finished from the command line: nothing needed the reviewer";
+    FINISH_REASON = "finished from the command line";
     FINAL_FILES = ["report.md", "review.json", "checklist.md", "report-prose.json"];
   }
 });
@@ -21061,19 +21027,16 @@ var init_run_finish = __esm({
 function settleDelivery(db, repo, id, { usage } = {}) {
   const run3 = getRun(db, repo, id);
   if (!run3 || !closeoutLeft(db, run3)) return void 0;
-  const wait = (reason) => {
-    const after = markDeliveredWaiting(db, run3.key, reason);
-    return after && { run: after, outcome: "waiting", reason };
-  };
-  const blocker = finishBlocker(db, run3);
-  if (blocker) return blocker.waiting ? wait(blocker.waiting) : void 0;
   try {
-    return { run: finishRun(db, repo, id, { usage, reason: AUTO_FINISH_REASON }).run, outcome: "finished", reason: "nothing needed the reviewer" };
+    const { run: after, undone } = finishRun(db, repo, id, { usage, reason: AUTO_FINISH_REASON });
+    return { run: after, outcome: "finished", reason: undone ? `left undone: ${undone}` : "delivered" };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     const now2 = getRun(db, repo, id);
-    if (!now2 || !closeoutLeft(db, now2)) return void 0;
-    return wait(/doesn't render/.test(error.message) ? `${CLOSEOUT_IN_AGENT} (the final report does not render)` : CLOSEOUT_IN_AGENT);
+    if (!now2 || !closeoutLeft(db, now2) || !/doesn't render/.test(error.message)) return void 0;
+    const reason = `${RENDER_WAIT}: ${error.message.replace(/^the final report doesn't render: /, "")}`;
+    const after = markDeliveredWaiting(db, run3.key, reason);
+    return after && { run: after, outcome: "waiting", reason };
   }
 }
 function idleFor(db, run3, now2) {
@@ -21083,7 +21046,7 @@ function idleFor(db, run3, now2) {
 }
 function staleReason(db, run3, { open, days = DEFAULT_UNFINISHED_DAYS, now: now2 = Date.now() } = {}) {
   const idle = idleFor(db, run3, now2);
-  if (run3.pr > 0 && open && idle >= graceOf(run3) && !stagesOf(db, run3.key).some(({ state }) => state === "running")) {
+  if (run3.pr > 0 && open && !stagesOf(db, run3.key).some(({ state }) => state === "running")) {
     if (!open.has(run3.pr)) return `PR #${run3.pr} is closed`;
     const head = open.get(run3.pr);
     if (head && head !== run3.head && run3.waitingFor !== "reviewer") return `PR #${run3.pr} moved on to ${short(head)}`;
@@ -21097,13 +21060,12 @@ function sweepRuns(db, repo, options = {}) {
   const usageOf2 = (run3) => typeof options.usage === "function" ? options.usage(run3) : options.usage;
   const active2 = allRows(db.prepare("SELECT id FROM runs WHERE repo = ? AND state = 'active' AND headless_lease_until IS NULL ORDER BY created_at, key"), repo);
   const settled = [];
-  const at3 = options.now ?? Date.now();
   for (const { id } of active2) {
     const run3 = getRun(db, repo, id);
     if (!run3 || run3.state !== "active" || run3.headlessLeaseUntil !== void 0) continue;
     try {
       const stale = staleReason(db, run3, options);
-      const outcome = stale ? settleStale(db, repo, run3, stale, dryRun, usageOf2(run3)) : idleFor(db, run3, at3) >= graceOf(run3) ? settleIdle(db, repo, run3, dryRun, usageOf2(run3)) : void 0;
+      const outcome = stale ? settleStale(db, repo, run3, stale, dryRun, usageOf2(run3)) : settleIdle(db, repo, run3, dryRun, usageOf2(run3));
       if (outcome) settled.push(outcome);
     } catch (error) {
       options.onError?.(run3, error);
@@ -21112,44 +21074,33 @@ function sweepRuns(db, repo, options = {}) {
   return settled;
 }
 function settleStale(db, repo, run3, why, dryRun, usage) {
-  const delivered = run3.mode === "interactive" && run3.waitingFor !== "confirmation" && reportDone(db, run3.key) && stagesOf(db, run3.key).find(({ stage }) => stage === "finish")?.state !== "done";
+  const delivered = run3.waitingFor !== "confirmation" && reportDone(db, run3.key) && stagesOf(db, run3.key).find(({ stage }) => stage === "finish")?.state !== "done";
   const abandon = (detail) => {
     if (!dryRun) abandonRun(db, run3.key, "stale", detail);
     return { run: dryRun ? run3 : getRun(db, repo, run3.id) ?? run3, outcome: "abandoned", reason: detail };
   };
   if (!delivered) return abandon(why);
-  const blocker = closeoutLeft(db, run3) ? finishBlocker(db, run3) : { message: "", waiting: void 0 };
-  const left = !blocker ? void 0 : blocker.waiting ?? leftUndone(db, run3);
-  const reason = left ? `finished as stale (${why}); left undone: ${left}` : `finished as stale (${why}): nothing needed the reviewer`;
-  if (dryRun) return { run: run3, outcome: "finished", reason };
+  const finished = (left) => left ? `finished as stale (${why}); left undone: ${left}` : `finished as stale (${why})`;
+  if (dryRun) return { run: run3, outcome: "finished", reason: finished(leftUndone(db, run3)) };
   try {
-    const after = finishRun(db, repo, run3.id, { usage, reason, limits: Boolean(left) }).run;
-    return { run: after, outcome: "finished", reason };
+    const { run: after, undone } = finishRun(db, repo, run3.id, { usage, reason: `finished as stale (${why})`, stale: true });
+    return { run: after, outcome: "finished", reason: finished(undone) };
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     return abandon(`${why}; it could not be finished: ${error.message}`);
   }
 }
-function leftUndone(db, run3) {
-  const open = stagesOf(db, run3.key).filter(({ stage, state }) => stage !== "finish" && (state === "running" || state === "pending" || state === "failed"));
-  return open.length ? open.map(({ stage, state }) => `${stage} ${state}`).join(", ") : "closeout";
-}
 function settleIdle(db, repo, run3, dryRun, usage) {
   if (!closeoutLeft(db, run3)) return void 0;
-  const waiting = finishBlocker(db, run3)?.waiting;
-  if (run3.waitingFor === "reviewer" && waiting !== void 0 && run3.waitingReason === waiting) return void 0;
-  if (run3.waitingFor === "reviewer" && waiting === void 0 && run3.waitingReason?.startsWith(CLOSEOUT_IN_AGENT)) return void 0;
-  if (dryRun) {
-    if (waiting) return { run: run3, outcome: "waiting", reason: waiting };
-    return finishBlocker(db, run3) ? void 0 : { run: run3, outcome: "finished", reason: "nothing needed the reviewer" };
-  }
+  if (run3.waitingFor === "reviewer" && run3.waitingReason?.startsWith(RENDER_WAIT)) return void 0;
+  if (dryRun) return finishRefusal(db, run3) ? void 0 : { run: run3, outcome: "finished", reason: leftUndone(db, run3) ? `left undone: ${leftUndone(db, run3)}` : "delivered" };
   return settleDelivery(db, repo, run3.id, { usage });
 }
 function describeSettled({ run: run3, outcome, reason }, dryRun = false) {
   const verb = outcome === "finished" ? dryRun ? "would finish" : "finished" : outcome === "waiting" ? dryRun ? "would wait for you" : "waiting for you" : dryRun ? "would abandon as stale" : "abandoned as stale";
   return `run ${run3.id}: ${verb}: ${reason}`;
 }
-var AUTO_FINISH_REASON, CLOSEOUT_IN_AGENT, DAY_MS, IDLE_GRACE_MS, OWNED_GRACE_MS, graceOf;
+var AUTO_FINISH_REASON, RENDER_WAIT, DAY_MS;
 var init_settle = __esm({
   "scripts/review/settle.ts"() {
     "use strict";
@@ -21160,12 +21111,9 @@ var init_settle = __esm({
     init_db();
     init_run_records();
     init_run_lifecycle();
-    AUTO_FINISH_REASON = "finished on delivery: nothing needed the reviewer";
-    CLOSEOUT_IN_AGENT = "closeout in your agent";
+    AUTO_FINISH_REASON = "finished on delivery";
+    RENDER_WAIT = "the final report does not render";
     DAY_MS = 864e5;
-    IDLE_GRACE_MS = 60 * 6e4;
-    OWNED_GRACE_MS = 12 * 60 * 6e4;
-    graceOf = (run3) => run3.mode === "headless" ? 0 : run3.coordinatorSession && !run3.waitingFor ? OWNED_GRACE_MS : IDLE_GRACE_MS;
   }
 });
 
@@ -24337,6 +24285,7 @@ var init_trace_check = __esm({
 // scripts/review/work.ts
 var work_exports = {};
 __export(work_exports, {
+  FINISH_HELD: () => FINISH_HELD,
   SUBAGENT_STAGES: () => SUBAGENT_STAGES2,
   afterFinish: () => afterFinish,
   claim: () => claim,
@@ -24354,7 +24303,7 @@ import { join as join36 } from "node:path";
 function standing(run3, stages) {
   const next2 = nextStages(run3.state, stages);
   const row = (stage) => stages.find((s) => s.stage === stage);
-  const held = next2.ready.flatMap((stage) => stage === "finish" ? [{ stage, reason: "finish waits for the reviewer: claim it by name when closeout can begin" }] : row(stage).state === "failed" ? [{ stage, reason: `failed: ${row(stage).reason ?? "no reason recorded"}. Claim it by name once the blocker is resolved` }] : []);
+  const held = next2.ready.flatMap((stage) => stage === "finish" ? [{ stage, reason: FINISH_HELD }] : row(stage).state === "failed" ? [{ stage, reason: `failed: ${row(stage).reason ?? "no reason recorded"}. Claim it by name once the blocker is resolved` }] : []);
   const claimable = next2.ready.filter((stage) => !held.some((h2) => h2.stage === stage));
   const status2 = run3.state !== "active" ? run3.state : next2.done ? "done" : claimable.length ? "available" : next2.running.length ? "running" : held.length ? "held" : "done";
   return { status: status2, ready: next2.ready, running: next2.running, claimable, held };
@@ -24443,7 +24392,7 @@ function claim(db, repo, _root, id, options) {
     const { run: run3, stage, ctx } = next2;
     let spec2;
     try {
-      if (stage === "finish") guardFinish(run3, "begin");
+      if (stage === "finish") throw new Refused(FINISH_HELD);
       spec2 = prepare(db, repo, run3, stage, host, false, ctx);
     } catch (error) {
       skip(stage, error);
@@ -24576,7 +24525,7 @@ function delivery({ run: run3, outcome, reason }, host) {
       finishedOnDelivery: true,
       ready: [],
       running: [],
-      message: `run ${run3.id} is delivered and needed nothing more from the reviewer, so it is finished: final report, usage and finding statuses recorded. ${afterFinish(run3.target)}`
+      message: `run ${run3.id} is delivered, so it is finished${reason.startsWith("left undone") ? ` (${reason})` : ""}: final report, usage and finding statuses recorded. ${afterFinish(run3.target)}`
     };
   }
   return {
@@ -24723,7 +24672,7 @@ function submit({ positionals, values: values2 }) {
     db.close();
   }
 }
-var quote2, sessionOf, SUBAGENT_STAGES2, LAUNCHING;
+var quote2, FINISH_HELD, sessionOf, SUBAGENT_STAGES2, LAUNCHING;
 var init_work = __esm({
   "scripts/review/work.ts"() {
     "use strict";
@@ -24747,6 +24696,7 @@ var init_work = __esm({
     init_settle();
     init_timings();
     quote2 = (path2) => JSON.stringify(path2);
+    FINISH_HELD = "finish is not a session's stage: delivery finishes the run, or `reviewkit run finish <run>` does";
     sessionOf = () => sessionArg();
     SUBAGENT_STAGES2 = ["explain", "nearby"];
     LAUNCHING = ["claimed", "available", "running", "held"];
@@ -25806,10 +25756,11 @@ no such run. That is not "ReviewKit can't be reached".
   plain words, and do it only if they say so (\`--decline\` on \`post\` or
   \`issue\` when they don't want one sent). Failed manual checks are listed
   with the verdict: an outcome, not a task.
-- If closeout says \`Waiting for you: hand-off pending\` (or that the run waits
-  for something else before it can finish), don't finish it from here: tell
-  the person, who can cancel it with \`reviewkit run cancel <run>\` (its work is
-  kept) or finish it in \`reviewkit\`. Discussing it meanwhile is fine.
+- If the run is still active (a headless draft no one has finished yet),
+  don't finish it from here: tell the person, who finishes it with
+  \`reviewkit run finish <run>\` or F in \`reviewkit\`, or cancels it with
+  \`reviewkit run cancel <run>\` (its work is kept). Discussing it meanwhile
+  is fine.
 - \`reviewkit finding status <run>\`: each finding and its decision, with where
   it came from. With the PR number instead of the run, every run of the PR,
   merged.
@@ -25914,22 +25865,11 @@ function agentPrompt(db, run3, { root = toolRoot(), withReport = false } = {}) {
     file("Report", "report.md", `\`reviewkit report ${run3.id} --show\` prints it`),
     file("Review data", "review.json", `\`reviewkit report ${run3.id} --show\` and \`reviewkit finding status ${run3.id}\` show it`),
     ...existsSync28(join40(ws, "checklist.md")) ? [file("Manual checklist", "checklist.md", "")] : checks2 ? [`Manual checks: \`reviewkit manual ${run3.id}\` lists them`] : [],
-    ...heldLine(db, run3),
     `ReviewKit CLI: ${shown(join40(root, "bin", "reviewkit"))}`,
     SKILL_LINE
   ];
   if (!withReport) return lines.join("\n");
   return [...lines, "", "The report, for a session that can't run reviewkit:", "", runReportText(db, run3).trimEnd()].join("\n");
-}
-function heldLine(db, run3) {
-  if (run3.state !== "active") return [];
-  let held;
-  try {
-    held = finishBlocker(db, run3)?.waiting;
-  } catch {
-    held = void 0;
-  }
-  return held ? [`Still waiting: ${held}. Not for your agent to finish: \`reviewkit run cancel ${run3.id}\` cancels it, keeping its work.`] : [];
 }
 function agentLaunch2(host, prompt, cwd) {
   return { cmd: host, args: [prompt], cwd };
@@ -25984,7 +25924,6 @@ var init_agent_guide = __esm({
   "scripts/review/agent-guide.ts"() {
     "use strict";
     init_args();
-    init_finish_refusal();
     init_manual();
     init_post();
     init_run_context();

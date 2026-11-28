@@ -89,11 +89,8 @@ describe('the prompt for one run (guide run)', () => {
     stageStep(db, active.key, 'done', 'report')
     const prompt = agentPrompt(db, active, { root: toolRoot })
     expect(prompt).toContain(`ReviewKit run ${active.id}: PR #7`)
-    // A run still held for the reviewer says its finish is the review skill's, with how to resume it there.
-    expect(prompt).toContain(`Still waiting: hand-off pending. Not for your agent to finish: \`reviewkit run cancel ${active.id}\` cancels it, keeping its work.`)
-    stageStep(db, active.key, 'skip', 'handoff', 'off')
-    // Without the hand-off, this seeded report still predates structured reports, which also waits for the agent.
-    expect(agentPrompt(db, active, { root: toolRoot })).toContain('Still waiting: closeout in your agent (an older report).')
+    // Nothing holds a delivered run for a session any more (#158): the prompt names no wait.
+    expect(prompt).not.toContain('Still waiting')
   })
 
   it('starts the agent with the prompt as its one argument, in the checkout', () => {
@@ -158,8 +155,8 @@ describe('the guide (guide agent)', () => {
     expect(guide).toContain('`----- end <token> -----`')
     expect(guide.indexOf('In a sandbox, ask for that\naccess')).toBeLessThan(guide.indexOf('- Explain a finding'))
     expect(guide).toContain('`reviewkit\nfinding status <run>` lists them with their titles')
-    // A pending hand-off isn't the agent's to finish: it tells the person, and nothing resumes it in an agent (#158).
-    expect(guide).toContain('`Waiting for you: hand-off pending`')
+    // A run still active isn't the agent's to finish: it tells the person, and nothing resumes it in an agent (#158).
+    expect(guide).toContain('`reviewkit run finish <run>` or F in `reviewkit`')
     expect(guide).not.toContain('resume run')
   })
 })

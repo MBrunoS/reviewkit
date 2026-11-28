@@ -44,7 +44,7 @@ import { evidenceOf, listEvidence, repoGit } from './evidence'
 import { openRun } from './run-context'
 import { kindOf, prOf } from './target'
 import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow } from './runs'
-import { completeStage, guardFinish, guardPinned, runDetails } from './stage'
+import { completeStage, guardPinned, runDetails } from './stage'
 import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, nearbyNotNeeded, runsInSubagent, secondExplainBlocker, specContext, type SpecContext } from './stage-spec'
 import { transaction, type Db } from './db'
 import { getRun, stagesOf, type Run } from './run-records'
@@ -117,6 +117,9 @@ export interface ClaimOptions {
 
 const quote = (path: string) => JSON.stringify(path)
 
+/** Why work never hands out finish (#158): no session closes a run out. */
+export const FINISH_HELD = 'finish is not a session\'s stage: delivery finishes the run, or `reviewkit run finish <run>` does'
+
 /**
  * Where a run stands for claiming, from its stages. Pure. `claimable` are the
  * pending stages a plain claim takes; finish and failed stages are `held`.
@@ -125,7 +128,7 @@ export function standing(run: Pick<Run, 'state'>, stages: StageRow[]): { status:
   const next = nextStages(run.state, stages)
   const row = (stage: Stage) => stages.find((s) => s.stage === stage)!
   const held: Held[] = next.ready.flatMap((stage): Held[] =>
-    stage === 'finish' ? [{ stage, reason: 'finish waits for the reviewer: claim it by name when closeout can begin' }]
+    stage === 'finish' ? [{ stage, reason: FINISH_HELD }]
       : row(stage).state === 'failed' ? [{ stage, reason: `failed: ${row(stage).reason ?? 'no reason recorded'}. Claim it by name once the blocker is resolved` }]
       : [])
   const claimable = next.ready.filter((stage) => !held.some((h) => h.stage === stage))
@@ -245,7 +248,7 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     const { run, stage, ctx } = next
     let spec: ReturnType<typeof buildSpec>
     try {
-      if (stage === 'finish') guardFinish(run, 'begin')
+      if (stage === 'finish') throw new Refused(FINISH_HELD)
       spec = prepare(db, repo, run, stage, host, false, ctx)
     } catch (error) {
       skip(stage, error)
@@ -439,7 +442,7 @@ export function delivery({ run, outcome, reason }: Settled, host?: Host): Omit<W
   if (outcome === 'finished') {
     return {
       status: 'finished', finishedOnDelivery: true, ready: [], running: [],
-      message: `run ${run.id} is delivered and needed nothing more from the reviewer, so it is finished: final report, usage and finding statuses recorded. ${afterFinish(run.target)}`,
+      message: `run ${run.id} is delivered, so it is finished${reason.startsWith('left undone') ? ` (${reason})` : ''}: final report, usage and finding statuses recorded. ${afterFinish(run.target)}`,
     }
   }
   return {

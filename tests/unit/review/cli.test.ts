@@ -919,7 +919,6 @@ ${commands}
       [{ confirmedBy: 'reviewer' }, 'humanResults'],
     ] as const) {
       write('7-1', 'report-prose.json', JSON.stringify({ ...prose, ...partial }))
-      expect(run('stage', 'begin', '7-1', 'finish').stderr).toContain(missing)
       expect(run('report', '7-1', '--final').stderr).toContain(missing)
       expect(['report.md', 'review.json'].map((file) => artifact('7-1', file))).toEqual(draft)
       expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
@@ -1027,7 +1026,7 @@ ${commands}
     expect(reviewsLaunched()).toBe(2)
   })
 
-  it('recognizes an interactive draft and a finished interactive review at the same head', () => {
+  it('recognizes a finished interactive review at the same head, a delivered one finished by the start sweep', () => {
     const { head } = prepare('codex')
     // Just delivered with stage done: the headless start's sweep leaves it to its session for the grace period (#153).
     step('run', 'start', '7', '--standard')
@@ -1047,11 +1046,9 @@ ${commands}
       expect(result.stdout).toContain(message)
       expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
     }
-    repeat('interactive draft')
-    step('stage', 'begin', '7-1', 'finish')
-    step('report', '7-1', '--final')
-    step('stage', 'done', '7-1', 'finish')
+    // The start's sweep finishes the delivered run at once: no session closes it out (#158).
     repeat('final review')
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0].state).toBe('finished')
   })
 
   it('reviews only the commits since a finished review, never since a headless draft, and all of it with --full', () => {
@@ -1940,8 +1937,7 @@ require('node:module').syncBuiltinESMExports()
     step('stage', 'done', id, 'report')
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
-    // The finish skill posts a legacy draft with `reviewkit post`, as any other: its report.md, without the Usage line.
-    expect(readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')).toContain('A legacy draft (Markdown-only or an older JSON export) posts its saved report.md the same way.')
+    // A legacy draft posts with `reviewkit post`, as any other: its report.md, without the Usage line.
     const posted = join(repo, 'posted-comment.json')
     mkdirSync(join(repo, 'tools'), { recursive: true })
     // A review that names no repository goes to the PR's, as \`gh pr view\` finds it.
@@ -4498,7 +4494,7 @@ describe('a Lite review, through the bundle', () => {
     expect(review.verdict).not.toHaveProperty('fastApproval')
     // Delivered, and nothing needs the reviewer: the submission finishes the run (#153).
     expect(json(run('submit', '7-1', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true })
-    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({ state: 'finished', stages: expect.arrayContaining([{ stage: 'finish', state: 'done', reason: 'finished on delivery: nothing needed the reviewer' }]) })
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({ state: 'finished', stages: expect.arrayContaining([{ stage: 'finish', state: 'done', reason: 'finished on delivery' }]) })
   })
 
   it('renders fast approval from pinned source and test lines only for an opted-in automatic Lite PR', () => {
@@ -5000,7 +4996,7 @@ describe('work and submit, through the bundle', () => {
     expect(json(as(owner, () => work(r.id)))).toMatchObject({ status: 'abandoned', disposition: 'cancelled' })
   })
 
-  it('takes a trivial review to the end and holds finish for an explicit claim', () => {
+  it('takes a trivial review to the end, finishing it on delivery with what it left undone (#158)', () => {
     const head = taskCommit(12)
     const r = seed({ base: head, head })
     meta(r, 10)
@@ -5011,30 +5007,34 @@ describe('work and submit, through the bundle', () => {
     const report = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
     expect(report).toMatchObject({ submitted: 'plan', status: 'claimed', began: 'report' })
     expect(report.spec.verification).toBeDefined()
-    // A pending hand-off line: closeout needs the reviewer's results, so the delivered run waits instead of finishing (#153).
+    // A pending hand-off line no longer holds the run for a session: it finishes, saying the hand-off wasn't done.
     write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review.","header":"**Hand-off:** pending, 1 check for the reviewer"}')
     step('report', r.id)
-    const waiting = json(submit(r.id, 'report', report.attempt, '--host', 'claude'))
-    expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: 'hand-off pending', message: expect.stringContaining('Nothing in this session finishes it') })
-    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0]).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: 'hand-off pending', waitingSince: expect.any(String) })
-    expect(stageOf(r.id, 'finish').state).toBe('pending')
-    // Held for the reviewer, closeout says the run waits for your agent, never that it doesn't wait (#158).
-    const heldLine = run('closeout', r.id).stdout
-    expect(heldLine).toContain('Waiting for you: hand-off pending: give your agent the checklist results, and it finishes the run with them.')
-    expect(heldLine).not.toContain("doesn't wait")
-    // Unowned, the wait only says what closeout needs: work goes on without a resume.
-    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
-    const held = json(work(r.id))
-    expect(held).toMatchObject({ status: 'held', ready: ['finish'], running: [], held: [{ stage: 'finish', reason: expect.stringContaining('waits for the reviewer') }] })
-    // A plain claim leaves finish to the reviewer; only a claim by name begins it.
-    expect(json(work(r.id))).toMatchObject({ status: 'held', ready: ['finish'] })
-    expect(stageOf(r.id, 'finish').state).toBe('pending')
-    const finish = json(work(r.id, '--stage', 'finish'))
-    expect(finish).toMatchObject({ status: 'claimed', began: 'finish' })
-    step('report', r.id, '--final')
-    step('cleanup', '--trim', r.id, '--keep-review')
-    expect(json(submit(r.id, 'finish', finish.attempt, '--host', 'claude'))).toMatchObject({ submitted: 'finish', status: 'finished', message: expect.stringMatching(new RegExp(`^run ${r.id} is finished\\. Next: `)) })
+    const finished = json(submit(r.id, 'report', report.attempt, '--host', 'claude'))
+    expect(finished).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true, message: expect.stringContaining('(left undone: hand-off pending)') })
     expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
+    expect(stageOf(r.id, 'finish')).toMatchObject({ state: 'done', reason: 'finished on delivery; left undone: hand-off pending' })
+    expect(run('closeout', r.id).stdout).not.toContain('give your agent')
+  })
+
+  it('never hands out finish: work holds it, and refuses a claim of it by name (#158)', () => {
+    const head = taskCommit(12)
+    const r = seed({ base: head, head })
+    meta(r, 10)
+    intent(r.id)
+    const plan = json(work(r.id, '--stage', 'plan'))
+    write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
+    step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', '--reason', 'trivial')
+    const report = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
+    step('report', r.id)
+    // Submitted with the hand-off still to run: not delivered yet. Skipped by hand, settling nothing.
+    json(submit(r.id, 'report', report.attempt, '--no-claim'))
+    step('stage', 'skip', r.id, 'handoff', '--reason', 'trivial')
+    expect(json(work(r.id))).toMatchObject({ status: 'held', ready: ['finish'], held: [{ stage: 'finish', reason: expect.stringContaining('finish is not a session') }] })
+    expect(run('work', r.id, '--stage', 'finish', '--host', 'claude').stderr).toContain("finish is not a session's stage")
+    expect(stageOf(r.id, 'finish').state).toBe('pending')
+    expect(run('run', 'finish', r.id).stdout).toContain(`run ${r.id}: finished.`)
   })
 
   it('finishes a delivered run with an issue draft at once, and closeout says it waits for you (#158)', () => {

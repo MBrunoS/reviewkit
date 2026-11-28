@@ -23928,7 +23928,6 @@ var init_run_finish = __esm({
 });
 
 // scripts/review/settle.ts
-var IDLE_GRACE_MS, OWNED_GRACE_MS;
 var init_settle = __esm({
   "scripts/review/settle.ts"() {
     "use strict";
@@ -23939,8 +23938,6 @@ var init_settle = __esm({
     init_db();
     init_run_records();
     init_run_lifecycle();
-    IDLE_GRACE_MS = 60 * 6e4;
-    OWNED_GRACE_MS = 12 * 60 * 6e4;
   }
 });
 
@@ -23971,47 +23968,19 @@ var init_cleanup = __esm({
 // scripts/review/finish-refusal.ts
 import { existsSync as existsSync9, readdirSync as readdirSync2, readFileSync as readFileSync11 } from "node:fs";
 import { join as join13 } from "node:path";
-function guardFinish(run3, action) {
-  if (run3.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run3.id) {
-    throw new Refused("headless Phase A stops after report; finish belongs to the human reviewer");
-  }
-  if (action === "begin" && run3.mode === "headless" && run3.headlessLeaseUntil === void 0) {
-    try {
-      requireHumanConfirmation(join13(run3.root, run3.workspace));
-    } catch (error) {
-      throw new Refused(error.message);
-    }
-  }
-}
 function finishRefusal(db, run3) {
-  return finishBlocker(db, run3)?.message;
-}
-function finishBlocker(db, run3) {
-  const state = deliveryBlocker(db, run3);
-  if (state) return state;
-  const stages = stagesOf(db, run3.key);
-  const handoff2 = stages.find(({ stage }) => stage === "handoff");
-  if (handoff2 && handoff2.state !== "done" && handoff2.state !== "skipped") {
-    return { message: `run ${run3.id}'s hand-off is ${handoff2.state}; it needs the reviewer, so finish it in your agent`, waiting: `hand-off ${handoff2.state}` };
-  }
-  const finish = stages.find(({ stage }) => stage === "finish");
-  if (finish && finish.state !== "pending") return { message: `run ${run3.id}'s finish stage is ${finish.state}; finish it in your agent`, waiting: `closeout ${finish.state}` };
-  try {
-    guardFinish(run3, "begin");
-  } catch (error) {
-    return { message: error.message, waiting: "your results on the headless draft" };
-  }
-  return personNeeded(db, run3);
+  return deliveryBlocker(db, run3);
 }
 function deliveryBlocker(db, run3) {
-  if (run3.state === "finished") return { message: `run ${run3.id} is already finished` };
-  if (run3.state !== "active") return { message: `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished` };
-  if (leaseExpired(run3)) return { message: `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it` };
-  if (run3.headlessLeaseUntil !== void 0) return { message: `the headless launcher still holds run ${run3.id}; wait for it to publish its draft, or cancel the run` };
-  if (run3.waitingFor === "confirmation") return { message: `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish` };
-  if (!reportDone(db, run3.key)) return { message: `run ${run3.id} has no finished report yet; resume it in your agent, or cancel it` };
+  const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
+  if (run3.state === "finished") return `run ${run3.id} is already finished`;
+  if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
+  if (leaseExpired(run3)) return `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; ${resume}`;
+  if (run3.headlessLeaseUntil !== void 0) return `the headless launcher still holds run ${run3.id}; wait for it to publish its draft, or cancel the run`;
+  if (run3.waitingFor === "confirmation") return `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run3.id}\` cancels it`;
+  if (!reportDone(db, run3.key)) return `run ${run3.id} has no finished report yet; ${resume}`;
   const running2 = stagesOf(db, run3.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
-  if (running2.length) return { message: `${running2.join(", ")} ${running2.length === 1 ? "is" : "are"} still running in run ${run3.id}; let the session finish it, or cancel the run` };
+  if (running2.length) return `${running2.join(", ")} ${running2.length === 1 ? "is" : "are"} still running in run ${run3.id}; let it finish, or cancel the run`;
   return void 0;
 }
 function closeoutLeft(db, run3) {
@@ -24020,20 +23989,6 @@ function closeoutLeft(db, run3) {
   const state = (name) => stages.find(({ stage }) => stage === name)?.state;
   const handoff2 = state("handoff");
   return (handoff2 === void 0 || handoff2 === "done" || handoff2 === "skipped") && state("finish") === "pending";
-}
-function personNeeded(db, run3) {
-  const ws = join13(run3.root, run3.workspace);
-  if (!hasStructuredReview(db, run3)) return { message: `run ${run3.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (an older report)" };
-  let prose;
-  try {
-    prose = JSON.parse(readFileSync11(join13(ws, "report-prose.json"), "utf8"));
-    if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("not an object");
-  } catch {
-    return { message: `run ${run3.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: "closeout in your agent (report-prose.json unreadable)" };
-  }
-  if (typeof prose.header === "string" && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return { message: `run ${run3.id}'s hand-off is pending; give your agent the checklist results`, waiting: "hand-off pending" };
-  if (prose.manualChecks !== void 0 && manualCheckProblems(prose.manualChecks).length) return { message: `run ${run3.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: "closeout in your agent (manual checks unreadable)" };
-  return void 0;
 }
 function openTasks(db, run3) {
   const tasks = { checks: [], failed: [], drafts: [], post: false };
@@ -24074,12 +24029,9 @@ var POST_WAIT, plural2, listed;
 var init_finish_refusal = __esm({
   "scripts/review/finish-refusal.ts"() {
     "use strict";
-    init_check_review();
     init_cleanup();
-    init_manual_checklist();
     init_manual();
     init_actions();
-    init_report();
     init_run_records();
     init_run_lifecycle();
     POST_WAIT = "post requested";
@@ -24522,37 +24474,6 @@ function mutationNote(run3, ws, profile) {
   }
   return "Mutation check: results unavailable";
 }
-function readProse(ws) {
-  const prose = JSON.parse(readFileSync13(join15(ws, "report-prose.json"), "utf8"));
-  if (!prose || typeof prose !== "object" || Array.isArray(prose)) throw new Error("report-prose.json must be an object");
-  for (const field of ["summary", "header", "notes", "usage", "trivial"]) {
-    const text2 = prose[field];
-    if (text2 === void 0) continue;
-    if (typeof text2 !== "string" || !text2.trim()) throw new Error(`report-prose.json: ${field} must be non-empty text`);
-    if (generatedHeading.test(text2) || text2.split(/\r?\n/).some((line) => FAST_APPROVAL_HEADING.test(line.trim()))) throw new Error(`report-prose.json: ${field} contains a generated report heading or verdict`);
-  }
-  const disagreements = prose.explainerDisagreements;
-  if (prose.manualChecks !== void 0) {
-    const problems = manualCheckProblems(prose.manualChecks);
-    if (problems.length) throw new Error(problems.join("\n"));
-  }
-  if (/^## (?:Check manually|On device)\s*$/m.test(prose.notes ?? "")) {
-    throw new Error("write manualChecks with startingState, steps, expected and breakCondition instead of a flat manual/device list in notes");
-  }
-  if (disagreements !== void 0 && (!Array.isArray(disagreements) || disagreements.some((line) => typeof line !== "string" || !line.trim() || line.length > 500 || /[\r\n]/.test(line) || copiedTextProblem(line)))) {
-    throw new Error("report-prose.json: explainerDisagreements must be an array of non-empty, standalone reviewer questions");
-  }
-  if (prose.trivial && !isTrivialReport(prose.trivial)) throw new Error("the trivial report must be one Trivial: line");
-  return prose;
-}
-function requireHumanConfirmation(ws, prose = readProse(ws)) {
-  if (typeof prose.confirmedBy !== "string" || !prose.confirmedBy.trim()) {
-    throw new Error("finishing a headless review requires the human reviewer\u2019s identity (confirmedBy)");
-  }
-  if (typeof prose.humanResults !== "string" || !prose.humanResults.trim()) {
-    throw new Error("finishing a headless review requires the human reviewer\u2019s results (humanResults)");
-  }
-}
 function checkCitations(root, head, findings) {
   const files = /* @__PURE__ */ new Map();
   const citations = /* @__PURE__ */ new Map();
@@ -24985,7 +24906,7 @@ function checklistFor(ws, prose, saved, label, recorded) {
   }
   return { checks: checks2, checklist };
 }
-var readIfThere, NEEDS_DEEP_BY, HEADLESS_NOTE, plain2, generatedHeading, excerpt, LOCATIONS_SHOWN, locations, renameName, checksDefinedAgain, CODE_REVIEW_REPORT;
+var readIfThere, NEEDS_DEEP_BY, HEADLESS_NOTE, plain2, excerpt, LOCATIONS_SHOWN, locations, renameName, checksDefinedAgain, CODE_REVIEW_REPORT;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -25025,7 +24946,6 @@ var init_report = __esm({
     ];
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
     plain2 = (text2) => escapeInline(text2, { collapse: true, trim: true });
-    generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text2) => text2.trim().replace(/\s+/g, " ");
     LOCATIONS_SHOWN = 10;
     locations = (at3) => at3.slice(0, LOCATIONS_SHOWN).map(({ path, line }) => codeSpan(`${path}:${line}`)).join(", ") + (at3.length > LOCATIONS_SHOWN ? ` and ${at3.length - LOCATIONS_SHOWN} more` : "");
@@ -25487,7 +25407,7 @@ var init_profiles = __esm({
       lenses: "review-lenses",
       report: "review-report",
       handoff: "review-handoff",
-      finish: "review-finish"
+      finish: ""
     };
     inputs = () => ({
       plan: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", "callers.md", "project.md", "org-misses.md"],
@@ -25884,10 +25804,6 @@ function runReviewProblems(db, run3, review, final = false) {
     return Object.entries(row).some(([key, value]) => (key === "evidence" ? saved.evidence.text : saved[key]) !== value);
   })) problems.push("findings changed after rendering; render the review again");
   return problems;
-}
-function hasStructuredReview(db, run3) {
-  const ws = join16(run3.root, run3.workspace);
-  return ["report-prose.json", "review.json"].some((file) => existsSync12(join16(ws, file))) || artifactsOf(db, run3.key).some(({ path }) => path === "review.json" || path === "report-prose.json");
 }
 function checkRunReview(db, run3, final = false) {
   const review = JSON.parse(readFileSync14(join16(run3.root, run3.workspace, "review.json"), "utf8"));
@@ -36728,7 +36644,7 @@ function waitsForYou(run3) {
   if (run3.state !== "active") return void 0;
   if (run3.waitingFor === "confirmation") return run3.waitingReason ?? "confirm the estimate";
   if (run3.deliveredAt) return run3.waitingReason ?? "closeout";
-  if (run3.waitingFor) return run3.waitingReason ?? "your answer, in the agent session";
+  if (run3.waitingFor) return run3.waitingReason ?? "your answer";
   return void 0;
 }
 function runState(run3) {
@@ -37035,7 +36951,6 @@ init_manual();
 
 // scripts/review/agent-guide.ts
 init_args();
-init_finish_refusal();
 init_manual();
 import { spawnSync as spawnSync3 } from "node:child_process";
 import { existsSync as existsSync15, readFileSync as readFileSync18, realpathSync as realpathSync2 } from "node:fs";
@@ -37147,22 +37062,11 @@ function agentPrompt(db, run3, { root = toolRoot(), withReport = false } = {}) {
     file("Report", "report.md", `\`reviewkit report ${run3.id} --show\` prints it`),
     file("Review data", "review.json", `\`reviewkit report ${run3.id} --show\` and \`reviewkit finding status ${run3.id}\` show it`),
     ...existsSync15(join20(ws, "checklist.md")) ? [file("Manual checklist", "checklist.md", "")] : checks2 ? [`Manual checks: \`reviewkit manual ${run3.id}\` lists them`] : [],
-    ...heldLine(db, run3),
     `ReviewKit CLI: ${shown(join20(root, "bin", "reviewkit"))}`,
     SKILL_LINE
   ];
   if (!withReport) return lines.join("\n");
   return [...lines, "", "The report, for a session that can't run reviewkit:", "", runReportText(db, run3).trimEnd()].join("\n");
-}
-function heldLine(db, run3) {
-  if (run3.state !== "active") return [];
-  let held;
-  try {
-    held = finishBlocker(db, run3)?.waiting;
-  } catch {
-    held = void 0;
-  }
-  return held ? [`Still waiting: ${held}. Not for your agent to finish: \`reviewkit run cancel ${run3.id}\` cancels it, keeping its work.`] : [];
 }
 function agentLaunch(host, prompt, cwd2) {
   return { cmd: host, args: [prompt], cwd: cwd2 };
@@ -39829,9 +39733,9 @@ function stateLine(progress, now2) {
     case "active":
       if (progress.unclaimed) return { text: `Not started: nothing runs this review \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.activity === "draft") return { text: `Headless draft ready; finish it from an agent session \xB7 ${elapsed2}`, tone: "accent" };
-      if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}, in the agent session \xB7 ${elapsed2}`, tone: "warn" };
+      if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed2} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}`, tone: "warn" };
-      if (progress.activity === "waiting") return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ""}: answer in the agent session \xB7 ${elapsed2}`, tone: "warn" };
+      if (progress.activity === "waiting") return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ""}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (running2.length) return { text: `Running ${running2.join(", ")} \xB7 ${elapsed2}`, tone: "accent" };
       if (progress.budget.checkpoint) return { text: `Budget checkpoint: the agent asks you before optional work \xB7 ${elapsed2}`, tone: "warn" };
       return { text: `${ready.length ? `Next: ${ready.join(", ")}` : "Between stages"} \xB7 ${elapsed2}`, tone: "accent" };
@@ -39872,7 +39776,7 @@ function unclaimedLines(progress) {
 }
 function deliveredLines(progress) {
   if (progress.state !== "active" || !progress.run.deliveredAt) return [];
-  return [progress.waitingReason ? `Closeout waits for ${progress.waitingReason}. x cancels it, keeping its work.` : "Only closeout is left: F finishes it."];
+  return [progress.waitingReason ? `Closeout couldn't finish it: ${progress.waitingReason}. F tries again; x cancels it, keeping its work.` : "Only closeout is left: F finishes it."];
 }
 function checkpointLines(progress) {
   const { budget, run: run3 } = progress;

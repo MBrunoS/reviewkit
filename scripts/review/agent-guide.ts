@@ -23,7 +23,6 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { usageError, type Args } from './args'
 import type { Db } from './db'
-import { finishBlocker } from './finish-refusal'
 import { definedChecks } from './manual'
 import { runReportText } from './post'
 import { openRun } from './run-context'
@@ -93,10 +92,11 @@ no such run. That is not "ReviewKit can't be reached".
   plain words, and do it only if they say so (\`--decline\` on \`post\` or
   \`issue\` when they don't want one sent). Failed manual checks are listed
   with the verdict: an outcome, not a task.
-- If closeout says \`Waiting for you: hand-off pending\` (or that the run waits
-  for something else before it can finish), don't finish it from here: tell
-  the person, who can cancel it with \`reviewkit run cancel <run>\` (its work is
-  kept) or finish it in \`reviewkit\`. Discussing it meanwhile is fine.
+- If the run is still active (a headless draft no one has finished yet),
+  don't finish it from here: tell the person, who finishes it with
+  \`reviewkit run finish <run>\` or F in \`reviewkit\`, or cancels it with
+  \`reviewkit run cancel <run>\` (its work is kept). Discussing it meanwhile
+  is fine.
 - \`reviewkit finding status <run>\`: each finding and its decision, with where
   it came from. With the PR number instead of the run, every run of the PR,
   merged.
@@ -214,24 +214,11 @@ export function agentPrompt(db: Db, run: Run, { root = toolRoot(), withReport = 
     file('Review data', 'review.json', `\`reviewkit report ${run.id} --show\` and \`reviewkit finding status ${run.id}\` show it`),
     ...(existsSync(join(ws, 'checklist.md')) ? [file('Manual checklist', 'checklist.md', '')]
       : checks ? [`Manual checks: \`reviewkit manual ${run.id}\` lists them`] : []),
-    ...heldLine(db, run),
     `ReviewKit CLI: ${shown(join(root, 'bin', 'reviewkit'))}`,
     SKILL_LINE,
   ]
   if (!withReport) return lines.join('\n')
   return [...lines, '', "The report, for a session that can't run reviewkit:", '', runReportText(db, run).trimEnd()].join('\n')
-}
-
-/**
- * A delivered run still held for the reviewer (a pending hand-off): the line
- * saying that its finish isn't the agent's. The guide says the same, so the
- * agent tells the person rather than acting.
- */
-function heldLine(db: Db, run: Run): string[] {
-  if (run.state !== 'active') return []
-  let held: string | undefined
-  try { held = finishBlocker(db, run)?.waiting } catch { held = undefined }
-  return held ? [`Still waiting: ${held}. Not for your agent to finish: \`reviewkit run cancel ${run.id}\` cancels it, keeping its work.`] : []
 }
 
 /** How the TUI's `A` starts an agent with the prompt: everything but the process, so a test can check it. */
