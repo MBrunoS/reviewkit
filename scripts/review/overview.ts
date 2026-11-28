@@ -1,19 +1,24 @@
 /**
- * One repository's reviews at a glance, for the TUI's status screen (#154):
- * the tokens its finished runs used by level and stage, its runs by outcome,
- * and what became of its findings. Reads only what the state database stores
+ * One repository's reviews at a glance, for the TUI's Usage screen (#154,
+ * #167): the tokens its finished runs used by level and stage, its runs by
+ * outcome, what became of its findings, and from the stats export the stage
+ * yield, rule and model outcomes, stage failures and skips, and Lite's routing
+ * and misses. Reads only what the state database stores
  * (never host logs): one pass over the repository's runs and one over the
  * finding statuses, plus, through findingTracks, each finished run from
  * before statuses read on its own (its findings are parsed to count them as
  * unknown). So it costs more the more such runs a repository has; it's still
  * cheap enough for a screen to call on a visit.
  *
- * The numbers are the ones `reviewkit status --verbose` and the analytics page
- * show, from the same sources:
+ * The numbers are the ones `reviewkit status --verbose` and `--json` print,
+ * from the same sources:
  *
  *   tokens     each finished run's saved usage record (usage_collections), summed by level and stage
  *   runs       every run's state and disposition, read as runOutcome reads them (run-records.ts)
  *   findings   findingTracks (lifecycle.ts), the tracks findingStats counts per rule and model
+ *   yield, outcomes, stages, lite
+ *              statsExport (stats-export.ts) of the repository's finished runs: its
+ *              stageYield, findingOutcomes and lite blocks, and stageOutcomes of its runs
  *
  * A measurement never recorded is counted apart (unmeasured runs, unknown
  * findings), never as zero.
@@ -25,6 +30,9 @@ import { allRows, type Db } from './db'
 import { runOutcome, type Disposition } from './run-records'
 import { addTokens, inputOf, noTokens, type Tokens } from './logs'
 import type { UsageCollection } from './usage'
+import { stageOutcomes, statsExport, type StageOutcome, type StatsExport } from './stats-export'
+import type { StageYield } from './stage-yield'
+import type { LiteStats } from './lite-misses'
 
 /** What some calls used. */
 export interface TokenCount {
@@ -106,6 +114,14 @@ export interface RepoOverview {
     levels: LevelTokens[]
   }
   findings: FindingCounts
+  /** Accepted findings per 1k input tokens by level and stage: the export's `stageYield` (stage-yield.ts). */
+  yield: StageYield
+  /** Filed, dismissed (by kind) and resolved per rule and per source model: the export's `findingOutcomes` (findingStats). */
+  outcomes: StatsExport['findingOutcomes']
+  /** Each stage's final state over the finished reviews (stageOutcomes), and how many reviews that is. */
+  stages: { reviews: number; rows: StageOutcome[] }
+  /** Routing and what Lite missed: the export's `lite` (lite-misses.ts). */
+  lite: LiteStats
 }
 
 const noRuns = (): RunCounts => ({
@@ -214,10 +230,16 @@ export function repoOverview(db: Db, repo: number): RepoOverview {
     if (!decision && !resolved) findings.open++
   }
 
+  // The rest is the stats export's, so it is what `status --verbose` and `--json` print.
+  const doc = statsExport(db, { repo })
   return {
     repository,
     runs: { total, levels: [...runLevels].sort(([a], [b]) => a.localeCompare(b)).map(([level, runs]) => ({ level, runs })), notReviews },
     tokens,
     findings,
+    yield: doc.stageYield!,
+    outcomes: doc.findingOutcomes,
+    stages: { reviews: doc.runs.length, rows: stageOutcomes(doc.runs) },
+    lite: doc.lite!,
   }
 }

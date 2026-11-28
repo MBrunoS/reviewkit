@@ -2,7 +2,7 @@
 
 exports[`usage at 60×20 > opens on u from history and shows tokens, runs and findings in tabs > 60x20 findings 1`] = `
 "◆ reviewkit  usage  ›  github.com/example/tasks
-  Tokens   Runs   Findings
+  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
   ────────────────━━━━━━━━────────────────────────────────
   Each finding once per PR, over 4 code reviews
   Resolved overlaps filed and dismissed: they don’t sum.
@@ -28,9 +28,9 @@ exports[`usage at 60×20 > opens on u from history and shows tokens, runs and fi
   Keys: Usage
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     ↑ / ↓, j / k  select a row
-    ← / →, h / l  switch tabs: tokens, runs, findings; 1-…
+    ← / →, h / l  switch tabs; 1-7 and [ / ] too
     g / G         first, last
-    c             copy the selected row: a level or a sta…
+    c             copy the selected row, with what it cou…
     C             copy the whole tab
     r             history: every run here, finished or st…
     s             settings and doctor, read-only
@@ -48,7 +48,7 @@ exports[`usage at 60×20 > opens on u from history and shows tokens, runs and fi
 
 exports[`usage at 60×20 > opens on u from history and shows tokens, runs and findings in tabs > 60x20 runs 1`] = `
 "◆ reviewkit  usage  ›  github.com/example/tasks
-  Tokens   Runs   Findings
+  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
   ─────────━━━━───────────────────────────────────────────
   Every run in this repository, by how it stands now
 
@@ -71,7 +71,7 @@ exports[`usage at 60×20 > opens on u from history and shows tokens, runs and fi
 
 exports[`usage at 60×20 > opens on u from history and shows tokens, runs and findings in tabs > 60x20 tokens 1`] = `
 "◆ reviewkit  usage  ›  github.com/example/tasks
-  Tokens   Runs   Findings
+  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
   ━━━━━━──────────────────────────────────────────────────
   Input tokens, cache included, of 3 finished runs
   1 run without a usage record, left out
@@ -94,7 +94,7 @@ exports[`usage at 60×20 > opens on u from history and shows tokens, runs and fi
 
 exports[`usage at 100×30 > opens on u from history and shows tokens, runs and findings in tabs > 100x30 findings 1`] = `
 "◆ reviewkit  usage  ›  github.com/example/tasks
-  ⌂ │  Tokens   Runs   Findings
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
   ▤ │  ────────────────━━━━━━━━───────────────────────────────────────────────────────────────────
   ↺ │  Each finding once per PR, over 4 code reviews
 ▌ ∑ │  Resolved overlaps filed and dismissed: they don’t sum.
@@ -121,7 +121,7 @@ exports[`usage at 100×30 > opens on u from history and shows tokens, runs and f
     │
     │
     │
-    │  More: reviewkit status --verbose · analytics page: reviewkit status --open
+    │  More: reviewkit status --verbose · every number: status --json or --csv
  BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                             1/6"
 `;
 
@@ -130,9 +130,9 @@ exports[`usage at 100×30 > opens on u from history and shows tokens, runs and f
   ⌂ │  Keys: Usage
   ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   ↺ │    ↑ / ↓, j / k   select a row
-▌ ∑ │    ← / →, h / l   switch tabs: tokens, runs, findings; 1-3 and [ / ] too
+▌ ∑ │    ← / →, h / l   switch tabs; 1-7 and [ / ] too
   ⚙ │    g / G          first, last
-    │    c              copy the selected row: a level or a stage's tokens, a count of runs or fi…
+    │    c              copy the selected row, with what it counts
     │    C              copy the whole tab
     │    r              history: every run here, finished or still going
     │    s              settings and doctor, read-only
@@ -142,7 +142,7 @@ exports[`usage at 100×30 > opens on u from history and shows tokens, runs and f
     │    ?              this help; esc or ? closes it
     │    q, Ctrl-C      quit; a review goes on without it
     │
-    │    More from a shell: reviewkit status --verbose, and --open for the analytics page
+    │    More from a shell: reviewkit status --verbose, and every number in --json or --csv
     │
     │
     │
@@ -160,7 +160,7 @@ exports[`usage at 100×30 > opens on u from history and shows tokens, runs and f
 
 exports[`usage at 100×30 > opens on u from history and shows tokens, runs and findings in tabs > 100x30 runs 1`] = `
 "◆ reviewkit  usage  ›  github.com/example/tasks
-  ⌂ │  Tokens   Runs   Findings
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
   ▤ │  ─────────━━━━──────────────────────────────────────────────────────────────────────────────
   ↺ │  Every run in this repository, by how it stands now
 ▌ ∑ │
@@ -187,13 +187,13 @@ exports[`usage at 100×30 > opens on u from history and shows tokens, runs and f
     │
     │
     │
-    │  More: reviewkit status --verbose · analytics page: reviewkit status --open
+    │  More: reviewkit status --verbose · every number: status --json or --csv
  BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                             1/9"
 `;
 
 exports[`usage at 100×30 > opens on u from history and shows tokens, runs and findings in tabs > 100x30 tokens 1`] = `
 "◆ reviewkit  usage  ›  github.com/example/tasks
-  ⌂ │  Tokens   Runs   Findings
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
   ▤ │  ━━━━━━─────────────────────────────────────────────────────────────────────────────────────
   ↺ │  Input tokens, cache included, of 3 finished runs
 ▌ ∑ │  1 run without a usage record, left out
@@ -220,6 +220,362 @@ exports[`usage at 100×30 > opens on u from history and shows tokens, runs and f
     │
     │
     │
-    │  More: reviewkit status --verbose · analytics page: reviewkit status --open
+    │  More: reviewkit status --verbose · every number: status --json or --csv
  BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                            1/12"
+`;
+
+exports[`usage, the analytics tabs > says what older reviews didn’t record, never as zero > older reviews lite 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ▤ │  ────────────────────────────────────────────────────━━━━───────────────────────────────────
+  ↺ │  How each review's level was chosen, over 0 reviews that recorded it
+▌ ∑ │  2 older reviews from before routing was recorded, left out
+  ⚙ │  A Lite miss: a Blocker or Should fix a deeper review raised on lines Lite covered.
+    │
+    │  › No routing recorded yet
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  More: reviewkit status --verbose · every number: status --json or --csv
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit"
+`;
+
+exports[`usage, the analytics tabs > says what older reviews didn’t record, never as zero > older reviews rules 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ▤ │  ───────────────────────────────────━━━━━───────────────────────────────────────────────────
+  ↺ │  Each finding once per PR, by its latest decision, over 0 runs with statuses
+▌ ∑ │  2 older runs without statuses: their findings are unknown, out of the rate
+  ⚙ │  %: dismissed of the findings with statuses.
+    │
+    │  ● By rule
+    │  ›   retry         0  0 filed · 0 dismissed · 0 resolved · 2 unknown
+    │
+    │  ● By source model
+    │      unknown       0  0 filed · 0 dismissed · 0 resolved · 2 unknown
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  retry: 0 findings with statuses: 0 filed, 0 dismissed, 0 resolved · no dismissal rate · 2 …
+    │
+    │  More: reviewkit status --verbose · every number: status --json or --csv
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                             1/2"
+`;
+
+exports[`usage, the analytics tabs > says what older reviews didn’t record, never as zero > older reviews stages 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ▤ │  ───────────────────────────────────────────━━━━━━──────────────────────────────────────────
+  ↺ │  Each stage's final state in 2 finished reviews
+▌ ∑ │  A stage retried counts by its final state. %: left failed of the reviews it ran in.
+  ⚙ │
+    │  › plan                   2    0%                                 2 done
+    │    explain                2    0%                                 2 done
+    │    audit                  2    0%                                 2 done
+    │    execute                1  100% ██████████████████████████████  1 left failed · 1 skipped
+    │      left failed          1                                       no reason recorded
+    │      skipped: other       1                                       off
+    │    report                 2    0%                                 2 done
+    │    handoff                0                                       2 skipped
+    │      skipped: other       2                                       off
+    │    finish                 2    0%                                 2 done
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  plan: ran in 2 reviews · 2 done
+    │
+    │  More: reviewkit status --verbose · every number: status --json or --csv
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                            1/10"
+`;
+
+exports[`usage, the analytics tabs > says what older reviews didn’t record, never as zero > older reviews yield 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ▤ │  ───────────────────────────━━━━━───────────────────────────────────────────────────────────
+  ↺ │  Accepted findings per 1k input tokens, over 0 runs with usage and statuses
+▌ ∑ │  Left out: 2 runs without finding statuses
+  ⚙ │  Accepted: filed or resolved, not dismissed. A finding two stages raised counts in both.
+    │
+    │  › Nothing measured yet
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  More: reviewkit status --verbose · every number: status --json or --csv
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit"
+`;
+
+exports[`usage, the analytics tabs at 60×20 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 60x20 lite 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ────────────────────────────────────────────────────━━━━
+  How each review's level was chosen, over 2 reviews that…
+  5 older reviews from before routing was recorded, left …
+  A Lite miss: a Blocker or Should fix a deeper review ra…
+
+  › Routed                   1   50% ███████████
+      lite                   1  100% █████████████████████
+      standard               0    0%
+      deep                   0    0%
+      ultra                  0    0%
+    Overridden               1   50% ███████████
+      lite                   0    0%
+      standard               1  100% █████████████████████
+
+  Lite, routed: 1 of 2 reviews
+
+  More: reviewkit status --verbose
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit 1/15"
+`;
+
+exports[`usage, the analytics tabs at 60×20 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 60x20 rules 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ───────────────────────────────────━━━━━────────────────
+  Each finding once per PR, by its latest decision, over …
+  %: dismissed of the findings with statuses.
+
+  ● By rule
+  ›   filed         1    0%
+      fixed         1    0%
+      noise         1  100% ██████████████████████████████
+      open          1    0%
+      retry         1    0%
+
+  ● By source model
+      unknown       5   20% ██████
+
+  filed: 1 finding with statuses: 1 filed, 0 dismissed, 1…
+
+  More: reviewkit status --verbose
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit  1/6"
+`;
+
+exports[`usage, the analytics tabs at 60×20 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 60x20 stages 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ───────────────────────────────────────────━━━━━━───────
+  Each stage's final state in 7 finished reviews
+  A stage retried counts by its final state. %: left fail…
+
+  › plan                    7    0%
+    explain                 7    0%
+    nearby                  0
+      skipped: other        1
+    audit                   7    0%
+    execute                 2  100% ██████████████████████
+      left failed           2
+      skipped: other        3
+    report                  7    0%
+
+  plan: ran in 7 reviews · 7 done
+
+  More: reviewkit status --verbose
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit 1/13"
+`;
+
+exports[`usage, the analytics tabs at 60×20 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 60x20 yield 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ───────────────────────────━━━━━────────────────────────
+  Accepted findings per 1k input tokens, over 4 runs with…
+  Left out: 3 runs without a usage record
+  Accepted: filed or resolved, not dismissed. A finding t…
+
+  › Standard         0.002
+      setup          0.000
+      plan           0.000
+      audit          0.001
+      unattributed       -
+
+    Deep             0.000
+      setup          0.000
+
+  Standard: 0.002 accepted per 1k input tokens · 5 findin…
+
+  More: reviewkit status --verbose
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit  1/8"
+`;
+
+exports[`usage, the analytics tabs at 100×30 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 100x30 lite 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ▤ │  ────────────────────────────────────────────────────━━━━───────────────────────────────────
+  ↺ │  How each review's level was chosen, over 2 reviews that recorded it
+▌ ∑ │  5 older reviews from before routing was recorded, left out
+  ⚙ │  A Lite miss: a Blocker or Should fix a deeper review raised on lines Lite covered.
+    │
+    │  › Routed                   1   50% ███
+    │      lite                   1  100% ██████
+    │      standard               0    0%
+    │      deep                   0    0%
+    │      ultra                  0    0%
+    │    Overridden               1   50% ███
+    │      lite                   0    0%
+    │      standard               1  100% ██████
+    │      deep                   0    0%
+    │      ultra                  0    0%
+    │
+    │    Lite reviews             1
+    │      suggested deeper       1  100% ██████
+    │      followed deeper        1  100% ██████  1 as suggested · 1 same head
+    │      Lite misses            1               Blocker 0, Should fix 1, Test improvement 0, Fo…
+    │
+    │  ● Followed by a deeper review
+    │    6-1 → 6-2                1               standard · same head · suggested by Lite
+    │
+    │  Lite, routed: 1 of 2 reviews
+    │
+    │  More: reviewkit status --verbose · every number: status --json or --csv
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                            1/15"
+`;
+
+exports[`usage, the analytics tabs at 100×30 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 100x30 rules 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ▤ │  ───────────────────────────────────━━━━━───────────────────────────────────────────────────
+  ↺ │  Each finding once per PR, by its latest decision, over 7 runs with statuses
+▌ ∑ │  %: dismissed of the findings with statuses.
+  ⚙ │
+    │  ● By rule
+    │  ›   filed         1    0%                                1 filed · 0 dismissed · 1 resolved
+    │      fixed         1    0%                                0 filed · 0 dismissed · 1 resolved
+    │      noise         1  100% █████████████████████████████  0 filed · 1 dismissed · 0 resolved
+    │      open          1    0%                                0 filed · 0 dismissed · 0 resolved
+    │      retry         1    0%                                1 filed · 0 dismissed · 0 resolved
+    │
+    │  ● By source model
+    │      unknown       5   20% ██████                         2 filed · 1 dismissed · 2 resolved
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  filed: 1 finding with statuses: 1 filed, 0 dismissed, 1 resolved · dismissal rate 0%
+    │
+    │  More: reviewkit status --verbose · every number: status --json or --csv
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                             1/6"
+`;
+
+exports[`usage, the analytics tabs at 100×30 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 100x30 stages 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ▤ │  ───────────────────────────────────────────━━━━━━──────────────────────────────────────────
+  ↺ │  Each stage's final state in 7 finished reviews
+▌ ∑ │  A stage retried counts by its final state. %: left failed of the reviews it ran in.
+  ⚙ │
+    │  › plan                    7    0%                 7 done
+    │    explain                 7    0%                 7 done
+    │    nearby                  0                       1 skipped
+    │      skipped: other        1                       off
+    │    audit                   7    0%                 7 done
+    │    execute                 2  100% ██████████████  2 left failed · 3 skipped
+    │      left failed           2                       the app did not start; no reason recorded
+    │      skipped: other        3                       off
+    │    report                  7    0%                 7 done
+    │    handoff                 0                       5 skipped
+    │      skipped: budget       1                       review budget spent at 412k
+    │      skipped: other        4                       off
+    │    finish                  7    0%                 7 done
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  plan: ran in 7 reviews · 7 done
+    │
+    │  More: reviewkit status --verbose · every number: status --json or --csv
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                            1/13"
+`;
+
+exports[`usage, the analytics tabs at 100×30 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 100x30 yield 1`] = `
+"◆ reviewkit  usage  ›  github.com/example/tasks
+  ⌂ │  Tokens   Runs   Findings   Yield   Rules   Stages   Lite
+  ▤ │  ───────────────────────────━━━━━───────────────────────────────────────────────────────────
+  ↺ │  Accepted findings per 1k input tokens, over 4 runs with usage and statuses
+▌ ∑ │  Left out: 3 runs without a usage record
+  ⚙ │  Accepted: filed or resolved, not dismissed. A finding two stages raised counts in both.
+    │
+    │  › Standard         0.002  3 of 5 accepted · 1.93M input · time 0s
+    │      setup          0.000  0 of 0 accepted · 110k input · time not recorded
+    │      plan           0.000  0 of 0 accepted · 319k input · time 0s
+    │      audit          0.001  1 of 1 accepted · 1.50M input · time 0s
+    │      unattributed       -  2 of 4 accepted · no tokens: no stage recorded …
+    │
+    │    Deep             0.000  0 of 0 accepted · 1.32M input · time 0s
+    │      setup          0.000  0 of 0 accepted · 220k input · time not recorded
+    │      audit          0.000  0 of 0 accepted · 1.10M input · time 0s
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │  Standard: 0.002 accepted per 1k input tokens · 5 findings: 3 accepted, 1 dismissed, 1 open…
+    │
+    │  More: reviewkit status --verbose · every number: status --json or --csv
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                             1/8"
 `;
