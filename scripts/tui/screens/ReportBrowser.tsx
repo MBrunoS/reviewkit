@@ -24,6 +24,7 @@ import { copiedMessage } from '../clipboard'
 import { launchAgent } from '../../review/agent-guide'
 import { onPath } from '../../review/proc'
 import { withoutSession } from '../../review/process-group'
+import { beginMarker, endMarker } from '../../review/actions'
 import type { Host } from '../../review/settings'
 import { findingCounts, layoutOf, mergedFindingMarkdown, mergedFindingsMarkdown, mergedTitle, safeText, subjectText, verdictOf, wrap, type Review } from '../model'
 import type { OpenedTarget, ReviewSource, RunSummary, SendPreview, SendRequest } from '../source'
@@ -444,8 +445,11 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     // The agent is the person's, in their own session: not this TUI's child, so nothing it records reads as the TUI's.
     const env = withoutSession(process.env)
     delete env.REVIEWKIT_ORIGIN
+    // In the run's own checkout, which may be another worktree than the one this TUI opened.
+    let cwd = source.root
+    try { cwd = source.checkoutOf?.(run) ?? source.root } catch { cwd = source.root }
     let problem: string | undefined
-    await suspendTerminal(() => { problem = launchAgent(host, prompt, source.root, env) })
+    await suspendTerminal(() => { problem = launchAgent(host, prompt, cwd, env) })
     setMessage(problem ? { text: problem, tone: 'bad' } : { text: `back from ${AGENTS.find((one) => one.host === host)!.name}` })
     onReload()
   }
@@ -693,9 +697,9 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       ...wrapped('label', mode.preview.label ? `Label: ${mode.preview.label}` : 'No label: the repository has no found-in-review label, and none is created', MUTED),
     ] : []),
     ...(mode.preview.files.length ? wrapped('files', `Records ${mode.preview.files.join(', ')} as filed`, MUTED) : []),
-    { key: 'begin', node: <Text color={MUTED}>----- begin -----</Text> },
+    { key: 'begin', node: <Text color={MUTED}>{beginMarker(mode.preview.token)}</Text> },
     ...hardWrap(mode.preview.body.replace(/\n$/, ''), listInner).map((line, i): Row => ({ key: `body:${i}`, node: <Text>{line || ' '}</Text> })),
-    { key: 'end', node: <Text color={MUTED}>----- end -----</Text> },
+    { key: 'end', node: <Text color={MUTED}>{endMarker(mode.preview.token)}</Text> },
   ]
   const previewRoom = Math.max(1, body.height - PANE_Y)
   const previewMax = Math.max(0, previewRows.length - previewRoom)

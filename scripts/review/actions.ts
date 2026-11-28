@@ -149,3 +149,11 @@ export function actionText(action: Pick<RunAction, 'kind' | 'subject' | 'detail'
   }
   return `${subject}: ${String(detail.status)}${typeof detail.note === 'string' && detail.note ? ` (${detail.note})` : ''}`
 }
+
+/**
+ * The markers a preview's exact text is shown between, carrying its token
+ * (#158). The token is a hash of the text, so the text can't hold its own end
+ * marker: a review can't fake where the text ends and hide what follows.
+ */
+export const beginMarker = (token: string) => `----- begin ${token} -----`
+export const endMarker = (token: string) => `----- end ${token} -----`

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addFinding, type FindingInput } from '../../../scripts/review/findings'
-import { baselineFindings, citesLocation, findingStats, nonFindingSuggestions, recordDecision, recordLifecycle, reopenFindings, resolvedFindings, resolvedSection, runStatus, targetFindings, withdrawnFindings } from '../../../scripts/review/lifecycle'
+import { baselineFindings, citesLocation, findingStats, nonFindingSuggestions, recordDecision, recordLifecycle, reopenFindings, resolveFindingIds, resolvedFindings, resolvedSection, runStatus, targetFindings, withdrawnFindings } from '../../../scripts/review/lifecycle'
 import { nonFindingEntries } from '../../../scripts/review/settled'
 import { actionsOf } from '../../../scripts/review/actions'
 import { ensureRepo, openDb, SCHEMA_VERSION, targetNumber, type Db } from '../../../scripts/review/db'
@@ -568,6 +568,36 @@ describe('reopening a finding (#158)', () => {
     expect(decision()).toBeUndefined()
     const third = start({ head: 'h3', base: 'h2', incremental: true, previous: second.id })
     expect(baselineFindings(db, third).open).toEqual([expect.objectContaining({ findingId: again.findingId, status: 'still there' })])
+  })
+
+  it('says a later run\'s decision still stands when an older run\'s is reopened', () => {
+    const first = start()
+    const raised = addFinding(db, repo, first.id, input())
+    reportDone(first)
+    recordDecision(db, first, [raised.findingId], 'filed', 'https://example.com/issues/1')
+    finish(first)
+    const second = start({ head: 'h2', base: 'h1', incremental: true, previous: first.id })
+    const again = addFinding(db, repo, second.id, input())
+    reportDone(second)
+    recordDecision(db, second, [again.findingId], 'dismissed', 'Intended.', 'decided')
+    finish(second)
+    expect(reopenFindings(db, getRun(db, repo, first.id)!, [raised.findingId])).toEqual([
+      { findingId: raised.findingId, newer: { status: 'dismissed', run: '42-2', findingId: again.findingId, reason: 'Intended.', dismissalKind: 'decided' } },
+    ])
+    expect(targetFindings(db, repo, 42).findings.find((f) => f.fingerprint)!.decision).toMatchObject({ status: 'dismissed', run: '42-2' })
+  })
+
+  it('takes a unique prefix of a finding id for the whole id, and refuses one that starts two', () => {
+    const known = ['3f9a1c07-aaaa', '3f9a2200-bbbb', '77aa0000-cccc']
+    // Shorter than four characters, or starting no id, is left for the caller's own refusal.
+    expect(resolveFindingIds(known, ['3f9a1', '77aa0000-cccc', 'zzzz', '77a'], '42-1')).toEqual(['3f9a1c07-aaaa', '77aa0000-cccc', 'zzzz', '77a'])
+    expect(() => resolveFindingIds(known, ['3f9a'], '42-1')).toThrow('3f9a starts more than one finding of run 42-1: 3f9a1c07-aaaa, 3f9a2200-bbbb; give more of the id')
+    const run = start()
+    const saved = addFinding(db, repo, run.id, input())
+    reportDone(run)
+    recordDecision(db, run, [saved.findingId.slice(0, 8)], 'filed', 'https://example.com/issues/2')
+    expect(runStatus(db, run).findings[0]).toMatchObject({ findingId: saved.findingId, decision: 'filed' })
+    expect(reopenFindings(db, run, [saved.findingId.slice(0, 6)])).toEqual([{ findingId: saved.findingId }])
   })
 
   it('stops a reopened dismissal from counting toward a non-findings suggestion', () => {

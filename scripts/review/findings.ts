@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { safeText } from './safe-text'
 import { profileOf } from './profiles'
 import { readFileSync } from 'node:fs'
 import { toUSVString } from 'node:util'
@@ -140,11 +141,14 @@ export async function decideFindings(
   if (action === 'reopen') {
     if (reason !== undefined || kind !== undefined) throw new Refused('finding reopen takes no --reason or --kind')
     const reopened = reopenFindings(db, run, ids, who)
-    const open = reopened.filter((r) => !r.stands).map((r) => r.findingId)
+    const open = reopened.filter((r) => !r.stands && !r.newer).map((r) => r.findingId)
     const lines = [
       ...(open.length ? [`run ${run.id}: ${open.length} finding${open.length === 1 ? '' : 's'} reopened: open again, as if never decided`] : []),
       // Undoing a newer decision brings back the one it replaced, as an undo does: say so, and where to undo that one.
-      ...reopened.filter((r) => r.stands).map(({ findingId, stands }) =>
+      // Undoing an older run's decision while a later run holds one changes nothing in force: say the later one stands.
+      ...reopened.filter((r) => r.newer).map(({ findingId, newer }) =>
+        `run ${run.id}: ${findingId} reopened here; the later decision stands: ${newer!.status}${newer!.dismissalKind ? ` (${newer!.dismissalKind})` : ''} in run ${newer!.run}${newer!.reason ? ` (${newer!.reason})` : ''}; \`reviewkit finding reopen ${newer!.run} ${newer!.findingId}\` undoes that one`),
+      ...reopened.filter((r) => r.stands && !r.newer).map(({ findingId, stands }) =>
         `run ${run.id}: ${findingId} reopened; the earlier decision stands: ${stands!.status}${stands!.dismissalKind ? ` (${stands!.dismissalKind})` : ''} in run ${stands!.run}${stands!.reason ? ` (${stands!.reason})` : ''}; \`reviewkit finding reopen ${stands!.run} ${stands!.findingId}\` undoes it too`),
     ]
     return { recorded: lines.join('\n'), suggestions: [] }
@@ -241,7 +245,7 @@ async function lifecycleCommand({ positionals, values }: Args): Promise<void> {
     for (const f of status.findings) {
       const where = f.path ? `${f.path}:${f.startLine}` : '(no path)'
       const decision = f.decision ? `, ${f.decision}${f.dismissalKind ? ` (${f.dismissalKind})` : ''}` : ''
-      console.log(`${f.findingId}  ${f.status}${decision}  ${f.rule}  ${where}${f.reason ? `  (${f.reason})` : ''}${f.decidedBy ? `  via ${f.decidedBy.via}` : ''}`)
+      console.log(`${f.findingId}  ${f.status}${decision}  ${f.rule}  ${where}${f.reason ? `  (${f.reason})` : ''}${f.decidedBy ? `  via ${f.decidedBy.via}` : ''}${'title' in f && f.title ? `  · ${safeText(f.title)}` : ''}`)
     }
     for (const f of status.resolved) console.log(`${f.findingId}  resolved  ${f.rule}  ${f.path ? `${f.path}:${f.startLine}` : '(no path)'}`)
   } catch (error) {

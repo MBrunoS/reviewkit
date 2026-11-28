@@ -87,7 +87,13 @@ describe('the prompt for one run (guide run)', () => {
     stageStep(db, active.key, 'skip', 'nearby', 'off')
     stageStep(db, active.key, 'begin', 'report')
     stageStep(db, active.key, 'done', 'report')
-    expect(agentPrompt(db, active, { root: toolRoot })).toContain(`ReviewKit run ${active.id}: PR #7`)
+    const prompt = agentPrompt(db, active, { root: toolRoot })
+    expect(prompt).toContain(`ReviewKit run ${active.id}: PR #7`)
+    // A run still held for the reviewer says its finish is the review skill's, with how to resume it there.
+    expect(prompt).toContain(`Still waiting: hand-off pending. Finishing it is the review skill's: \`/reviewkit:review resume run ${active.id}\` (Claude Code) or \`$review resume run ${active.id}\` (Codex).`)
+    stageStep(db, active.key, 'skip', 'handoff', 'off')
+    // Without the hand-off, this seeded report still predates structured reports, which also waits for the agent.
+    expect(agentPrompt(db, active, { root: toolRoot })).toContain('Still waiting: closeout in your agent (an older report).')
   })
 
   it('starts the agent with the prompt as its one argument, in the checkout', () => {
@@ -148,6 +154,13 @@ describe('the guide (guide agent)', () => {
     expect(guide).toContain('Run every `reviewkit` and `git` command from the checkout the prompt names')
     expect(guide).toContain('run it in the background, or with\na timeout of 30 minutes or more')
     expect(guide).toContain('`reviewkit review <N> --headless --resume <run>`')
+    // The preview's end is the line with its own token; the sandbox note comes before anything is done.
+    expect(guide).toContain('`----- end <token> -----`')
+    expect(guide.indexOf('In a sandbox, ask for that\naccess')).toBeLessThan(guide.indexOf('- Explain a finding'))
+    expect(guide).toContain('`reviewkit\nfinding status <run>` lists them with their titles')
+    // A pending hand-off is the review skill's to finish: the agent tells the person how to resume it.
+    expect(guide).toContain('`Waiting for you: hand-off pending`')
+    expect(guide).toContain('`/reviewkit:review resume run <run>`')
   })
 })
 

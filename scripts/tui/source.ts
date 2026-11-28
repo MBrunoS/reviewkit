@@ -211,6 +211,8 @@ export interface ReviewSource {
    * Absent where there's no installation to point at (a fixture).
    */
   agentPrompt?(id: string, withReport?: boolean): string
+  /** Where a run is checked out: where `A` starts your agent, which may be another worktree than this one. */
+  checkoutOf?(id: string): string
   /**
    * The stats export's stage yield, rule and model outcomes, stage states and
    * Lite block for this repository (overview.ts), for Usage's other tabs. Slower
@@ -618,6 +620,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     // Changes when another connection commits, never for this one's own writes: those reload as they happen.
     changeMark: () => String((db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version),
     agentPrompt: (id, withReport = false) => agentPrompt(db, known(id), { withReport }),
+    checkoutOf: (id) => known(id).root,
     analytics: () => repoAnalytics(db, repo),
     close: () => db.close(),
   }
@@ -720,6 +723,7 @@ export function safeSource(source: ReviewSource): ReviewSource {
     ...(source.overview ? { overview: () => clean(() => source.overview!()) } : {}),
     ...(source.changeMark ? { changeMark: () => source.changeMark!() } : {}),
     ...(source.agentPrompt ? { agentPrompt: (id: string, withReport?: boolean) => clean(() => source.agentPrompt!(id, withReport)) } : {}),
+    ...(source.checkoutOf ? { checkoutOf: (id: string) => source.checkoutOf!(id) } : {}),
     ...(source.analytics ? { analytics: () => clean(() => source.analytics!()) } : {}),
     close: () => source.close(),
   }

@@ -1430,7 +1430,7 @@ describe('a run, through the CLI', () => {
     expect(preview.status, preview.stderr).toBe(0)
     const json = JSON.parse(run('post', r.id, '--json').stdout)
     expect(preview.stdout).toBe([
-      `reviewkit post ${r.id} would post this comment on PR #7 in example/tasks:`, '----- begin -----', json.body.trimEnd(), '----- end -----',
+      `reviewkit post ${r.id} would post this comment on PR #7 in example/tasks:`, `----- begin ${json.token} -----`, json.body.trimEnd(), `----- end ${json.token} -----`,
       `Posting records ${json.files.join(', ')} as filed (PR comment).`, `To post exactly this, run: reviewkit post ${r.id} --confirm ${json.token}`, '',
     ].join('\n'))
     // Previewing sends nothing.

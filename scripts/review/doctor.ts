@@ -122,7 +122,8 @@ function skillCheck(installs: SkillInstall[], add: (c: Check) => void): void {
   if (stale.length) {
     add({ name: 'skill', status: 'warn', detail: `the reviewkit skill for ${names(stale)} isn't this installation's: ${stale.map((one) => one.path).join(', ')}`, fix: 're-run ./install.sh from this clone (or update the plugin), so the skill matches the reviewkit it calls' })
   } else if (current.length) {
-    add({ name: 'skill', status: 'ok', detail: `reviewkit skill for ${names(current)}${current.some((one) => one.plugin) ? ' (in the plugin)' : ''}, this version's` })
+    const missing = installs.filter((one) => one.state === 'missing')
+    add({ name: 'skill', status: 'ok', detail: `reviewkit skill for ${names(current)}${current.some((one) => one.plugin) ? ' (in the plugin)' : ''}, this version's${missing.length ? `; not installed for ${names(missing)}` : ''}` })
   } else {
     add({ name: 'skill', status: 'note', detail: 'the reviewkit skill is not installed; an agent you hand a review to runs `reviewkit guide agent` instead', fix: 'optional: ./install.sh offers it, and the plugin ships it' })
   }

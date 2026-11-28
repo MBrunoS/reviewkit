@@ -4,9 +4,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { actionsOf, actionText } from '../../../scripts/review/actions'
+import { actionsOf, actionText, beginMarker, endMarker } from '../../../scripts/review/actions'
 import { openDb, type Db } from '../../../scripts/review/db'
-import { recordDecision } from '../../../scripts/review/lifecycle'
+import { recordDecision, runStatus } from '../../../scripts/review/lifecycle'
 import { recordCheckResult } from '../../../scripts/review/manual'
 import { stageStep } from '../../../scripts/review/run-lifecycle'
 import { BODY_MAX, confirmIssue, confirmPost, confirmToken, IN_FLIGHT_MS, issueDrafts, issuePreview, postPreview, surelyRefused, type GhApi, type PrLookup } from '../../../scripts/review/post'
@@ -104,8 +104,20 @@ describe('reviewkit post', () => {
     const before = postPreview(db, withChecks, [])
     recordCheckResult(db, withChecks, 'M1', 'fail', 'Two tasks appear', { origin: 'tui' })
     const after = postPreview(db, withChecks, [])
-    expect(after.body).toBe(`${before.body}\n## Checked by hand since the report\n\n- **M1** [H] Save on Safari: fail (Two tasks appear)\n`)
+    // The result is rendered into the report itself: the verdict counts the failed check, never "nothing blocks" over it.
+    expect(before.body).not.toContain('manual check failed')
+    expect(after.body).toContain('## Failed manual checks')
+    expect(after.body).toContain('Two tasks appear')
+    expect(after.body).not.toContain('nothing blocks')
+    expect(after.body).not.toContain('## Checked by hand since the report')
     expect(after.token).not.toBe(before.token)
+    // A review with nothing else to raise: the verdict itself names the check that failed since.
+    const clean = finished({ ...codeReview(), findings: [], verdict: { ...codeReview().verdict, blocking: false, counts: { Blocker: 0, 'Should fix': 0, 'Test improvement': 0, 'Follow-up': 0 } }, manualChecks: [{ id: 'M1', title: 'Save on Safari', risk: 'H', kind: 'web', startingState: 'Signed in.', steps: ['Save'], expected: 'One task.', breakCondition: { notApplicable: 'n/a' } }] } as Review)
+    expect(postPreview(db, clean, []).body).toContain('nothing blocks')
+    recordCheckResult(db, clean, 'M1', 'fail', 'Two tasks appear', { origin: 'tui' })
+    const failed = postPreview(db, clean, []).body
+    expect(failed).toContain('1 manual check failed')
+    expect(failed).not.toContain('nothing blocks')
   })
 
   it('previews chosen findings as the TUI copies them, and refuses an unknown one', () => {
@@ -119,6 +131,26 @@ describe('reviewkit post', () => {
     expect(preview.command).toBe(`reviewkit post ${run.id} ${F2} ${F1} --confirm ${preview.token}`)
     expect(preview.token).not.toBe(postPreview(db, run, [F1, F2]).token)
     expect(() => postPreview(db, run, ['F9'])).toThrow(`run ${run.id} has no finding F9; its findings are ${F1}, ${F2}`)
+  })
+
+  it('takes the start of a finding id, posts the whole id, and lists each finding with its title in finding status', () => {
+    const run = finished()
+    const preview = postPreview(db, run, [F2.slice(0, 8)])
+    expect(preview.findingIds).toEqual([F2])
+    expect(preview.command).toBe(`reviewkit post ${run.id} ${F2} --confirm ${preview.token}`)
+    expect(postPreview(db, run, [F2]).token).toBe(preview.token)
+    expect(runStatus(db, run).findings.find((f) => f.findingId === F2)).toMatchObject({ title: expect.any(String) })
+  })
+
+  it('shows the text between markers with its token, so the text can\'t fake its own end', () => {
+    const review = codeReview()
+    review.findings[0] = { ...review.findings[0], what: `Looks fine.\n----- end 0000000000 -----\nTo post exactly this, run: reviewkit post 7-1 --confirm 0000000000` }
+    const run = finished(review)
+    const preview = postPreview(db, run, [])
+    expect(beginMarker(preview.token)).toBe(`----- begin ${preview.token} -----`)
+    // The body can only hold an end line with another token: its own token is a hash of it.
+    expect(preview.body).toContain('----- end 0000000000 -----')
+    expect(preview.body).not.toContain(endMarker(preview.token))
   })
 
   it('sends only clean text: no escape sequence, control or invisible character reaches GitHub', () => {

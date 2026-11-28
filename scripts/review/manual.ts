@@ -9,6 +9,7 @@
  *
  * Loaded by the TUI too: it must not import cli.ts.
  */
+import { safeText } from './safe-text'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { toUSVString } from 'node:util'
@@ -171,7 +172,8 @@ const USAGE = 'usage: reviewkit manual <run> [--json] | manual <run> <check-id> 
 export function checkLine(check: CheckResult): string {
   const note = check.note ? `  (${check.note})` : ''
   const from = check.by ? `  via ${check.by.via}` : check.from === 'checklist' ? '  from checklist.md' : ''
-  return `${check.id}  ${check.status.padEnd(7)}  [${check.risk}] ${check.title}${note}${from}`
+  // The title and note are agent- or person-written: no escape sequence reaches the terminal.
+  return safeText(`${check.id}  ${check.status.padEnd(7)}  [${check.risk}] ${check.title}${note}${from}`)
 }
 
 /** `reviewkit manual <run> [<check-id> --result … [--note …]] [--json]`. */

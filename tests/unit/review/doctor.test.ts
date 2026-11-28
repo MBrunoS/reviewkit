@@ -106,7 +106,7 @@ describe('the reviewkit skill (#158)', () => {
     expect(withSkills([
       { host: 'claude', path: '/plugin/skills/reviewkit', state: 'current', plugin: true },
       { host: 'codex', path: '/home/me/.agents/skills/reviewkit', state: 'missing' },
-    ]).skill).toMatchObject({ status: 'ok', detail: "reviewkit skill for Claude Code (in the plugin), this version's" })
+    ]).skill).toMatchObject({ status: 'ok', detail: "reviewkit skill for Claude Code (in the plugin), this version's; not installed for Codex" })
     const missing = withSkills([
       { host: 'claude', path: '/home/me/.claude/skills/reviewkit', state: 'missing' },
       { host: 'codex', path: '/home/me/.agents/skills/reviewkit', state: 'missing' },

@@ -39,11 +39,11 @@ exports[`report browser actions > posts a finding or the review only after showi
 ▌ ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   ↺ │  Post on PR #7 in example/tasks
   ∑ │  Records 22222222-1111-4111-8111-222222222222 as filed
-  ⚙ │  ----- begin -----
+  ⚙ │  ----- begin tok-1 -----
     │  ## Review of PR #7
     │
     │  - 22222222-1111-4111-8111-222222222222
-    │  ----- end -----
+    │  ----- end tok-1 -----
     │
     │
     │

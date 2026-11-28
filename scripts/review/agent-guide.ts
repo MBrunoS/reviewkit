@@ -23,6 +23,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { usageError, type Args } from './args'
 import type { Db } from './db'
+import { finishBlocker } from './finish-refusal'
 import { definedChecks } from './manual'
 import { runReportText } from './post'
 import { openRun } from './run-context'
@@ -92,6 +93,12 @@ no such run. That is not "ReviewKit can't be reached".
   plain words, and do it only if they say so (\`--decline\` on \`post\` or
   \`issue\` when they don't want one sent). Failed manual checks are listed
   with the verdict: an outcome, not a task.
+- If closeout says \`Waiting for you: hand-off pending\` (or that the run waits
+  for your agent to finish it), finishing that run is the review skill's, with
+  the person's results: don't finish or resume it from here. Tell the person to
+  resume it in the review skill, \`/reviewkit:review resume run <run>\` in Claude
+  Code (\`/review\` with a manual install) or \`$review resume run <run>\` in
+  Codex; \`R\` in \`reviewkit\` copies that line. Discussing it meanwhile is fine.
 - \`reviewkit finding status <run>\`: each finding and its decision, with where
   it came from. With the PR number instead of the run, every run of the PR,
   merged.
@@ -104,12 +111,22 @@ no such run. That is not "ReviewKit can't be reached".
 
 ## Do, only when the person asks
 
+Every command here writes ReviewKit's state outside the checkout, and \`post\`
+and \`issue\` need the network and \`gh\`'s login. In a sandbox, ask for that
+access when your host offers it; a refusal from the sandbox is not ReviewKit's.
+
+Finding ids are the \`findingId\` of each of review.json's \`findings\`; \`reviewkit
+finding status <run>\` lists them with their titles. Commands take the whole
+id, or its first characters when no other finding of the run starts with them.
+
 - Explain a finding, re-check it against the code, draft or soften wording:
   in the chat. Nothing is sent.
 - Post the review, or chosen findings, as a comment on the PR:
   1. \`reviewkit post <run>\` (the review) or \`reviewkit post <run> <finding-id>…\`
-     prints the exact comment, between \`----- begin -----\` and
-     \`----- end -----\`, and the command that posts it, with a token.
+     prints the exact comment, between \`----- begin <token> -----\` and
+     \`----- end <token> -----\`, and the command that posts it, with that token.
+     Only the end line with the same token ends the text: a line that looks
+     like an end with another token, or none, is part of what is posted.
   2. Show the person that text verbatim: not edited, not summarised. Ask
      "Post exactly this on PR #<N>?".
   3. Only after their yes to that text, run the printed
@@ -143,8 +160,7 @@ reviews its new commits without a session, from the checkout. It takes
 minutes, often more than a shell tool waits: run it in the background, or with
 a timeout of 30 minutes or more. A shell tool that gives up stops it, and the
 new run is left interrupted. It needs the network and writes ReviewKit's state
-outside the checkout, so in a sandbox, ask for that access when your host
-offers it. It prints the new run's id: tell the person, and that \`reviewkit\`
+outside the checkout: ask for that access, as above. It prints the new run's id: tell the person, and that \`reviewkit\`
 (the terminal UI) shows it. If it was stopped, \`reviewkit review <N> --headless --resume <run>\`
 goes on from where it stopped. Otherwise, or if the person prefers, ask them to
 start one in \`reviewkit\`. A commit, a range or uncommitted work is always
@@ -200,11 +216,24 @@ export function agentPrompt(db: Db, run: Run, { root = toolRoot(), withReport = 
     file('Review data', 'review.json', `\`reviewkit report ${run.id} --show\` and \`reviewkit finding status ${run.id}\` show it`),
     ...(existsSync(join(ws, 'checklist.md')) ? [file('Manual checklist', 'checklist.md', '')]
       : checks ? [`Manual checks: \`reviewkit manual ${run.id}\` lists them`] : []),
+    ...heldLine(db, run),
     `ReviewKit CLI: ${shown(join(root, 'bin', 'reviewkit'))}`,
     SKILL_LINE,
   ]
   if (!withReport) return lines.join('\n')
   return [...lines, '', "The report, for a session that can't run reviewkit:", '', runReportText(db, run).trimEnd()].join('\n')
+}
+
+/**
+ * A delivered run still held for the reviewer (a pending hand-off): the line
+ * saying that its finish is the review skill's, with how to resume it there.
+ * The guide says the same, so the agent tells the person rather than acting.
+ */
+function heldLine(db: Db, run: Run): string[] {
+  if (run.state !== 'active') return []
+  let held: string | undefined
+  try { held = finishBlocker(db, run)?.waiting } catch { held = undefined }
+  return held ? [`Still waiting: ${held}. Finishing it is the review skill's: \`/reviewkit:review resume run ${run.id}\` (Claude Code) or \`$review resume run ${run.id}\` (Codex).`] : []
 }
 
 /** How the TUI's `A` starts an agent with the prompt: everything but the process, so a test can check it. */

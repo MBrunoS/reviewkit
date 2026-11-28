@@ -22,6 +22,8 @@
  * `targetFindings` merges them into one review of the target, and
  * `resolvedSection` is what the posted review says it resolved.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Review } from './check-review'
 import { fingerprint, matchFindings, normalizeText } from './fingerprint'
 import { findingsOf, type Finding } from './findings'
@@ -319,6 +321,7 @@ export function recordDecision(db: Db, run: Run, findingIds: string[], status: D
       throw new Refused(`run ${run.id} has no completed report yet; file or dismiss findings at finish`)
     }
     const known = new Map([...findingsOf(db, run.key).map(snapshot), ...runFindings(db, run.key)].map((f) => [f.findingId, f]))
+    findingIds = resolveFindingIds(known.keys(), findingIds, run.id)
     const missing = findingIds.find((id) => !known.has(id))
     if (missing) throw new Refused(`no finding ${missing} in run ${run.id}`)
     const lifecycleTrack = db.prepare("SELECT track FROM finding_status WHERE run = ? AND kind = 'lifecycle' AND finding_id = ? AND status <> 'resolved'")
@@ -337,6 +340,27 @@ export interface Reopened {
   findingId: string
   /** The latest decision on the same finding in an earlier finished run of the target: undoing a newer one brings it back, as an undo does. */
   stands?: { status: Decision; run: string; findingId: string; reason?: string; dismissalKind?: ReadDismissalKind }
+  /** The decision on the same finding in a later run of the target, which is the one in force: undoing this older one doesn't open it. */
+  newer?: { status: Decision; run: string; findingId: string; reason?: string; dismissalKind?: ReadDismissalKind }
+}
+
+/** The shortest prefix of a finding id commands accept for the whole id. */
+export const ID_PREFIX_MIN = 4
+
+/**
+ * Each given finding id as the whole id it names: the id itself, or the one
+ * known id it starts (at least `ID_PREFIX_MIN` characters). An id no known one
+ * starts is left as given, for the caller's own refusal; one that starts two
+ * or more is refused, naming them.
+ */
+export function resolveFindingIds(known: Iterable<string>, given: readonly string[], runId: string): string[] {
+  const all = [...known]
+  return given.map((id) => {
+    if (all.includes(id) || id.length < ID_PREFIX_MIN) return id
+    const matches = all.filter((k) => k.startsWith(id))
+    if (matches.length > 1) throw new Refused(`${id} starts more than one finding of run ${runId}: ${matches.join(', ')}; give more of the id`)
+    return matches[0] ?? id
+  })
 }
 
 /**
@@ -356,6 +380,7 @@ export function reopenFindings(db: Db, run: Run, findingIds: string[], who: Acti
     if (!current || (current.state !== 'active' && current.state !== 'finished')) throw new Refused(`run ${run.id} is ${current?.state ?? 'missing'}`)
     if (current.state === 'active' && current.headless_lease_until !== null) throw new Refused('headless Phase A cannot reopen findings')
     const decisions = new Map(decisionsOf(db, run).map((row) => [row.finding_id, row]))
+    findingIds = resolveFindingIds(decisions.keys(), findingIds, run.id)
     const missing = findingIds.find((id) => !decisions.has(id))
     if (missing) {
       throw new Refused(`no decision on ${missing} in run ${run.id} to undo; \`reviewkit finding status ${run.pr > 0 ? run.pr : run.target}\` shows which run each decision is on`)
@@ -372,8 +397,20 @@ export function reopenFindings(db: Db, run: Run, findingIds: string[], who: Acti
         WHERE r.repo = ? AND r.pr = ? AND r.state = 'finished' AND r.seq < ? AND s.kind = 'decision' AND s.track = ?
         ORDER BY r.seq DESC, s.id DESC LIMIT 1
       `).get(run.repo, run.pr, run.seq, row.track) as StatusRow | undefined
+      // A later run's decision on the same finding is the one in force: undoing this older one changes nothing you see.
+      const later = row.track === null ? undefined : db.prepare(`
+        SELECT s.*, r.id AS run_id FROM finding_status s JOIN runs r ON r.key = s.run
+        WHERE r.repo = ? AND r.pr = ? AND r.state IN ('active', 'finished') AND r.seq > ? AND s.kind = 'decision' AND s.track = ?
+        ORDER BY r.seq DESC, s.id DESC LIMIT 1
+      `).get(run.repo, run.pr, run.seq, row.track) as StatusRow | undefined
       reopened.push({
         findingId: id,
+        ...(later ? {
+          newer: {
+            status: later.status as Decision, run: later.run_id, findingId: later.finding_id,
+            ...(later.reason ? { reason: later.reason } : {}), ...(kindOf(later) ? { dismissalKind: kindOf(later)! } : {}),
+          },
+        } : {}),
         ...(earlier ? {
           stands: {
             status: earlier.status as Decision, run: earlier.run_id, findingId: earlier.finding_id,
@@ -401,14 +438,32 @@ function decisionOrigins(db: Db): (runKey: number, findingId: string) => Decisio
 }
 
 /** Each finding of a run with its lifecycle status and the reviewer's decision. Unknown when the run predates statuses. */
+/**
+ * Each finding's title in the run's review: its stored record once finished,
+ * else the workspace's review.json. Empty when neither has titles (a
+ * Markdown-only review, a cleaned workspace).
+ */
+function findingTitles(db: Db, run: Run): Map<string, string> {
+  let findings: { findingId?: unknown; title?: unknown }[] | undefined = reviewRecordOf(db, run.key)?.review?.findings
+  if (!findings) {
+    try {
+      const read = JSON.parse(readFileSync(join(run.root, run.workspace, 'review.json'), 'utf8')) as { findings?: unknown }
+      findings = Array.isArray(read.findings) ? read.findings : undefined
+    } catch { findings = undefined }
+  }
+  return new Map((findings ?? []).flatMap((f) => typeof f?.findingId === 'string' && typeof f.title === 'string' && f.title ? [[f.findingId, f.title] as const] : []))
+}
+
 export function runStatus(db: Db, run: Run) {
   const tracked = (db.prepare('SELECT findings_tracked_at FROM runs WHERE key = ?').get(run.key) as { findings_tracked_at: string | null }).findings_tracked_at !== null
   const rows = allRows<StatusRow>(db.prepare('SELECT * FROM finding_status WHERE run = ? ORDER BY id'), run.key)
   const lifecycle = new Map(rows.filter((r) => r.kind === 'lifecycle' && r.status !== 'resolved').map((r) => [r.finding_id, r.status]))
   const decision = new Map(rows.filter((r) => r.kind === 'decision').map((r) => [r.finding_id, r]))
   const origin = decisionOrigins(db)
+  const titles = findingTitles(db, run)
   const findings = runFindings(db, run.key).map((f) => ({
     ...f,
+    ...(titles.get(f.findingId) ? { title: titles.get(f.findingId)! } : {}),
     status: (tracked ? lifecycle.get(f.findingId) ?? 'unknown' : 'unknown') as Status,
     decision: decision.get(f.findingId)?.status ?? null,
     ...(decision.has(f.findingId) && origin(run.key, f.findingId) ? { decidedBy: origin(run.key, f.findingId)! } : {}),

@@ -131,7 +131,7 @@ describe('report browser actions', () => {
     const shown = await press('p')
     expect(previewed).toEqual([{ kind: 'post', run: '7-1', findingIds: ['22222222-1111-4111-8111-222222222222'] }])
     expect(shown).toContain('Post on PR #7 in example/tasks')
-    expect(shown).toContain('----- begin -----')
+    expect(shown).toContain('----- begin tok-1 -----')
     expect(shown).toContain('- 22222222-1111-4111-8111-222222222222')
     expect(shown).toContain('Post exactly this? y post')
     fits(shown, size)

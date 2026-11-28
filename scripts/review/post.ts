@@ -25,14 +25,14 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { usageError, type Args } from './args'
-import { actionOrigin, actionsOf, actionWithToken, deleteAction, recordAction, updateActionDetail, type ActionOrigin, type RunAction } from './actions'
+import { actionOrigin, beginMarker, endMarker, actionsOf, actionWithToken, deleteAction, recordAction, updateActionDetail, type ActionOrigin, type RunAction } from './actions'
 import { completeSpec, subjectLabel, type Review } from './check-review'
 import { transaction, type Db } from './db'
 import { reviewOfRun } from './delivery'
 import { findingText } from './finding-text'
 import { findingsOf } from './findings'
-import { recordDecision, resolvedSection, runFindings } from './lifecycle'
-import { checkResults } from './manual'
+import { recordDecision, resolvedSection, resolveFindingIds, runFindings } from './lifecycle'
+import { checkResults, withRecorded } from './manual'
 import { escapeInline } from './markdown'
 import { git, gh, ProcError } from './proc'
 import { profileOf } from './profiles'
@@ -145,13 +145,15 @@ function assertActionable(db: Db, run: Run, what: string): Run['state'] {
  * finished run's stored review (what `report --show` prints), else the
  * workspace's review.json, else a pre-v0.7 draft's report.md.
  */
-function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review?: Review } {
+function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review?: Review; recordedIn?: boolean } {
   if (state === 'finished') {
     const record = reviewRecordOf(db, run.key)
-    const text = record && renderRecord(record)
+    const stored = record?.review && completeSpec(record.review.specVersion) ? record.review : undefined
+    // A result recorded since the report is rendered into it: its verdict never says "nothing blocks" over a check that failed since.
+    const review = stored && recordedInto(db, run, stored)
+    const text = review ? renderReview(review) : record && renderRecord(record)
     if (text === undefined) throw new Refused(`no finished report stored for run ${run.id}`)
-    const review = record?.review && completeSpec(record.review.specVersion) ? record.review : undefined
-    return { text, ...(review ? { review } : {}) }
+    return { text, ...(review ? { review, recordedIn: true } : {}) }
   }
   const ws = join(run.root, run.workspace)
   const legacy = join(ws, 'report.md')
@@ -162,7 +164,8 @@ function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review
     } catch (error) {
       throw new Refused(`run ${run.id}'s review.json can't be sent: ${(error as Error).message.split('\n')[0]}`)
     }
-    return { text: renderReview(review), review }
+    const merged = recordedInto(db, { ...run, state }, review)
+    return { text: renderReview(merged), review: merged, recordedIn: true }
   }
   if (existsSync(legacy)) return { text: readFileSync(legacy, 'utf8') }
   throw new Refused(`run ${run.id} has no report to send`)
@@ -175,6 +178,11 @@ function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review
  */
 export function runReportText(db: Db, run: Run): string {
   return reportOf(db, run, assertActionable(db, run, 'hand its report on')).text
+}
+
+/** `review` with the manual check results recorded since its report in place of its own (`withRecorded`). */
+function recordedInto(db: Db, run: Run, review: Review): Review {
+  return review.manualChecks?.length ? { ...review, manualChecks: withRecorded(db, run, review.manualChecks) } : review
 }
 
 /** Whether review.json is an export from before complete reviews (v0.7): its draft is report.md, as the finish skill posts it. */
@@ -228,8 +236,8 @@ export interface PostPreview {
 export function postPreview(db: Db, run: Run, findingIds: readonly string[], lookup: PrLookup = ghPrUrl): PostPreview {
   if (run.pr <= 0) throw new Refused(`run ${run.id} reviewed ${run.target.split('-')[0] === 'uncommitted' ? 'uncommitted work' : `a ${run.target.split('-')[0]}`}; there's no PR to post on`)
   const state = assertActionable(db, run, 'post')
-  const { text, review } = reportOf(db, run, state)
-  const chosen = [...new Set(findingIds)]
+  const { text, review, recordedIn } = reportOf(db, run, state)
+  let chosen = [...new Set(findingIds)]
   const codeFindings = profileOf(run).codeFindings
   let body: string
   let shown: string[]
@@ -237,6 +245,7 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
     if (!review) throw new Refused(`run ${run.id}'s review predates complete reviews: post the whole report (reviewkit post ${run.id})`)
     if (!review.findings.length) throw new Refused(`run ${run.id} has no findings to post on their own: post the whole report (reviewkit post ${run.id})`)
     const byId = new Map(review.findings.map((finding) => [finding.findingId, finding]))
+    chosen = [...new Set(resolveFindingIds(byId.keys(), chosen, run.id))]
     const missing = chosen.filter((id) => !byId.has(id))
     if (missing.length) throw new Refused(`run ${run.id} has no finding ${ids(missing)}; its findings are ${ids([...byId.keys()])}`)
     body = [`## ReviewKit: ${subjectLabel(review.subject)}, run ${run.id}${review.title ? `: ${plain(review.title)}` : ''}`, '', ...chosen.map((id) => findingText(byId.get(id)!)), ''].join('\n')
@@ -244,7 +253,7 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
   } else {
     // The Usage line is for the reviewer: it isn't posted.
     const report = text.split('\n').filter((line) => !line.startsWith('Usage: ')).join('\n').trimEnd()
-    body = `${report}\n${resolvedSection(db, { ...run, state })}${recordedChecks(db, run, state)}`
+    body = `${report}\n${resolvedSection(db, { ...run, state })}${recordedIn ? '' : recordedChecks(db, run, state)}`
     shown = !codeFindings ? [] : review ? review.findings.map((finding) => finding.findingId)
       : [...new Set([...findingsOf(db, run.key), ...runFindings(db, run.key)].map((finding) => finding.findingId))]
   }
@@ -609,7 +618,8 @@ export function confirmIssue(db: Db, run: Run, name: string, token: string, who:
 const POST_USAGE = 'usage: reviewkit post <run> [<finding-id>…] [--confirm <token> | --decline] [--json]'
 const ISSUE_USAGE = 'usage: reviewkit issue <run> [<draft>] [--confirm <token> | --decline] [--json]'
 
-const between = (body: string) => ['----- begin -----', body.trimEnd(), '----- end -----']
+/** The exact text between markers that carry its token (`beginMarker`, `endMarker`). */
+const between = (body: string, token: string) => [beginMarker(token), body.trimEnd(), endMarker(token)]
 
 function refusedAs(command: string, error: unknown): void {
   if (!(error instanceof Refused)) throw error
@@ -645,7 +655,7 @@ export function postMain({ positionals, values }: Args): void {
     if (json) return console.log(JSON.stringify(preview, null, 2))
     console.log([
       `reviewkit post ${run.id}${preview.findingIds.map((f) => ` ${f}`).join('')} would post this comment on PR #${run.pr} in ${preview.repository}:`,
-      ...between(preview.body),
+      ...between(preview.body, preview.token),
       ...(preview.files.length ? [`Posting records ${ids(preview.files)} as filed (PR comment).`] : []),
       `To post exactly this, run: ${preview.command}`,
     ].join('\n'))
@@ -674,7 +684,7 @@ export function issueMain({ positionals, values }: Args): void {
       const open = drafts.filter((draft) => !draft.filed && !draft.declined).length
       console.log(`run ${run.id}: ${drafts.length} issue draft${drafts.length === 1 ? '' : 's'}, ${open} not filed`)
       for (const draft of drafts) {
-        console.log(`  ${draft.name}  ${safeText(draft.title)}${draft.findingIds.length ? `  (${ids(draft.findingIds)})` : ''}${draft.filed ? `  filed: ${draft.filed}` : draft.declined ? '  declined' : ''}`)
+        console.log(`  ${draft.name}  ${safeText(draft.title)}${draft.findingIds.length ? `  (${ids(draft.findingIds)})` : ''}${draft.filed ? `  filed: ${safeText(draft.filed)}` : draft.declined ? '  declined' : ''}`)
       }
       return
     }
@@ -687,7 +697,7 @@ export function issueMain({ positionals, values }: Args): void {
     console.log([
       `reviewkit issue ${run.id} ${name} would file this issue in ${preview.repository}, ${preview.label ? `with the label ${preview.label}` : `without a label (it has no ${ISSUE_LABEL} label, and none is created)`}:`,
       `Title: ${preview.title}`,
-      ...between(preview.body),
+      ...between(preview.body, preview.token),
       ...(preview.files.length ? [`Filing records ${ids(preview.files)} as filed there.`] : []),
       `To file exactly this, run: ${preview.command}`,
     ].join('\n'))
