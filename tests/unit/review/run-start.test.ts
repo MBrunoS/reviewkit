@@ -592,6 +592,8 @@ describe('run start for a headless review', () => {
     const setPr = mockGh()
     // An agent that does nothing: the launcher's run start is what this pins.
     writeFileSync(join(repo, 'tools', 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    // In CI, a headless review needs an API key (#161); this fixture's agent takes any.
+    env.ANTHROPIC_API_KEY = 'fixture-key'
     setPr(commit('Save one task', { 'src/task.ts': edit(BASE_FILES['src/task.ts'], [3]) }))
     command('review', '7', '--headless', '--host', 'claude', '--json')
     record('7-1')
