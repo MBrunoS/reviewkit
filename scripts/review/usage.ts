@@ -9,7 +9,9 @@
  *   add --record to save the breakdown and known gaps
  *
  * Collection reads host logs and saves aggregate counts without retaining
- * transcripts: logs.ts finds and parses them, attribution.ts decides which
+ * transcripts in the database (the log cache, log-cache.ts, keeps the parsed
+ * prompts, calls and counts per log, so the next read parses only what was
+ * appended): logs.ts finds and parses them, attribution.ts decides which
  * calls belong to the review and to which stage, and usage-format.ts writes
  * the result.
  */
@@ -25,8 +27,8 @@ import { getRun, runsOf, stagesOf, type Run } from './run-records'
 import { recordUsage, runEstimateOf, saveUsageCollection, usageCollectionOf, usageHistory, usageOf } from './history'
 import { isStoredLevel, type InputEstimate, type StoredLevel } from './depth'
 import { knownModel } from './verification'
-import { addTokens, inputOf, noTokens, readStreams, type Tokens } from './logs'
-import { stemOf, summarize, type Stem, type UsageRow, type UsageSummary } from './attribution'
+import { addTokens, inputOf, noTokens, readLogs, type Tokens } from './logs'
+import { attribute, stemOf, type Stem, type UsageRow, type UsageSummary } from './attribution'
 import { formatLine, formatTable } from './usage-format'
 
 export interface UsageCollection {
@@ -36,15 +38,27 @@ export interface UsageCollection {
   phase?: 'draft' | 'closeout'
   summary: UsageSummary | null
   gaps: string[]
+  /**
+   * Lines of host logs no accessor recognised (logs.ts): in the review's own
+   * logs (with any of its conversations' logs that gave nothing), plus those in
+   * logs that gave nothing and can't be tied to any conversation; or, when no
+   * review was found, in every log read.
+   */
+  unrecognisedLines?: number
 }
+
+export const UNRECOGNISED_IN_REVIEW = "Some lines of this review's host logs are in a shape ReviewKit doesn't recognise, so some usage may be missing."
+export const UNRECOGNISED_IN_LOGS = "Some of this repository's recent host logs are in a shape ReviewKit doesn't recognise; if they hold this review, its usage is missing."
+
 
 export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): UsageCollection {
   let summary: UsageSummary | null
+  let unrecognised: { review: number; unlinked: number; all: number }
   const collectedAt = new Date().toISOString()
   const finish = stages.find(({ stage }) => stage === 'finish')
   const phase = run.state === 'finished' || finish?.startedAt ? 'closeout' : 'draft'
   try {
-    summary = readUsage(run.root, stemOf(run), run)
+    ({ summary, unrecognised } = readUsage(run.root, stemOf(run), run))
   } catch (error) {
     if (!(error as NodeJS.ErrnoException).code) throw error
     return { schema: 1, collectedAt, phase, summary: null, gaps: ['Host logs could not be read.'] }
@@ -64,7 +78,15 @@ export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): 
       gaps.push('Collection may omit calls after the closeout snapshot.')
     }
   }
-  return { schema: 1, collectedAt, phase, summary: summary?.rows.length ? summary : null, gaps }
+  // A host that changed its log format shows here, not as silent zeros (logs.ts):
+  // counted in the review's own logs, or in all of them when none held it.
+  const found = !!summary?.rows.length
+  // A log that gave nothing and can't be tied to the review may be the review's
+  // in a format we don't read: better a gap too many than a silent zero.
+  if (found && unrecognised.review) gaps.push(UNRECOGNISED_IN_REVIEW)
+  if (found ? unrecognised.unlinked : unrecognised.all) gaps.push(UNRECOGNISED_IN_LOGS)
+  const lines = found ? unrecognised.review + unrecognised.unlinked : unrecognised.all
+  return { schema: 1, collectedAt, phase, summary: found ? summary : null, gaps, ...(lines ? { unrecognisedLines: lines } : {}) }
 }
 
 export function recordCollection(
@@ -115,8 +137,11 @@ export function preferStored(stored: UsageCollection | undefined, live: UsageCol
   })
 }
 
-function readUsage(root: string, pr: Stem, run?: Run): UsageSummary | null {
-  return summarize(readStreams(root, run), pr, run?.createdAt, run)
+function readUsage(root: string, pr: Stem, run?: Run): { summary: UsageSummary | null; unrecognised: { review: number; unlinked: number; all: number } } {
+  const logs = readLogs(root, run)
+  const found = attribute(logs.streams, pr, run?.createdAt, run)
+  const { linked, unlinked } = found ? logs.unrecognisedFor(found.streams) : { linked: 0, unlinked: 0 }
+  return { summary: found?.summary ?? null, unrecognised: { review: linked, unlinked, all: logs.unrecognised } }
 }
 
 /** The command, run by cli.ts with its arguments already parsed. */
@@ -144,12 +169,13 @@ export function main({ positionals, values }: Args): void {
   const stored = run ? usageCollectionOf(db, run.key) : undefined
   const collection = run && live && values.record ? recordCollection(db, run, live, { diffBytes: workspace?.diffBytes })
     : live && preferStored(stored, live) ? stored : live
-  const summary = run ? collection?.summary : readUsage(root, pr)
+  const summary = run ? collection?.summary : readUsage(root, pr).summary
   const fromRecord = collection !== undefined && collection !== live
   const estimate = run ? runEstimateOf(db, run.key) : undefined
   if (values.json && collection) {
     console.log(JSON.stringify({
-      ...summary, collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps },
+      ...summary, collection: { collectedAt: collection.collectedAt, available: !!summary, fromRecord, gaps: collection.gaps,
+        ...(collection.unrecognisedLines ? { unrecognisedLines: collection.unrecognisedLines } : {}) },
       ...(estimate && { estimate }),
     }, null, 2))
     if (!summary) process.exitCode = 1

@@ -1,6 +1,0 @@
-interface:
-  display_name: "Review: full PR review"
-  short_description: "Plan, explain and audit a PR, then merge it into one short report"
-  default_prompt: "Run the review-pr skill for PR <number>."
-policy:
-  allow_implicit_invocation: false

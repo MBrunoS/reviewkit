@@ -7,12 +7,16 @@ import {
 import { mergedTitle, raisedText, resolvedText, runDate, runSeq, runState, waitsForYou, type MergedLike } from '../model'
 import { C, CHECK_GLYPH, GLYPH, MUTED, OUTCOME_GLYPH, riskTone, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { runLevelText } from '../history'
-import type { RunSummary } from '../source'
+import type { RunActivity, RunSummary } from '../source'
 import { Badge } from './Pane'
 import type { Detail, Section } from './List'
 
 export const markText = (mark: Mark | undefined): string =>
   !mark ? '' : mark.decision === 'filed' ? 'filed' : `dismissed${mark.kind ? `: ${mark.kind}` : ''}`
+
+/** The Decision row of a finding's details: the decision, its reason, then who recorded it and when. */
+const decisionText = (mark: Mark): string =>
+  `${markText(mark)}${mark.reason ? ` (${mark.reason})` : ''}${mark.by ? ` · via ${mark.by.via} · ${runDate(mark.by.at)}` : ''}`
 
 function findingDetails(finding: ReviewFinding, mark: Mark | undefined): Detail[] {
   const at = locationOf(finding)
@@ -25,7 +29,7 @@ function findingDetails(finding: ReviewFinding, mark: Mark | undefined): Detail[
     ...(finding.reason ? [{ label: 'Why', text: finding.reason }] : []),
     ...(finding.fix ? [{ label: 'Fix', text: finding.fix, color: TONE.good }] : []),
     ...(verification ? [{ label: 'Verified', text: `${verification.outcome}${verification.reason ? `: ${verification.reason}` : ''}` }] : []),
-    ...(mark ? [{ label: 'Decision', text: `${markText(mark)}${mark.reason ? ` (${mark.reason})` : ''}` }] : []),
+    ...(mark ? [{ label: 'Decision', text: decisionText(mark) }] : []),
   ]
 }
 
@@ -137,7 +141,8 @@ export function handoffSections(review: Review): Section[] {
           ...('notApplicable' in check.breakCondition
             ? [{ label: 'Break it', text: `n/a: ${check.breakCondition.notApplicable}` }]
             : [{ label: 'Break it', text: `${check.breakCondition.steps.join('; ')} → ${check.breakCondition.expected}` }]),
-          ...(check.result?.notes ? [{ label: 'Result', text: `${check.result.status}: ${check.result.notes}${check.result.checkedBy ? ` (${check.result.checkedBy})` : ''}` }] : []),
+          ...(check.result?.notes || check.result?.checkedBy
+            ? [{ label: 'Result', text: `${check.result.status}${check.result.notes ? `: ${check.result.notes}` : ''}${check.result.checkedBy ? ` (${check.result.checkedBy})` : ''}` }] : []),
         ],
       })),
     },
@@ -147,11 +152,18 @@ export function handoffSections(review: Review): Section[] {
 /** A merged finding's decision, as a mark: the reviewer's latest decision on it, on whichever run it was recorded. */
 export const mergedMark = (finding: MergedLike): Mark | undefined =>
   finding.decision && (finding.decision.status === 'filed' || finding.decision.status === 'dismissed')
-    ? { decision: finding.decision.status, ...(finding.decision.dismissalKind ? { kind: finding.decision.dismissalKind } : {}), ...(finding.decision.reason ? { reason: finding.decision.reason } : {}) }
+    ? {
+      decision: finding.decision.status, ...(finding.decision.dismissalKind ? { kind: finding.decision.dismissalKind } : {}),
+      ...(finding.decision.reason ? { reason: finding.decision.reason } : {}), ...(finding.decision.by ? { by: finding.decision.by } : {}),
+    }
     : undefined
 
-/** A merged finding's row id: unique even for a finding resolved and then raised again, which is listed twice. */
-export const mergedId = (finding: MergedLike, index: number): string => `${index}:${finding.lastRaised.id}:${finding.findingId}`
+/**
+ * A merged finding's row id: unique even for a finding resolved and then
+ * raised again, which is listed twice (once per run that last raised it), and
+ * the same across reloads, so the cursor follows the finding, not its place.
+ */
+export const mergedId = (finding: MergedLike): string => `${finding.track}:${finding.lastRaised.id}:${finding.findingId}`
 
 /** What a merged finding says in full: its details from the run that last raised it (or its snapshot), then where it came from and where it stands. */
 export function mergedDetails(finding: MergedLike): Detail[] {
@@ -160,7 +172,7 @@ export function mergedDetails(finding: MergedLike): Detail[] {
     ...(finding.path ? [{ label: 'Where', text: `${finding.path}:${finding.startLine ?? 1}${finding.quote ? `  "${finding.quote}"` : ''}` }] : []),
     ...(finding.evidence ? [{ label: 'Evidence', text: finding.evidence }] : []),
     { label: 'Rule', text: finding.rule },
-    ...(mark ? [{ label: 'Decision', text: `${markText(mark)}${mark.reason ? ` (${mark.reason})` : ''}` }] : []),
+    ...(mark ? [{ label: 'Decision', text: decisionText(mark) }] : []),
   ]
   return [
     ...own,
@@ -188,7 +200,7 @@ export function mergedSections(findings: MergedLike[], width: number, { sources 
     const label = also && detail ? `${detail.category}: ${title}` : title
     const source = resolved ? resolvedText(finding) : raisedText(finding, true)
     return {
-      id: mergedId(finding, index),
+      id: mergedId(finding),
       title,
       location: at,
       search: [title, finding.rule, detail?.category, at?.path, detail?.evidence.text ?? finding.evidence, detail?.fix, source, finding.status],
@@ -249,6 +261,9 @@ export function runSections(runs: RunSummary[], stagesOf: string | undefined): S
           { label: 'Started', text: runDate(run.createdAt) },
           ...(run.finishedAt ? [{ label: 'Finished', text: runDate(run.finishedAt) }] : []),
           ...(findings ? [{ label: 'Findings', text: findings }] : []),
+          // What was done to it after its report, newest first, and where from (#158).
+          ...[...('activity' in run ? (run as RunSummary & { activity?: RunActivity[] }).activity ?? [] : [])].reverse()
+            .map((one, i) => ({ label: i ? '' : 'Activity', text: `${one.text} · via ${one.via} · ${runDate(one.at)}` })),
           { label: '', text: 'enter shows its stages' },
         ],
       }

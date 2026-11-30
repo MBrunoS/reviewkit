@@ -7,8 +7,10 @@ import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { renderReport } from '../../../scripts/review/report'
 import { FINISH_REASON, finishRefusal, finishRun } from '../../../scripts/review/run-finish'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
-import { getRun, stagesOf, type Run } from '../../../scripts/review/run-records'
+import { getRun, reviewRecordOf, stagesOf, type Run } from '../../../scripts/review/run-records'
 import { Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { recordCheckResult } from '../../../scripts/review/manual'
+import { openTasks } from '../../../scripts/review/finish-refusal'
 import { lastFinished, saveUsageCollection, usageCollectionOf } from '../../../scripts/review/history'
 import type { UsageCollection } from '../../../scripts/review/usage'
 
@@ -80,7 +82,8 @@ describe('run finish', () => {
   it('is a user command, so the TUI may offer it', () => {
     expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run finish')).toMatchObject({ audience: 'user', usage: 'run finish <run>' })
     expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run cancel')).toMatchObject({ audience: 'user' })
-    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')).toMatchObject({ audience: 'agent' })
+    // Nothing hands a run back to an agent session any more (#158).
+    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')).toBeUndefined()
   })
 
   it('finishes a delivered run that needs no one: final report, finding statuses, finish done with its reason, and it becomes the baseline', () => {
@@ -125,13 +128,14 @@ describe('run finish', () => {
 
   it('refuses, in one line, while the review is not delivered or something runs or waits', () => {
     const early = delivered({ report: false })
-    expect(refusalOf(early)).toBe(`run ${early.id} has no finished report yet; resume it in your agent, or cancel it`)
+    expect(refusalOf(early)).toBe(`run ${early.id} has no finished report yet; cancel it with \`reviewkit run cancel ${early.id}\``)
     const confirming = delivered({ report: false, coordinatorSession: SESSION, waitingFor: 'confirmation' })
     expect(refusalOf(confirming)).toMatch(/waiting for its estimate to be confirmed/)
+    // A pending hand-off no longer keeps a run open (#158): only one still running does.
     const handoff = delivered({ handoff: 'pending' })
-    expect(refusalOf(handoff)).toBe(`run ${handoff.id}'s hand-off is pending; it needs the reviewer, so finish it in your agent`)
+    expect(refusalOf(handoff)).toBeUndefined()
     stageStep(db, handoff.key, 'begin', 'handoff')
-    expect(refusalOf(handoff)).toBe(`handoff is still running in run ${handoff.id}; let the session finish it, or cancel the run`)
+    expect(refusalOf(handoff)).toBe(`handoff is still running in run ${handoff.id}; let it finish, or cancel the run`)
     const begun = delivered()
     stageStep(db, begun.key, 'begin', 'finish')
     expect(refusalOf(begun)).toMatch(/finish is still running/)
@@ -141,39 +145,71 @@ describe('run finish', () => {
     // A lease that ran out means the launcher stopped: nothing will publish, so waiting is the wrong advice.
     const lapsed = delivered()
     db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, lapsed.key)
-    expect(refusalOf(lapsed)).toBe(`run ${lapsed.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it`)
+    expect(refusalOf(lapsed)).toBe(`run ${lapsed.id}'s headless launcher stopped before it published its draft, so the run was interrupted; cancel it with \`reviewkit run cancel ${lapsed.id}\``)
     const cancelled = delivered()
     db.prepare("UPDATE runs SET state = 'abandoned', disposition = 'cancelled' WHERE key = ?").run(cancelled.key)
     expect(refusalOf(cancelled)).toBe(`run ${cancelled.id} is abandoned (cancelled); only an active run can be finished`)
   })
 
-  it('refuses while the workspace still needs the reviewer: a pending hand-off, a check without a result, a failed check, an unfiled draft', () => {
+  it('finishes what a session would have waited on, saying what was left undone (#158)', () => {
     const pendingLine = delivered({ prose: { trivial: 'Trivial: sets the value to 1.', header: '**Hand-off:** pending, 1 check for the reviewer' } })
-    expect(refusalOf(pendingLine)).toBe(`run ${pendingLine.id}'s hand-off is pending; give your agent the checklist results`)
+    expect(refusalOf(pendingLine)).toBeUndefined()
+    const { undone } = finish(pendingLine)
+    expect(undone).toBe('hand-off pending')
+    expect(stagesOf(db, pendingLine.key).find(({ stage }) => stage === 'finish')).toMatchObject({ state: 'done', reason: `${FINISH_REASON}; left undone: hand-off pending` })
+    expect(readFileSync(join(repoDir, pendingLine.workspace, 'report-prose.json'), 'utf8')).toContain("**Hand-off:** not done: the run was finished before the reviewer's results came in")
 
+    const handoff = delivered({ handoff: 'pending' })
+    expect(finish(handoff).undone).toBe('handoff pending')
+    expect(stagesOf(db, handoff.key).find(({ stage }) => stage === 'handoff')).toMatchObject({ state: 'skipped' })
+
+    // An unreadable report can't be finished: the final render says why.
+    const unreadable = delivered()
+    writeFileSync(join(repoDir, unreadable.workspace, 'report-prose.json'), '{')
+    expect(refusalOf(unreadable)).toBeUndefined()
+    expect(() => finish(unreadable)).toThrow(/the final report doesn't render/)
+    expect(getRun(db, repo, unreadable.id)!.state).toBe('active')
+  })
+
+  it('finishes with the person’s later tasks open: a check without a result, a failed check, an unfiled draft (#158)', () => {
     const summary = 'Trivial: sets the value to 1.'
     const unchecked = delivered({ prose: { trivial: summary, manualChecks: [CHECK] } })
-    expect(refusalOf(unchecked)).toBe('manual check M1 has no result; record pass or skip in checklist.md, or finish it in your agent')
-    expect(() => finish(unchecked)).toThrow('manual check M1 has no result')
-    expect(getRun(db, repo, unchecked.id)!.state).toBe('active')
-
+    expect(refusalOf(unchecked)).toBeUndefined()
     const failed = delivered({ prose: { trivial: summary, manualChecks: [{ ...CHECK, result: { status: 'fail', notes: 'Two tasks appeared.' } }] } })
-    expect(refusalOf(failed)).toMatch(/^manual check M1 failed; your agent turns a failure into a finding/)
-
-    const passed = delivered({ prose: { trivial: summary, manualChecks: [{ ...CHECK, result: { status: 'pass', notes: 'One task.' } }] } })
-    expect(refusalOf(passed)).toBeUndefined()
-
+    expect(refusalOf(failed)).toBeUndefined()
     const drafted = delivered()
     const issues = join(repoDir, drafted.workspace, 'issues')
     mkdirSync(issues)
     writeFileSync(join(issues, 'retry.md'), 'Retries duplicate tasks\n\nBody.\n')
-    expect(refusalOf(drafted)).toBe(`run ${drafted.id} has 1 unfiled issue draft (retry.md); your agent offers to file them`)
-    writeFileSync(join(issues, 'retry.md'), 'Retries duplicate tasks\n\nBody.\nFiled: https://github.com/example/values/issues/9\n')
     expect(refusalOf(drafted)).toBeUndefined()
+    finish(drafted)
+    expect(getRun(db, repo, drafted.id)!.state).toBe('finished')
+    // The draft stays, and the finished run lists it.
+    expect(openTasks(db, getRun(db, repo, drafted.id)!)).toMatchObject({ drafts: ['retry.md'] })
+  })
 
-    const unreadable = delivered()
-    writeFileSync(join(repoDir, unreadable.workspace, 'report-prose.json'), '{')
-    expect(refusalOf(unreadable)).toMatch(/report-prose.json can't be read, so ReviewKit can't tell whether it still needs you/)
+  it('writes a result recorded with `reviewkit manual` before the finish into the final report (#158)', () => {
+    const unchecked = delivered({ prose: { trivial: 'Trivial: sets the value to 1.', manualChecks: [CHECK] } })
+    recordCheckResult(db, unchecked, 'M1', 'fail', 'Two tasks appeared.', { origin: 'cli' })
+    recordCheckResult(db, unchecked, 'M1', 'pass', undefined, { origin: 'agent', host: 'codex' })
+    // The final render writes the result, so the stored review and its files don't call M1 pending.
+    finish(unchecked)
+    expect(reviewRecordOf(db, unchecked.key)?.review?.manualChecks?.[0].result).toEqual({ status: 'pass', notes: '', checkedBy: 'via Codex' })
+    const ws = join(repoDir, unchecked.workspace)
+    expect((JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8')) as { manualChecks: { result: unknown }[] }).manualChecks[0].result).toMatchObject({ status: 'pass' })
+    if (existsSync(join(ws, 'checklist.md'))) expect(readFileSync(join(ws, 'checklist.md'), 'utf8')).toMatch(/\*\*Result:\*\* pass/)
+    expect(openTasks(db, getRun(db, repo, unchecked.id)!)).toEqual({ checks: [], failed: [], drafts: [], post: false })
+  })
+
+  it('takes a result recorded after the finish, and the run lists the check as done', () => {
+    const later = delivered({ prose: { trivial: 'Trivial: sets the value to 1.', manualChecks: [CHECK] } })
+    finish(later)
+    const finished = getRun(db, repo, later.id)!
+    expect(openTasks(db, finished)).toMatchObject({ checks: ['M1'] })
+    recordCheckResult(db, finished, 'M1', 'fail', 'Two tasks appeared.', { origin: 'cli' })
+    expect(openTasks(db, finished)).toMatchObject({ checks: [], failed: ['M1'] })
+    recordCheckResult(db, finished, 'M1', 'skip', undefined, { origin: 'cli' })
+    expect(openTasks(db, finished)).toMatchObject({ checks: [], failed: [] })
   })
 
   it('changes nothing when the final render fails', () => {

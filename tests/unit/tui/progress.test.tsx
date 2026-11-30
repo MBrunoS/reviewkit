@@ -13,7 +13,8 @@ import { openDb } from '../../../scripts/review/db'
 import type { Run } from '../../../scripts/review/run-records'
 import { abandonRun } from '../../../scripts/review/run-lifecycle'
 import { App, type Size } from '../../../scripts/tui/app'
-import { duration } from '../../../scripts/tui/progress'
+import { attemptsMs, duration, timingSuffix } from '../../../scripts/tui/progress'
+import { recordSpans } from '../../../scripts/review/timings'
 import { PROGRESS_ACTIONS } from '../../../scripts/tui/screens/RunProgress'
 import { initialRun, openSource, type ReviewSource } from '../../../scripts/tui/source'
 import { codeReview, flat, INJECTED, paneText, PAYLOADS } from './fixtures'
@@ -151,7 +152,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     view.close()
   })
 
-  it('shows a budget checkpoint read-only, with who answers it and the command that records it', async () => {
+  it('shows a budget checkpoint read-only, with the commands that answer it', async () => {
     const run = seedActive(dbFile, root, { level: 'deep', tokens: 500_000 })
     for (const stage of ['plan', 'explain', 'audit'] as const) {
       step(dbFile, run, 'begin', stage)
@@ -380,8 +381,10 @@ describe('polling', () => {
     const polls = view.progress.mock.calls.length
     await view.tick(5)
     expect(view.progress.mock.calls.length).toBe(polls)
-    expect(vi.getTimerCount()).toBe(0)
+    // Only the review's watch for changes from other processes is left (#158): one interval.
+    expect(vi.getTimerCount()).toBe(1)
     view.close()
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('keeps the last good read on screen when a read fails, and shows why', async () => {
@@ -422,7 +425,7 @@ describe('the budget, as checkpoint() checks it', () => {
     view.close()
   })
 
-  it('shows the checkpoint while a stage runs too, as next and work ask on their next call', async () => {
+  it('shows the checkpoint while a stage runs too, as next and work find it', async () => {
     const run = seedActive(dbFile, root, { level: 'deep', tokens: 1000 })
     step(dbFile, run, 'begin', 'plan')
     const view = watch(run, SIZES[0], 5000)
@@ -430,33 +433,33 @@ describe('the budget, as checkpoint() checks it', () => {
     const running = await view.tick()
     // The headline keeps the running stage; the box says when the agent asks.
     expect(running).toContain('▶ Running plan')
-    expect(paneText(running)).toContain('~5k of 1k input tokens · budget spent; the agent asks at its next `next` or `work` call')
+    expect(paneText(running)).toContain('~5k of 1k input tokens · budget spent; optional work waits for your answer')
     expect(running).toContain('Budget checkpoint: spent with optional work left (execute, nearby)')
     step(dbFile, run, 'done', 'plan')
     const between = await view.tick()
-    expect(between).toContain('! Budget checkpoint: the agent asks you before optional work')
+    expect(between).toContain('! Budget checkpoint: optional work waits for your answer')
     view.close()
   })
 })
 
-describe('a run no agent has picked up', () => {
-  it('says at once that nothing runs it and how to resume it, and stops saying so once a stage begins', async () => {
+describe('a run nothing runs', () => {
+  it('says at once that nothing runs it and what runs a review (#161), and stops saying so once a stage begins', async () => {
     const run = seedActive(dbFile, root)
     const view = watch(run, SIZES[0])
     await view.start()
     const idle = await view.tick()
-    expect(idle).toContain('Not started: no agent is running this review yet')
+    expect(idle).toContain('Not started: nothing runs this review')
     const text = flat(paneText(idle))
-    expect(text).toContain('No agent session has picked this run up, so no stage will start')
-    expect(text).toContain(`/reviewkit:review resume run ${run.id}`)
-    expect(text).toContain(`$review resume run ${run.id}`)
+    expect(text).toContain('Nothing runs this review, so no stage will start')
+    expect(text).toContain(`reviewkit review ${run.pr} --headless`)
+    expect(text).not.toContain('resume run')
     // Never the two-hour "may have stopped": no session ever ran it.
     later(3 * 60 * 60)
     expect(await view.tick()).not.toContain('Nothing has happened')
     step(dbFile, run, 'begin', 'plan')
     const running = await view.tick()
     expect(running).toContain('▶ Running plan')
-    expect(running).not.toContain('No agent session has picked this run up')
+    expect(running).not.toContain('Nothing runs this review')
     view.close()
   })
 
@@ -470,7 +473,7 @@ describe('a run no agent has picked up', () => {
 })
 
 describe('a run nobody moves', () => {
-  it('says so after two hours with no stage running, and points at the keys that resume, finish or cancel it', async () => {
+  it('says so after two hours with no stage running, and points at the keys that finish or cancel it', async () => {
     const run = seedActive(dbFile, root)
     step(dbFile, run, 'begin', 'plan')
     step(dbFile, run, 'done', 'plan')
@@ -480,7 +483,8 @@ describe('a run nobody moves', () => {
     later(3 * 60 * 60)
     const quiet = paneText(await view.tick())
     expect(quiet).toContain('Nothing has happened for 3h')
-    expect(quiet).toContain('R copies how to resume it in your agent; F finishes it once its report is done and nothing needs you; x cancels it, keeping its work.')
+    expect(quiet).toContain('F finishes it once its report is done; x cancels it, keeping its work.')
+    expect(quiet).not.toContain('R copies')
     view.close()
   })
 })
@@ -511,13 +515,13 @@ describe('run progress entry points', () => {
     await settle()
     // Its review opens on the stages of its run still going, named on the tab.
     expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain(`Stages run ${active.seq} ·`)
-    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Not started: no agent is running this review yet')
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Not started: nothing runs this review')
     // History, and enter on the run still going (first) follows it again.
     app.stdin.write('r')
     await settle()
     app.stdin.write('\r')
     await settle()
-    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Not started: no agent is running this review yet')
+    expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('Not started: nothing runs this review')
     app.unmount()
     picking.close()
   })
@@ -568,6 +572,47 @@ describe('run data in the terminal', () => {
     for (const frame of frames) expect(frame).not.toMatch(INJECTED)
     const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
     for (const text of ['not applicable: reason', '2 verdict', 'click here']) expect(all).toContain(text)
+  })
+})
+
+describe('where the time went (#152)', () => {
+  it("ends the status line with setup's and the scripts' time, and shows a retried stage's attempts in its pane", async () => {
+    const run = seedActive(dbFile, root)
+    const db = openDb(dbFile)
+    try {
+      recordSpans(db, run.key, [{ name: 'setup', startedAt: new Date(T0 - 40_000).toISOString(), endedAt: new Date(T0).toISOString() }])
+    } finally { db.close() }
+    step(dbFile, run, 'begin', 'plan')
+    later(20)
+    step(dbFile, run, 'fail', 'plan', 'the worker stopped')
+    later(5)
+    step(dbFile, run, 'begin', 'plan')
+    later(30)
+    const scripted = openDb(dbFile)
+    try {
+      recordSpans(scripted, run.key, [{ name: 'script/checks', stage: 'plan', attempt: 'x', startedAt: new Date(Date.now() - 3000).toISOString(), endedAt: new Date().toISOString() }])
+    } finally { scripted.close() }
+    step(dbFile, run, 'done', 'plan')
+    const view = watch(run, SIZES[0])
+    await view.start()
+    const frame = await view.tick()
+    fits(frame, SIZES[0])
+    expect(frame).toMatch(/· setup 40s · scripts 3s/)
+    expect(paneText(frame)).toContain(flat('Attempts 2 · 50s in all'))
+    expect(paneText(frame)).toContain(flat('Scripts 3s of it rendering, checking or reading usage'))
+    view.close()
+  })
+
+  it('counts the attempt still running, up to now, in the attempts\' time', () => {
+    const now = Date.parse('2026-11-26T10:01:00.000Z')
+    expect(attemptsMs({ count: 2, ms: 30_000, runningSince: '2026-11-26T10:00:40.000Z' }, now)).toBe(50_000)
+    expect(attemptsMs({ count: 2, ms: 30_000 }, now)).toBe(30_000)
+    expect(attemptsMs({ count: 2, ms: null }, now)).toBeNull()
+  })
+
+  it('adds nothing for a run without timings', () => {
+    expect(timingSuffix({})).toBe('')
+    expect(timingSuffix({ setupMs: 65_000 })).toBe(' · setup 1m 05s')
   })
 })
 

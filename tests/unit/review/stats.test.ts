@@ -174,6 +174,10 @@ describe('stats export', () => {
     // Tracks link a finding across runs; the run that stopped raising one lists it as resolved.
     expect(one.findings!.items.map(({ findingId, track }) => [findingId, track])).toEqual([[kept.findingId, kept.findingId], [fixed.findingId, fixed.findingId]])
     expect(two.findings!.items[0].track).toBe(kept.findingId)
+    // The CSV carries the track too, so a spreadsheet can follow a finding across runs.
+    expect(table(statsCsv(doc, 'findings')).map(({ run, finding_id, track }) => [run, finding_id, track])).toEqual([
+      [one.id, kept.findingId, kept.findingId], [one.id, fixed.findingId, fixed.findingId], [two.id, two.findings!.items[0].findingId, kept.findingId],
+    ])
     expect(one.resolvedFindings).toEqual([])
     expect(two.resolvedFindings).toEqual([{ findingId: fixed.findingId, track: fixed.findingId, rule: 'tests' }])
 
@@ -310,6 +314,8 @@ describe('stats export', () => {
       // Noise (explain) and the lead (nearby) had one stage each; neither was accepted. Every finding but the gap is Should fix.
       uniqueFindings: 2, uniqueAccepted: 0, blockers: 0, shouldFix: 3,
       elapsedMs: expect.any(Number),
+      // Over attempts, each stage was begun once; no run start recorded setup, and stages stepped directly do no script work.
+      timeMs: expect.any(Number), setupMs: null, scriptMs: null,
       // Execute and hand-off were skipped with a reason no kind names. Standard never has nearby: its skip isn't counted.
       skipped: { other: 2 },
     })
@@ -509,7 +515,8 @@ describe('stats export', () => {
     ])
     expect(doc.runs[0].findings!.items.map(({ dismissalKind }) => dismissalKind)).toEqual(['contradicted', 'decided', 'unknown'])
     expect(table(statsCsv(doc, 'findings')).map(({ dismissal_kind }) => dismissal_kind)).toEqual(['contradicted', 'decided', 'unknown'])
-    expect(CSV_COLUMNS.findings.at(-1)).toBe('dismissal_kind')
+    // Columns added later go at the end: the dismissal kind, then the lifecycle track.
+    expect(CSV_COLUMNS.findings.slice(-2)).toEqual(['dismissal_kind', 'track'])
     const summary = statsSummary(doc)
     expect(summary).toContain('RULE\tFINDINGS\tFILED\tDISMISSED\tRESOLVED\tUNKNOWN\tCONTRADICTED\tDECIDED\tNOT WORTH IT\tUNTYPED')
     expect(summary).toContain('naming\t2\t0\t2\t0\t0\t0\t1\t0\t1')

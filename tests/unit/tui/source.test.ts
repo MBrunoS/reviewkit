@@ -1,18 +1,20 @@
 // The TUI's data source against a real state database: what it reads is what status and
 // finding status read, and f/d record decisions exactly as finding file|dismiss do.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
-import { runStatus } from '../../../scripts/review/lifecycle'
+import { recordDecision, runStatus } from '../../../scripts/review/lifecycle'
+import { actionOrigin, actionsOf } from '../../../scripts/review/actions'
 import { openDb, openRepoDb } from '../../../scripts/review/db'
 import { getRun } from '../../../scripts/review/run-records'
+import { postPreview } from '../../../scripts/review/post'
 import { saveUsageCollection } from '../../../scripts/review/history'
 import { keptCommands, waitingMessage } from '../../../scripts/review/process-group'
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
 import { ACTIONS, countOf } from '../../../scripts/tui/screens/ReportBrowser'
-import { RUN_ACTIONS, RUN_LOCAL_ACTIONS } from '../../../scripts/tui/run-commands'
-import { initialRun, openSource } from '../../../scripts/tui/source'
+import { RUN_ACTIONS } from '../../../scripts/tui/run-commands'
+import { initialRun, openSource, type SendRequest } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
 import { makeRepo, seedActive, seedRun } from './seed'
 
@@ -69,9 +71,11 @@ describe('the TUI data source', () => {
       await expect(source.decide(run.id, ['nope'], 'file')).rejects.toThrow(/no finding nope/)
       expect(await source.decide(run.id, ['11111111-1111-4111-8111-111111111111'], 'dismiss', 'Handled in src/task.ts:20', 'contradicted'))
         .toEqual([`run ${run.id}: 1 finding dismissed (contradicted)`])
+      // Each says it came from the TUI (#158).
+      const by = { via: 'the TUI', at: expect.stringMatching(/^\d{4}-/) }
       expect([...source.open(run.id).marks]).toEqual([
-        [BLOCKER, { decision: 'filed', reason: 'https://example.com/issues/1' }],
-        ['11111111-1111-4111-8111-111111111111', { decision: 'dismissed', kind: 'contradicted', reason: 'Handled in src/task.ts:20' }],
+        [BLOCKER, { decision: 'filed', reason: 'https://example.com/issues/1', by }],
+        ['11111111-1111-4111-8111-111111111111', { decision: 'dismissed', kind: 'contradicted', reason: 'Handled in src/task.ts:20', by }],
       ])
     } finally {
       source.close()
@@ -82,8 +86,72 @@ describe('the TUI data source', () => {
       const status = runStatus(db, getRun(db, repo, run.id)!)
       expect(status.findings.filter((f) => f.decision).map((f) => [f.findingId, f.decision, f.dismissalKind ?? null]))
         .toEqual([[BLOCKER, 'filed', null], ['11111111-1111-4111-8111-111111111111', 'dismissed', 'contradicted']])
+      expect(actionsOf(db, getRun(db, repo, run.id)!).map((a) => [a.kind, a.origin])).toEqual([['file', 'tui'], ['dismiss', 'tui']])
     } finally {
       db.close()
+    }
+  })
+
+  it('reopens through finding reopen, on the run that holds the decision, and refuses a finding with none (#158)', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const source = openSource(root)
+    try {
+      await expect(source.decide(run.id, [BLOCKER], 'reopen')).rejects.toThrow(/no decision on .* to undo/)
+      await source.decide(run.id, [BLOCKER], 'dismiss', undefined, 'not-worth-it')
+      expect(source.openTarget(run.pr).findings.find((f) => f.findingId === BLOCKER)?.decision)
+        .toMatchObject({ status: 'dismissed', run: run.id, findingId: BLOCKER, by: { via: 'the TUI' } })
+      expect(await source.decide(run.id, [BLOCKER], 'reopen')).toEqual([`run ${run.id}: 1 finding reopened: open again, as if never decided`])
+      const reopened = source.openTarget(run.pr)
+      expect(reopened.findings.find((f) => f.findingId === BLOCKER)).not.toHaveProperty('decision')
+      expect(source.open(run.id).marks.size).toBe(0)
+      // The Runs tab lists what was done to the run, and where from.
+      expect(reopened.runs.at(-1)?.activity?.map(({ text, via }) => [text, via])).toEqual([
+        [`dismissed ${BLOCKER} (not-worth-it)`, 'the TUI'], [`reopened ${BLOCKER}`, 'the TUI'],
+      ])
+    } finally {
+      source.close()
+    }
+  })
+
+  it('records a manual check\'s result through reviewkit manual\'s code, as the TUI, and shows it in the report (#158)', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, qaReview())
+    const source = openSource(root)
+    try {
+      // A failed check is an outcome, not a task: the review's verdict says it, and nothing is left to do (#158).
+      expect(source.open(run.id).tasks).toBeUndefined()
+      expect(source.openTarget(run.pr).latest?.tasks).toBeUndefined()
+      expect(source.open(run.id).review?.manualChecks?.[0].result?.status).toBe('fail')
+      expect(await source.recordCheck(run.id, 'M1', 'pass', 'Retested.')).toEqual([`run ${run.id}: M1 recorded as pass (Retested.)`])
+      expect(source.open(run.id).tasks).toBeUndefined()
+      await expect(source.recordCheck(run.id, 'M9', 'pass')).rejects.toThrow(/has no manual check M9/)
+      await expect(source.recordCheck(run.id, 'M2', 'fail')).rejects.toThrow(/a fail needs --note/)
+      expect(source.open(run.id).review?.manualChecks?.map((check) => [check.id, check.result])).toEqual([
+        ['M1', { status: 'pass', notes: 'Retested.', checkedBy: 'via the TUI' }],
+        ['M2', { status: 'pass', notes: 'Banner says Saved.', checkedBy: 'Tester' }],
+      ])
+      expect(source.openTarget(run.pr).runs.at(-1)?.activity?.map(({ text, via }) => [text, via])).toEqual([['M1: pass (Retested.)', 'the TUI']])
+    } finally {
+      source.close()
+    }
+  })
+
+  it('has a change mark that moves when another connection writes, and not for its own writes (#158)', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const source = openSource(root)
+    try {
+      const before = source.changeMark!()
+      await source.decide(run.id, [BLOCKER], 'file')
+      expect(source.changeMark!()).toBe(before)
+      const { db, repo } = openRepoDb(root)
+      try {
+        recordDecision(db, getRun(db, repo, run.id)!, [BLOCKER], 'dismissed', undefined, 'not-worth-it', actionOrigin({ CLAUDECODE: '1' }))
+      } finally {
+        db.close()
+      }
+      expect(source.changeMark!()).not.toBe(before)
+      expect(source.open(run.id).marks.get(BLOCKER)).toMatchObject({ decision: 'dismissed', by: { via: 'Claude Code' } })
+    } finally {
+      source.close()
     }
   })
 
@@ -91,10 +159,6 @@ describe('the TUI data source', () => {
     const user = COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name)
     for (const action of [...ACTIONS, ...RUN_ACTIONS]) expect(user, action.command).toContain(action.command)
     expect(user).toContain('ui')
-    // Resuming is the review skill's: the TUI copies the line for the agent, and runs no command for it.
-    expect(COMMAND_REGISTRY.find((entry) => entry.name === 'run resume')?.audience).toBe('agent')
-    expect(RUN_ACTIONS.map((action) => action.command)).not.toContain('run resume')
-    expect(RUN_LOCAL_ACTIONS.map((action) => action.key)).toEqual(['R'])
   })
 
   it('merges the runs of a target into one review: its timeline, its findings with their details, and the newest finished run\'s report', () => {
@@ -154,6 +218,8 @@ describe('the TUI data source', () => {
     try {
       await source.decide(run.id, [BLOCKER], 'dismiss', 'not worth it', 'not-worth-it')
       expect(source.targets()[0].findings).toEqual({ open: 4, dismissed: 1, resolved: 0 })
+      // History shows the newest thing done to each run, and through what (#158).
+      expect(source.targets()[0].runs[0].lastAction).toMatchObject({ text: `dismissed ${BLOCKER} (not-worth-it)`, via: 'the TUI' })
       expect(countOf('Findings', source.openTarget(7))).toBe(4)
     } finally {
       source.close()
@@ -179,6 +245,35 @@ describe('the TUI data source', () => {
       expect(source.openTarget(7).runs.at(-1)).toMatchObject({ id: going.id, state: 'abandoned' })
       await expect(source.act(first.id, 'cancel')).rejects.toThrow(/only an active, preparing or interrupted run can be cancelled/)
     } finally {
+      source.close()
+    }
+  })
+
+  it('previews a post as `post --json` does, sends it only with that token, and passes on the refusal, as the TUI (#158)', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    const expected = postPreview(db, getRun(db, run.repo, run.id)!, [BLOCKER])
+    db.close()
+    // A stand-in for gh on PATH, so nothing here reaches GitHub.
+    mkdirSync(join(dir, 'tools'))
+    writeFileSync(join(dir, 'tools', 'gh'), `#!/bin/sh\ncat > "${join(dir, 'gh.stdin')}"\necho '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-3"}'\n`, { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${join(dir, 'tools')}:${path}`
+    const source = openSource(root)
+    try {
+      const request: SendRequest = { kind: 'post', run: run.id, findingIds: [BLOCKER] }
+      const preview = await source.preview!(request)
+      expect(preview).toEqual({ kind: 'post', run: run.id, pr: 7, repository: 'example/tasks', body: expected.body, files: [BLOCKER], token: expected.token })
+      await expect(source.send!(request, '0000000000')).rejects.toThrow(/^the comment, where it goes or what it records changed since that token was printed/)
+      expect(await source.send!(request, preview.token)).toEqual([`run ${run.id}: posted on PR #7: https://github.com/example/tasks/pull/7#issuecomment-3`, `recorded ${BLOCKER} as filed`])
+      expect(JSON.parse(readFileSync(join(dir, 'gh.stdin'), 'utf8'))).toEqual({ body: expected.body })
+      // Recorded as the TUI's.
+      const check = openDb(process.env.REVIEWKIT_STATE_DB!)
+      try {
+        expect(actionsOf(check, getRun(check, run.repo, run.id)!, ['post'])[0]).toMatchObject({ origin: 'tui', detail: { status: 'sent', token: preview.token } })
+      } finally { check.close() }
+    } finally {
+      process.env.PATH = path
       source.close()
     }
   })

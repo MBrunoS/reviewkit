@@ -117,7 +117,7 @@ describe('stage specs', () => {
   })
 
   it('leaves code-review specs without a purpose and with their audit inputs', () => {
-    for (const stage of STAGES) {
+    for (const stage of STAGES.filter((name) => name !== 'finish')) {
       const spec = stageSpec(run, stage, 'claude', mergeSettings({}), root)
       expect(spec).not.toHaveProperty('purpose')
       expect(spec.instructions.join(' ')).not.toContain('purpose is "testing"')

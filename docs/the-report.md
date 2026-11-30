@@ -6,7 +6,7 @@
 
 A [QA mode](testing-a-change.md) run writes a QA report instead, with cases and results and no verdict line.
 
-Use `reviewkit status` to find a finished review and `reviewkit report <run> --show` to print it, even after cleanup removes the run folder. `reviewkit report <run> --open` shows it as a web page instead ([below](#the-review-as-a-web-page)). The current renderer rebuilds the report from the database. Its output matches the original byte for byte within the same ReviewKit version and can change when the renderer changes. Older reports imported from disk are printed from their saved Markdown.
+Use `reviewkit status` to find a finished review and `reviewkit report <run> --show` to print it, even after cleanup removes the run folder. `reviewkit ui <run>` browses it full screen instead ([below](#the-review-in-a-terminal)). The current renderer rebuilds the report from the database. Its output matches the original byte for byte within the same ReviewKit version and can change when the renderer changes. Older reports imported from disk are printed from their saved Markdown.
 
 ## The header
 
@@ -19,7 +19,7 @@ Skipped: nearby (turned off in your reviewkit settings)
 Independent verification: 2 checked, 1 refuted
 ```
 
-- **The verdict line** answers "can this merge?" at a glance. Its counts keep the plural even for one ("1 test improvements"), so a saved `report.md` re-renders byte for byte; closeout and the web page say "1 test improvement". With any Blocker it reads "recommend requesting changes"; with only Should fix items, "n asks before approving"; otherwise "no asks". It's advisory, never an approval or a rejection.
+- **The verdict line** answers "can this merge?" at a glance. Its counts keep the plural even for one ("1 test improvements"), so a saved `report.md` re-renders byte for byte; closeout and the adapters say "1 test improvement". With any Blocker it reads "recommend requesting changes"; with only Should fix items, "n asks before approving"; otherwise "no asks". It's advisory, never an approval or a rejection.
 - **Looks ready for a quick approval** or **Needs a closer look** can appear immediately after the verdict on automatically routed Lite PR reviews. Enable the experiment with `"liteFastApproval": true` in your [user settings](configuration.md). The setting defaults to off and is captured at run start. Ready requires checked claims, no Blocker or Should fix, no removed behaviour or risk signal, and changed source lines linked to changed test assertions. Lite inspects the tests without running them. When a check fails or evidence is incomplete, the line gives the first reason and suggests `--standard` when deeper review can help. The line replaces Lite's optional escalation header while enabled. It remains advisory.
 - **Intent** is how clear the PR's description and linked issue were. A vague intent gives a vague plan, and the report says so.
 - **Plan, Tests, Executed and Not run here** count what was planned, what the PR's tests prove, what was probed on a running app, and what nothing here could run.
@@ -63,6 +63,7 @@ Blockers and Should fix items follow the verdict, any recommendations, and cavea
 | What this PR does | yes | At most five bullets, in product terms |
 | How it's built | yes | The change map: each logical change, linked to the code at the reviewed commit, and what explains it (an acceptance criterion, a decision) |
 | Reading guide | every regular report, immediately after the verdict | Every changed file exactly once under Read closely, Skim or Safe to skip, with its opening location and evidence; the headline counts added + removed lines needing close attention. A file that takes lines away is Read closely until explain's Removed behaviour table accounts for each removal: a Replaced, Mechanical or Dropped on purpose row whose first (base) cell links the file at, or within two lines of, the removed lines. When every removal is covered, the file moves to Skim (or Safe to skip, for docs and generated files). A row with a gap or an unknown verdict that names the file anywhere keeps it Read closely |
+| Failed manual checks | when any | Each manual check whose result is a fail, with its note, right after the reading guide. The verdict counts them ("**1 manual check failed**; no asks"), so a report never says "nothing blocks" over one (#158) |
 | Blockers, Should fix, Test improvements, Follow-ups | when any | The findings |
 | Mechanical changes | when the diff has a rename | Written by the renderer from `mechanical.md`: each rename with its count of places and files, renames that cross a boundary and why, the hunks that are not part of a rename, and old names still at the head with their locations. Lists are cut at 10 locations. Routing counted each rename as one change ([How it works](how-it-works.md#review-depth-and-budget)) |
 | Verified | when any | What the PR's tests, the revert check or a probe proved |
@@ -88,10 +89,10 @@ The coordinator records each finding with `reviewkit finding add <run> --json` a
 | `settled` | Optional list of points not raised again, each `{"what": "…", "thread": "<link>"}` or `{"what": "…", "nonFinding": "<heading>"}`: the renderer lists them under Also noted. A thread must be one `comments.md` lists, and a heading one `non-findings.md` has |
 | `usage` | Optional last line from `reviewkit status <run> --verbose --line` |
 | `confirmedBy`, `models`, `provenance` | Optional structured attribution for the export |
-| `humanResults` | The reviewer's observations as text. Finishing a headless draft requires this field and `confirmedBy`. The coordinator uses the observations when updating the findings and report prose. |
+| `humanResults` | Optional: the reviewer's observations as text. A headless draft finishes without it (#158); with `confirmedBy`, its final review says a person confirmed it. |
 | `trivial` | For the trivial fast path, the single `Trivial: …` line instead of the regular report prose |
 
-`reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Each structured render saves the review, including verifier decisions, and the inputs needed to reproduce the Markdown. Phase B updates the findings and prose, then reruns the renderer with `--final`. Finish checks that the saved inputs match the final artifacts. Both workspace copies survive trim. From v0.7, review.json carries all report content; the saved Markdown is exactly `reviewkit render review.json`, independent of the database. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.
+`reviewkit report <run>` renders the draft Markdown and writes [`review.json`](review-spec.md) from the same findings. Each structured render saves the review, including verifier decisions, and the inputs needed to reproduce the Markdown. Finishing (`run finish`, delivery or the sweep) reruns the renderer with `--final`. Finish checks that the saved inputs match the final artifacts. Both workspace copies survive trim. From v0.7, review.json carries all report content; the saved Markdown is exactly `reviewkit render review.json`, independent of the database. The CLI supplies the verdict, finding sections and counts, source links, skipped stages and removed-behaviour count.
 
 `reviewkit report <run> --verification-input --host <claude|codex>` selects one independent model, from the models the run saved at start, and prints its candidates with their cited code and a fingerprint for the exact finding and reviewed commits. The run's `comments.md` and `non-findings.md` appear in `context` when available. Ordinary verification covers Should fix findings with claim evidence. With Ultra's `stages.strongVerifier` enabled, all finding categories and evidence kinds are eligible. A code finding needs known originating models that differ from the pinned `verifyUltra` model. The workspace scope-drift warning is computed directly from changed paths. The coordinator writes the verifier's model and decisions to `verification.json` before rendering. Draft and final rendering apply each saved decision while its matching finding remains eligible. Changing the finding the verifier saw, including its `what`, rule, evidence, location, category, risk or producers, drops the decision. The renderer says how many saved decisions it ignored. Each decision and reason survives in `review.json`.
 
@@ -113,8 +114,8 @@ It checks the shape, not whether the evidence is convincing. That part is still 
 
 ## After the review
 
-- **Issue drafts** for Follow-ups are offered one at a time. Each is filed only on your yes; declined drafts stay next to the report.
-- **`--post`** offers to post the report as a PR comment, after showing it to you. When an earlier review of the PR raised findings this one no longer does, the comment ends with them, under **Resolved since run …** ([finding-lifecycle.md](finding-lifecycle.md#posting-to-the-pr)).
+- **Issue drafts** for Follow-ups are offered one at a time. Each is filed only on your yes to the issue `reviewkit issue <run> <draft>` shows; declined drafts stay next to the report.
+- **`--post`** offers to post the report as a PR comment, after showing it to you. When an earlier review of the PR raised findings this one no longer does, the comment ends with them, under **Resolved since run …** ([finding-lifecycle.md](finding-lifecycle.md#posting-to-the-pr)). Later, `reviewkit post <run>` (or `P` in the TUI) shows the same comment, `reviewkit post <run> <finding-id>…` (or `p`) chosen findings, and only `--confirm` with the token the preview printed posts that exact text, once.
 - **What it cost** goes on the report's last line, `Usage: …`: how the review compares with your usual one at the same level, whether the PR was big enough to explain the cost, and the stages that read the most. It's never posted to the PR. See "What a review costs" below.
 
   ```
@@ -122,33 +123,12 @@ It checks the shape, not whether the evidence is convincing. That part is still 
   ```
 
   The first review at a level has nothing to compare with, so it says it sets the baseline.
+- **Manual checks you did later** are recorded with `reviewkit manual <run> <check> --result pass|fail|skip [--note <text>]`, or `m` on the TUI's Manual checks tab, on a delivered run or a finished one. `reviewkit manual <run>` lists each check with its result now and where it comes from: the report, `checklist.md`, or a recorded result with who recorded it (the TUI, the CLI or an agent's session). A recorded result is kept only in the state database: the run's `review.json`, `report.md` and `checklist.md` stay as they were, and a finished run stays finished. A delivered run's `run finish` writes the results into its final report, so the stored review doesn't call a check pending that finish counted as done. The newer result wins: one recorded after `checklist.md` last changed that check stands, and editing that check's result in `checklist.md` afterwards wins over it. A fail needs a note, what you saw. No result keeps a run open (#158). A recorded fail stays a result, not a finding: the report lists it under Failed manual checks, the verdict counts it (never "nothing blocks" over it), and the next incremental review carries it into its own checks.
 - **The workspace is trimmed** to `report.md`, `review.json` and any unfiled drafts. The next review in the repository removes the workspaces of PRs that have closed.
 
 ## The review in a terminal
 
-`reviewkit ui [<run|pr>]`, or plain `reviewkit` in a terminal, shows the same review full screen: the verdict first, then the findings by category, the reading guide and, for a QA run, the hand-off. Keys file or dismiss a finding as `reviewkit finding file|dismiss` do, and `c`/`C` copy one finding or all of them as Markdown. It reads `review.json` as the state database keeps it, never `report.md`. See [tui.md](tui.md).
-
-## The review as a web page
-
-`report.md` is long. `reviewkit report <run|pr> --html` writes the same review as one self-contained HTML page, and `--open` opens it. `--open` and `--out <file>` each imply `--html`, so `reviewkit report 42 --out pr42.html` writes the page too. The page can't be combined with `--show`, `--final` or `--verification-input`. With a PR number it takes the PR's newest finished run (or, before any finished, the newest run that has a `review.json`).
-
-```sh
-reviewkit report 42 --open                  # the newest finished review of PR 42, opened in the browser
-reviewkit report 42-3 --html                # that run's page; prints the path
-reviewkit report 42-3 --out pr42.html      # --out alone writes the page there
-```
-
-The page is built from `review.json` and the run's metadata in the state database only, so it says what `report.md`, `closeout` and the adapters say. It needs a complete review, v0.7 or later ([review-spec.md](review-spec.md)); for an older one, `reviewkit report <run> --show` prints its saved report. `review.json` is checked against the run as `closeout` checks it, but `report.md` isn't read: the page works after `report.md` is edited or removed.
-- **Header:** the target with its base and head, the level and purpose, the verdict line, how the level was chosen (routing's reason, or the flag that overrode it), and the cost: the saved usage record's tokens by category and the run's budget. A QA run carries the "Not a code review" banner and its outcome line instead of a verdict.
-- **Findings** (code reviews): grouped by category and sorted by risk, collapsed to their titles. Each expands to what happens, the evidence, why, the fix, any verification and its source: a GitHub link pinned to the reviewed commit, or a `path:line` when GitHub doesn't have the head (as in the Markdown). Filter by category, file and status: the lifecycle status (new, still there) and the reviewer's decision (filed, dismissed) from [finding-lifecycle.md](finding-lifecycle.md), or disputed.
-- **Reading guide** (code reviews): files by group with their evidence and a changed-lines bar, all bars on one scale.
-- **Plan and probes** (QA runs): each case with how it was tried and what happened.
-- **Check manually / Hand-off checklist:** each manual check with a checkbox per step. Ticks are kept in the browser's `localStorage` only: never sent anywhere, and never written back to `review.json` or `checklist.md`. Record results in `checklist.md` as before.
-- **Coverage and stages**, collapsed: whether required work was done, what was not checked, skipped stages and their reasons, every stage's state, the revert check's verdicts (while `revert-check.json` is still in the workspace) and the coverage notes.
-
-The page follows the same rules as [the analytics page](analytics-page.md): the data is embedded as JSON and drawn by inline JavaScript and CSS, a `Content-Security-Policy` blocks every request, and it follows the system's light or dark setting. Every text from the review is escaped. A link is made only to an `http(s)` address: source locations and the pull request on the review's GitHub host, `http(s)` links in the report's own lines, and review threads on that same host. Any other address, such as a `javascript:` one, is shown as text. Links open only when you click them.
-
-By default it goes to the per-user data folder, `<data folder>/reports/review-<repository>-<hash>-<run>.html`, where `<hash>` is a short hash of the repository key that keeps keys like `a/b` and `a-b` apart, beside the analytics page, which then links each run to its page. As with the analytics page, a path inside the checkout that git doesn't ignore is refused, and a headless review can't write one.
+`reviewkit ui [<run|pr>]`, or plain `reviewkit` in a terminal, shows the same review full screen: the verdict first, then the findings by category, the reading guide and, for a QA run, the hand-off. Keys file or dismiss a finding as `reviewkit finding file|dismiss` do, and `c`/`C` copy one finding or all of them as Markdown. It reads `review.json` as the state database keeps it, never `report.md`. See [tui.md](tui.md). To use a review in another tool, read its `review.json`, `render` it or `export` it ([stats-export.md](stats-export.md#the-integration-surface)).
 
 ## What a review costs
 
@@ -162,8 +142,8 @@ explain  claude  claude-sonnet-5-5     3   115k       10k          5k        100
 …
 ```
 
-- **Read from the agent's own logs.** ReviewKit reads Claude Code and Codex session logs. The interactive closeout uses `usage --record` to save the breakdown for the footer. A comparison collects on demand when a usable record is missing. Saved records survive missing or partial live logs.
-- **What counts.** Everything from the prompt that started the latest `reviewkit run start <N>` (`reviewkit context <N>` in logs from before review runs; for a commit, range or uncommitted review, the `run start --commit`, `--range` or `--uncommitted` call that printed the run's ID): the main session, its subagents, and a later `/review-pr <N> --finish` session with its own subagents, counted from the `--finish` prompt. Another chat that only mentions the PR, such as one running `reviewkit status <N> --verbose`, isn't counted. The count ends with the reply that delivers the final report, after `reviewkit cleanup --trim <run>`, so later work in the same chat isn't counted. A review of another PR in the same session also ends it.
+- **Read from the agent's own logs.** ReviewKit reads Claude Code and Codex session logs. Finishing a run saves the breakdown for the footer. A comparison collects on demand when a usable record is missing. Saved records survive missing or partial live logs.
+- **What counts.** Everything from the prompt that started the latest `reviewkit run start <N>` (`reviewkit context <N>` in logs from before review runs; for a commit, range or uncommitted review, the `run start --commit`, `--range` or `--uncommitted` call that printed the run's ID): the main session and its subagents (in logs from before #158, also a later `/review-pr <N> --finish` session with its own subagents, counted from the `--finish` prompt). Another chat that only mentions the PR, such as one running `reviewkit status <N> --verbose`, isn't counted. The count ends with the reply that delivers the final report, after `reviewkit cleanup --trim <run>`, so later work in the same chat isn't counted. A review of another PR in the same session also ends it.
 - **Input** is everything the model read, including uncached input, cache writes and cache reads.
 - **Server tools count too.** A Claude server tool's own model call inside a reply, such as the advisor's, is a row of its own (`claude advisor`, with the advisor's model) under the reply's stage. Headless Claude runs turn the advisor off (`CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`), since the user's `advisorModel` setting would otherwise come along with their settings.
 - **Stages are approximate.** A call counts toward the stage whose instructions the agent last opened. Work before the first stage, such as fetching the PR, is `setup`.

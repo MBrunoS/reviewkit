@@ -1,8 +1,8 @@
 /**
  * What each stage finds per token spent, per review level: the measurement for
  * deciding what a level keeps (docs/review-comparison.md). Computed from the
- * stats export's runs (stats-export.ts), so `stats --json` and the analytics
- * page agree.
+ * stats export's runs (stats-export.ts), so `status --json`, its summary and the
+ * TUI agree.
  *
  * A finding is *produced* by the run whose lifecycle status for it is `new`,
  * and by the stages its review recorded in `sourceStages`. A finding decided
@@ -26,6 +26,11 @@
  * findings whose only recorded stage it is), the Blockers and Should fix it
  * raised, its summed wall time, and its skips by kind (skip-reasons.ts). A
  * skip of a stage the level never has (Standard's nearby) is not counted.
+ * Where the run recorded its timings (#152), each row also has `timeMs`, its
+ * time over every attempt (the last attempt's where attempts weren't
+ * recorded), and on the setup row run start's; `setupMs`, run start's time on
+ * the setup row; and `scriptMs`, the script work recorded under the stage.
+ * `elapsedMs` keeps its meaning: the last attempt's time, none on setup.
  */
 import type { StatsRun } from './stats-export'
 import { countsAsReview, levelHasStage } from './profiles'
@@ -67,6 +72,21 @@ export interface YieldRow extends YieldCounts {
   acceptedPer1kInputTokens: number | null
   /** The stage's wall time summed over the measured runs at this level that recorded it; null when none did. In the total, every stage's, so stages that overlapped count twice. */
   elapsedMs: number | null
+  /**
+   * The stage's time over all its attempts, failed ones included (#152), where
+   * the run recorded them, else its last attempt's (`elapsedMs`); on the setup
+   * row, run start's. Summed over those runs; null when none recorded any. The
+   * time to read next to `inputTokens`, which also cover every attempt.
+   */
+  timeMs: number | null
+  /** On the setup row, and in the total: run start's time summed over the runs that recorded it (#152). Null elsewhere. */
+  setupMs: number | null
+  /**
+   * Script work recorded under the stage (submit's render and checks, closeout's
+   * usage read under finish), summed over those runs; null when none recorded it.
+   * In the total, all script work, including the budget checkpoint's usage reads between stages.
+   */
+  scriptMs: number | null
   /** How often the stage was skipped on those runs, by kind of reason. Kinds with no skip are left out. */
   skipped: Partial<Record<SkipKind, number>>
   /**
@@ -143,8 +163,12 @@ export function byStage(a: string, b: string): number {
 const zero = (): YieldCounts => ({
   findings: 0, filed: 0, resolved: 0, accepted: 0, dismissed: 0, open: 0, confirmed: 0, disputed: 0, uniqueFindings: 0, uniqueAccepted: 0, blockers: 0, shouldFix: 0,
 })
-interface Extra { elapsed: number | null; skipped: Partial<Record<SkipKind, number>> }
-const addElapsed = (extra: Extra, ms: number | null) => { if (ms !== null) extra.elapsed = (extra.elapsed ?? 0) + ms }
+interface Extra { elapsed: number | null; time: number | null; setup: number | null; script: number | null; skipped: Partial<Record<SkipKind, number>> }
+const addTo = (extra: Extra, field: 'elapsed' | 'time' | 'setup' | 'script', ms: number | null | undefined) => {
+  if (ms !== null && ms !== undefined) extra[field] = (extra[field] ?? 0) + ms
+}
+const addElapsed = (extra: Extra, ms: number | null) => addTo(extra, 'elapsed', ms)
+const noTime = () => ({ elapsed: null, time: null, setup: null, script: null })
 const rate = (accepted: number, input: number | null) => input ? Math.round((accepted / (input / 1000)) * 1e4) / 1e4 : null
 
 interface Track { decision: 'filed' | 'dismissed' | null; resolved: boolean }
@@ -199,18 +223,24 @@ export function stageYield(all: StatsRun[]): StageYield {
       const atLevel = measured.filter((run) => run.level === level)
       const rows = new Map<string, YieldCounts & Extra & { runs: Set<string>; input: number | null; outputs?: OutputTotals }>()
       const row = (stage: string) => {
-        const entry = rows.get(stage) ?? { ...zero(), runs: new Set<string>(), input: null, elapsed: null, skipped: {} }
+        const entry = rows.get(stage) ?? { ...zero(), runs: new Set<string>(), input: null, ...noTime(), skipped: {} }
         rows.set(stage, entry)
         return entry
       }
-      const total: YieldCounts & Extra & { input: number } = { ...zero(), input: 0, elapsed: null, skipped: {} }
+      const total: YieldCounts & Extra & { input: number } = { ...zero(), input: 0, ...noTime(), skipped: {} }
       for (const run of atLevel) {
         const id = `${run.repository} ${run.id}`
         for (const stage of ['plan', 'audit'] as const) {
           const outputs = run.stageOutputs?.[stage]
           if (outputs) row(stage).outputs = addOutputs(row(stage).outputs, outputs)
         }
-        for (const { stage, state, reason, elapsedMs } of run.stages ?? []) {
+        for (const { stage, state, reason, elapsedMs, attemptsMs } of run.stages ?? []) {
+          // Every attempt's time where they were recorded, else the last attempt's (#152).
+          const time = attemptsMs ?? (state === 'skipped' ? null : elapsedMs ?? null)
+          if (time !== null) {
+            addTo(row(stage), 'time', time)
+            addTo(total, 'time', time)
+          }
           if (state === 'skipped') {
             if (!levelHasStage(run.level, stage)) continue
             const kind = skipKind(reason)
@@ -219,6 +249,18 @@ export function stageYield(all: StatsRun[]): StageYield {
             addElapsed(row(stage), elapsedMs)
             addElapsed(total, elapsedMs)
           }
+        }
+        // Run start's time, on the setup row (#152).
+        const setupMs = run.timing?.setupMs ?? null
+        if (setupMs !== null) {
+          for (const counts of [row('setup'), total]) {
+            addTo(counts, 'setup', setupMs)
+            addTo(counts, 'time', setupMs)
+          }
+        }
+        for (const script of run.timings?.scripts ?? []) {
+          if (script.stage) addTo(row(script.stage), 'script', script.elapsedMs)
+          addTo(total, 'script', script.elapsedMs)
         }
         for (const usage of run.usage!.rows) {
           const entry = row(usage.stage)
@@ -255,12 +297,12 @@ export function stageYield(all: StatsRun[]): StageYield {
           }
         }
       }
-      const { input, elapsed, skipped, ...counts } = total
+      const { input, elapsed, time, setup, script, skipped, ...counts } = total
       return {
         level,
-        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed, skipped },
-        stages: [...rows].sort(([a], [b]) => byStage(a, b)).map(([stage, { runs: seen, input: tokens, elapsed: ms, skipped: skips, outputs, ...rest }]) => ({
-          stage, runs: seen.size, ...rest, inputTokens: tokens, acceptedPer1kInputTokens: rate(rest.accepted, tokens), elapsedMs: ms, skipped: skips,
+        total: { runs: atLevel.length, ...counts, inputTokens: input, acceptedPer1kInputTokens: rate(counts.accepted, input), elapsedMs: elapsed, timeMs: time, setupMs: setup, scriptMs: script, skipped },
+        stages: [...rows].sort(([a], [b]) => byStage(a, b)).map(([stage, { runs: seen, input: tokens, elapsed: ms, time: timeMs, setup: setupMs, script: scriptMs, skipped: skips, outputs, ...rest }]) => ({
+          stage, runs: seen.size, ...rest, inputTokens: tokens, acceptedPer1kInputTokens: rate(rest.accepted, tokens), elapsedMs: ms, timeMs, setupMs, scriptMs, skipped: skips,
           ...(outputs ? { outputs: finishOutputs(outputs) } : {}),
         })),
       }

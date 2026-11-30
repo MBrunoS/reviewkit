@@ -46,8 +46,7 @@ import type { Db } from '../review/db'
 import { describeTarget, prKey, short } from '../review/target'
 import { TESTING_PURPOSE } from '../review/testing'
 import { safeText, sanitize } from './model'
-import { runGroup, waitingMessage, withoutSession } from '../review/process-group'
-import { cliBundle } from './source'
+import { runGroup, withoutSession } from '../review/process-group'
 import type { Purpose, TargetChoice } from './start'
 
 export interface PreviewInput {
@@ -303,42 +302,11 @@ export function previewInChild(root: string, input: PreviewInput, signal?: Abort
 // SESSION_ENV and withoutSession live in process-group.ts, which the review screen's run commands share.
 export { SESSION_ENV, withoutSession } from '../review/process-group'
 
-/** What `reviewkit run start` did: its exit code and what it printed. */
-export interface StartOutcome { code: number; stdout: string; stderr: string }
-
-/** Said when the TUI closes while the wizard's run start is still writing the run. */
-export const RUN_START_WAITING = waitingMessage(['run start'])
-
-/** How long the wizard's run start may take before it is stopped. */
-export const START_TIMEOUT_MS = 30 * 60_000
-
-/**
- * `reviewkit <argv>` in a child process, with the argument array as is: no
- * shell reads it. The child leads its own process group (process-group.ts),
- * so an abort of `signal`, or the timeout, stops the gh or git it waits on
- * too. Unlike the preview, it is not killed when the TUI exits: run start
- * writes the run, and stopping it halfway would leave a half-started one. The
- * wizard passes no signal and ignores q while it runs, and after Ink exits
- * (ctrl-c) the TUI's process waits for it to finish. A signal to the TUI
- * (a second ctrl-c, SIGTERM, SIGHUP) stops it, and what it waits on, first.
- */
-export function runCli(root: string, argv: string[], signal?: AbortSignal, bundle = cliBundle(), timeoutMs = START_TIMEOUT_MS): Promise<StartOutcome> {
-  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...argv],
-    { cwd: root, env: withoutSession(process.env), signal, timeoutMs, killOnExit: false, label: argv.slice(0, 2).join(' ') }).then(({ code, stdout, stderr, error, stopped }) => {
-    const name = `reviewkit ${argv.slice(0, 2).join(' ')}`
-    if (stopped) return { code: code || 1, stdout, stderr: [stderr.trimEnd(), `${name} ${stopped}`].filter(Boolean).join('\n') }
-    const failed = error?.message ?? (code === 0 ? undefined : `${name} exited with ${code ?? 'a signal'}`)
-    return { code: code === 0 ? 0 : code || 1, stdout, stderr: stderr || (failed && !stdout ? failed : '') }
-  })
-}
-
-/** What the start wizard reads and runs. */
+/** What the start wizard reads. */
 export interface Starter {
   /** Whether `.reviewkit/project.md` says how to run the app, which QA needs (testing.ts). */
   runsApp(): boolean
   preview(input: PreviewInput, signal?: AbortSignal): Promise<StartPreview>
-  /** Run `reviewkit` with these arguments (the wizard's `run start …`). */
-  start(argv: string[], signal?: AbortSignal): Promise<StartOutcome>
   /** The open PRs, this branch's commits and the uncommitted work, for the wizard's lists (targets.ts). Without it, targets are typed. */
   targets?(signal?: AbortSignal): Promise<Targets>
 }
@@ -347,7 +315,6 @@ export function openStarter(root: string): Starter {
   return {
     runsApp: () => projectRunsApp(root),
     preview: (input, signal) => previewInChild(root, input, signal),
-    start: (argv, signal) => runCli(root, argv, signal),
     targets: (signal) => readTargets(root, signal),
   }
 }
@@ -360,13 +327,6 @@ export function safeStarter(starter: Starter): Starter {
     preview: (input, signal) => {
       try {
         return starter.preview(input, signal).then(sanitize, clean)
-      } catch (error) {
-        return Promise.reject(new Error(safeText((error as Error).message)))
-      }
-    },
-    start: (argv, signal) => {
-      try {
-        return starter.start(argv, signal).then(sanitize, clean)
       } catch (error) {
         return Promise.reject(new Error(safeText((error as Error).message)))
       }

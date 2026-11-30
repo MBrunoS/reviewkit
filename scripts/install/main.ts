@@ -173,12 +173,18 @@ async function ask(start: Choices): Promise<Choices> {
     }
   }
 
+  const agentSkill = bail(await p.confirm({
+    message: 'Install the reviewkit skill, so the agent you hand a finished review to (Claude Code or Codex) can discuss it and act on it? Without it, `reviewkit guide agent` tells the agent the same.',
+    initialValue: start.agentSkill,
+  }))
+
   const binDir = bail(await p.text({ message: 'Where should the reviewkit command go?', initialValue: tilde(start.binDir) }))
 
   return {
     claude: targets.includes('claude'),
     codex: targets.includes('codex'),
     binDir: binDir.trim().replace(/^~(?=\/|$)/, env.home),
+    agentSkill,
     settings: {
       retention: start.settings.retention,
       budget: start.settings.budget,
@@ -225,9 +231,10 @@ async function main() {
   if (interactive) {
     const summary = [
       `Agents:    ${[choices.claude && 'Claude Code', choices.codex && 'Codex'].filter(Boolean).join(', ')}`,
-      `Commands:  ${[choices.claude && '/review (Claude Code)', choices.codex && '$review (Codex)'].filter(Boolean).join(', ')}`,
+      `Commands:  ${[choices.claude && '/review (Claude Code)', choices.codex && '$review (Codex)'].filter(Boolean).join(', ')}, to start a PR review; reviewkit review <N> --headless runs one`,
       `Stages:    plan, explain, audit, report${(Object.entries(choices.settings.stages) as [keyof typeof STAGE_LABELS, boolean][]).filter(([, on]) => on).map(([k]) => `, ${STAGE_LABELS[k].toLowerCase()}`).join('')}`,
       `Subagents: ${choices.settings.subagents ? 'yes' : 'no, everything in the main session'}`,
+      `Skill:     ${choices.agentSkill ? 'reviewkit, for discussing a review in your agent' : 'no reviewkit skill (reviewkit guide agent instead)'}`,
       `Command:   ${tilde(join(choices.binDir, 'reviewkit'))}`,
       `Settings:  ${tilde(join(env.configDir, 'settings.json'))}`,
     ].join('\n')

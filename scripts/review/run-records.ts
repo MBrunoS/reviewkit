@@ -50,7 +50,7 @@ export interface RunConfig {
   escalates?: Escalation
   /** The run's purpose by name (profiles.ts), such as `testing` for a QA run (#59). Absent for a code review. */
   purpose?: RecordedPurpose | (string & {})
-  /** `run start --post`: the reviewer asked to post the review, so once delivered it waits for closeout instead of finishing (#153). */
+  /** `run start --post`: the reviewer asked to post the review. It doesn't keep the run open: the post is a task on the run until it is sent (#158). */
   post?: true
 }
 
@@ -142,7 +142,7 @@ export interface Run {
   headlessLeaseUntil?: number
   coordinatorSession?: string
   waitingFor?: WaitingFor
-  /** What the run waits for, in a few words ("2 issue drafts"). Absent for a wait recorded without one, or before #153. */
+  /** What the run waits for, in a few words ("the headless draft is ready to finish"). Absent for a wait recorded without one, or before #153. */
   waitingReason?: string
   /** When the wait began. Absent for a wait recorded before #153. */
   waitingSince?: string

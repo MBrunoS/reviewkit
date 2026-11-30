@@ -9,7 +9,6 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
   Estimated input: ~1,804,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Ultra full review(s) here yet)
   Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
   Confirmation required: Ultra always requires confirmation. Lite estimate: ~54,000 tokens.
-  To accept, set REVIEWKIT_SESSION to a UUID in your shell, then run reviewkit run resume 7-1.
   source/config/docs: 1 files, 2 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
@@ -445,7 +444,7 @@ index 1864d5a..da374cc 100644
 --- file tests.diff
 
 
-$ reviewkit run start 7 --ultra --replace --session <uuid>
+$ reviewkit run start 7 --ultra --replace
 exit 0
 --- stdout
 PR #7 → run 7-2, workspace .review/pr-7/runs/2
@@ -474,7 +473,6 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   "level": "ultra",
   "incremental": false,
   "mode": "interactive",
-  "coordinatorSession": "<uuid>",
   "waitingFor": "confirmation",
   "waitingReason": "confirm the estimate",
   "waitingSince": "<time>",

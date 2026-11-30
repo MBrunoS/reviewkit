@@ -20,6 +20,10 @@ const text = (value: unknown): value is string => typeof value === 'string' && B
 const steps = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every(text)
 
 export const pendingChecks = (checks: ManualCheck[] = []) => checks.filter((check) => !check.result || ['pending', 'skip'].includes(check.result.status))
+/** The checks whose result is a fail (#158): an outcome every view of the report says, since nothing turns it into a finding on its own. */
+export const failedChecks = (checks: ManualCheck[] = []) => checks.filter((check) => check.result?.status === 'fail')
+/** "1 manual check failed" / "2 manual checks failed". */
+export const failedText = (count: number) => `${count} manual ${count === 1 ? 'check' : 'checks'} failed`
 
 export function manualCheckProblems(value: unknown): string[] {
   if (!Array.isArray(value)) return ['manualChecks must be an array']

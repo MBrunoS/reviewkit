@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import reviewSchema from '../../../spec/review.schema.json'
-import { defaultReportPath } from '../../../scripts/review/analytics'
 import { verdictOf } from '../../../scripts/review/check-review'
 import { COMMAND_REGISTRY, COMMANDS, helpText } from '../../../scripts/review/cli'
 import { mergeConfig } from '../../../scripts/review/config'
@@ -18,8 +17,11 @@ import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord } from '../../../scripts/review/run-records'
-import { cancelRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { cancelRun, interruptStages, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { recordSpans } from '../../../scripts/review/timings'
 import { usageOf } from '../../../scripts/review/history'
+import { seedRun } from '../tui/seed'
+import { codeReview } from '../tui/fixtures'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
 // import.meta.url, so a command that ran on import would leak into the others.
@@ -39,6 +41,8 @@ beforeEach(() => {
   mkdirSync(tmp)
   env = { ...process.env, TMPDIR: tmp, REVIEWKIT_STATE_DB: join(repo, 'state.db'), REVIEWKIT_CONFIG_DIR: join(repo, 'config'),
     CLAUDE_CONFIG_DIR: join(repo, 'claude'), CODEX_HOME: join(repo, 'codex') }
+  // Where an action came from reads the host's variables (actions.ts): run as a person's shell, whatever runs the tests.
+  for (const name of ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'CODEX_THREAD_ID', 'REVIEWKIT_ORIGIN', 'REVIEWKIT_SESSION', 'REVIEWKIT_HEADLESS_RUN']) delete env[name]
 })
 afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
@@ -160,7 +164,8 @@ describe('the bundled CLI', () => {
     const byName = (text: string, name: string) => text.split('\n').some((line) => line.startsWith(`  ${name}  `))
     const byUsage = (text: string, usage: string) => text.split('\n').includes(`  ${usage.split(' [')[0].split(' |')[0]}`)
     for (const entry of COMMAND_REGISTRY) {
-      expect(byName(help.stdout, entry.name), entry.name).toBe(entry.audience === 'user')
+      // Forms that share a row (finding file|dismiss|reopen) are listed by it.
+      expect(byName(help.stdout, entry.row?.name ?? entry.name), entry.name).toBe(entry.audience === 'user')
       expect(byUsage(agent, entry.usage), entry.name).toBe(entry.audience === 'agent')
     }
     expect(run('root').stdout).toBe(clone + '\n')
@@ -186,11 +191,11 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'report --html', 'finding file', 'finding dismiss', 'finding status',
-      'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
+      'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
+      'guide agent', 'guide run', 'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
-      'run wait', 'run resume', 'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',
+      'run start', 'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',
       'check review', 'check report', 'check trace', 'revert-check', 'work', 'submit', 'next',
       'stage spec', 'stage begin', 'stage fail', 'stage done', 'stage skip', 'evidence add', 'evidence list', 'evidence resolve',
       'budget', 'render', 'closeout', 'prepare', 'headless-guard', 'root',
@@ -208,11 +213,11 @@ describe('the bundled CLI', () => {
 
   it('groups the flags of run start by concept', () => {
     const help = run('run', 'start', '--help').stdout
-    const headings = ['What to review', 'Level', 'Purpose', 'Reviewing again', 'Set by the review skills']
+    const headings = ['What to review', 'Level', 'Purpose', 'Reviewing again', 'Set by the headless launcher']
     const at = headings.map((heading) => help.indexOf(`\n${heading}`))
     for (const [i, heading] of headings.entries()) expect(at[i], heading).toBeGreaterThan(0)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
-    for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--ultra', '--qa', '--full', '--join', '--replace', '--replace-run', '--host', '--session']) {
+    for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--ultra', '--qa', '--full', '--join', '--replace', '--replace-run', '--host']) {
       expect(help.split('\n').slice(2).join('\n'), option).toContain(option)
     }
     expect(help).toContain('docs/choosing-a-review.md')
@@ -221,7 +226,7 @@ describe('the bundled CLI', () => {
   it('prints the help of one form of a command that takes a verb', () => {
     expect(run('help', 'finding', 'file').stdout).toBe('usage: reviewkit finding file <run> <finding-id>… [--reason <text>]\n  record that you filed a finding, and where\n')
     const finding = run('finding', '--help').stdout
-    for (const verb of ['add', 'update', 'remove', 'file', 'dismiss', 'status']) expect(finding).toContain(`usage: reviewkit finding ${verb} `)
+    for (const verb of ['add', 'update', 'remove', 'file', 'dismiss', 'reopen', 'status']) expect(finding).toContain(`usage: reviewkit finding ${verb} `)
     expect(run('help', 'status').stdout).toContain('usage: reviewkit status <pr|run> --record')
     expect(run('help', 'agent', 'stage', 'begin').stdout).toBe(run('help', 'stage', 'begin').stdout)
     expect(run('help', 'agent', 'work').stdout).toMatch(/^usage: reviewkit work <run>/)
@@ -270,10 +275,8 @@ describe('the bundled CLI', () => {
       expect(run(old).status, old).toBe(2)
       expect(run(old).stderr, old).toContain(`unknown command '${old}'`)
     }
-    expect(run('report', '--html').status).toBe(2)
     expect(run('help', 'bogus').status).toBe(2)
     expect(run('cleanup', '--purge', '--all').stderr).toMatch(/--purge takes only --history and --dry-run, not --all/)
-    expect(run('status', '--json', '--open').stderr).toMatch(/choose one of --json, --csv or the page/)
   })
 
   it('takes run ids where a command works on one run', () => {
@@ -292,79 +295,7 @@ describe('the bundled CLI', () => {
   })
 })
 
-describe('the analytics page', () => {
-  // Outside the test repository: the page never goes into a checkout's tracked tree.
-  let data: string
-  const dataFile = () => defaultReportPath(repoKey(repo), env)
-  beforeEach(() => {
-    data = mkdtempSync(join(tmpdir(), 'reviewkit-data-'))
-    env.REVIEWKIT_DATA_DIR = data
-  })
-  afterEach(() => rmSync(data, { recursive: true, force: true }))
-
-  it('writes one page to the data folder from an empty database, and prints its path when no opener works', () => {
-    env.REVIEWKIT_OPENER = join(repo, 'no-such-opener')
-    const result = run('status', '--open')
-    expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toBe(`Wrote ${dataFile()} (0 finished reviews)\n` +
-      `Could not open a browser: ${env.REVIEWKIT_OPENER} could not run (ENOENT). Open the file yourself: ${dataFile()}\n`)
-    const html = readFileSync(dataFile(), 'utf8')
-    expect(html.startsWith('<!DOCTYPE html>')).toBe(true)
-    expect(html).not.toMatch(/(?:src|href)\s*=\s*["']?(?:https?:)?\/\/|url\(|fetch\(|import\(|<link|<img/i)
-    expect(execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: repo, encoding: 'utf8' })).not.toContain('.html')
-
-    env.REVIEWKIT_OPENER = '' // none: headless
-    expect(run('status', '--open').stdout).toContain(`Could not open a browser: REVIEWKIT_OPENER is empty. Open the file yourself: ${dataFile()}`)
-  })
-
-  it('hands the page to the opener', () => {
-    const opener = join(repo, 'opener.sh')
-    writeFileSync(opener, `#!/bin/sh\nprintf '%s' "$1" > "${join(repo, 'opened')}"\n`, { mode: 0o755 })
-    env.REVIEWKIT_OPENER = opener
-    const out = join(data, 'elsewhere', 'page.html')
-    const result = run('status', '--open', '--out', out)
-    expect(result.status, result.stderr).toBe(0)
-    expect(result.stdout).toBe(`Wrote ${out} (0 finished reviews)\n`)
-    expect(readFileSync(join(repo, 'opened'), 'utf8')).toBe(out)
-  })
-
-  it('keeps run reports and the page apart, and never writes into the tracked tree', () => {
-    for (const args of [['status', '--html', '--pr', 'x'], ['status', '--html', '--since', 'soon'], ['status', '--html', '--csv', 'runs']]) {
-      const result = run(...args)
-      expect(result.status, args.join(' ')).toBe(2)
-      expect(result.stderr, args.join(' ')).toMatch(/usage: reviewkit status/)
-    }
-    expect(run('status', '7', '--html').stderr).toContain('--html is about every finished review')
-    expect(run('report').stderr).toContain('usage: reviewkit report <run>')
-    // A run's own page is `report <run|pr> --html`; it renders no report.md alongside.
-    const missing = run('report', '7-1', '--html')
-    expect(missing.status).toBe(1)
-    expect(missing.stderr).toContain('no run 7-1 in this repository')
-    expect(run('report', '7-1', '--html', '--final').stderr).toContain('--final renders report.md; the page takes only --open and --out')
-    const tracked = run('status', '--html', '--out', join(repo, 'docs', 'page.html'))
-    expect(tracked.status).toBe(2)
-    expect(tracked.stderr).toContain('is inside this repository and git does not ignore it')
-    expect(existsSync(join(repo, 'docs'))).toBe(false)
-    writeFileSync(join(repo, '.gitignore'), 'reports/\n')
-    expect(run('status', '--html', '--out', join(repo, 'reports', 'page.html')).status).toBe(0)
-  })
-
-  it('covers every repository with --all-repos, even outside a checkout', () => {
-    const outside = mkdtempSync(join(tmpdir(), 'reviewkit-outside-'))
-    try {
-      const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status', '--html', '--all-repos'], { encoding: 'utf8', cwd: outside, env })
-      expect(result.status, result.stderr).toBe(0)
-      expect(result.stdout).toBe(`Wrote ${join(data, 'reports', 'analytics-all-repos.html')} (0 finished reviews)\n`)
-      const inside = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status', '--html'], { encoding: 'utf8', cwd: outside, env })
-      expect(inside.status).toBe(2)
-      expect(inside.stderr).toContain('run it inside a repository, or pass --all-repos')
-    } finally {
-      rmSync(outside, { recursive: true, force: true })
-    }
-  })
-})
-
-describe('saved review analytics', () => {
+describe('saved review stats', () => {
   const logPath = () => join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
   const mockUsage = (review: ReturnType<typeof seed>, model?: string, input = 100) => {
     const path = logPath()
@@ -439,6 +370,23 @@ describe('saved review analytics', () => {
     writeFileSync(rates, JSON.stringify({ currency: 'USD', source: 'Example rates', asOf: '2026-11-13',
       models: { 'claude-test': { input: 1, cacheWrite: 2, cacheRead: 3, output: 4 } } }))
     rmSync(logPath())
+    // Setup and script time from the spans a run recorded (#152); a run without them reads unavailable.
+    const spans = openState()
+    try {
+      recordSpans(spans.db, before.key, [
+        { name: 'setup', startedAt: '2026-11-27T10:00:00.000Z', endedAt: '2026-11-27T10:00:05.000Z' },
+        { name: 'setup/diff', startedAt: '2026-11-27T10:00:01.000Z', endedAt: '2026-11-27T10:00:03.000Z' },
+        { name: 'script/render', stage: 'report', startedAt: '2026-11-27T10:05:00.000Z', endedAt: '2026-11-27T10:05:02.000Z' },
+      ])
+    } finally { spans.db.close() }
+    const timed = json('compare', before.id, after.id)
+    expect(timed.before.timing).toMatchObject({ setupMs: 5000, scriptMs: 2000 })
+    expect(timed.before.timings.setup.steps).toMatchObject([{ name: 'diff', elapsedMs: 2000 }])
+    expect(timed.after.timing).toMatchObject({ setupMs: null, scriptMs: null })
+    expect(timed.after.timings).toBeNull()
+    const printed = run('compare', before.id, after.id).stdout
+    expect(printed).toContain('  Setup 5.000s; script work (render, checks, usage) 2.000s')
+    expect(printed).toContain('  Setup unavailable; script work (render, checks, usage) unavailable')
     const result = json('compare', before.id, after.id, '--rates', rates)
     expect(result.warnings).toEqual(expect.arrayContaining(['Different head.', 'Different incremental.']))
     expect(result.before.cost.amount).toBeNull()
@@ -947,7 +895,8 @@ ${commands}
     expect(cliBindings()).toEqual([env.REVIEWKIT_TEST_CLI])
     expect(existsSync(join(repo, 'impostor-ran'))).toBe(false)
     expect(agentEnv().present)
-      .toEqual([...claudeAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
+      // A plan token never reaches the agent (#161): only the host's API key and gateway token.
+      .toEqual([...claudeAuth.filter((key) => key !== 'CLAUDE_CODE_OAUTH_TOKEN'), ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/) })
     expect(artifact('7-1', 'report.md')).toContain('Headless')
     expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
@@ -965,17 +914,14 @@ ${commands}
     expect(multiStage.stderr).toContain('usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>]')
     expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
     const draft = ['report.md', 'review.json'].map((file) => artifact('7-1', file))
+    expect(draft).toHaveLength(2)
     const prose = { trivial: 'Trivial: fixture' }
-    for (const [partial, missing] of [
-      [{ humanResults: 'Checked the save flow.' }, 'confirmedBy'],
-      [{ confirmedBy: 'reviewer' }, 'humanResults'],
-    ] as const) {
-      write('7-1', 'report-prose.json', JSON.stringify({ ...prose, ...partial }))
-      expect(run('stage', 'begin', '7-1', 'finish').stderr).toContain(missing)
-      expect(run('report', '7-1', '--final').stderr).toContain(missing)
-      expect(['report.md', 'review.json'].map((file) => artifact('7-1', file))).toEqual(draft)
-      expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
-    }
+    // Without a person (#158), the final review stays mode: headless, naming no one.
+    write('7-1', 'report-prose.json', JSON.stringify(prose))
+    step('report', '7-1', '--final')
+    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ phase: 'final', mode: 'headless' })
+    expect(JSON.parse(artifact('7-1', 'review.json'))).not.toHaveProperty('confirmedBy')
+    expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
     write('7-1', 'report-prose.json', JSON.stringify({ ...prose, confirmedBy: 'reviewer', humanResults: 'Checked the save flow.' }))
     step('stage', 'begin', '7-1', 'finish')
     step('report', '7-1', '--final')
@@ -1051,6 +997,12 @@ ${commands}
       present: [...codexAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'],
       shell: ['REVIEWKIT_HEADLESS_RUN'],
     })
+    // Each stage session's launch and exit, the launcher's part up to the spawn, and the time to its first claim (#152).
+    const { timings } = JSON.parse(run('status', '7-1', '--json').stdout).runs[0]
+    expect(timings.sessions.map(({ stage, outcome, steps, firstWorkMs }: { stage: string; outcome: string | null; steps: { name: string }[]; firstWorkMs: number | null }) =>
+      [stage, outcome, steps.map((s) => s.name), typeof firstWorkMs])).toEqual([
+      ['explain,plan', null, ['launch'], 'number'], ['audit', null, ['launch'], 'number'], ['report', null, ['launch'], 'number'],
+    ])
     step('check', 'review', '7-1')
     expect(JSON.parse(run('status', '7', '--json').stdout).runs).toHaveLength(1)
     writeFileSync(env.REVIEWKIT_TEST_CLOSED!, '')
@@ -1064,7 +1016,7 @@ ${commands}
     expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launches)
     const repeat = run('review', '7', '--headless', '--host', 'codex', '--head', head, '--json')
     expect(repeat.status, repeat.stderr).toBe(0)
-    expect(JSON.parse(repeat.stdout)).toEqual({ status: 'reviewed', head })
+    expect(JSON.parse(repeat.stdout)).toEqual({ status: 'reviewed', run: '7-1', head })
     expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launches)
     const nextHead = taskCommit(3)
     publish(nextHead)
@@ -1073,7 +1025,7 @@ ${commands}
     expect(reviewsLaunched()).toBe(2)
   })
 
-  it('recognizes an interactive draft and a finished interactive review at the same head', () => {
+  it('recognizes a finished interactive review at the same head, a delivered one finished by the start sweep', () => {
     const { head } = prepare('codex')
     // Just delivered with stage done: the headless start's sweep leaves it to its session for the grace period (#153).
     step('run', 'start', '7', '--standard')
@@ -1093,11 +1045,9 @@ ${commands}
       expect(result.stdout).toContain(message)
       expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
     }
-    repeat('interactive draft')
-    step('stage', 'begin', '7-1', 'finish')
-    step('report', '7-1', '--final')
-    step('stage', 'done', '7-1', 'finish')
+    // The start's sweep finishes the delivered run at once: no session closes it out (#158).
     repeat('final review')
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0].state).toBe('finished')
   })
 
   it('reviews only the commits since a finished review, never since a headless draft, and all of it with --full', () => {
@@ -1291,34 +1241,34 @@ require('node:module').syncBuiltinESMExports()
 })
 
 describe('a run, through the CLI', () => {
-  it('keeps a waiting run, fences out other sessions, and retries only the interrupted stage on transfer', () => {
+  it('fences out every session but the one that owns a run (the headless launcher\'s, #158)', () => {
     const owner = '37bfc437-c05d-4f2c-9441-91b897c25f24'
-    const successor = '63ff0c60-e451-4b52-8346-ee966cec81ba'
-    const r = seed()
-    step('run', 'wait', r.id, '--session', owner, '--reason', 'reviewer')
-    const status = () => JSON.parse(run('status', r.id, '--json').stdout).runs[0]
-    expect(status()).toMatchObject({ coordinatorSession: owner, activity: 'waiting', waitingFor: 'reviewer' })
-    expect(JSON.parse(run('next', r.id, '--json').stdout).ready).toEqual([])
-    expect(run('run', 'resume', r.id, '--session', successor).status).toBe(1)
-    expect(run('stage', 'begin', r.id, 'plan', '--session', owner).status).toBe(1)
-    step('run', 'resume', r.id, '--session', owner)
-    step('stage', 'begin', r.id, 'plan', '--session', owner)
+    const other = '63ff0c60-e451-4b52-8346-ee966cec81ba'
+    const r = seed({ coordinatorSession: owner })
+    const as = (session: string | undefined, ...args: string[]) => {
+      if (session) env.REVIEWKIT_SESSION = session
+      else delete env.REVIEWKIT_SESSION
+      try { return run(...args) } finally { delete env.REVIEWKIT_SESSION }
+    }
+    expect(as(other, 'stage', 'begin', r.id, 'plan').stderr).toContain('another coordinator owns this run')
+    expect(as(undefined, 'stage', 'begin', r.id, 'plan').status).toBe(1)
+    expect(as(owner, 'stage', 'begin', r.id, 'plan').status).toBe(0)
     write(r.id, 'plan.md')
-    step('stage', 'done', r.id, 'plan', '--session', owner)
-    step('stage', 'begin', r.id, 'explain', '--session', owner)
-    expect(run('stage', 'fail', r.id, 'explain', '--session', successor).status).toBe(1)
-    step('run', 'resume', r.id, '--session', successor, '--recover', owner)
-    expect(status()).toMatchObject({ state: 'active', coordinatorSession: successor })
-    expect(status()).not.toHaveProperty('disposition')
-    expect(status().stages).toEqual(expect.arrayContaining([
-      expect.objectContaining({ stage: 'plan', state: 'done' }),
-      expect.objectContaining({ stage: 'explain', state: 'failed', reason: 'Coordinator ownership interrupted', endedAt: expect.any(String) }),
-    ]))
-    expect(run('run', 'resume', r.id, '--session', owner, '--recover', owner).status).toBe(1)
-    expect(run('stage', 'begin', r.id, 'explain', '--session', owner).status).toBe(1)
-    step('stage', 'begin', r.id, 'explain', '--session', successor)
+    expect(as(other, 'stage', 'done', r.id, 'plan').status).toBe(1)
+    expect(as(owner, 'stage', 'done', r.id, 'plan').status).toBe(0)
+    expect(as(owner, 'stage', 'begin', r.id, 'explain').status).toBe(0)
+    expect(as(other, 'stage', 'fail', r.id, 'explain').status).toBe(1)
+    // Nothing hands an owned run to another session: the commands that did are gone.
+    for (const gone of [['run', 'resume', r.id], ['run', 'wait', r.id, '--reason', 'reviewer']]) {
+      const result = as(other, ...gone)
+      expect(result.status).toBe(2)
+      expect(result.stdout + result.stderr).not.toContain(`usage: reviewkit run ${gone[1]}`)
+    }
+    expect(as(other, 'stage', 'begin', r.id, 'plan', '--session', other).stderr).toContain("Unknown option '--session'")
+    const status = JSON.parse(run('status', r.id, '--json').stdout).runs[0]
+    expect(status).toMatchObject({ state: 'active', coordinatorSession: owner })
+    expect(status.stages).toEqual(expect.arrayContaining([expect.objectContaining({ stage: 'explain', state: 'running' })]))
   })
-
   it("marks the PR folder with its state database, and won't start there from another one", () => {
     taskCommit(12)
     const view = mockPr()
@@ -1334,18 +1284,17 @@ describe('a run, through the CLI', () => {
     expect(readdirSync(join(repo, '.review', 'pr-7', 'runs'))).toEqual(['1'])
   })
 
-  it('ignores a malformed ambient session for start and cancel, and reports it when wait needs it', () => {
+  it('ignores an ambient session for start and cancel: an interactive run belongs to no session', () => {
     taskCommit(12)
     const view = mockPr()
     view(taskCommit(13), '')
-    env.REVIEWKIT_SESSION = 'inherited-invalid-value'
-    expect(run('run', 'start', '7', '--session', 'invalid').stderr).toContain('--session must be a UUID')
+    env.REVIEWKIT_SESSION = '37bfc437-c05d-4f2c-9441-91b897c25f24'
+    expect(run('run', 'start', '7', '--session', 'invalid').stderr).toContain("Unknown option '--session'")
     step('run', 'start', '7')
-    expect(run('run', 'wait', '7-1', '--reason', 'reviewer').stderr).toContain('REVIEWKIT_SESSION must be a UUID')
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).not.toHaveProperty('coordinatorSession')
     expect(run('run', 'cancel', '7-1', '--quick').stderr).toContain("Unknown option '--quick'")
     step('run', 'cancel', '7-1')
   })
-
   it('refuses filing and dismissal on an interrupted run', () => {
     const r = seed()
     const { findingId } = JSON.parse(addFinding(r.id).stdout)
@@ -1357,6 +1306,164 @@ describe('a run, through the CLI', () => {
       expect(result.status).toBe(1)
       expect(result.stderr).toContain('is interrupted')
     }
+  })
+
+  it('reopens a decided finding, and says where each decision came from (#158)', () => {
+    const r = seed()
+    const { findingId } = JSON.parse(addFinding(r.id).stdout)
+    const { db } = openState()
+    try {
+      for (const stage of ['plan', 'explain', 'audit'] as const) {
+        stageStep(db, r.key, 'begin', stage)
+        stageStep(db, r.key, 'done', stage)
+      }
+      for (const stage of ['execute', 'nearby'] as const) stageStep(db, r.key, 'skip', stage, 'off')
+      stageStep(db, r.key, 'begin', 'report')
+      stageStep(db, r.key, 'done', 'report')
+    } finally { db.close() }
+    const none = run('finding', 'reopen', r.id, findingId)
+    expect(none.status).toBe(1)
+    expect(none.stderr).toContain(`no decision on ${findingId} in run ${r.id} to undo`)
+    expect(run('finding', 'reopen', r.id, findingId, '--reason', 'x').status).toBe(2)
+    expect(run('finding', 'reopen', r.id).status).toBe(2)
+    step('finding', 'dismiss', r.id, findingId, '--kind', 'not-worth-it')
+    expect(run('finding', 'status', r.id).stdout).toContain(`${findingId}  unknown, dismissed (not-worth-it)`)
+    expect(run('finding', 'status', r.id).stdout).toMatch(/dismissed \(not-worth-it\).*  via the CLI\n/)
+    // From an agent's shell, it says which host.
+    env.CLAUDECODE = '1'
+    expect(run('finding', 'file', r.id, findingId, '--reason', 'https://example.com/1').status).toBe(0)
+    expect(run('finding', 'status', r.id).stdout).toMatch(/filed.*\(https:\/\/example.com\/1\)  via Claude Code\n/)
+    const reopened = run('finding', 'reopen', r.id, findingId)
+    expect(reopened.status, reopened.stderr).toBe(0)
+    expect(reopened.stdout).toBe(`run ${r.id}: 1 finding reopened: open again, as if never decided
+`)
+    // status <run> lists what was done to the run, oldest first, with where each came from (#158).
+    const lines = run('status', r.id).stdout.split('\n')
+    expect(lines.filter((line) => / via /.test(line)).map((line) => line.replace(/^  \d{4}-\d\d-\d\d \d\d:\d\d  /, ''))).toEqual([
+      `dismissed ${findingId} (not-worth-it)  via the CLI`,
+      `filed ${findingId} (https://example.com/1)  via Claude Code`,
+      `reopened ${findingId}  via Claude Code`,
+    ])
+    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].actions.map((a: { kind: string; via: string }) => [a.kind, a.via])).toEqual([['dismiss', 'the CLI'], ['file', 'Claude Code'], ['reopen', 'Claude Code']])
+    const status = JSON.parse(run('finding', 'status', r.id, '--json').stdout)
+    expect(status.findings[0]).toMatchObject({ findingId, decision: null })
+    expect(status.findings[0]).not.toHaveProperty('decidedBy')
+  })
+
+  it('lists a run\'s manual checks and records a result, as JSON too, and refuses what it must (#158)', () => {
+    const r = seed()
+    const check = {
+      id: 'M1', title: 'Offline retry', risk: 'H', kind: 'web', startingState: 'Signed in.', steps: ['Save offline'], expected: 'One task.',
+      breakCondition: { notApplicable: 'No other path.' },
+    }
+    const ws = join(repo, r.workspace)
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'report-prose.json'), JSON.stringify({ trivial: 'Trivial.', manualChecks: [check] }))
+    const early = run('manual', r.id, 'M1', '--result', 'pass')
+    expect(early.status).toBe(1)
+    expect(early.stderr).toContain('has no completed report yet')
+    const { db } = openState()
+    try {
+      for (const stage of ['plan', 'explain', 'audit'] as const) {
+        stageStep(db, r.key, 'begin', stage)
+        stageStep(db, r.key, 'done', stage)
+      }
+      for (const stage of ['execute', 'nearby'] as const) stageStep(db, r.key, 'skip', stage, 'off')
+      stageStep(db, r.key, 'begin', 'report')
+      stageStep(db, r.key, 'done', 'report')
+    } finally { db.close() }
+    expect(run('manual', r.id).stdout).toBe(`run ${r.id}: 1 manual check, 1 without a result\nM1  pending  [H] Offline retry\n`)
+    expect(run('manual', r.id, 'M1').status).toBe(2)
+    expect(run('manual', r.id, '--result', 'pass').status).toBe(2)
+    const bad = run('manual', r.id, 'M1', '--result', 'maybe')
+    expect(bad.status).toBe(2)
+    expect(bad.stderr).toContain('unknown --result maybe: use one of pass, fail, skip')
+    const noNote = run('manual', r.id, 'M1', '--result', 'fail')
+    expect(noNote.status).toBe(1)
+    expect(noNote.stderr).toContain('a fail needs --note')
+    expect(run('manual', r.id, 'M9', '--result', 'pass').stderr).toContain(`run ${r.id} has no manual check M9; its checks are M1`)
+    env.CODEX_THREAD_ID = 'thread'
+    const recorded = run('manual', r.id, 'M1', '--result', 'fail', '--note', 'Two tasks.')
+    expect(recorded.status, recorded.stderr).toBe(0)
+    expect(recorded.stdout).toBe(`run ${r.id}: M1 recorded as fail (Two tasks.)\n`)
+    expect(run('manual', r.id).stdout).toContain('M1  fail     [H] Offline retry  (Two tasks.)  via Codex\n')
+    const listed = JSON.parse(run('manual', r.id, '--json').stdout)
+    expect(listed).toMatchObject({ run: r.id, checks: [{ id: 'M1', status: 'fail', note: 'Two tasks.', from: 'recorded', by: { via: 'Codex' } }] })
+    // Never in the run's files.
+    expect(JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8')).manualChecks[0]).not.toHaveProperty('result')
+  })
+
+  it('prints the guide, and the prompt that hands a run to your agent, and closeout and run finish point to it (#158)', () => {
+    const guide = run('guide', 'agent')
+    expect(guide.status, guide.stderr).toBe(0)
+    expect(guide.stdout).toMatch(/^ReviewKit \S+: discussing a review in your agent \(reviewkit guide agent\)\n/)
+    expect(run('guide', 'agent', 'extra').status).toBe(2)
+    expect(run('guide').status).toBe(2)
+    const r = seedRun(env.REVIEWKIT_STATE_DB!, repo, codeReview())
+    const prompt = run('guide', 'run', r.id)
+    expect(prompt.status, prompt.stderr).toBe(0)
+    expect(prompt.stdout).toMatch(new RegExp(`^ReviewKit run ${r.id}: PR #7 in a local repository with no origin, checked out at `))
+    expect(prompt.stdout.trimEnd().split('\n').at(-1)).toBe("Use the ReviewKit skill. If you don't have it, run `reviewkit guide agent` first.")
+    expect(run('guide', 'run', r.id, '--with-report').stdout).toContain("The report, for a session that can't run reviewkit:")
+    const closeout = run('closeout', r.id)
+    expect(closeout.status, closeout.stderr).toBe(0)
+    expect(closeout.stdout.trimEnd().split('\n').at(-1)).toBe(`Discuss it in Claude or Codex: \`reviewkit guide run ${r.id}\` prints a prompt to paste.`)
+    const active = seed()
+    const early = run('guide', 'run', active.id)
+    expect(early.status).toBe(1)
+    expect(early.stderr).toContain(`run ${active.id} has no report yet`)
+  })
+
+  it('posts a review and files an issue draft only with the token of the text it printed, once, through gh (#158)', () => {
+    const r = seedRun(env.REVIEWKIT_STATE_DB!, repo, { ...codeReview(), findings: codeReview().findings.map((f, i) => i === 1 ? { ...f, draft: 'Draft: `issues/retry.md`' } : f) })
+    mkdirSync(join(repo, 'tools'))
+    // A stand-in for gh: it logs each call and its stdin, and answers as GitHub's API would. This repository has no
+    // origin, so the PR's repository is the one \`gh pr view\` finds (not logged: it sends nothing).
+    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\nif [ "$1" = pr ]; then echo '{"url":"https://github.com/example/tasks/pull/7"}'; exit 0; fi\nprintf '%s ' "$@" >> "${join(repo, 'gh.log')}"\necho >> "${join(repo, 'gh.log')}"\ncase "$*" in *--input*) cat > "${join(repo, 'gh.stdin')}";; esac\ncase "$*" in *labels*) echo '{}';; */issues\\ *) echo '{"html_url":"https://github.com/example/tasks/issues/41"}';; *) echo '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-9"}';; esac\n`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
+    const preview = run('post', r.id)
+    expect(preview.status, preview.stderr).toBe(0)
+    const json = JSON.parse(run('post', r.id, '--json').stdout)
+    expect(preview.stdout).toBe([
+      `reviewkit post ${r.id} would post this comment on PR #7 in example/tasks:`, `----- begin ${json.token} -----`, json.body.trimEnd(), `----- end ${json.token} -----`,
+      `Posting records ${json.files.join(', ')} as filed (PR comment).`, `To post exactly this, run: reviewkit post ${r.id} --confirm ${json.token}`, '',
+    ].join('\n'))
+    // Previewing sends nothing.
+    expect(existsSync(join(repo, 'gh.log'))).toBe(false)
+    const wrong = run('post', r.id, '--confirm', '0000000000')
+    expect(wrong.status).toBe(1)
+    expect(wrong.stderr).toContain('reviewkit post refused: the comment, where it goes or what it records changed since that token was printed, or the token is wrong')
+    expect(run('post', r.id, '--confirm', '').status).toBe(2)
+    expect(existsSync(join(repo, 'gh.log'))).toBe(false)
+    env.CODEX_THREAD_ID = 'thread'
+    const posted = run('post', r.id, '--confirm', json.token)
+    expect(posted.status, posted.stderr).toBe(0)
+    expect(posted.stdout).toBe(`run ${r.id}: posted on PR #7: https://github.com/example/tasks/pull/7#issuecomment-9\nrecorded ${json.files.join(', ')} as filed\n`)
+    expect(readFileSync(join(repo, 'gh.log'), 'utf8')).toBe('api --hostname github.com --method POST repos/example/tasks/issues/7/comments --input - \n')
+    expect(JSON.parse(readFileSync(join(repo, 'gh.stdin'), 'utf8'))).toEqual({ body: json.body })
+    const again = run('post', r.id, '--confirm', json.token)
+    expect(again.status).toBe(1)
+    expect(again.stderr).toContain('already posted with this token: https://github.com/example/tasks/pull/7#issuecomment-9')
+    const { db } = openState()
+    try {
+      const decisions = db.prepare("SELECT s.status, s.reason, a.host FROM finding_status s JOIN run_actions a ON a.run = s.run AND a.subject = s.finding_id AND a.kind = 'file' WHERE s.run = ? AND s.kind = 'decision'").all(r.key)
+      expect(decisions).toHaveLength(json.files.length)
+      expect(new Set(decisions.map((d) => JSON.stringify(d)))).toEqual(new Set([JSON.stringify({ status: 'filed', reason: 'PR comment https://github.com/example/tasks/pull/7#issuecomment-9', host: 'codex' })]))
+    } finally { db.close() }
+    // An issue draft: listed, previewed with the label the repository has, filed once.
+    mkdirSync(join(repo, r.workspace, 'issues'), { recursive: true })
+    writeFileSync(join(repo, r.workspace, 'issues', 'retry.md'), '# Retries save twice\n\nRetry a save offline.\n')
+    const findingId = codeReview().findings[1].findingId
+    expect(run('issue', r.id).stdout).toBe(`run ${r.id}: 1 issue draft, 1 not filed\n  retry.md  Retries save twice  (${findingId})\n`)
+    const issue = JSON.parse(run('issue', r.id, 'retry.md', '--json').stdout)
+    expect(issue).toMatchObject({ title: 'Retries save twice', body: 'Retry a save offline.\n', label: 'found-in-review', files: [findingId] })
+    expect(run('issue', r.id, '--confirm', issue.token).status).toBe(2)
+    const filed = run('issue', r.id, 'retry.md', '--confirm', issue.token)
+    expect(filed.status, filed.stderr).toBe(0)
+    expect(filed.stdout).toBe(`run ${r.id}: filed issues/retry.md: https://github.com/example/tasks/issues/41\nrecorded ${findingId} as filed\n`)
+    expect(JSON.parse(readFileSync(join(repo, 'gh.stdin'), 'utf8'))).toEqual({ title: 'Retries save twice', body: 'Retry a save offline.\n', labels: ['found-in-review'] })
+    expect(readFileSync(join(repo, r.workspace, 'issues', 'retry.md'), 'utf8')).toMatch(/\nFiled: https:\/\/github.com\/example\/tasks\/issues\/41\n$/)
+    expect(run('issue', r.id).stdout).toContain('filed: https://github.com/example/tasks/issues/41')
   })
 
   it('refuses a dismissal without a valid --kind, and a contradicted one that cites no path:line', () => {
@@ -1433,18 +1540,6 @@ describe('a run, through the CLI', () => {
     expect(JSON.parse(run('status', '--json').stdout).nonFindingSuggestions).toEqual([])
     expect(run('finding', 'dismiss', second.id, saved.findingId, '--kind', 'decided', '--reason', 'https://example.com/adr/7').stdout)
       .toBe(`run ${second.id}: 1 finding dismissed (decided)\n`)
-  })
-
-  it('refuses to claim an unowned run through wait while its stage is running', () => {
-    const running = seed()
-    const owner = '37bfc437-c05d-4f2c-9441-91b897c25f24'
-    step('stage', 'begin', running.id, 'plan')
-    const waiting = run('run', 'wait', running.id, '--session', owner, '--reason', 'reviewer')
-    expect(waiting.status).toBe(1)
-    expect(waiting.stderr).toContain('--recover unowned')
-    const status = JSON.parse(run('status', running.id, '--json').stdout).runs[0]
-    expect(status).not.toHaveProperty('coordinatorSession')
-    expect(status.stages).toContainEqual({ stage: 'plan', state: 'running' })
   })
 
   it('removes the unactivated workspace and reports cancellation during setup', () => {
@@ -1729,7 +1824,7 @@ require('node:module').syncBuiltinESMExports()
     expect(findingsCsv.status, findingsCsv.stderr).toBe(0)
     expect(findingsCsv.stdout.split('\n')[0]).toBe(CSV_COLUMNS.findings.join(','))
     expect(findingsCsv.stdout).toContain(`${saved.findingId},Should fix,M,${finding.rule},src/task.ts,12,12,return save(task),,,new,dismissed,Covered by the queue in src/queue.ts:12.,`)
-    expect(findingsCsv.stdout.split('\n')[1]).toMatch(/,contradicted$/)
+    expect(findingsCsv.stdout.split('\n')[1]).toMatch(/,contradicted,[^,]*$/)
     expect(run('status', '--csv', 'runs').stdout.split('\n').filter(Boolean)).toHaveLength(2)
     expect(run('status', '--csv', 'stages').stdout.split('\n')[0]).toBe(CSV_COLUMNS.stages.join(','))
     expect(run('status', '--csv', 'nope').status).toBe(2)
@@ -1738,15 +1833,11 @@ require('node:module').syncBuiltinESMExports()
     expect(JSON.parse(run('status', '--json', '--pr', '8').stdout).runs).toEqual([])
     expect(JSON.parse(run('status', '--json', '--since', '2999-01-01').stdout).runs).toEqual([])
     expect(JSON.parse(run('status', '--json', '--all-repos').stdout)).toMatchObject({ filters: { allRepos: true }, runs: [{ id: first.id }] })
-    const data = mkdtempSync(join(tmpdir(), 'reviewkit-data-'))
-    env.REVIEWKIT_DATA_DIR = data
-    const page = run('status', '--html')
-    expect(page.status, page.stderr).toBe(0)
-    const html = readFileSync(defaultReportPath(repoKey(repo), env), 'utf8')
-    rmSync(data, { recursive: true, force: true })
-    expect(JSON.parse(/id="reviewkit-data">([\s\S]*?)<\/script>/.exec(html)![1])).toMatchObject({
+    // The findings timeline across a PR's runs is the export's: each finding's lifecycle track, in JSON and CSV.
+    expect(JSON.parse(run('status', '--json').stdout)).toMatchObject({
       runs: [{ id: first.id, findings: { items: [{ findingId: saved.findingId, decision: 'dismissed', track: saved.findingId }] } }],
     })
+    expect(findingsCsv.stdout.split('\n')[1].split(',').at(CSV_COLUMNS.findings.indexOf('track'))).toBe(saved.findingId)
 
     const final = artifact(first.id, 'report.md')
     rmSync(join(repo, '.review'), { recursive: true })
@@ -1828,6 +1919,8 @@ require('node:module').syncBuiltinESMExports()
   })
 
   it.each(['standard', 'trivial'])('resumes a pre-upgrade %s Markdown draft with no handoff', (kind) => {
+    // Its review names no repository: posting it goes to the origin's.
+    git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
     const head = taskCommit(12)
     const { id, workspace } = seed({ base: head, head, skip: { explain: 'off', audit: 'off', execute: 'off', nearby: 'off', handoff: 'off' } })
     intent(id)
@@ -1843,17 +1936,20 @@ require('node:module').syncBuiltinESMExports()
     step('stage', 'done', id, 'report')
     step('stage', 'begin', id, 'finish')
     step('report', id, '--final')
-    // Exercise the legacy posting command from the finish skill with an authorized-post stub.
-    const skill = readFileSync(join(clone, 'skills/review-finish/SKILL.md'), 'utf8')
-    const posting = skill.split('For a legacy draft (including Markdown-only drafts and older JSON exports), post the saved Markdown:')[1]
-      .split('```bash\n')[1].split('```')[0].trim().replaceAll('<ws>', join(repo, workspace))
-      .replaceAll('"<cli>"', `"${process.execPath}" --disable-warning=ExperimentalWarning "${bundle}"`).replace(/ R; \}/, ` ${id}; }`)
-    const posted = join(repo, 'posted-comment.md')
-    const shell = `gh() { [ "$*" = 'pr comment N --body-file -' ] || return 1; cat > "$POSTED_BODY"; }; ${posting}`
+    // A legacy draft posts with `reviewkit post`, as any other: its report.md, without the Usage line.
+    const posted = join(repo, 'posted-comment.json')
+    mkdirSync(join(repo, 'tools'), { recursive: true })
+    // A review that names no repository goes to the PR's, as \`gh pr view\` finds it.
+    writeFileSync(join(repo, 'tools', 'gh'), `#!/bin/sh\nif [ "$1" = pr ]; then echo '{"url":"https://github.com/example/tasks/pull/7"}'; exit 0; fi\ncat > "${posted}"\necho '{"html_url":"https://github.com/example/tasks/pull/7#issuecomment-2"}'\n`, { mode: 0o755 })
+    env.PATH = `${join(repo, 'tools')}:${env.PATH}`
     write(id, 'report.md', markdown + '\nUsage: private cost details\n')
-    const post = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', shell], { cwd: repo, env: { ...env, POSTED_BODY: posted }, encoding: 'utf8' })
+    const shown = run('post', id, '--json')
+    expect(shown.status, shown.stderr).toBe(0)
+    const preview = JSON.parse(shown.stdout)
+    expect(preview).toMatchObject({ repository: 'example/tasks', body: markdown })
+    const post = run('post', id, '--confirm', preview.token)
     expect(post.status, post.stderr).toBe(0)
-    expect(readFileSync(posted, 'utf8')).toBe(markdown + '\n')
+    expect(JSON.parse(readFileSync(posted, 'utf8'))).toEqual({ body: markdown })
     write(id, 'report.md', markdown)
     step('cleanup', '--trim', id, '--keep-review')
     step('check', 'report', id, '--final')
@@ -1907,6 +2003,61 @@ require('node:module').syncBuiltinESMExports()
       cleared.db.close()
     }
     expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(true)
+  })
+
+  it('cleanup --purge removes the host log cache, which holds commands and replies copied from the logs (#151)', () => {
+    const log = join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
+    mkdirSync(dirname(log), { recursive: true })
+    writeFileSync(log, JSON.stringify({ type: 'user', cwd: repo, sessionId: 's', timestamp: new Date().toISOString(), message: { content: '/review-pr 7' } }) + '\n')
+    run('status', '7', '--verbose')
+    const cache = join(dirname(env.REVIEWKIT_STATE_DB!), 'log-cache')
+    const files = readdirSync(cache).filter((name) => /^[0-9a-f]{32}\.json$/.test(name))
+    expect(files).toHaveLength(1)
+    // An entry and the segment it lists (#168).
+    const segments = readdirSync(cache).filter((name) => /^[0-9a-f]{32}\.[0-9a-z]+\.seg$/.test(name))
+    expect(segments).toHaveLength(1)
+    // Only the cache's own files are listed and go; the folder goes once empty.
+    const preview = run('cleanup', '--purge', '--dry-run').stdout
+    expect(preview).toContain("would remove the host log cache (every repository's; the next measurement parses the logs again):\n")
+    expect(preview).toContain(`  - ${join(cache, files[0])}\n`)
+    expect(preview).toContain(`  - ${join(cache, segments[0])}\n`)
+    expect(preview).not.toContain(`  - ${cache}\n`)
+    expect(existsSync(cache)).toBe(true)
+    const purged = run('cleanup', '--purge')
+    expect(purged.status, purged.stderr).toBe(0)
+    expect(existsSync(cache)).toBe(false)
+    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(true)
+  })
+
+  it('cleanup --purge deletes only the log cache’s own files, wherever REVIEWKIT_STATE_DB points', () => {
+    const log = join(env.CLAUDE_CONFIG_DIR!, 'projects', repo.replace(/[^a-zA-Z0-9]/g, '-'), 'review.jsonl')
+    mkdirSync(dirname(log), { recursive: true })
+    writeFileSync(log, JSON.stringify({ type: 'user', cwd: repo, sessionId: 's', timestamp: new Date().toISOString(), message: { content: '/review-pr 7' } }) + '\n')
+    // A shared folder: someone else's log-cache/ with their own notes in it.
+    const shared = join(repo, 'tmp', 'shared')
+    mkdirSync(join(shared, 'log-cache'), { recursive: true })
+    writeFileSync(join(shared, 'log-cache', 'notes.txt'), 'keep me')
+    const sharedEnv = { ...env, REVIEWKIT_STATE_DB: join(shared, 'state.db') }
+    const inShared = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { encoding: 'utf8', cwd: repo, env: sharedEnv })
+    inShared('status', '7', '--verbose')
+    expect(readdirSync(join(shared, 'log-cache')).filter((n) => n.endsWith('.json'))).toHaveLength(1)
+    const preview = inShared('cleanup', '--purge', '--dry-run').stdout
+    expect(preview).not.toContain('notes.txt')
+    expect(inShared('cleanup', '--purge').status).toBe(0)
+    expect(readdirSync(join(shared, 'log-cache'))).toEqual(['notes.txt'])
+
+    // A relative path: the cache is ./log-cache in the working directory, here the repository, where a tracked log-cache/ exists.
+    mkdirSync(join(repo, 'log-cache'))
+    writeFileSync(join(repo, 'log-cache', 'index.ts'), 'export {}\n')
+    execFileSync('git', ['-C', repo, 'add', 'log-cache/index.ts'])
+    const relEnv = { ...env, REVIEWKIT_STATE_DB: 'state.db' }
+    const inRepo = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { encoding: 'utf8', cwd: repo, env: relEnv })
+    inRepo('status', '7', '--verbose')
+    expect(readdirSync(join(repo, 'log-cache')).filter((n) => n.endsWith('.json'))).toHaveLength(1)
+    const purged = inRepo('cleanup', '--purge')
+    expect(purged.status, purged.stderr).toBe(0)
+    expect(readdirSync(join(repo, 'log-cache'))).toEqual(['index.ts'])
+    expect(readFileSync(join(repo, 'log-cache', 'index.ts'), 'utf8')).toBe('export {}\n')
   })
 
   it('previews and prunes runs outside the count or age limits, with baseline and open-PR protection', () => {
@@ -2776,6 +2927,13 @@ esac`)
     expect(done.status, done.stderr).toBe(0)
     expect(JSON.parse(done.stdout)).toMatchObject({ submitted: 'report' })
     expect(states()).toBe('done')
+    // Each submit's script work is timed apart from the agent's, under the report's attempt (#152): three renders, and the checks
+    // that marked it done. Nothing needed the reviewer, so it finished on delivery, reading the host logs for usage at closeout.
+    const { timings } = JSON.parse(run('status', id, '--json').stdout).runs[0]
+    expect(timings.scripts.map(({ name, stage, attempt: of }: { name: string; stage: string; attempt: string | null }) => [name, stage, of === attempt])).toEqual([
+      ['render', 'report', true], ['render', 'report', true], ['render', 'report', true], ['checks', 'report', true], ['usage', 'finish', false],
+    ])
+    expect(timings.attempts.map(({ stage, outcome }: { stage: string; outcome: string }) => [stage, outcome])).toEqual([['report', 'done'], ['finish', 'done']])
     expect(readFileSync(join(repo, workspace, 'report.md'), 'utf8')).toContain('Independent verification: not run')
     expect(JSON.parse(artifact(id, 'review.json')).verification).toMatchObject({ checked: 0, notRun: 'no verifier result was recorded' })
   })
@@ -3564,6 +3722,20 @@ describe('evidence and budgets, through the bundle', () => {
     expect(artifact(r.id, 'report.md')).not.toContain('Incomplete:')
   })
 
+  it("records a revert check that doesn't apply as not applicable, with no passes (#152)", () => {
+    const base = taskCommit(12)
+    writeFileSync(join(repo, 'src', 'only-source.ts'), 'export const value = 2\n')
+    git('add', 'src')
+    const head = commit('Change source only')
+    const r = seed({ base, mergeBase: base, head })
+    write(r.id, 'meta.json', JSON.stringify({ base, head }))
+    const checked = run('revert-check', r.id)
+    expect(checked.status, checked.stderr).toBe(0)
+    expect(checked.stdout).toContain('revert check not applicable')
+    const { timings } = JSON.parse(run('status', r.id, '--json').stdout).runs[0]
+    expect(timings.revertCheck).toMatchObject([{ outcome: 'not applicable', steps: [], elapsedMs: expect.any(Number) }])
+  })
+
   it('records both revert-check passes after the worktree is gone, checked against the revisions each pass pinned', () => {
     const save = (verb: string) => `export const save = () => '${verb}'\n`
     writeFileSync(join(repo, 'package.json'), JSON.stringify({ devDependencies: { vitest: '*' } }))
@@ -3627,6 +3799,13 @@ process.exit(passed ? 0 : 1)
     // --rerun runs it again, here into the failing install.
     expect(run('revert-check', r.id, '--rerun').stderr).toContain('installed')
     expect(run('revert-check', '--rerun').status).toBe(2)
+    // Each check that ran recorded its time and its passes as it exited; the one that reused the saved result, nothing (#152).
+    const { timings } = JSON.parse(run('status', r.id, '--json').stdout).runs[0]
+    expect(timings.revertCheck.map(({ outcome, steps }: { outcome: string | null; steps: { name: string; outcome: string | null }[] }) =>
+      [outcome, steps.map((s) => [s.name, s.outcome])])).toEqual([
+      [null, [['install', null], ['head', null], ['reverted', null]]],
+      ['failed', [['install', 'failed']]],
+    ])
 
     step('stage', 'begin', r.id, 'plan')
     write(r.id, 'plan.md')
@@ -3876,6 +4055,11 @@ describe('commit and range targets, through the bundle (#57)', () => {
     expect(started.stdout).toContain('Review level: standard (2 change regions in 2 files, 4 non-trivial lines across 2 workspace units ("packages/a", "packages/b"))')
     const ws = at(`commit-${head.slice(0, 12)}-1`)
     expect(readFileSync(join(ws, 'files.md'), 'utf8')).toContain('## Workspace units touched')
+    // run start's own time, with its steps, written when it activated the run (#152).
+    const { timings } = JSON.parse(run('status', `commit-${head.slice(0, 12)}-1`, '--json').stdout).runs[0]
+    expect(timings.setupMs).toEqual(expect.any(Number))
+    expect(timings.setup.steps.map(({ name }: { name: string }) => name)).toEqual(['args', 'target', 'housekeeping', 'baseline', 'diff', 'routing', 'estimate', 'context', 'workspace'])
+    expect(run('status', `commit-${head.slice(0, 12)}-1`).stdout).toMatch(/\n {2}time: setup \d/)
 
     git('checkout', '--detach', base)
     const forced = run('run', 'start', '--range', `${base}..${head}`, '--lite')
@@ -4309,7 +4493,7 @@ describe('a Lite review, through the bundle', () => {
     expect(review.verdict).not.toHaveProperty('fastApproval')
     // Delivered, and nothing needs the reviewer: the submission finishes the run (#153).
     expect(json(run('submit', '7-1', 'report', '--attempt', claim.attempt, '--no-claim'))).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true })
-    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({ state: 'finished', stages: expect.arrayContaining([{ stage: 'finish', state: 'done', reason: 'finished on delivery: nothing needed the reviewer' }]) })
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({ state: 'finished', stages: expect.arrayContaining([{ stage: 'finish', state: 'done', reason: 'finished on delivery' }]) })
   })
 
   it('renders fast approval from pinned source and test lines only for an opted-in automatic Lite PR', () => {
@@ -4428,13 +4612,19 @@ describe('a Lite review, through the bundle', () => {
     step('stage', 'done', '7-1', 'plan')
     step('stage', 'begin', '7-1', 'report')
     const earlier = json(addFinding('7-1'))
-    const prose = JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [earlier.findingId]: details } })
+    const check = {
+      id: 'M1', title: 'Saving twice keeps one task', risk: 'H', kind: 'web', startingState: 'A task list with one task.',
+      steps: ['Press save twice.'], expected: 'One task.', breakCondition: { notApplicable: 'Nothing to break.' },
+    }
+    const prose = JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [earlier.findingId]: details }, manualChecks: [check] })
     write('7-1', 'report-prose.json', prose)
     step('report', '7-1')
     step('stage', 'done', '7-1', 'report')
     step('stage', 'begin', '7-1', 'finish')
     step('report', '7-1', '--final')
     step('stage', 'done', '7-1', 'finish')
+    // A check that failed after the run finished stays a result: the next review checks it again (#158).
+    step('manual', '7-1', 'M1', '--result', 'fail', '--note', 'two tasks')
 
     writeFileSync(join(repo, 'src', 'note.ts'), 'export const note = 1\n')
     git('add', 'src')
@@ -4449,6 +4639,8 @@ describe('a Lite review, through the bundle', () => {
     expect(claim.spec.previousRun).toBe('7-1')
     expect(claim.spec.previousWorkspace).toEqual(expect.any(String))
     expect(claim.spec.baselineFindings.open).toEqual([expect.objectContaining({ findingId: earlier.findingId, path: finding.path })])
+    expect(claim.spec.baselineFailedChecks).toEqual([{ id: 'M1', title: 'Saving twice keeps one task', risk: 'H', note: 'two tasks' }])
+    expect(claim.spec.instructions.join('\n')).toMatch(/baselineFailedChecks lists manual checks that failed in run 7-1/)
     expect(readFileSync(claim.spec.skillPath, 'utf8')).toContain('references/incremental.md')
 
     // Carried forward, the finding is still there after closeout, not resolved.
@@ -4507,9 +4699,9 @@ describe('a Lite review, through the bundle', () => {
     expect(prematureCheck.status).toBe(1)
     expect(prematureCheck.stderr).toContain('awaiting Ultra confirmation')
 
-    env.REVIEWKIT_SESSION = '37bfc437-c05d-4f2c-9441-91b897c25f24'
-    step('run', 'resume', id)
-    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'claimed', spec: { run: id } })
+    // Nothing gives the confirmation until #161 (#158): it can only be cancelled.
+    step('run', 'cancel', id)
+    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'abandoned', disposition: 'cancelled' })
   })
 })
 
@@ -4637,11 +4829,11 @@ describe('work and submit, through the bundle', () => {
       const r = seed({ level })
       meta(r)
       for (const stage of ['plan', 'explain', 'audit']) {
-        step('stage', 'begin', r.id, stage, '--session', owner)
+        step('stage', 'begin', r.id, stage)
         write(r.id, `${stage}.md`, { plan: 'x', explain: '## What the diff does\nSaves a task.\n', audit }[stage])
-        step('stage', 'done', r.id, stage, '--session', owner)
+        step('stage', 'done', r.id, stage)
       }
-      const claim = json(run('work', r.id, '--host', 'claude', '--session', owner))
+      const claim = json(run('work', r.id, '--host', 'claude'))
       const result = { claim, execute: stageOf(r.id, 'execute') }
       step('run', 'cancel', r.id)
       return result
@@ -4668,12 +4860,12 @@ describe('work and submit, through the bundle', () => {
         execute,
       }
       for (const stage of ['plan', 'explain', 'audit', 'execute']) {
-        step('stage', 'begin', r.id, stage, '--session', owner)
+        step('stage', 'begin', r.id, stage)
         write(r.id, `${stage}.md`, outputs[stage])
-        if (stage === 'execute' && executeSkipped) step('stage', 'fail', r.id, stage, '--reason', 'the app would not start', '--session', owner)
-        step('stage', executeSkipped && stage === 'execute' ? 'skip' : 'done', r.id, stage, ...(executeSkipped && stage === 'execute' ? ['--reason', 'test'] : []), '--session', owner)
+        if (stage === 'execute' && executeSkipped) step('stage', 'fail', r.id, stage, '--reason', 'the app would not start')
+        step('stage', executeSkipped && stage === 'execute' ? 'skip' : 'done', r.id, stage, ...(executeSkipped && stage === 'execute' ? ['--reason', 'test'] : []))
       }
-      const claim = json(run('work', r.id, '--host', 'claude', '--session', owner, ...(name ? ['--stage', name] : [])))
+      const claim = json(run('work', r.id, '--host', 'claude', ...(name ? ['--stage', name] : [])))
       const result = { claim, nearby: stageOf(r.id, 'nearby') }
       step('run', 'cancel', r.id)
       return result
@@ -4784,34 +4976,26 @@ describe('work and submit, through the bundle', () => {
     expect(submit(standard.id, 'plan', 'x', '--no-claim', '--inline-reason', 'why').stderr).toContain('--inline-reason is only for explain and nearby')
   })
 
-  it('fences out other sessions, waits for the reviewer, and recovers an interrupted claim under a new attempt', () => {
-    const r = seed()
+  it('fences out other sessions from a run one owns, and a cancelled run claims nothing', () => {
+    const r = seed({ coordinatorSession: owner })
     meta(r, 10)
-    step('run', 'wait', r.id, '--session', owner, '--reason', 'confirmation')
-    expect(json(work(r.id, '--session', owner))).toMatchObject({ status: 'waiting', waitingFor: 'confirmation', ready: [] })
-    expect(stageOf(r.id, 'plan').state).toBe('pending')
-    step('run', 'resume', r.id, '--session', owner)
-    const plan = json(work(r.id, '--session', owner, '--stage', 'plan'))
+    const as = <T,>(session: string, fn: () => T): T => {
+      env.REVIEWKIT_SESSION = session
+      try { return fn() } finally { delete env.REVIEWKIT_SESSION }
+    }
+    const plan = json(as(owner, () => work(r.id, '--stage', 'plan')))
     expect(plan).toMatchObject({ status: 'claimed', began: 'plan' })
-    expect(json(work(r.id, '--session', successor))).toMatchObject({ status: 'blocked', message: 'another coordinator owns this run' })
+    expect(json(as(successor, () => work(r.id)))).toMatchObject({ status: 'blocked', message: 'another coordinator owns this run' })
     write(r.id, 'plan.md')
-    expect(submit(r.id, 'plan', plan.attempt, '--no-claim', '--session', successor).stderr).toContain('another coordinator owns this run')
-
-    // The owner stops; after confirming that, a new session takes over and retries only the interrupted stage.
-    step('run', 'resume', r.id, '--session', successor, '--recover', owner)
-    expect(stageOf(r.id, 'plan')).toMatchObject({ state: 'failed', reason: 'Coordinator ownership interrupted' })
-    expect(submit(r.id, 'plan', plan.attempt, '--no-claim', '--session', owner).stderr).toContain('another coordinator owns this run')
-    expect(submit(r.id, 'plan', plan.attempt, '--no-claim', '--session', successor).stderr).toContain('plan is failed, not running')
-    const retried = json(work(r.id, '--session', successor, '--stage', 'plan'))
-    expect(retried.attempt).not.toBe(plan.attempt)
-    expect(json(submit(r.id, 'plan', retried.attempt, '--host', 'codex', '--session', successor))).toMatchObject({ submitted: 'plan', status: 'claimed' })
+    expect(as(successor, () => submit(r.id, 'plan', plan.attempt, '--no-claim')).stderr).toContain('another coordinator owns this run')
+    expect(json(as(owner, () => submit(r.id, 'plan', plan.attempt, '--host', 'codex')))).toMatchObject({ submitted: 'plan', status: 'claimed' })
 
     // Cancelled: nothing more can be claimed, and the disposition says why.
     step('run', 'cancel', r.id)
-    expect(json(work(r.id, '--session', successor))).toMatchObject({ status: 'abandoned', disposition: 'cancelled' })
+    expect(json(as(owner, () => work(r.id)))).toMatchObject({ status: 'abandoned', disposition: 'cancelled' })
   })
 
-  it('takes a trivial review to the end and holds finish for an explicit claim', () => {
+  it('takes a trivial review to the end, finishing it on delivery with what it left undone (#158)', () => {
     const head = taskCommit(12)
     const r = seed({ base: head, head })
     meta(r, 10)
@@ -4822,28 +5006,65 @@ describe('work and submit, through the bundle', () => {
     const report = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
     expect(report).toMatchObject({ submitted: 'plan', status: 'claimed', began: 'report' })
     expect(report.spec.verification).toBeDefined()
+    // A pending hand-off line no longer holds the run for a session: it finishes, saying the hand-off wasn't done.
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review.","header":"**Hand-off:** pending, 1 check for the reviewer"}')
+    step('report', r.id)
+    const finished = json(submit(r.id, 'report', report.attempt, '--host', 'claude'))
+    expect(finished).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true, message: expect.stringContaining('(left undone: hand-off pending)') })
+    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
+    expect(stageOf(r.id, 'finish')).toMatchObject({ state: 'done', reason: 'finished on delivery; left undone: hand-off pending' })
+    expect(run('closeout', r.id).stdout).not.toContain('give your agent')
+  })
+
+  it('never hands out finish: work holds it, and refuses a claim of it by name (#158)', () => {
+    const head = taskCommit(12)
+    const r = seed({ base: head, head })
+    meta(r, 10)
+    intent(r.id)
+    const plan = json(work(r.id, '--stage', 'plan'))
+    write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
+    step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', '--reason', 'trivial')
+    const report = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
     write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
-    // An issue draft to offer: closeout needs the reviewer, so the delivered run waits instead of finishing (#153).
+    step('report', r.id)
+    // Submitted with the hand-off still to run: not delivered yet. Skipped by hand, settling nothing.
+    json(submit(r.id, 'report', report.attempt, '--no-claim'))
+    step('stage', 'skip', r.id, 'handoff', '--reason', 'trivial')
+    expect(json(work(r.id))).toMatchObject({ status: 'held', ready: ['finish'], held: [{ stage: 'finish', reason: expect.stringContaining('finish is not a session') }] })
+    expect(run('work', r.id, '--stage', 'finish', '--host', 'claude').stderr).toContain("finish is not a session's stage")
+    expect(stageOf(r.id, 'finish').state).toBe('pending')
+    expect(run('run', 'finish', r.id).stdout).toContain(`run ${r.id}: finished.`)
+  })
+
+  it('finishes a delivered run with an issue draft at once, and closeout says it waits for you (#158)', () => {
+    const head = taskCommit(13)
+    const r = seed({ base: head, head })
+    meta(r, 10)
+    intent(r.id)
+    const plan = json(work(r.id, '--stage', 'plan'))
+    write(r.id, 'plan.md', 'Trivial: a typo; nothing to plan')
+    step('stage', 'skip', r.id, 'explain', 'audit', 'execute', 'nearby', 'handoff', '--reason', 'trivial')
+    const report = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
+    write(r.id, 'report-prose.json', '{"trivial":"Trivial: a typo. Nothing to review."}')
     mkdirSync(join(repo, r.workspace, 'issues'))
     write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\n')
     step('report', r.id)
-    const waiting = json(submit(r.id, 'report', report.attempt, '--host', 'claude'))
-    expect(waiting).toMatchObject({ submitted: 'report', status: 'waiting', waitingFor: 'reviewer', waitingReason: '1 issue draft', message: expect.stringContaining(`run resume ${r.id}`) })
-    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0]).toMatchObject({ state: 'active', waitingFor: 'reviewer', waitingReason: '1 issue draft', waitingSince: expect.any(String) })
-    expect(stageOf(r.id, 'finish').state).toBe('pending')
-    // Unowned, the wait only says what closeout needs: work goes on without a resume.
+    // The draft is the person's to file later: it doesn't keep the run open.
+    expect(json(submit(r.id, 'report', report.attempt, '--host', 'claude'))).toMatchObject({ submitted: 'report', status: 'finished', finishedOnDelivery: true })
+    const closeout = run('closeout', r.id).stdout
+    expect(closeout).toContain(`Waiting for you: 1 issue draft. \`reviewkit issue ${r.id}\` does it; the run doesn't wait for them.`)
+    expect(closeout.trimEnd().split('\n').at(-1)).toBe(`Discuss it in Claude or Codex: \`reviewkit guide run ${r.id}\` prints a prompt to paste.`)
+    // A draft you don't want filed is declined: nothing is sent, and it's no longer a task.
+    write(r.id, 'issues/other.md', 'Another typo\n\nA second one.\n')
+    expect(run('closeout', r.id).stdout).toContain('Waiting for you: 2 issue drafts.')
+    expect(run('issue', r.id, 'other.md', '--decline').stdout).toContain(`run ${r.id}: declined issues/other.md`)
+    expect(run('issue', r.id).stdout).toMatch(/other\.md .*declined/)
+    expect(run('closeout', r.id).stdout).toContain('Waiting for you: 1 issue draft.')
+    const bare = run('issue', r.id, '--decline')
+    expect(bare.status).toBe(2)
+    expect(bare.stderr).toContain('--decline needs a draft')
     write(r.id, 'issues/typo.md', 'Fix the typo\n\nA typo.\nFiled: https://github.com/example/tasks/issues/1\n')
-    const held = json(work(r.id))
-    expect(held).toMatchObject({ status: 'held', ready: ['finish'], running: [], held: [{ stage: 'finish', reason: expect.stringContaining('waits for the reviewer') }] })
-    // A plain claim leaves finish to the reviewer; only a claim by name begins it.
-    expect(json(work(r.id))).toMatchObject({ status: 'held', ready: ['finish'] })
-    expect(stageOf(r.id, 'finish').state).toBe('pending')
-    const finish = json(work(r.id, '--stage', 'finish'))
-    expect(finish).toMatchObject({ status: 'claimed', began: 'finish' })
-    step('report', r.id, '--final')
-    step('cleanup', '--trim', r.id, '--keep-review')
-    expect(json(submit(r.id, 'finish', finish.attempt, '--host', 'claude'))).toMatchObject({ submitted: 'finish', status: 'finished', message: expect.stringMatching(new RegExp(`^run ${r.id} is finished\\. Next: `)) })
-    expect(JSON.parse(run('status', r.id, '--json').stdout).runs[0].state).toBe('finished')
+    expect(run('closeout', r.id).stdout).not.toContain('Waiting for you')
   })
 
   it('lets only one of two simultaneous claims begin a stage', async () => {
@@ -4912,12 +5133,10 @@ describe('work and submit: recovery and retries', () => {
     expect(rows(r.id).execute).toBeUndefined()
   })
 
-  it('adopts a stage running without a known attempt, from before the upgrade or from stage begin', () => {
+  it('refuses a stage running without a known attempt, and says to cancel the run: nothing adopts it (#158)', () => {
     const r = seed()
     meta(r, 10)
-    step('run', 'wait', r.id, '--session', owner, '--reason', 'confirmation')
-    step('run', 'resume', r.id, '--session', owner)
-    const begun = run('stage', 'begin', r.id, 'plan', '--session', owner)
+    const begun = run('stage', 'begin', r.id, 'plan')
     const printed = /attempt ([0-9a-f-]{36})/.exec(begun.stdout)![1]
     expect(rows(r.id).plan.attempt).toBe(printed)
     // As migration 19 leaves a stage that was running during the upgrade.
@@ -4925,18 +5144,11 @@ describe('work and submit: recovery and retries', () => {
     db.prepare("UPDATE stages SET attempt = NULL WHERE run = ? AND stage = 'plan'").run(getRun(db, repoId, r.id)!.key)
     db.close()
     write(r.id, 'plan.md')
-    const refused = run('submit', r.id, 'plan', '--attempt', printed, '--no-claim', '--session', owner)
+    const refused = run('submit', r.id, 'plan', '--attempt', printed, '--no-claim')
     expect(refused.status).toBe(1)
-    expect(refused.stderr).toContain(`plan is running without a recorded attempt`)
-    expect(refused.stderr).toContain(`work ${r.id} --host <host> --stage plan --adopt`)
-    expect(run('work', r.id, '--host', 'claude', '--adopt').stderr).toContain('--adopt needs --stage')
-    expect(run('work', r.id, '--host', 'claude', '--stage', 'audit', '--adopt', '--session', owner).stderr).toContain('only a running stage can be adopted')
-    expect(json(run('work', r.id, '--host', 'claude', '--stage', 'plan', '--adopt', '--session', other))).toMatchObject({ status: 'blocked' })
-    const adopted = json(run('work', r.id, '--host', 'claude', '--stage', 'plan', '--adopt', '--session', owner))
-    expect(adopted).toMatchObject({ status: 'claimed', began: 'plan', adopted: true })
-    expect(adopted.spec.stage).toBe('plan')
-    json(run('submit', r.id, 'plan', '--attempt', adopted.attempt, '--no-claim', '--session', owner, '--model', '  claude-opus-5-5 '))
-    expect(rows(r.id).plan).toMatchObject({ state: 'done', model: 'claude-opus-5-5' })
+    expect(refused.stderr).toContain('plan is running without a recorded attempt')
+    expect(refused.stderr).toContain(`reviewkit run cancel ${r.id}`)
+    expect(run('work', r.id, '--host', 'claude', '--stage', 'plan', '--adopt').stderr).toContain("Unknown option '--adopt'")
   })
 
   it('tells a stale attempt that it lost the stage before asking for an output', () => {
@@ -5091,45 +5303,29 @@ describe('work and submit: what a plain claim leaves alone', () => {
   })
 
   it("gives a repeated submission nothing once another coordinator has taken the run over", () => {
-    const r = seed({ skip: { explain: 'test' } })
+    const r = seed({ skip: { explain: 'test' }, coordinatorSession: owner })
     meta(r)
-    step('run', 'wait', r.id, '--session', owner, '--reason', 'confirmation')
-    step('run', 'resume', r.id, '--session', owner)
-    const plan = json(run('work', r.id, '--host', 'claude', '--session', owner))
+    env.REVIEWKIT_SESSION = owner
+    const plan = json(run('work', r.id, '--host', 'claude'))
     write(r.id, 'plan.md')
-    const audit = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude', '--session', owner))
+    const audit = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude'))
     expect(audit.began).toBe('audit')
-    step('run', 'resume', r.id, '--session', successor, '--recover', owner)
-    const retaken = json(run('work', r.id, '--host', 'claude', '--stage', 'audit', '--session', successor))
+    // A headless resume hands the run to a new launch, under a new session (resumeHeadlessRun).
+    const { db, repoId } = openState()
+    const key = getRun(db, repoId, r.id)!.key
+    db.prepare('UPDATE runs SET coordinator_session = ? WHERE key = ?').run(successor, key)
+    interruptStages(db, key, 'resumed by a new launch')
+    db.close()
+    env.REVIEWKIT_SESSION = successor
+    const retaken = json(run('work', r.id, '--host', 'claude', '--stage', 'audit'))
     // The old coordinator, still holding the plan's attempt, repeats its submission.
-    const stale = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude', '--session', owner))
+    env.REVIEWKIT_SESSION = owner
+    const stale = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude'))
+    delete env.REVIEWKIT_SESSION
     expect(stale).toMatchObject({ submitted: 'plan', repeated: true, status: 'blocked', message: 'another coordinator owns this run' })
     expect(stale).not.toHaveProperty('spec')
     expect(stale).not.toHaveProperty('attempt')
     expect(JSON.stringify(stale)).not.toContain(retaken.attempt)
-  })
-
-  it('refuses to adopt finish where beginning it is refused', () => {
-    const r = seed({ mode: 'headless' })
-    meta(r)
-    const { db, repoId } = openState()
-    const key = getRun(db, repoId, r.id)!.key
-    db.prepare("INSERT INTO stages (run, stage, state, started_at) VALUES (?, 'finish', 'running', 'now')").run(key)
-    db.close()
-    const adopt = () => run('work', r.id, '--host', 'claude', '--stage', 'finish', '--adopt')
-    // While the launcher holds its lease.
-    expect(adopt().stderr).toContain('wait for the headless launcher to validate Phase A')
-    // A published draft: never from inside the launch, and only with the reviewer's results.
-    const reopened = openState()
-    reopened.db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE key = ?').run(key)
-    reopened.db.close()
-    env.REVIEWKIT_HEADLESS_RUN = r.id
-    expect(adopt().stderr).toContain('headless Phase A stops after report')
-    delete env.REVIEWKIT_HEADLESS_RUN
-    write(r.id, 'report-prose.json', '{"trivial":"Trivial: fixture"}')
-    expect(adopt().stderr).toContain('requires the human reviewer’s identity (confirmedBy)')
-    write(r.id, 'report-prose.json', '{"trivial":"Trivial: fixture","confirmedBy":"reviewer","humanResults":"checked"}')
-    expect(JSON.parse(adopt().stdout)).toMatchObject({ status: 'claimed', began: 'finish', adopted: true })
   })
 })
 
@@ -5329,6 +5525,10 @@ describe('reviewer focus and manual testing (#114)', () => {
     step('prepare', r.id, '--install')
     writeFileSync(join(result.path, 'src/task.ts'), 'Changed by a reviewer\n')
     expect(run('prepare', r.id).stderr).toContain('reviewed files were modified')
+    // Each preparation's time, its install as a step (#152): installed, reused with nothing to install, refused.
+    const { timings } = JSON.parse(run('status', r.id, '--json').stdout).runs[0]
+    expect(timings.prepare.map(({ outcome, steps }: { outcome: string | null; steps: { name: string; outcome: string | null }[] }) =>
+      [outcome, steps.map((s) => [s.name, s.outcome])])).toEqual([[null, [['install', null]]], [null, []], ['failed', []]])
     git('-C', result.path, 'restore', '--', 'src/task.ts')
     write(r.id, 'report.md', 'A retained report.')
     step('cleanup', '--trim', r.id)

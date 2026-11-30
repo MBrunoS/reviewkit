@@ -21,7 +21,7 @@ import type { Command } from '../components/Palette'
  * types (`audience: 'user'` in cli.ts) may appear; a test checks it.
  */
 export const HOME_ACTIONS = [
-  { key: 'enter', command: 'run start', does: 'start a review in the start wizard' },
+  { key: 'enter', command: 'review', does: 'start a review in the start wizard: it copies the command that runs it' },
   { key: 'enter', command: 'status', does: 'follow a run, open a report, or history' },
   { key: 's', command: 'settings', does: 'settings and doctor' },
 ] as const
@@ -71,7 +71,7 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
   /** The runs still going, then the finished ones, newest first. */
   runs: RunSummary[]
   /** The latest finished review, for its verdict. */
-  latest?: { run: RunSummary; review?: Review }
+  latest?: { run: RunSummary; review?: Review; tasks?: string }
   canStart: boolean
   canSettings: boolean
   width: number
@@ -87,18 +87,22 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
   // A run that waits for you comes first: the one running goes on without you.
   const going = runs.find((run) => run.state !== 'finished' && waitsForYou(run)) ?? runs.find((run) => run.state !== 'finished')
   const waiting = going && waitsForYou(going)
-  const delivered = Boolean(going?.deliveredAt)
   const finished = runs.find((run) => run.state === 'finished')
   const verdict = latest?.review && verdictOf(latest.review)
   const entries: Entry[] = [
     { kind: 'start', label: 'Start a new review', detail: 'a PR, commits or uncommitted work', ...(canStart ? {} : { off: 'no review can start here' }) },
+    // A delivered run or a headless draft is finished with F (#158); only an estimate to confirm is answered.
     going && waiting
-      ? { kind: 'follow', label: delivered && !going.waitingReason ? 'Finish the review waiting for you' : 'Answer the review waiting for you', detail: <Text>{going.subject} · {waiting} <Text color={TONE.warn}>!</Text></Text> }
+      ? { kind: 'follow', label: going.waitingFor === 'confirmation' ? 'Answer the review waiting for you' : 'Finish the review waiting for you', detail: <Text>{going.subject} · {waiting} <Text color={TONE.warn}>!</Text></Text> }
       : going
         ? { kind: 'follow', label: 'Follow the running review', detail: <Text>{going.subject} · {runLevelText(going)} · since {when(going.createdAt).slice(11)} <Text color={C.info}>●</Text></Text> }
         : { kind: 'follow', label: 'Follow the running review', detail: '', off: 'nothing running' },
     finished
-      ? { kind: 'report', label: 'Open latest report', detail: verdict ? <Text color={TONE[verdict.tone]}>{TONE_GLYPH[verdict.tone]} {verdict.text.split(' · ')[0].toLowerCase()}</Text> : `${finished.subject} · ${when(finished.finishedAt)}` }
+      // What the latest review still asks of you (#158) follows its verdict: the run is finished, so nothing else says it.
+      ? { kind: 'report', label: 'Open latest report', detail: <Text>
+        {verdict ? <Text color={TONE[verdict.tone]}>{TONE_GLYPH[verdict.tone]} {verdict.text.split(' · ')[0].toLowerCase()}</Text> : `${finished.subject} · ${when(finished.finishedAt)}`}
+        {latest?.tasks && latest.run.id === finished.id ? <Text> · <Text color={TONE.warn}>!</Text> for you: {latest.tasks}</Text> : null}
+      </Text> }
       : { kind: 'report', label: 'Open latest report', detail: '', off: 'no review yet' },
     { kind: 'history', label: 'See review history', detail: `${runs.length} run${runs.length === 1 ? '' : 's'}` },
     { kind: 'settings', label: 'Settings', detail: 'and doctor', ...(canSettings ? {} : { off: 'settings can’t be read here' }) },

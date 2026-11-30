@@ -126,7 +126,9 @@ const TARGETS_SCHEMA_VERSION = 21
 const DISMISSAL_KINDS_SCHEMA_VERSION = 22
 const WAITING_REASON_SCHEMA_VERSION = 23
 const STAGE_OUTPUTS_SCHEMA_VERSION = 24
-export const SCHEMA_VERSION = STAGE_OUTPUTS_SCHEMA_VERSION
+const RUN_TIMINGS_SCHEMA_VERSION = 25
+const RUN_ACTIONS_SCHEMA_VERSION = 26
+export const SCHEMA_VERSION = RUN_ACTIONS_SCHEMA_VERSION
 
 function reviewRecords(db: Db): void {
   db.exec(`
@@ -261,7 +263,7 @@ export function openDb(path: string): Db {
         `)
         if (version < RUN_SETUP_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_pid INTEGER')
         if (version < SETUP_SCOPE_SCHEMA_VERSION) db.exec('ALTER TABLE runs ADD COLUMN setup_scope TEXT')
-        // Stages begun before attempts have none: a new begin binds one, and work --adopt takes over a running one.
+        // Stages begun before attempts have none: a new begin binds one.
         if (version < STAGE_ATTEMPTS_SCHEMA_VERSION) db.exec(`
           ALTER TABLE stages ADD COLUMN attempt TEXT;
           ALTER TABLE stages ADD COLUMN claimed_by TEXT;
@@ -298,6 +300,37 @@ export function openDb(path: string): Db {
             recorded_at TEXT NOT NULL,
             PRIMARY KEY (run, stage)
           );
+        `)
+        // Where a run's wall time goes: setup, each stage attempt, script work, the checks and headless sessions (timings.ts, #152).
+        // Runs from before keep none, and read as unmeasured.
+        if (version < RUN_TIMINGS_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE IF NOT EXISTS run_timings (
+            id INTEGER PRIMARY KEY,
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            stage TEXT,
+            attempt TEXT,
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            outcome TEXT
+          );
+          CREATE INDEX IF NOT EXISTS run_timings_run ON run_timings (run, name);
+        `)
+        // What a person did to a run after its report, and where it came from: the TUI, the CLI or an agent (actions.ts, #158).
+        // Runs from before have none. Posting and filing an issue (#158) record here too.
+        if (version < RUN_ACTIONS_SCHEMA_VERSION) db.exec(`
+          CREATE TABLE IF NOT EXISTS run_actions (
+            id INTEGER PRIMARY KEY,
+            run INTEGER NOT NULL REFERENCES runs (key) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK (kind IN ('file', 'dismiss', 'reopen', 'manual', 'post', 'issue')),
+            subject TEXT,
+            detail TEXT NOT NULL,
+            origin TEXT NOT NULL CHECK (origin IN ('tui', 'cli', 'agent')),
+            host TEXT CHECK (host IN ('claude', 'codex')),
+            session TEXT,
+            at TEXT NOT NULL
+          );
+          CREATE INDEX IF NOT EXISTS run_actions_run ON run_actions (run, kind);
         `)
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })

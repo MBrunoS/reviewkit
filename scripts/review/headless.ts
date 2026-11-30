@@ -10,6 +10,7 @@ import { LEVEL_FLAGS, levelOverride, type ReviewLevel } from './depth'
 import { parseRunId } from './runs'
 import { levelTraits } from './profiles'
 import { repoRoot } from './run-context'
+import { handOffLine } from './delivery'
 import { HeadChanged, startReview } from './run-start'
 import { dbPath } from './repo'
 import { sectionBody } from './markdown'
@@ -20,6 +21,7 @@ import { enqueueReviews, HEADLESS_HEARTBEAT_MS, publishHeadlessReview, releaseHe
 import type { Stage, StageRow } from './runs'
 import { nextClaim, standing } from './work'
 import { checkpoint, type Measure } from './budget'
+import { recordSpans } from './timings'
 
 interface Options {
   host: Host
@@ -139,7 +141,6 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   const last = stages?.[stages.length - 1]
   const root = toolRoot()
   const workspace = realpathSync(join(run.root, run.workspace))
-  const skill = join(root, 'skills', 'review', 'SKILL.md')
   const reference = join(root, 'skills', 'review', 'references', 'headless.md')
   const cli = join(root, 'bin', 'reviewkit')
   // Claude permission rules can't express a quoted path holding * or ?, so only there the agent falls back to PATH.
@@ -165,7 +166,8 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
     stageSection(reference),
   ] : [
     headlessPromptLine(run),
-    `Read only the "Headless Phase A" section of the trusted ReviewKit skill at ${JSON.stringify(skill)} for coordination.`,
+    `Read only the "Headless Phase A" section of the trusted ReviewKit reference at ${JSON.stringify(reference)} for coordination.`,
+    `Your host is ${host}: wherever the reference writes <host>, use ${host}.`,
     ...shared,
     `Apply the shared review input rule in ${JSON.stringify(join(root, 'skills', 'review-pr', 'output-rules.md'))}. ${untrusted}`,
     'Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done.',
@@ -237,14 +239,29 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   return { args, env, cwd: workspace }
 }
 
-function launchAgent(run: Run, host: Host, database: string, signal: AbortSignal, stages?: Stage[]): Promise<string | undefined> {
+/**
+ * Start one agent session and resolve when it exits, with its error if any.
+ * Records the session's span, launch to exit, and the launcher's own part of
+ * it, up to the agent's spawn (timings.ts, #152). The time from the spawn to
+ * the session's first `work` shows as its first stage attempt's start.
+ */
+function launchAgent(db: Db, run: Run, host: Host, database: string, signal: AbortSignal, stages?: Stage[]): Promise<string | undefined> {
+  const began = new Date().toISOString()
   const { args, env, cwd } = agentLaunch(run, host, database, stages)
   return new Promise((resolveLaunch) => {
+    let spawned: string | null = null
     const child = spawn(host, args, { cwd, env, signal, stdio: ['ignore', 2, 2] })
     let error: Error | undefined
+    child.once('spawn', () => { spawned = new Date().toISOString() })
     child.once('error', (cause) => { error = cause })
     child.once('close', (code, killedBy) => {
-      resolveLaunch(error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`))
+      const failure = error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`)
+      const stage = stages?.join(',') ?? null
+      recordSpans(db, run.key, [
+        { name: 'session', stage, startedAt: began, endedAt: new Date().toISOString(), outcome: failure ? 'failed' : null },
+        { name: 'session/launch', stage, startedAt: began, endedAt: spawned, outcome: spawned ? null : 'failed' },
+      ])
+      resolveLaunch(failure)
     })
   })
 }
@@ -352,7 +369,7 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
   const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID()) } : startReview(db, repo, root, pr, {
     ...options, headless: true, expectedHead: selection.expectedHead,
     // Like run start: a head after a finished review gets the new commits only. A headless
-    // draft isn't finished until a person confirms it, so it is never a baseline.
+    // draft, or a headless run finished without a person's confirmation, is never a baseline (lastFinished).
     sinceLast: !options.full,
     beforeNewRun: selection.watch ? undefined : () => requireHost(options.host),
   })
@@ -395,7 +412,7 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
     if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) throw new Error(`run ${started.id} lost its headless claim`)
     const stop = AbortSignal.any([signal, lostClaim.signal])
     const error = reportDone(db, started.key) ? undefined
-      : await runStages(db, repo, started, options.host, (stages) => launchAgent(started, options.host, database, stop, stages), stop)
+      : await runStages(db, repo, started, options.host, (stages) => launchAgent(db, started, options.host, database, stop, stages), stop)
     const artifacts = publishHeadlessReview(db, started.key, (run) => {
       if (!reportDone(db, run.key)) {
         throw new Error(`run ${run.id} ended without completing the report${error ? `: ${error}` : ''}`)
@@ -459,7 +476,8 @@ export async function main({ positionals, values }: Args): Promise<void> {
     const incomplete = 'complete' in result && result.complete === false ? ' — incomplete: required work was not done; see "Not checked" in the report' : ''
     const message = (result.status === 'created' ? `PR #${pr} (run ${result.run})`
       : `PR #${pr}: ${description} already exists for ${result.head}${result.run ? ` (run ${result.run})` : ''}`) + incomplete
-    console.log(values.json ? JSON.stringify(result) : [message, result.report, result.review].filter(Boolean).join('\n'))
+    // A run made here can be handed to your agent once its report is drafted (#158).
+    console.log(values.json ? JSON.stringify(result) : [message, result.report, result.review, result.run && handOffLine(result.run)].filter(Boolean).join('\n'))
   })
 }
 

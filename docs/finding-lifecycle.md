@@ -33,6 +33,32 @@ reviewkit finding status 42-2
 
 Decisions are accepted once the run's report is done, and also after the run finished. A newer decision on the same finding of the same run replaces the earlier one, kind included.
 
+### Undoing a decision
+
+`finding reopen` undoes the decision on a finding of a run, so it's open again, as if it had never been filed or dismissed: the next incremental run revalidates it, and a reopened dismissal stops counting toward a [suggested non-findings entry](#suggested-non-findings). It takes no `--reason` or `--kind`, and it's refused for a finding with no decision on that run. `finding status <pr>` names the run each decision is on.
+
+It works like an undo. When an earlier run of the PR holds a decision on the same finding (filed in run 1, then dismissed in run 2), reopening run 2's brings back run 1's, as before run 2 replaced it, and `finding reopen` says so: `the earlier decision stands: filed in run 42-1`, with the command that undoes that one too. Reopening run 1's while run 2 still holds its own changes nothing in force, and `finding reopen` says that instead: `the later decision stands: dismissed in run 42-2`.
+
+A finding id is the `findingId` in the run's review.json; `finding status <run>` lists each with its title, after a `·`. `finding file|dismiss|reopen` and `post` take its first four or more characters when no other finding of the run starts with them, and refuse a start that two share.
+
+```sh
+reviewkit finding reopen 42-2 <finding-id>
+```
+
+### Who recorded it
+
+Every decision, and every undo, is also kept in the run's action log (`run_actions`), with where it came from: the TUI, the CLI, or an agent's session (Claude Code, Codex, or an agent ReviewKit can't name). The log keeps a decision that was undone or replaced. `finding status` ends a decided finding's line with `via <where>`, and its `--json` gives it as `decidedBy` (a run) or `decision.by` (a PR or target), each with `via` and `at`. Decisions recorded before the log (state schema 25 and earlier) have neither.
+
+Where an action came from is read from the environment of the command that recorded it, in this order:
+
+| Origin | When |
+| --- | --- |
+| The TUI | The TUI records it, or runs the command with `REVIEWKIT_ORIGIN=tui` |
+| An agent | `REVIEWKIT_HEADLESS_RUN` is set (a headless review), or a host's shell: `CLAUDECODE` for Claude Code; `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` or `CODEX_THREAD_ID` for Codex |
+| The CLI | Anything else: a person's shell. A `REVIEWKIT_SESSION` alone doesn't make it an agent (the headless launcher sets it for its agents); it's recorded as the session either way |
+
+It's a label, not authentication: anything that sets those variables changes it.
+
 ### Dismissal kinds
 
 `finding dismiss` needs a `--kind`. Without one, or with one not listed here, it's refused with the list of kinds.
@@ -43,7 +69,7 @@ Decisions are accepted once the run's report is done, and also after the run fin
 | `decided` | Decided outside the code: a design doc, an issue, a team call | Required: where it was decided, as a link or a short note |
 | `not-worth-it` | Valid, but not worth acting on | Optional |
 
-Dismissals recorded before kinds existed (state schema 21 and earlier) read as `unknown`. The kind shows in `finding status`, the stats export and the analytics page. Contradicted and decided dismissals also [suggest non-findings entries](#suggested-non-findings).
+Dismissals recorded before kinds existed (state schema 21 and earlier) read as `unknown`. The kind shows in `finding status` and the stats export. Contradicted and decided dismissals also [suggest non-findings entries](#suggested-non-findings).
 
 An incremental run's stage spec lists the PR's open and dismissed findings in `baselineFindings`, from execute onwards. Plan, explain and audit never see it. Each dismissed one carries its `reason` and `dismissalKind`. Report revalidates the open findings and does not raise a dismissed one again without new evidence: for a `contradicted` one, that's the cited code changing or no longer handling it.
 
@@ -84,22 +110,26 @@ In `--json`, `target` is the key, `pr` the run number (negative for a target tha
 | `status`, `open` | Its latest status, and whether it is open: new, still there, filed or unknown |
 | `firstRaised`, `lastRaised` | The runs that first and last raised it, each as `id` and `head` |
 | `resolvedBy` | The run that resolved it, when its status is resolved |
-| `decision` | The latest decision on it: `status`, the `run` it was recorded on, `reason` and `dismissalKind` when present |
+| `decision` | The latest decision on it: `status`, the `run` it was recorded on and the finding's `findingId` there (what `finding reopen` takes), `reason` and `dismissalKind` when present, and `by` ([who recorded it](#who-recorded-it)) when known |
 | `decideOn` | Where a new decision goes: the newest run that records statuses and still has the finding, as `run` and `findingId`. Null when no such run has it, such as a finding decided on and then removed from every report, or one only a run from before statuses still has (a decision there would have no track, so nothing would show it). When no run of the PR records statuses, it's the newest finished run |
 
 `lifecycle.ts` exports this view as `targetFindings(db, repo, pr)`, for the TUI.
 
 ### Posting to the PR
 
-`--post` ends the PR comment with the earlier findings the run no longer raises, under `## Resolved since run <id>`, where the run is the PR's newest earlier finished review. Each line names the finding, its location and the run that last raised it. With nothing resolved, the comment has no such section. `reviewkit finding resolved <run>` prints the section, and the finish skill appends it to the rendered report:
+`reviewkit post <run>` prints the PR comment it would post, and `reviewkit post <run> --confirm <token>` posts it (#158). The comment is the report as `report <run> --show` prints it (a delivered run's rendered `review.json`, or a pre-v0.7 draft's `report.md`), without the reviewer's `Usage:` line, then the earlier findings the run no longer raises, under `## Resolved since run <id>`, where the run is the PR's newest earlier finished review. Manual check results recorded since the report (`reviewkit manual`) are rendered into the report, so its verdict counts a check that failed since; a pre-v0.7 draft's `report.md` can't be rendered again, so its recorded results follow it under `## Checked by hand since the report`. Each resolved line names the finding, its location and the run that last raised it; with nothing resolved or recorded, those sections are left out. `reviewkit finding resolved <run>` prints the resolved section on its own. `reviewkit post <run> <finding-id>…` posts only those findings, each as the TUI copies it.
 
-```sh
-body=$(mktemp) && { reviewkit render <ws>/review.json && reviewkit finding resolved 42-2; } > "$body" && grep -v '^Usage: ' "$body" | gh pr comment 42 --body-file -
-```
+The comment goes to the repository the review names only when that is the run's: the repository the run belongs to (the checkout's origin when it started), the checkout's origin now, or the one `gh pr view <N>` finds the PR in, as in a fork's checkout. A review that names no repository (before v0.7) goes to the PR's, as `gh pr view` finds it. A delivered run whose `review.json` is an older export posts its `report.md`, as closeout always did.
 
-The body is built in a temporary file first, so a failed render or `finding resolved` posts nothing, and the reviewer's `Usage:` line is left out.
+The preview ends with a short token: the first 10 hex digits of a SHA-256 of the host, repository, PR, exact body and the findings it records as filed. `--confirm` builds the comment again and posts only when it still gives that token, so what's posted is exactly what was printed: a changed report, a new recorded result, another finding, or a decision made or undone since refuses it. A token that posted once is refused, with the comment's URL.
 
-The finish skill posts before the finish stage records statuses, so the section shows what finishing will record. `review.json` and `report.md` never carry it. A headless review posts nothing: its draft waits for a person's closeout, and that posts the same way.
+The post is claimed in `run_actions` before it's sent, so two confirmations can't both post. A send GitHub surely refused (an HTTP 4xx, `gh` missing or logged out) deletes the claim, so the same token can be confirmed again. A send that may have arrived (a timeout, a lost connection, a 5xx, a killed process) keeps it: confirming the same token again first lists the PR's comments since the claim, and when one has exactly this body, records its URL and posts nothing; when none has, and two minutes have passed (the send can no longer be on its way), it posts. If GitHub can't be asked, it's refused and names the PR to check. The comment goes through `gh api`, as a text cleaned of escape sequences, control and invisible characters, the same cleaning the TUI draws with. Posting records the findings the comment shows as filed (`PR comment <url>`), except those already decided; a QA run's comment files none.
+
+`reviewkit issue <run>` lists a run's issue drafts (`issues/*.md`), and `reviewkit issue <run> <draft>` shows the issue it would file, with the `found-in-review` label only when the repository has one (it's never created), and a token the same way. `--confirm <token>` files it, appends `Filed: <url>` to the draft, and records the findings whose draft names it as filed there. A lost answer is handled as for a post, looking for an issue with the same title and body. A legacy run links no findings to its drafts: record those with `finding file <run> <id> --reason <url>`. Filing doesn't need a report it can render, so an older export's drafts file too.
+
+A run started with `--post` doesn't wait for the post: it finishes on delivery like any other, and `reviewkit closeout <run>` lists "post requested" on its `Waiting for you:` line until a post of the whole report is sent, or you decline it with `reviewkit post <run> --decline` (#158).
+
+The token proves the text, not that a person read it: the skills show the preview and ask before confirming, and an agent must not confirm what it didn't show. Both work on a delivered run and after it finished. `review.json` and `report.md` never carry it. A headless review posts nothing: a person posts its draft or finished review the same way.
 
 ## Already settled
 

@@ -5,41 +5,24 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { hasStructuredReview } from './check-review'
 import { unfiledDrafts } from './cleanup'
-import { checklistResults, manualCheckProblems, type ManualCheck } from './manual-checklist'
-import { requireHumanConfirmation } from './report'
+import { checkResults } from './manual'
+import { actionsOf } from './actions'
 import type { StageAction } from './runs'
 import type { Db } from './db'
 import { leaseExpired, reportDone, stagesOf, type Run } from './run-records'
 import { Refused } from './run-lifecycle'
 
 /**
- * Finish belongs to the human reviewer. A headless launch never acts on it,
- * and beginning it on a headless draft needs the reviewer's results first.
- * Every path that begins or takes over finish runs this: stage begin, work,
- * and work --adopt. Throws `Refused`.
+ * Finish isn't a session's stage (#158): `reviewkit run finish`, the TUI's F,
+ * delivery and the stale sweep close runs out. A headless launch never acts
+ * on it. `stage begin finish` runs this; work never claims finish. Throws
+ * `Refused`.
  */
-export function guardFinish(run: Run, action: StageAction): void {
+export function guardFinish(run: Run, _action: StageAction): void {
   if (run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === run.id) {
-    throw new Refused('headless Phase A stops after report; finish belongs to the human reviewer')
+    throw new Refused(`headless Phase A stops after report; \`reviewkit run finish ${run.id}\` finishes the draft`)
   }
-  if (action === 'begin' && run.mode === 'headless' && run.headlessLeaseUntil === undefined) {
-    try { requireHumanConfirmation(join(run.root, run.workspace)) } catch (error) { throw new Refused((error as Error).message) }
-  }
-}
-
-/**
- * Why closeout can't run without a person, as `run finish` refuses it:
- * `message` is the one-line refusal; `waiting`, when it is something the
- * reviewer answers (a hand-off, manual checks, issue drafts), says it in a
- * few words, as a delivered run's wait shows it (#153). Without `waiting`,
- * the run can't be finished at all yet: it isn't active, not delivered, or
- * something still runs.
- */
-export interface FinishBlocker {
-  message: string
-  waiting?: string
 }
 
 /**
@@ -48,25 +31,7 @@ export interface FinishBlocker {
  * say why not otherwise. finishRun checks again under the write lock.
  */
 export function finishRefusal(db: Db, run: Run): string | undefined {
-  return finishBlocker(db, run)?.message
-}
-
-/** finishRefusal's reason, with what the reviewer is waited for when a person is needed. Read-only. */
-export function finishBlocker(db: Db, run: Run): FinishBlocker | undefined {
-  const state = deliveryBlocker(db, run)
-  if (state) return state
-  const stages = stagesOf(db, run.key)
-  const handoff = stages.find(({ stage }) => stage === 'handoff')
-  if (handoff && handoff.state !== 'done' && handoff.state !== 'skipped') {
-    return { message: `run ${run.id}'s hand-off is ${handoff.state}; it needs the reviewer, so finish it in your agent`, waiting: `hand-off ${handoff.state}` }
-  }
-  const finish = stages.find(({ stage }) => stage === 'finish')
-  if (finish && finish.state !== 'pending') return { message: `run ${run.id}'s finish stage is ${finish.state}; finish it in your agent`, waiting: `closeout ${finish.state}` }
-  try { guardFinish(run, 'begin') } catch (error) { return { message: (error as Error).message, waiting: 'your results on the headless draft' } }
-  const person = personNeeded(db, run)
-  if (person) return person
-  if (run.config?.post) return { message: `run ${run.id} was started with --post: closeout shows the comment and asks before posting, so finish it in your agent`, waiting: POST_WAIT }
-  return undefined
+  return deliveryBlocker(db, run)
 }
 
 /**
@@ -74,26 +39,45 @@ export function finishBlocker(db: Db, run: Run): FinishBlocker | undefined {
  * active, held by a headless launcher, waiting for its estimate, without a
  * done report, or with a stage still running. Undefined once it is. Read-only.
  */
-export function deliveryBlocker(db: Db, run: Run): FinishBlocker | undefined {
-  if (run.state === 'finished') return { message: `run ${run.id} is already finished` }
-  if (run.state !== 'active') return { message: `run ${run.id} is ${run.disposition ? `${run.state} (${run.disposition})` : run.state}; only an active run can be finished` }
-  if (leaseExpired(run)) return { message: `run ${run.id}'s headless launcher stopped before it published its draft, so the run was interrupted; resume it in your agent, or cancel it` }
-  if (run.headlessLeaseUntil !== undefined) return { message: `the headless launcher still holds run ${run.id}; wait for it to publish its draft, or cancel the run` }
-  if (run.waitingFor === 'confirmation') return { message: `run ${run.id} is waiting for its estimate to be confirmed; it has no report to finish` }
-  if (!reportDone(db, run.key)) return { message: `run ${run.id} has no finished report yet; resume it in your agent, or cancel it` }
+export function deliveryBlocker(db: Db, run: Run): string | undefined {
+  const resume = run.mode === 'headless' && run.pr > 0 ? `resume it with \`reviewkit review ${run.pr} --headless --resume ${run.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run.id}\``
+  if (run.state === 'finished') return `run ${run.id} is already finished`
+  if (run.state !== 'active') return `run ${run.id} is ${run.disposition ? `${run.state} (${run.disposition})` : run.state}; only an active run can be finished`
+  if (leaseExpired(run)) return `run ${run.id}'s headless launcher stopped before it published its draft, so the run was interrupted; ${resume}`
+  if (run.headlessLeaseUntil !== undefined) return `the headless launcher still holds run ${run.id}; wait for it to publish its draft, or cancel the run`
+  if (run.waitingFor === 'confirmation') return `run ${run.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run.id}\` cancels it`
+  if (!reportDone(db, run.key)) return `run ${run.id} has no finished report yet; ${resume}`
   const running = stagesOf(db, run.key).filter(({ state }) => state === 'running').map(({ stage }) => stage)
-  if (running.length) return { message: `${running.join(', ')} ${running.length === 1 ? 'is' : 'are'} still running in run ${run.id}; let the session finish it, or cancel the run` }
+  if (running.length) return `${running.join(', ')} ${running.length === 1 ? 'is' : 'are'} still running in run ${run.id}; let it finish, or cancel the run`
   return undefined
 }
 
-/** What a run started with `--post` waits for once delivered: closeout shows the comment and asks before posting (#153). */
+/**
+ * What finishing `run` now leaves undone, in words ("handoff pending"), or
+ * undefined when nothing is: a stage before finish not done or skipped, or a
+ * hand-off line in the prose still pending. Read-only, never throws.
+ */
+export function leftUndone(db: Db, run: Run): string | undefined {
+  const open = stagesOf(db, run.key).filter(({ stage, state }) => stage !== 'finish' && (state === 'running' || state === 'pending' || state === 'failed'))
+    .map(({ stage, state }) => `${stage} ${state}`)
+  if (!open.some((text) => text.startsWith('handoff '))) {
+    try {
+      const prose = JSON.parse(readFileSync(join(run.root, run.workspace, 'report-prose.json'), 'utf8')) as { header?: unknown }
+      if (typeof prose?.header === 'string' && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) open.push('hand-off pending')
+    } catch { /* a Markdown report, or unreadable: the render says why */ }
+  }
+  return open.length ? open.join(', ') : undefined
+}
+
+/** What a run started with `--post` asks of the person until the report is posted (#153, #158): an open task, never a reason to wait. */
 export const POST_WAIT = 'post requested'
 
 /**
  * Whether closeout is all that's left of `run` (#153): an active interactive
  * run, no headless claim, not waiting for its estimate, its report done, its
  * hand-off done or skipped, finish still pending, and nothing running.
- * Read-only: settling and the TUI decide "delivered" by it alike.
+ * Read-only: settling and the TUI decide "delivered" by it alike. A headless
+ * draft isn't delivered this way: a person finishes it, or the sweep does.
  */
 export function closeoutLeft(db: Db, run: Run): boolean {
   if (run.mode !== 'interactive' || deliveryBlocker(db, run)) return false
@@ -105,37 +89,74 @@ export function closeoutLeft(db: Db, run: Run): boolean {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** What still needs the reviewer in the run's workspace: a pending hand-off, manual checks without a result, unfiled issue drafts. */
-export function personNeeded(db: Db, run: Run): FinishBlocker | undefined {
-  const ws = join(run.root, run.workspace)
-  // A report from before structured reports keeps its manual checks in Markdown, which can't be read reliably.
-  if (!hasStructuredReview(db, run)) return { message: `run ${run.id}'s report predates structured reports, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: 'closeout in your agent (an older report)' }
-  let prose: { header?: unknown; manualChecks?: unknown }
+/** What a run still asks of the person after its report (#158), as `openTasks` reads it. */
+export interface OpenTasks {
+  /** Manual checks without a pass, fail or skip, by id. */
+  checks: string[]
+  /**
+   * Manual checks that failed, by id: an outcome, not a task (nothing is left
+   * to do about them here), said with the verdict. `tasksText` leaves them out.
+   */
+  failed: string[]
+  /** Issue drafts in the workspace that weren't filed or declined, by file name. */
+  drafts: string[]
+  /** The run was started with `--post`, and the report wasn't posted or the post declined yet. */
+  post: boolean
+}
+
+/**
+ * What a delivered or finished run still asks of the person (#158): manual
+ * checks without a result, checks that failed, issue drafts not filed, and
+ * a post the run was started with `--post` for that hasn't been sent. None of
+ * them keeps the run open. Read-only, and never throws: what can't be read
+ * counts as nothing to do.
+ */
+export function openTasks(db: Db, run: Run): OpenTasks {
+  const tasks: OpenTasks = { checks: [], failed: [], drafts: [], post: false }
+  if (run.state !== 'active' && run.state !== 'finished') return tasks
   try {
-    prose = JSON.parse(readFileSync(join(ws, 'report-prose.json'), 'utf8'))
-    if (!prose || typeof prose !== 'object' || Array.isArray(prose)) throw new Error('not an object')
-  } catch {
-    return { message: `run ${run.id}'s report-prose.json can't be read, so ReviewKit can't tell whether it still needs you; finish it in your agent`, waiting: 'closeout in your agent (report-prose.json unreadable)' }
-  }
-  if (typeof prose.header === 'string' && /^\*\*Hand-off:\*\* pending/m.test(prose.header)) return { message: `run ${run.id}'s hand-off is pending; give your agent the checklist results`, waiting: 'hand-off pending' }
-  if (prose.manualChecks !== undefined) {
-    if (manualCheckProblems(prose.manualChecks).length) return { message: `run ${run.id}'s manual checks can't be read, so ReviewKit can't tell whether they have results; finish it in your agent`, waiting: 'closeout in your agent (manual checks unreadable)' }
-    const checklist = join(ws, 'checklist.md')
-    const checks = existsSync(checklist) ? checklistResults(prose.manualChecks as ManualCheck[], readFileSync(checklist, 'utf8')) : prose.manualChecks as ManualCheck[]
-    // A pass or a skip is the reviewer's answer. A fail becomes a finding, which takes the agent.
-    const open = checks.filter((check) => check.result?.status !== 'pass' && check.result?.status !== 'skip')
-    if (open.length) {
-      const failed = open.filter((check) => check.result?.status === 'fail')
-      return failed.length
-        ? { message: `manual check${failed.length === 1 ? '' : 's'} ${failed.map((check) => check.id).join(', ')} failed; your agent turns a failure into a finding, so finish it there`, waiting: `${plural(failed.length, 'failed manual check')} to record` }
-        : { message: `manual check${open.length === 1 ? '' : 's'} ${open.map((check) => check.id).join(', ')} ${open.length === 1 ? 'has' : 'have'} no result; record pass or skip in checklist.md, or finish it in your agent`, waiting: `${plural(open.length, 'manual check')} without a result` }
+    for (const check of checkResults(db, run)) {
+      if (check.status === 'pending') tasks.checks.push(check.id)
+      else if (check.status === 'fail') tasks.failed.push(check.id)
     }
-  }
-  const issues = join(ws, 'issues')
-  if (existsSync(issues)) {
-    const drafts = Object.fromEntries(readdirSync(issues).filter((name) => name.endsWith('.md')).map((name) => [name, readFileSync(join(issues, name), 'utf8')]))
-    const unfiled = unfiledDrafts(drafts)
-    if (unfiled.length) return { message: `run ${run.id} has ${unfiled.length} unfiled issue draft${unfiled.length === 1 ? '' : 's'} (${unfiled.join(', ')}); your agent offers to file them`, waiting: plural(unfiled.length, 'issue draft') }
-  }
-  return undefined
+  } catch { /* unreadable checks: the final render says so */ }
+  const sent = (action: { detail: Record<string, unknown> }) => action.detail.status === 'sent'
+  try {
+    const issues = join(run.root, run.workspace, 'issues')
+    if (existsSync(issues)) {
+      const drafts = Object.fromEntries(readdirSync(issues).filter((name) => name.endsWith('.md')).map((name) => [name, readFileSync(join(issues, name), 'utf8')]))
+      // A draft whose issue was filed but whose Filed: line couldn't be written counts as filed.
+      // A draft you declined (`issue R <draft> --decline`) is done with too.
+      const filed = new Set(actionsOf(db, run, ['issue']).filter((action) => sent(action) || action.detail.status === 'declined').map((action) => action.subject))
+      tasks.drafts = unfiledDrafts(drafts).filter((name) => !filed.has(name))
+    }
+  } catch { /* a workspace trimmed or being written: nothing to list */ }
+  try {
+    tasks.post = Boolean(run.config?.post) && run.pr > 0 &&
+      !actionsOf(db, run, ['post']).some((action) => (sent(action) || action.detail.status === 'declined') && (!Array.isArray(action.detail.findingIds) || action.detail.findingIds.length === 0))
+  } catch { /* the action log can't be read */ }
+  return tasks
+}
+
+const listed = (ids: string[]) => ids.length > 3 ? `${ids.slice(0, 3).join(', ')}…` : ids.join(', ')
+
+/**
+ * Open tasks in a few words ("1 manual check (M2) · 2 issue drafts · post
+ * requested"), or undefined when there are none. Failed checks aren't tasks:
+ * `failedText` says them, as an outcome.
+ */
+export function tasksText(tasks: OpenTasks): string | undefined {
+  const list = listed
+  const parts = [
+    ...(tasks.checks.length ? [`${plural(tasks.checks.length, 'manual check')} (${list(tasks.checks)})`] : []),
+    ...(tasks.drafts.length ? [plural(tasks.drafts.length, 'issue draft')] : []),
+    ...(tasks.post ? [POST_WAIT] : []),
+  ]
+  return parts.length ? parts.join(' · ') : undefined
+}
+
+/** "1 manual check failed (M2)", or undefined when none did: an outcome of the review, with no command attached. */
+export function failedChecksText(tasks: Pick<OpenTasks, 'failed'>): string | undefined {
+  if (!tasks.failed.length) return undefined
+  return `${tasks.failed.length} manual ${tasks.failed.length === 1 ? 'check' : 'checks'} failed (${listed(tasks.failed)})`
 }

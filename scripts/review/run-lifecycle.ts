@@ -1,8 +1,8 @@
 /**
  * Every transition of a run and of its stages, in one place: starting a run
  * (reserve, install, activate), the headless lease, the review queue,
- * abandoning and interrupting, ownership, waits, cancel and resume, stage
- * steps and adoption, and the PR cleanup claim that holds new runs off. Each
+ * abandoning and interrupting, ownership, waits and cancel, stage steps,
+ * and the PR cleanup claim that holds new runs off. Each
  * refuses with `Refused`, saying why, when the step isn't allowed (runs.ts
  * holds the stage rules).
  */
@@ -12,7 +12,7 @@ import { readFileSync, readlinkSync } from 'node:fs'
 import { countsAsReview, profileOf, reviewHistorySql } from './profiles'
 import type { Scope } from './scope'
 import { enabledLenses } from './ultra-lenses'
-import { describeTarget, prKey } from './target'
+import { describeTarget, isPrTarget, prKey } from './target'
 import { AFTER, refusal, runId, type Stage, type StageAction } from './runs'
 import { allRows, now, transaction, type Db } from './db'
 import {
@@ -28,6 +28,7 @@ import {
   type WaitingFor,
 } from './run-records'
 import { recordStageOutputs } from './stage-outputs'
+import { beginAttempt, endAttempts, recordSpans, type Span } from './timings'
 
 export interface StartRun {
   coordinatorSession?: string
@@ -192,7 +193,13 @@ function preparingRun(db: Db, repo: number, pr: number, scope?: { head: string; 
 
 /** Commit the run id before installing files, then activate the completed workspace. */
 export function startRun(
-  db: Db, start: StartRun, opts: { replace?: boolean; replaceRun?: string; install?: (run: Run) => void } = {},
+  db: Db, start: StartRun, opts: {
+    replace?: boolean
+    replaceRun?: string
+    install?: (run: Run) => void
+    /** Run start's setup spans (timings.ts SpanBuffer), written with the activation: a start that fails leaves none. */
+    spans?: () => Span[]
+  } = {},
 ): StartResult {
   const { repo, pr } = start
   const target = start.target ?? prKey(pr)
@@ -277,6 +284,7 @@ export function startRun(
       }
       db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, setup_scope = NULL, headless_lease_until = ? WHERE key = ?")
         .run(start.mode === 'headless' ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key)
+      if (opts.spans) recordSpans(db, reserved.key, opts.spans())
       return { started: runByKey(db, reserved.key)! }
     })
   } catch (error) {
@@ -302,6 +310,7 @@ export function abandonRun(db: Db, run: number, disposition: AbandonDisposition,
 /** Fail the run's running stages, saying why: their workers are gone. */
 export function interruptStages(db: Db, key: number, detail: string, at = now()): void {
   db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND state = 'running'").run(detail, at, key)
+  endAttempts(db, key, undefined, at, 'failed')
 }
 
 function interruptRun(db: Db, key: number, disposition: 'failed' | 'interrupted', detail: string): void {
@@ -315,8 +324,8 @@ export class Refused extends Error {}
 
 /** What a wait the CLI starts on its own waits for, in words (#153). A reviewer wait the skill marks names no reason: it asks in the session. */
 const WAIT_REASONS: Partial<Record<WaitingFor, string>> = { confirmation: 'confirm the estimate' }
-/** A published headless draft's wait: finish needs the reviewer's results and identity. */
-export const HEADLESS_DRAFT_WAIT = 'the headless draft needs your results'
+/** A published headless draft's wait: a person reads it, then finishes it (`run finish`, the TUI's F), or the sweep does (#158). */
+export const HEADLESS_DRAFT_WAIT = 'the headless draft is ready to finish'
 
 
 /** Published headless drafts can show finish as ready after the coordinator is released. A level that always confirms waits for that confirmation too. */
@@ -328,7 +337,7 @@ export function assertCoordinator(run: Run, session?: string): void {
   if (run.coordinatorSession !== undefined && run.coordinatorSession !== session) throw new Refused('another coordinator owns this run')
   if (leaseExpired(run)) throw new Refused('the headless claim expired; resume the interrupted run or start a new review')
   const waiting = coordinatorWait(run)
-  if (waiting) throw new Refused(`run ${run.id} is waiting for ${waiting}; resume it first`)
+  if (waiting) throw new Refused(`run ${run.id} is waiting for ${waiting}; nothing resumes it any more (#158): \`reviewkit run cancel ${run.id}\` cancels it`)
 }
 
 export function cancelRun(db: Db, key: number): Run {
@@ -345,24 +354,6 @@ function hasRunningStage(db: Db, key: number): boolean {
   return db.prepare("SELECT 1 FROM stages WHERE run = ? AND state = 'running' LIMIT 1").get(key) !== undefined
 }
 
-export function waitForReviewer(db: Db, key: number, session: string, waitingFor: WaitingFor, why?: string): Run {
-  return transaction(db, () => {
-    const run = runByKey(db, key)
-    if (run?.state !== 'active' || run.headlessLeaseUntil !== undefined ||
-        (run.coordinatorSession !== undefined && run.coordinatorSession !== session)) {
-      throw new Refused('only the current interactive coordinator can mark this run waiting')
-    }
-    if (run.coordinatorSession === undefined && hasRunningStage(db, key)) {
-      throw new Refused(`run ${run.id} has running work; after confirming the workers stopped, use run resume ${run.id} --recover unowned`)
-    }
-    // Marked again for the same thing, the wait keeps its reason and start.
-    const again = run.waitingFor === waitingFor
-    db.prepare('UPDATE runs SET waiting_for = ?, waiting_reason = ?, waiting_since = ?, coordinator_session = ? WHERE key = ?')
-      .run(waitingFor, why ?? (again ? run.waitingReason ?? null : WAIT_REASONS[waitingFor] ?? null), again ? run.waitingSince ?? now() : now(), session, key)
-    return runByKey(db, key)!
-  })
-}
-
 /**
  * Let `run finish` close a run out from the command line: no owner, no
  * reviewer wait, so the finish steps that follow run unowned. Only inside the
@@ -375,8 +366,7 @@ export function releaseForCloseout(db: Db, key: number): void {
 
 /**
  * Mark a delivered run waiting for the reviewer, with what it waits for
- * (#153): its closeout needs a person. Keeps its coordinator, so that
- * session resumes it with `run resume`. Changes nothing, and returns
+ * (#153): its closeout needs a person. Changes nothing, and returns
  * undefined, unless the run is still active, interactive and unleased, with
  * no running stage. Keeps the time an earlier reviewer wait began.
  */
@@ -387,26 +377,6 @@ export function markDeliveredWaiting(db: Db, key: number, reason: string): Run |
     if (run.waitingFor === 'confirmation') return undefined
     db.prepare("UPDATE runs SET waiting_for = 'reviewer', waiting_reason = ?, waiting_since = COALESCE(CASE WHEN waiting_for = 'reviewer' THEN waiting_since END, ?) WHERE key = ?")
       .run(reason, now(), key)
-    return runByKey(db, key)!
-  })
-}
-
-export function resumeRun(db: Db, key: number, session: string, recover?: string): Run {
-  return transaction(db, () => {
-    const run = runByKey(db, key)
-    if (run?.state !== 'active' || run.headlessLeaseUntil !== undefined) throw new Refused('only an active interactive run or published headless draft can be resumed here')
-    const previous = run.coordinatorSession ?? 'unowned'
-    if (recover !== undefined && (recover !== previous || recover === session)) {
-      throw new Refused('the expected previous coordinator does not match; check status before recovering')
-    }
-    const takingOver = run.coordinatorSession !== session
-    if (takingOver && recover === undefined && (run.coordinatorSession || hasRunningStage(db, key))) {
-      throw new Refused(`run ${run.id} belongs to ${previous}; confirm the previous coordinator and its workers stopped, then pass --recover ${previous}`)
-    }
-    if (takingOver && recover !== undefined) interruptStages(db, key, 'Coordinator ownership interrupted', now())
-    // waiting_since keeps when it was resumed: the sweep reads it as activity, so it leaves the session its run (#153).
-    db.prepare(`UPDATE runs SET coordinator_session = ?, waiting_for = NULL, waiting_reason = NULL, waiting_since = ?,
-      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(session, now(), key)
     return runByKey(db, key)!
   })
 }
@@ -448,7 +418,7 @@ export function checkStep(db: Db, key: number, action: StageAction, stage: Stage
   }
   if (attempt !== undefined && (action === 'done' || action === 'fail') && current.attempt !== attempt) {
     throw new Refused(current.attempt === null
-      ? `${stage} is running without a recorded attempt (begun before attempts were recorded); once its worker has stopped, take it over with \`work ${run.id} --host <host> --stage ${stage} --adopt\``
+      ? `${stage} is running without a recorded attempt (begun before attempts were recorded): cancel the run with \`reviewkit run cancel ${run.id}\`${run.mode === 'headless' && isPrTarget(run.target) ? `, or resume it with \`reviewkit review ${run.pr} --headless --resume ${run.id}\`` : ''}`
       : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`)
   }
   return { run, stages }
@@ -473,6 +443,7 @@ export function stageStep(
     const state = AFTER[action]
     const at = now()
     const begin = action === 'begin'
+    const attemptId = begin ? attempt ?? randomUUID() : null
     db.prepare(
       `INSERT INTO stages (run, stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (run, stage) DO UPDATE SET state = excluded.state, reason = excluded.reason,
@@ -482,8 +453,11 @@ export function stageStep(
          claimed_by = CASE WHEN ? THEN excluded.claimed_by ELSE claimed_by END,
          attempt_bound = CASE WHEN ? THEN excluded.attempt_bound ELSE attempt_bound END`,
     ).run(key, stage, state, reason ?? (action === 'fail' ? 'Stage failed' : null), begin ? at : null, begin ? null : at,
-      action === 'done' ? model ?? null : null, begin ? attempt ?? randomUUID() : null, begin ? claimedBy ?? null : null, begin && bound ? 1 : 0,
+      action === 'done' ? model ?? null : null, attemptId, begin ? claimedBy ?? null : null, begin && bound ? 1 : 0,
       action === 'done' ? inlineReason ?? null : null, begin ? 1 : 0, begin ? 1 : 0, begin ? 1 : 0)
+    // Each attempt keeps its own span (timings.ts), so a retry doesn't lose the failed attempt's time (#152).
+    if (begin) beginAttempt(db, key, stage, attemptId!, at)
+    else endAttempts(db, key, stage, at, state)
     // What plan and audit produced, while their outputs are still in the workspace. Never refuses the step.
     if (action === 'done') recordStageOutputs(db, run, stage)
     if (action === 'done' && stage === 'finish') {
@@ -492,29 +466,6 @@ export function stageStep(
     // Only code-review history leaves a receipt for watch and headless: a QA run's report is no code review of its head.
     if (action === 'done' && stage === 'report' && run.mode === 'interactive' && countsAsReview(run)) completeReview(db, run)
     return runByKey(db, key)!
-  })
-}
-
-/** Why `stage` can't be adopted: the checks of completing it (owner, headless lease, running). Read-only. */
-export function checkAdopt(db: Db, key: number, stage: Stage, session: string | undefined): Run {
-  try {
-    return checkStep(db, key, 'done', stage, { session }).run
-  } catch (error) {
-    throw new Refused((error as Error).message.replace(/\. Run `reviewkit stage begin` first$/, '; only a running stage can be adopted'))
-  }
-}
-
-/**
- * Take over a running stage under a new attempt: one begun before attempts
- * were recorded, by `stage begin`, or by a claim whose reply was lost. Only
- * the run's current coordinator may, and only once the stage's previous
- * worker has stopped: the old attempt can no longer complete it.
- */
-export function adoptStage(db: Db, key: number, stage: Stage, session: string | undefined, attempt: string): Run {
-  return transaction(db, () => {
-    const run = checkAdopt(db, key, stage, session)
-    db.prepare('UPDATE stages SET attempt = ?, claimed_by = NULL, attempt_bound = 1 WHERE run = ? AND stage = ?').run(attempt, key, stage)
-    return run
   })
 }
 

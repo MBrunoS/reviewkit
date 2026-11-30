@@ -2,7 +2,9 @@
 // frames compared to snapshots at 100×30 and 60×20 with the colours stripped.
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
+import stringWidth from 'string-width'
 import { App, type Size } from '../../../scripts/tui/app'
+import { hardWrap } from '../../../scripts/tui/screens/ReportBrowser'
 import { codeReview, fixtureSource, hostileReview, INJECTED, paneText, qaReview, type FixtureRun } from './fixtures'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
@@ -11,7 +13,7 @@ const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
 function open(review: ReturnType<typeof codeReview>, size: Size) {
-  const { source, decisions } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
+  const { source, decisions, checked, previewed, sent } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
   const app = render(<App source={source} initial={{ pr: 7 }} size={size} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
@@ -21,7 +23,7 @@ function open(review: ReturnType<typeof codeReview>, size: Size) {
     }
     return frame()
   }
-  return { app, frame, press, decisions }
+  return { app, frame, press, decisions, checked, previewed, sent }
 }
 
 /** Every line of a frame fits the width, and the frame the height. */
@@ -107,6 +109,94 @@ describe('report browser actions', () => {
     app.unmount()
   })
 
+  it('reopens a decided finding with U after asking, keeps it on any other key, and refuses one with no decision (#158)', async () => {
+    const { app, press, decisions } = open(codeReview(), size)
+    await settle()
+    expect(await press('U')).toContain("can't reopen here: no decision on it to undo")
+    await press('d', 'n', KEY.enter)
+    expect(await press('U')).toContain('Reopen it? Undoes your decision in run 7-1 · y reopen · any key keeps it')
+    expect(await press('n')).toContain('kept the decision')
+    expect(decisions.map(({ decision }) => decision)).toEqual(['dismiss'])
+    await press('U')
+    const after = await press('y')
+    expect(decisions.at(-1)).toEqual({ id: '7-1', findingIds: ['22222222-1111-4111-8111-222222222222'], decision: 'reopen', reason: undefined, kind: undefined })
+    expect(after).toContain('run 7-1: 1 finding reopened')
+    expect(after).not.toContain('[dismissed')
+    app.unmount()
+  })
+
+  it('posts a finding or the review only after showing exactly what it sends, and y sends that (#158)', async () => {
+    const { app, press, previewed, sent } = open(codeReview(), size)
+    await settle()
+    const shown = await press('p')
+    expect(previewed).toEqual([{ kind: 'post', run: '7-1', findingIds: ['22222222-1111-4111-8111-222222222222'] }])
+    expect(shown).toContain('Post on PR #7 in example/tasks')
+    expect(shown).toContain('----- begin tok-1 -----')
+    expect(shown).toContain('- 22222222-1111-4111-8111-222222222222')
+    expect(shown).toContain('Post exactly this? y post')
+    fits(shown, size)
+    expect(shown).toMatchSnapshot('100x30 post preview')
+    // esc sends nothing.
+    expect(await press(KEY.escape)).toContain('nothing sent')
+    expect(sent).toEqual([])
+    // P: the whole review, from any tab; y sends it with the token of the text on screen.
+    await press('2', 'P')
+    expect(previewed.at(-1)).toEqual({ kind: 'post', run: '7-1', findingIds: [] })
+    const after = await press('y')
+    expect(sent).toEqual([{ request: { kind: 'post', run: '7-1', findingIds: [] }, token: 'tok-2' }])
+    expect(after).toContain('posted on PR #7')
+    // i: only on a finding that links a draft.
+    expect(await press('1', 'i')).toContain("can't file an issue here: it has no issue draft")
+    app.unmount()
+  })
+
+  it('files the issue draft a finding links to, after showing it (#158)', async () => {
+    const review = codeReview()
+    review.findings[0].draft = 'Draft: `issues/tenant.md`'
+    const { app, press, previewed, sent } = open(review, size)
+    await settle()
+    const shown = await press('i')
+    expect(previewed).toEqual([{ kind: 'issue', run: '7-1', draft: 'tenant.md' }])
+    expect(shown).toContain('File an issue in example/tasks')
+    expect(shown).toContain('Title: Issue from tenant.md')
+    expect(shown).toContain('No label')
+    expect(shown).toContain('File exactly this? y file')
+    await press('y')
+    expect(sent).toEqual([{ request: { kind: 'issue', run: '7-1', draft: 'tenant.md' }, token: 'tok-1' }])
+    app.unmount()
+  })
+
+  it('records a manual check\'s result with m, a status and a note, on the newest finished run (#158)', async () => {
+    const { app, press, checked } = open(qaReview(), size)
+    await settle()
+    expect(await press('m')).toContain("can't record a result here: select a manual check")
+    expect(await press('G', 'm')).toContain('M2 result: p pass · f fail · s skip · esc cancel')
+    await press(KEY.escape)
+    expect(checked).toEqual([])
+    expect(await press('m', 's')).toContain('Why you skipped it (optional):')
+    const after = await press('n', 'o', ' ', 'a', 'p', 'p', KEY.enter)
+    expect(checked).toEqual([{ id: '7-1', checkId: 'M2', status: 'skip', note: 'no app' }])
+    expect(after).toContain('run 7-1: M2 recorded as skip (no app)')
+    // A fail needs what you saw: the source refuses it, and the screen says so.
+    await press('m', 'f')
+    expect(await press(KEY.enter)).toContain('refused: a fail needs --note')
+    app.unmount()
+  })
+
+  it('says what the finished review still asks of you, on its tabs and on Home, without keeping it open (#158)', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview(), tasks: '1 manual check (M1) · post requested' }])
+    const app = render(<App source={source} initial={{ pr: 7 }} size={size} />)
+    await settle()
+    const frame = stripVTControlCharacters(app.lastFrame() ?? '').replace(/\s+/g, ' ')
+    expect(frame).toContain('! waiting for you: 1 manual check (M1) · post requested')
+    app.unmount()
+    const home = render(<App source={source} home size={size} />)
+    await settle()
+    // The verdict stays first on Home, the tasks after it (#158).
+    expect(stripVTControlCharacters(home.lastFrame() ?? '').replace(/\s+/g, ' ')).toMatch(/Open latest report \S+ request changes · ! for you: 1 manual/)
+    home.unmount()
+  })
+
   it('shows a refusal instead of recording it', async () => {
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
     vi.spyOn(source, 'decide').mockRejectedValue(new Error('--kind contradicted needs a --reason that cites the code'))
@@ -166,6 +256,48 @@ describe('copying findings', () => {
     expect(all.indexOf('### Should fix')).toBeLessThan(all.indexOf('### Also noted'))
     expect(all.match(/^- \*\*/gm)).toHaveLength(5)
     app.unmount()
+  })
+})
+
+describe('handing the review to your agent (#158)', () => {
+  it('copies the prompt with a, offers it with the report in the palette, and says what to do with it', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const asked: { id: string; withReport?: boolean }[] = []
+    const withPrompt = { ...source, agentPrompt: (id: string, withReport?: boolean) => { asked.push({ id, withReport }); return `ReviewKit run ${id}: PR #7\nUse the ReviewKit skill.${withReport ? '\n\nthe report' : ''}` } }
+    const copied: { text: string; name: string }[] = []
+    const app = render(<App source={withPrompt} initial={{ pr: 7 }} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return copied.length === 1 ? { program: 'wl-copy' } : { file: `/tmp/${name}` } }} />)
+    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+    await settle()
+    app.stdin.write('a')
+    await settle()
+    expect(frame()).toContain('Copied. Paste it into Claude or Codex.')
+    expect(copied[0]).toEqual({ text: 'ReviewKit run 7-1: PR #7\nUse the ReviewKit skill.', name: 'reviewkit-7-1-prompt.txt' })
+    for (const key of [':', ...'with the report', KEY.enter]) { app.stdin.write(key); await settle() }
+    expect(asked.at(-1)).toEqual({ id: '7-1', withReport: true })
+    expect(copied[1].text).toContain('the report')
+    expect(copied[1].name).toBe('reviewkit-7-1-prompt-with-report.txt')
+    expect(frame()).toContain('Copied via OSC 52. Paste it into Claude or Codex')
+    app.unmount()
+  })
+
+  it('says why it can\'t: nothing to point at, or no agent on PATH for A', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const bare = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    await settle()
+    bare.stdin.write('a')
+    await settle()
+    expect(stripVTControlCharacters(bare.lastFrame() ?? '')).toContain("can't hand it to your agent: there is no installation to point an agent at")
+    bare.unmount()
+    const path = process.env.PATH
+    process.env.PATH = '/nonexistent-reviewkit-path'
+    try {
+      const app = render(<App source={{ ...source, agentPrompt: () => 'prompt' }} initial={{ pr: 7 }} size={SIZES[0]} />)
+      await settle()
+      app.stdin.write('A')
+      await settle()
+      expect(stripVTControlCharacters(app.lastFrame() ?? '')).toContain('neither claude nor codex is on PATH: a copies the prompt to paste')
+      app.unmount()
+    } finally { process.env.PATH = path }
   })
 })
 
@@ -411,16 +543,15 @@ describe('run commands on a review', () => {
     again.unmount()
   })
 
-  it('copies and shows how to hand the run back to an agent, which only the agent can resume', async () => {
+  it('has no resume key: nothing hands a run back to an agent (#158)', async () => {
     const { source, acted } = twoRuns([going])
     const copied: string[] = []
     const app = render(<App source={source} initial={{ pr: 7, run: '7-1' }} size={{ columns: 160, rows: 30 }} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
     const { press } = drive(app)
     await settle()
     const shown = await press('1', 'R')
-    expect(shown).toContain('/reviewkit:review resume run 7-3 (Claude Code) · $review resume run 7-3 (Codex)')
-    expect(copied[0]).toContain('Claude Code: /reviewkit:review resume run 7-3')
-    expect(copied[0]).toContain('Codex: $review resume run 7-3')
+    expect(shown).not.toContain('resume run')
+    expect(copied).toEqual([])
     expect(acted).toEqual([])
     app.unmount()
   })
@@ -535,5 +666,46 @@ describe('history and the review, kept in step', () => {
     expect(shown).toContain('reviewkit  history')
     expect(shown).toContain("reviewkit ui: PR #7 can't be read now")
     app.unmount()
+  })
+})
+
+describe('a reload under the cursor', () => {
+  it('keeps the selected finding selected when another process adds rows above it', async () => {
+    const review = codeReview()
+    const { source } = fixtureSource([{ id: '7-1', review }])
+    let mark = 0
+    source.changeMark = () => String(mark)
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} pollMs={20} />)
+    const { frame, press } = drive(app)
+    await settle()
+    const chosen = (text: string) => text.split('\n').find((line) => /›\s+[HML]\s/.test(line))
+    const moved = await press(KEY.down)
+    expect(chosen(moved)).toContain('A retry can save twice')
+    // A newer run (an agent's, another terminal's) raised a blocker: it sorts above the selected row.
+    review.findings.unshift({ ...review.findings[0], findingId: '99999999-1111-4111-8111-999999999999', title: 'Inserted above the cursor' })
+    mark++
+    for (let i = 0; i < 20 && !frame().includes('Inserted above'); i++) await settle()
+    expect(frame()).toContain('Inserted above')
+    expect(chosen(frame())).toContain('A retry can save twice')
+    // Moving goes on from the row drawn selected.
+    expect(chosen(await press(KEY.down))).toContain('Timeout error is swallowed')
+    app.unmount()
+  })
+})
+
+describe('the send preview wraps by what the terminal draws (#158 review)', () => {
+  it('keeps every character and never makes a row wider than the pane: wide characters, emoji and tabs', () => {
+    const width = 10
+    const text = '日本語のテキストです\n👩‍👩‍👧 family 🎉🎉🎉\n\tindented\tcell\n\nend'
+    const rows = hardWrap(text, width)
+    for (const row of rows) expect(stringWidth(row)).toBeLessThanOrEqual(width)
+    // Every character is kept, in order, a tab as the spaces to its next stop of 8.
+    const expanded = text.replace('\tindented\tcell', `${' '.repeat(8)}indented${' '.repeat(8)}cell`)
+    expect(rows.join('')).toBe(expanded.split('\n').join(''))
+    expect(rows.slice(0, 2)).toEqual(['日本語のテ', 'キストです'])
+    expect(rows).toContain('')
+    expect(rows.some((row) => row.includes('👩‍👩‍👧'))).toBe(true)
+    // An odd width never splits a wide character: the row stops short.
+    expect(hardWrap('日本語', 5)).toEqual(['日本', '語'])
   })
 })

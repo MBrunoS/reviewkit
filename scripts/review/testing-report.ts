@@ -17,6 +17,7 @@ import { uncheckedOf } from './evidence'
 import { findingsOf } from './findings'
 import { escapeInline } from './markdown'
 import { manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import { withRecorded } from './manual'
 import type { ReportView, RunRender } from './profiles'
 import { checklistFor, inlineNote, plain as reportText, publish, renderReview, type Prose } from './report'
 import type { Db } from './db'
@@ -57,9 +58,6 @@ export function outcomeOf(item: TestingCase, checks: ManualCheck[]): Outcome {
   if (!check) return 'untested'
   return check.result?.status === 'fail' ? 'failed' : check.result?.status === 'pass' ? 'worked' : 'person'
 }
-
-/** A case's outcome in words ("Failed", "Worked", "Couldn't tell", …), as the report's Result column starts. */
-export const caseOutcome = (item: TestingCase, checks: ManualCheck[]): string => OUTCOME_WORDS[outcomeOf(item, checks)]
 
 const cases = (review: Review) => review.testing?.cases ?? []
 const checks = (review: Review) => review.manualChecks ?? []
@@ -236,7 +234,7 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
     purpose: 'testing',
     reviewId: run.id,
     phase: final ? 'final' : 'draft',
-    mode: final ? 'interactive' : run.mode,
+    mode: final && (run.mode === 'interactive' || prose.confirmedBy?.trim()) ? 'interactive' : run.mode,
     confirmedBy: run.mode === 'headless' && !final ? undefined : prose.confirmedBy,
     subject: {
       repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
@@ -261,7 +259,7 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => reportText(item.what)).join('; ')})` : '',
     unchecked.length ? `Not checked: ${unchecked.map((item) => `${reportText(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
   ].filter(Boolean)
-  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`)
+  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`, (list) => withRecorded(db, run, list))
   Object.assign(review, {
     title, summary, changes: [], readingGuide: [], manualChecks: checks,
     presentation: {
@@ -296,13 +294,7 @@ export const TESTING_REPORT: ReportView = {
   // An empty SARIF run reads as clean, and uploading one can close earlier ReviewKit alerts.
   exportRefusal: (format) => format === 'github-check' ? undefined
     : `reviewkit export: --${format} carries code findings; a ${TESTING_NAME} review has none. Use render, closeout or --github-check.`,
-  pageLabels: (review) => ({
-    heading: testingHeading(review).replace(/^# /, '').replace(/, $/, '').replace(/\\([\\`*_[\]|])/g, '$1').replace(/&(amp|lt|gt);/g, (_, e: string) => ({ amp: '&', lt: '<', gt: '>' })[e]!),
-    verdict: testingOutcome(review),
-    notCodeReview: NOT_A_CODE_REVIEW,
-  }),
   layout: 'cases',
-  pageLayout: { purposeRow: `${TESTING_NAME}: the change tried on the running app`, summary: 'What it should do', checks: 'Hand-off checklist', verdictClass: 'qa' },
   outcome: (review) => ({
     text: `${TESTING_NAME}, not a code review · ${testingOutcome(review)}`,
     failed: (review.testing?.cases ?? []).some((c) => outcomeOf(c, review.manualChecks ?? []) === 'failed') ||

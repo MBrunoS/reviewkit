@@ -10,7 +10,6 @@ import { codeReview, hostileReview, INJECTED } from './fixtures'
 import { helpText } from '../../../scripts/review/cli'
 import { makeRepo, seedActive, seedRun } from './seed'
 import { edit, GIT_ENV, LIST, seedGit, TASK } from './git-seed'
-import { RUN_START_WAITING } from '../../../scripts/tui/start-preview'
 
 const clone = join(__dirname, '..', '..', '..')
 const bundle = join(clone, 'dist', 'reviewkit.mjs')
@@ -156,12 +155,12 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
   })
 
   it('follows an active run as the CLI moves its stages, redrawing only what changed', () => {
-    // An agent session holds it, so the screen shows what comes next rather than "Not started", and the CLI moves its stages as that session.
+    // Nothing runs it until the CLI moves its stages, as that session: the screen says so, and its clock ticks.
     const session = randomUUID()
     const run = seedActive(env.REVIEWKIT_STATE_DB!, root, { head: 'h5', revertCheck: false, session })
     const cli = (...args: string[]) => ({ exec: [process.execPath, '--disable-warning=ExperimentalWarning', bundle, ...args] })
     const result = drive(['ui', run.id], [
-      { wait: 'Next: plan, explain' }, { sleep: 2.2 },
+      { wait: 'Not started: nothing runs this review' }, { sleep: 2.2 },
       cli('stage', 'begin', run.id, 'plan'),
       { wait: 'Running plan' }, { sleep: 1.2 },
       cli('stage', 'skip', run.id, 'nearby', '--reason', 'not needed here'),
@@ -169,7 +168,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     ], { REVIEWKIT_SESSION: session })
     leftCleanly(result)
     expect(result.execFailures).toEqual([])
-    const first = result.output.indexOf('Next: plan, explain')
+    const first = result.output.indexOf('Not started: nothing runs this review')
     // Every update until q: the ticks of the clock, then the two stage changes.
     const updates = result.output.slice(first, result.output.indexOf('not needed here') + 'not needed here'.length)
     // Ink draws each update as one synchronized-output block; the clock ticked at least twice before plan began.
@@ -182,7 +181,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     for (const tick of updates.split('\u001B[?2026h').slice(1, 3)) expect(tick.length).toBeLessThan(frame / 4)
   })
 
-  it('selects starting a review on Home where there is none yet, starts the run it shows, and leaves cleanly', () => {
+  it('selects starting a review on Home where there is none yet, says ReviewKit can\'t run it yet (#161), and leaves cleanly', () => {
     const fresh = seedGit(join(dir, 'fresh'))
     fresh.put('src/task.ts', edit(TASK, [2]))
     const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db') }
@@ -190,11 +189,12 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       { wait: 'No reviews here yet' }, { sleep: 0.2 }, { send: '\r' },
       { wait: '(found)' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: 'j' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Only what is staged' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'What it is for' }, { send: 'Retry saves' }, { sleep: 0.1 }, { send: '\r' },
       { wait: 'Code review, or QA?' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
-      { wait: 'Ready to start' }, { sleep: 0.2 }, { send: '\r' },
-      { wait: 'Started run uncommitted-' }, { sleep: 0.2 }, { send: 'q' },
+      { wait: 'Ready to review' }, { wait: "can't run yet" }, { sleep: 0.2 }, { send: '\r' }, { sleep: 0.2 }, { send: 'q' },
     ], extra, fresh.root)
     leftCleanly(result)
-    expect(result.output).toContain('$review resume run uncommitted-')
+    // Nothing started: the wizard runs no command.
+    const db = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status'], { cwd: fresh.root, env: { ...env, ...extra }, encoding: 'utf8' })
+    expect(db.stdout).not.toContain('uncommitted-')
   })
 
   it('restores the terminal on Ctrl-C in the start wizard, and draws it without colour with NO_COLOR', () => {
@@ -206,41 +206,6 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     expect(colours(result.output)).toBe(0)
     expect(result.output).toContain('›')
   })
-
-  it.skipIf(process.platform !== 'linux')('waits for run start after Ctrl-C, and a second Ctrl-C stops it and what it waits on, exiting 130', async () => {
-    const fresh = seedGit(join(dir, 'fresh'))
-    fresh.put('src/task.ts', edit(TASK, [2]))
-    // Once the flag is there, git never answers, and ignores SIGTERM: only SIGKILL stops it.
-    const flag = join(dir, 'flag')
-    const wrap = join(dir, 'wrap')
-    mkdirSync(wrap)
-    const git = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
-    writeFileSync(join(wrap, 'git'), `#!/bin/sh\nif [ -f '${flag}' ]; then trap '' TERM; exec sleep 3600; fi\nexec '${git}' "$@"\n`, { mode: 0o755 })
-    const extra = { ...GIT_ENV, PATH: `${wrap}:${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db'), RK_MARK: dir }
-    const result = drive([], [
-      { wait: 'No reviews here yet' }, { sleep: 0.2 }, { send: '\r' },
-      { wait: '(found)' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: 'j' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Only what is staged' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'What it is for' }, { send: 'Retry saves' }, { sleep: 0.1 }, { send: '\r' },
-      { wait: 'Code review, or QA?' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
-      { wait: 'Ready to start' }, { sleep: 0.2 }, { exec: ['touch', flag] }, { send: '\r' }, { sleep: 1 },
-      // Ink takes the first Ctrl-C as a key and closes; run start goes on, and the TUI says it waits.
-      { send: '\u0003' }, { wait: RUN_START_WAITING }, { sleep: 0.3 },
-      // With Ink gone the terminal sends SIGINT to the TUI's process group, which run start is not in.
-      { send: '\u0003' },
-    ], extra, fresh.root)
-    expect(result.timedOut).toBeNull()
-    expect(result.exit).toBe(130)
-    expect(result.termiosRestored).toBe(true)
-    const survivors = () => readdirSync('/proc').filter((pid) => /^\d+$/.test(pid)).filter((pid) => {
-      try {
-        return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`RK_MARK=${dir}`)
-      } catch {
-        return false
-      }
-    })
-    const deadline = Date.now() + 10_000
-    while (survivors().length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(survivors()).toEqual([])
-  }, 60_000)
 
   it('opens every screen on runs the CLI made, one finished and one still going, and leaves cleanly', () => {
     // Both runs come from the CLI alone, as an agent's would: run start, a finding, the report and the stages.
@@ -267,8 +232,8 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     cli(['report', finished, '--final'])
     cli(['stage', 'done', finished, 'finish'])
     fresh.put('src/list.ts', edit(LIST, [4]))
-    // Started by an agent session, as an agent's run start is: its stages show what comes next.
-    const going = /→ run ([^\s,]+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'List tasks', '--lite', '--session', randomUUID()]))![1]
+    // Set up and never begun: nothing runs it (#158).
+    const going = /→ run ([^\s,]+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'List tasks', '--lite']))![1]
     expect(cli(['status'])).toContain(finished)
 
     const result = drive(['ui'], [
@@ -281,10 +246,10 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       // History: both runs, the one still going first.
       { send: 'r' }, { wait: 'last active first' }, { wait: 'Still going' }, { send: '?' }, { wait: 'Keys: History' }, { send: '\u001B' },
       // The review of the run still going opens on its stages.
-      { wait: 'last active first' }, { send: 'k' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Next: report' },
+      { wait: 'last active first' }, { send: 'k' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Not started: nothing runs this review' },
       { send: '?' }, { wait: 'Keys: Review: stages' }, { send: '\u001B' },
       // Settings, then the doctor in its child process, then back to run progress.
-      { wait: 'Next: report' }, { send: 's' }, { wait: 'Verify findings' }, { send: '?' }, { wait: 'Keys: Settings and doctor' }, { send: '\u001B' },
+      { wait: 'Not started: nothing runs this review' }, { send: 's' }, { wait: 'Verify findings' }, { send: '?' }, { wait: 'Keys: Settings and doctor' }, { send: '\u001B' },
       { wait: 'Verify findings' }, { send: '6' }, { wait: 'to fix before a review', timeout: 60 },
       // r: history. Then the start wizard from history, and esc back out of it.
       { send: 'r' }, { wait: 'last active first' }, { send: 'n' }, { wait: 'What do you want to review?' }, { send: '?' }, { wait: 'Keys: Start a review' },
@@ -301,7 +266,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
 
     // `reviewkit ui <run>`: its target's review, on the stages of that run still going; x asks before cancelling it, and n leaves it.
     const named = drive(['ui', going], [
-      { wait: 'Next: report' }, { sleep: 0.2 }, { send: 'x' }, { wait: 'Cancel run' }, { send: 'n' }, { wait: 'left as it is' }, { sleep: 0.1 }, { send: 'q' },
+      { wait: 'Not started: nothing runs this review' }, { sleep: 0.2 }, { send: 'x' }, { wait: 'Cancel run' }, { send: 'n' }, { wait: 'left as it is' }, { sleep: 0.1 }, { send: 'q' },
     ], extra, fresh.root)
     if (named.timedOut) console.log(named.output.slice(-3000).replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, ''))
     leftCleanly(named)

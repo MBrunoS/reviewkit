@@ -27,13 +27,6 @@ PR #7 → joined run 7-1, workspace .review/pr-7/runs/1
 --- stderr
 
 
-$ reviewkit run start 7 --join --session <uuid>
-exit 0
---- stdout
-PR #7 → joined run 7-1, workspace .review/pr-7/runs/1
---- stderr
-
-
 $ reviewkit run start 7 --replace
 exit 0
 --- stdout
@@ -861,7 +854,7 @@ exit 2
 --- stdout
 
 --- stderr
-usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--session <uuid>] [--exclude <glob>]…
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--qa] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…
 
 === refs/review
 refs/review/pr-7 f7897821af76a87d4b55dd972e46eafd7b5c7619

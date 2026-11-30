@@ -18,7 +18,7 @@ import { reviewOfHead, stageStep, startRun } from '../../../scripts/review/run-l
 import { lastFinished } from '../../../scripts/review/history'
 
 const root = resolve(__dirname, '../../..')
-const DOCS_VIEW: ReportView = { ...CODE_REVIEW_REPORT, layout: 'cases', pageLayout: { purposeRow: 'Documentation review', summary: 'What the docs say', checks: 'Check by hand' } }
+const DOCS_VIEW: ReportView = { ...CODE_REVIEW_REPORT, layout: 'cases' }
 
 let dir: string
 let unregister: () => void

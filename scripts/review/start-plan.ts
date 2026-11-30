@@ -24,6 +24,7 @@
  *   onTarget     run start's checks and housekeeping, once the target is known
  *   db           the state database: run start's, or the preview's read-only one
  *   log, warn    where the planner's messages go
+ *   step         run start's setup timer (timings.ts): each step's name as it begins
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -97,6 +98,8 @@ export interface PlanSides<E> {
   pullRequest: (pr: string) => PrHead | { end: E }
   log: (line: string) => void
   warn: (line: string) => void
+  /** Called as each step begins: target, housekeeping, fetch, baseline, diff, routing, estimate (#152). */
+  step?: (name: string) => void
 }
 
 /** A run at one level for one purpose, as run start sets it up. */
@@ -168,6 +171,8 @@ export interface ReviewPlan {
 export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): ReviewPlan | { unchanged: Run } | { end: E } {
   const { subject, headless } = request
   const { root, sh, log, warn } = sides
+  const step = sides.step ?? (() => {})
+  step('target')
   const cfg = loadConfig(root)
   for (const glob of cfg.exclude) {
     const problem = excludeProblem(glob)
@@ -184,6 +189,7 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
   const sinceLast = !local && request.sinceLast === true
   // Without a stated intent, uncommitted work gets Lite only (run start refuses an explicit higher level).
   const unstated = local?.uncommitted !== undefined && local.uncommitted.intent === undefined
+  step('housekeeping')
   sides.onTarget?.({ key, label, local, unstated, settings })
 
   let head: string
@@ -194,12 +200,14 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
     head = local.head
     mergeBase = local.base
   } else {
+    step('fetch')
     const found = sides.pullRequest(pr)
     if ('end' in found) return found
     ;({ view, head, mergeBase, baseBranch } = found)
   }
 
   // ── what this run builds on ────────────────────────────────────────────────
+  step('baseline')
   // --since-last builds on the PR's newest finished run (start-diff.ts, chooseBaseline).
   const db = sides.db
   const last = sinceLast && db ? lastFinished(db.db, db.repo, Number(pr)) : undefined
@@ -241,10 +249,12 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
   const base = previous ? previous.head : mergeBase
 
   // ── diff ───────────────────────────────────────────────────────────────────
+  step('diff')
   const diff = gitDiff(sh, headless)
   const capture = captureDiff(diff, base, head, cfg, excluded)
 
   // ── routing ────────────────────────────────────────────────────────────────
+  step('routing')
   // A mechanical rename counts once, and risk paths skip the files only it touches (#76).
   // A rename's new name must be absent at the base: `git grep` exits 1 on no match.
   const newName = (name: string) => {
@@ -276,6 +286,7 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
   })
 
   // ── estimates ──────────────────────────────────────────────────────────────
+  step('estimate')
   const diffBytes = Buffer.byteLength(capture.sourceDiff) + Buffer.byteLength(capture.testsDiff)
   const history = db ? usageHistory(db.db, db.repo) : []
   const stageSamples = db ? stageHistory(db.db, db.repo) : []

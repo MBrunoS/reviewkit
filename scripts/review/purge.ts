@@ -19,7 +19,11 @@
  * - this repo's unfinished runs in the state database (history.ts), with their
  *   stages, findings and files. Finished runs keep their stages, usage and
  *   findings, as history, unless `--history` is given: then they go too.
- *   The database itself is shared by every repo, so it stays.
+ *   The database itself is shared by every repo, so it stays;
+ * - the host log cache (log-cache.ts), every repo's: it holds commands, paths
+ *   and ReviewKit's replies copied from the host logs, and deleting it only means the next
+ *   measurement parses the logs again. Only the files it wrote go, by their
+ *   names, then its folder if that is left empty.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,6 +33,7 @@ import { gitOk, git as runGit } from './proc'
 import { repoRoot } from './run-context'
 import { openRepoDb } from './db'
 import { purgeable, purgeRepo } from './history'
+import { logCacheDir, logCacheFiles, removeLogCache } from './log-cache'
 import { APP_WORKTREE_PREFIX, olderThan, REVERT_WORKTREE_PREFIX, stopPids, unfiledDrafts, worktreeOwner } from './cleanup'
 
 /** The command, run by cli.ts with its arguments already parsed. */
@@ -85,6 +90,8 @@ export function main({ values }: Args): void {
     ['temp worktrees', [...new Set([...tempWorktrees, ...tempEntries])]],
     ['review workspaces', workspaces.map((ws) => `${ws} (${readdirSync(ws).join(', ') || 'empty'})`)],
     ['review refs', refs],
+    // Only the files the cache wrote: whatever else shares its folder stays.
+    ['the host log cache (every repository\'s; the next measurement parses the logs again)', logCacheFiles(logCacheDir())],
     [history ? "this repo's recorded runs" : "this repo's unfinished runs (finished runs stay; --history removes them)", records],
   ]
 
@@ -119,6 +126,10 @@ export function main({ values }: Args): void {
   for (const p of tempEntries) attempt(p, () => rmSync(p, { recursive: true, force: true }))
   for (const r of refs) attempt(`ref ${r}`, () => git(['update-ref', '-d', r], root))
   for (const ws of workspaces) attempt(ws, () => rmSync(ws, { recursive: true, force: true }))
+  attempt('host log cache', () => {
+    const left = removeLogCache(logCacheDir())
+    if (left.length) throw new Error(`could not delete ${left.join(', ')}`)
+  })
   attempt('recorded runs', () => purgeRepo(db, repo, history))
   db.close()
 

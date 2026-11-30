@@ -1,5 +1,6 @@
 import { sarifOf, checkOf, inlineReviewOf, inlineProblems } from '../../../scripts/review/adapters'
-import { closeoutLines } from '../../../scripts/review/delivery'
+import { closeoutLines, verdictLine } from '../../../scripts/review/delivery'
+import { verdictOf } from '../../../scripts/tui/model'
 import { renderReview } from '../../../scripts/review/report'
 import fixture from '../../fixtures/reviews-v0.7/pr.json'
 import type { CodeFinding, Review } from '../../../scripts/review/check-review'
@@ -60,4 +61,26 @@ it('counts one of each category in the singular in the closeout, and keeps repor
   expect(renderReview(input)).toContain('**1 blockers · 1 should fix · 1 test improvements · 1 follow-ups**: recommend requesting changes')
   input.verdict.counts = { Blocker: 2, 'Should fix': 0, 'Test improvement': 2, 'Follow-up': 0 }
   expect(closeoutLines(input)).toContain('2 blockers · 0 should fix · 2 test improvements · 0 follow-ups')
+})
+
+it('says a failed manual check in every verdict, never "nothing blocks" over it, and lists it in closeout (#158)', () => {
+  const input = review()
+  input.findings = []
+  input.verdict = { ...input.verdict, blocking: false, counts: { Blocker: 0, 'Should fix': 0, 'Test improvement': 0, 'Follow-up': 0 } }
+  const check = {
+    id: 'M1', title: 'Saving twice keeps one task', risk: 'H' as const, kind: 'web' as const, startingState: 'A task list with one task.',
+    steps: ['Press save twice.'], expected: 'One task.', breakCondition: { notApplicable: 'Nothing to break.' },
+  }
+  input.manualChecks = [{ ...check, result: { status: 'pass', notes: '' } }]
+  expect(verdictLine(input)).toMatch(/: nothing blocks; no asks$/)
+  expect(verdictOf(input).tone).toBe('good')
+  input.manualChecks = [{ ...check, result: { status: 'fail', notes: 'two tasks', checkedBy: 'via the CLI' } }]
+  expect(verdictLine(input)).toMatch(/: 1 manual check failed; no asks$/)
+  expect(verdictOf(input)).toMatchObject({ text: expect.stringMatching(/^1 manual check failed · /), tone: 'bad' })
+  const text = closeoutLines(input)
+  expect(text).not.toContain('nothing blocks')
+  expect(text).toContain('- Failed manual check M1 [H]: Saving twice keeps one task (two tasks)')
+  const report = renderReview(input)
+  expect(report).toMatch(/\*\*: \*\*1 manual check failed\*\*; no asks$/m)
+  expect(report).toContain('## Failed manual checks\n- **M1** [H] Saving twice keeps one task: two tasks (via the CLI)')
 })

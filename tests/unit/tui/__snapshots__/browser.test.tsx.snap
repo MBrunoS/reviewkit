@@ -33,6 +33,39 @@ exports[`report browser actions > picks another run with r, and opens the picker
  BROWSE  ↑/↓ move · enter open · / filter · esc sidebar · ? help · q quit                        2/2"
 `;
 
+exports[`report browser actions > posts a finding or the review only after showing exactly what it sends, and y sends that (#158) > 100x30 post preview 1`] = `
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
+  ⌂ │  Post exactly this
+▌ ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  ↺ │  Post on PR #7 in example/tasks
+  ∑ │  Records 22222222-1111-4111-8111-222222222222 as filed
+  ⚙ │  ----- begin tok-1 -----
+    │  ## Review of PR #7
+    │
+    │  - 22222222-1111-4111-8111-222222222222
+    │  ----- end tok-1 -----
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+ CONFIRM  Post exactly this? y post · ↑/↓ scroll · esc cancel"
+`;
+
 exports[`report browser at 60×20 > shows a QA run: the hand-off, an expanded case and a manual check > 60x20 qa caseExpanded 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
   Hand-off 8   Reading guide 0   Runs 1   Stages
@@ -232,11 +265,11 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
     e                   open path:line in $VISUAL or $EDI…
     f                   finding file: record that you fil…
     d                   finding dismiss: contradicted, de…
-    x                   run cancel: cancel the run still …
-    F                   run finish: finish a delivered ru…
-    R                   resume: copy and show the line th…
-    u                   usage: tokens, runs and findings …
-    r                   history: every review here, finis…
+    U                   finding reopen: undo your decisio…
+    m                   manual: on Manual checks or Hand-…
+    p / P               post: the selected finding, or th…
+    i                   issue: file the issue draft the s…
+    a                   copy the prompt that hands the re…
  HELP  ↑/↓ scroll · esc close · ? help · q quit"
 `;
 
@@ -565,22 +598,22 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │    e                   open path:line in $VISUAL or $EDITOR
     │    f                   finding file: record that you filed it, and where (on the run that l…
     │    d                   finding dismiss: contradicted, decided or not worth it
+    │    U                   finding reopen: undo your decision on it, so it is open again; asks …
+    │    m                   manual: on Manual checks or Hand-off, record the selected check's re…
+    │    p / P               post: the selected finding, or the newest finished review, on the PR…
+    │    i                   issue: file the issue draft the selected finding links to; shows exa…
+    │    a                   copy the prompt that hands the review to your agent: paste it into C…
+    │    A                   open Claude Code or Codex here with that prompt; the review is back …
     │    x                   run cancel: cancel the run still going (on Runs, the selected one), …
     │    F                   run finish: finish a delivered run that needs nothing more from you;…
-    │    R                   resume: copy and show the line that hands the run back to your agent
-    │    u                   usage: tokens, runs and findings over every review here
+    │    u                   usage: tokens, runs, findings, yield and more, over every review here
     │    r                   history: every review here, finished or still going
     │    esc                 clear the filter, else back to the list, else fold the row, else the…
     │    ctrl-p, :           the command palette: type to filter, enter runs, esc closes
     │    tab                 move between the list and the details pane under it
     │    esc (sidebar)       in the sidebar: back to the screen; enter opens the selected one
     │    ?                   this help; esc or ? closes it
-    │    q, Ctrl-C           quit; a review goes on without it
-    │
-    │    The same from a shell: reviewkit finding file|dismiss <run> <id>, reviewkit run cancel|f…
-    │
-    │
- HELP  esc close · ? help · q quit"
+ HELP  ↑/↓ scroll · esc close · ? help · q quit"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 list 1`] = `

@@ -8,7 +8,7 @@ import { copiedTextProblem, gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, mar
 import { codeReviewProblems, completeSpec, hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
 import { codeReportProblems } from './check-report'
 import { checkOf } from './adapters'
-import { codeCloseout, codePageLabels } from './delivery'
+import { codeCloseout } from './delivery'
 import { reviewReportProfile, runReportProfile, type ReportProfile, type ReportView, type RunRender } from './profiles'
 import type { TestingCase } from './testing-report'
 import { isPrTarget, kindOf, short } from './target'
@@ -20,7 +20,8 @@ import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
 import { enabledLenses } from './ultra-lenses'
 import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingEntry, type ReadingFile } from './reading-guide'
-import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
+import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, failedChecks, failedText, type ManualCheck } from './manual-checklist'
+import { withRecorded } from './manual'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
 import { isStoredLevel } from './depth'
 import { codeSpan, escapeInline, sectionBody } from './markdown'
@@ -204,15 +205,6 @@ function readProse(ws: string): Prose {
   return prose
 }
 
-export function requireHumanConfirmation(ws: string, prose = readProse(ws)): void {
-  if (typeof prose.confirmedBy !== 'string' || !prose.confirmedBy.trim()) {
-    throw new Error('finishing a headless review requires the human reviewer’s identity (confirmedBy)')
-  }
-  if (typeof prose.humanResults !== 'string' || !prose.humanResults.trim()) {
-    throw new Error('finishing a headless review requires the human reviewer’s results (humanResults)')
-  }
-}
-
 const excerpt = (text: string) => text.trim().replace(/\s+/g, ' ')
 
 export function checkCitations(root: string, head: string, findings: Finding[]): Map<string, string> {
@@ -304,7 +296,11 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const local = localHead !== undefined || review.subject.kind === 'uncommitted'
   const { counts, blocking } = review.verdict
   const asks = counts['Should fix']
-  const verdict = blocking ? 'recommend requesting changes' : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
+  // A failed manual check is an outcome, not a finding (#158): the verdict never says "nothing blocks" over it.
+  const failed = failedChecks(prose.manualChecks)
+  const verdict = blocking ? 'recommend requesting changes'
+    : failed.length ? `**${failedText(failed.length)}**; ${asks ? `**${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'no asks'}`
+    : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
   // Part of the v0.7/v0.8 render contract: saved report.md files are compared to this text, so its plurals stay as they are.
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
@@ -359,6 +355,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const sections = [
     heading, fastApproval ?? prose.header, ...verdictNotes,
     readingGuide ? guideMarkdown(readingGuide, guideLocation(review.subject, local), prose.focusReasons) + '\n\n---' : undefined,
+    failed.length ? `## Failed manual checks\n${failed.map((check) => `- **${check.id}** [${check.risk}] ${plain(check.title)}${check.result?.notes ? `: ${plain(check.result.notes)}` : ''}${check.result?.checkedBy ? ` (${plain(check.result.checkedBy)})` : ''}`).join('\n')}` : undefined,
     ...actionable,
     ...(coverage.length ? ['## Review coverage', ...coverage] : []),
     `## What this PR does\n${readingGuide ? orderExplanation(prose.summary ?? '', readingGuide) : prose.summary?.trim() ?? ''}`,
@@ -458,9 +455,7 @@ export function publish(ws: string, report: string, review: Review, checklist?: 
   }
 }
 
-export function main({ positionals, values }: Args): void | Promise<void> {
-  // The review's web page (review-page.ts), loaded only when asked for.
-  if (values.html || values.open || values.out !== undefined) return import('./review-page').then(({ reviewPageMain }) => reviewPageMain({ positionals, values }))
+export function main({ positionals, values }: Args): void {
   const host = values.host
   const validHost = host === 'claude' || host === 'codex'
   if (positionals.length !== 1 || [values.final, values.show, values['verification-input']].filter(Boolean).length > 1 ||
@@ -523,7 +518,6 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
           !stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
         throw new Error('finishing a headless review requires a published Phase A draft')
       }
-      requireHumanConfirmation(ws, prose)
     }
     return runReportProfile(run).view.renderRun(db, run, ws, { subject, title, prose, final: values.final === true, verificationInput: host })
   })
@@ -637,7 +631,8 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
     reviewId: run.id,
     ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
     phase: values.final ? 'final' : 'draft',
-    mode: values.final ? 'interactive' : run.mode,
+    // A headless run finished without a person's confirmation stays headless (#158).
+    mode: values.final && (run.mode === 'interactive' || prose.confirmedBy?.trim()) ? 'interactive' : run.mode,
     confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
     subject: {
       repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
@@ -715,7 +710,7 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
     prose.focusReasons = reasons
   }
   const record = { review, title, prose, stageNotes, scopeUnknown: run.scope === null, readingGuide, ...(exclusions ? { exclusions } : {}), ...(mechanical ? { mechanical } : {}), ...local }
-  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`)
+  const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`, (list) => withRecorded(db, run, list))
   validateRenderInputs(record)
   // Validate the authored view before normalizing it: normalization must not hide
   // unreachable links, placeholders or other invalid prose from the authoring input.
@@ -744,17 +739,19 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
 /**
  * The run's manual checks with the reviewer's checklist results merged in, and
  * the checklist.md to publish (undefined without checks). Updates
- * `prose.manualChecks` with those results.
+ * `prose.manualChecks` with those results, then with the newer results
+ * recorded with `reviewkit manual` (#158), when `recorded` is given, so a
+ * finish that counted them doesn't publish the check as pending.
  */
-export function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | undefined, label: string): { checks: ManualCheck[]; checklist?: string } {
+export function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | undefined, label: string, recorded?: (checks: ManualCheck[]) => ManualCheck[]): { checks: ManualCheck[]; checklist?: string } {
   const previousChecklist = readIfThere(join(ws, 'checklist.md'))
   if (previousChecklist !== undefined && prose.manualChecks?.length) prose.manualChecks = checklistResults(prose.manualChecks, previousChecklist)
-  const checks = prose.manualChecks ?? []
-  if (checks.length && previousChecklist !== undefined && saved && 'prose' in saved &&
-      JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks)) {
-    const problems = checklistProblems(previousChecklist, checks)
+  if (checksDefinedAgain(prose.manualChecks, previousChecklist, saved)) {
+    const problems = checklistProblems(previousChecklist!, prose.manualChecks!)
     if (problems.length) throw new Error(problems.join('\n')) // Never erase reviewer results to repair an edited definition.
   }
+  if (recorded && prose.manualChecks?.length) prose.manualChecks = recorded(prose.manualChecks)
+  const checks = prose.manualChecks ?? []
   const fresh = () => checklistMarkdown(label, checks)
   const checklist = !checks.length ? undefined
     : previousChecklist === undefined ? fresh()
@@ -768,6 +765,10 @@ export function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | und
   return { checks, checklist }
 }
 
+const checksDefinedAgain = (checks: ManualCheck[] | undefined, previousChecklist: string | undefined, saved: ReviewRecord | undefined): boolean =>
+  Boolean(checks?.length) && previousChecklist !== undefined && Boolean(saved) && 'prose' in saved! &&
+  JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks)
+
 /** The report a code review's profile selects (profiles.ts). It renders here; check-review, check-report, delivery and adapters check and deliver it. */
 export const CODE_REVIEW_REPORT: ReportView = {
   renderRun: renderCodeReviewRun,
@@ -779,7 +780,5 @@ export const CODE_REVIEW_REPORT: ReportView = {
   closeout: (review, reportPath, command) => codeCloseout(review, reportPath, command),
   githubCheck: (review) => checkOf(review),
   exportRefusal: () => undefined,
-  pageLabels: (review) => codePageLabels(review),
   layout: 'findings',
-  pageLayout: { purposeRow: 'Code review', summary: 'What this change does', checks: 'Check manually' },
 }

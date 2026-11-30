@@ -31,6 +31,9 @@ import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
 import { needsDeep, renderRecord } from './report'
+import { timingLine, timingsOf } from './timings'
+import { actionsOf, actionText, originText } from './actions'
+import { safeText } from './safe-text'
 import { guardFinish } from './finish-refusal'
 export { guardFinish }
 import { copiedTextProblem } from './check-report'
@@ -57,10 +60,9 @@ export function main({ positionals, values }: Args): void {
     usageError('--model requires a known model ID and is only for stage done')
   }
   if (action === 'spec') {
-    if (values.session !== undefined) usageError('--session is for stage lifecycle commands')
     return spec({ positionals: positionals.slice(1), values })
   }
-  const session = sessionArg(values)
+  const session = sessionArg()
   if (values.json || values.host) usageError('--json and --host are only for stage spec')
   const reason = typeof values.reason === 'string' ? values.reason.trim() : undefined
   const usage = 'usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>], stage done <run> <stage> [--model <id>] [--attempt <id>], or stage skip <run> <stage>… --reason <why>'
@@ -237,7 +239,7 @@ function dispositionText({ disposition, dispositionAt, dispositionDetail, replac
 }
 
 /** Flags about every finished review, not one PR: `--verbose` and the exports, from stats.ts. */
-const ALL_REVIEWS_FLAGS = ['verbose', 'csv', 'html', 'open', 'out', 'since', 'pr', 'all-repos'] as const
+const ALL_REVIEWS_FLAGS = ['verbose', 'csv', 'since', 'pr', 'all-repos'] as const
 
 /**
  * With a PR or run: its runs, newest first (stale: an active run that a newer
@@ -246,9 +248,6 @@ const ALL_REVIEWS_FLAGS = ['verbose', 'csv', 'html', 'open', 'out', 'since', 'pr
  */
 export function status({ positionals, values }: Args): void {
   const oneRun = (['line', 'record'] as const).find((flag) => values[flag] !== undefined)
-  // A headless session may run status, but not write or open a file with it (#105).
-  const writes = (['out', 'open', 'html'] as const).find((flag) => values[flag] !== undefined)
-  if (writes && process.env.REVIEWKIT_HEADLESS_RUN) usageError(`reviewkit status: --${writes} writes or opens a file, which a headless review doesn't do`)
   if (!positionals.length) {
     if (oneRun) usageError(`reviewkit status: --${oneRun} needs a PR or run`)
     if (ALL_REVIEWS_FLAGS.some((flag) => values[flag] !== undefined) || values.json) return statsMain({ positionals, values })
@@ -270,7 +269,7 @@ export function status({ positionals, values }: Args): void {
 
 function runsOfPr({ positionals, values }: Args): void {
   const target = positionals[0]
-  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) usageError('usage: reviewkit status [<pr|target|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv <table> | --open] [--since <date>] [--pr <n>] [--all-repos]')
+  if (positionals.length !== 1 || !(/^[1-9]\d*$/.test(target) || isTargetKey(target) || parseRunId(target))) usageError('usage: reviewkit status [<pr|target|run>] [--verbose] [--json | --line] [--record] | status [--verbose | --json | --csv <table>] [--since <date>] [--pr <n>] [--all-repos]')
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   const key = parseRunId(target)?.target ?? (isTargetKey(target) ? target : prKey(Number(target)))
@@ -302,6 +301,13 @@ function runsOfPr({ positionals, values }: Args): void {
         stage, state, ...(reason ? { reason } : {}), ...(model ? { model } : {}), ...(inlineReason ? { inlineReason } : {}),
         ...(state === 'failed' && endedAt ? { endedAt } : {}),
       })),
+      // Where its time went (timings.ts, #152); null for runs before it was recorded.
+      timings: timingsOf(db, run.key),
+      // What people did to it after its report, oldest first, and where each came from (actions.ts, #158).
+      actions: actionsOf(db, run).map((action) => ({
+        kind: action.kind, subject: action.subject, text: actionText(action), via: originText(action), at: action.at,
+        ...(typeof action.detail.url === 'string' ? { url: action.detail.url } : {}),
+      })),
     }
   })
   if (values.json) {
@@ -319,6 +325,9 @@ function runsOfPr({ positionals, values }: Args): void {
       : r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
     console.log(`run ${r.run}  ${r.state}  ${r.level}${label ? ` ${label}` : ''}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)
+    const time = timingLine(r.timings)
+    if (time) console.log(`  time: ${time}`)
+    for (const action of r.actions) console.log(`  ${action.at.slice(0, 16).replace('T', ' ')}  ${safeText(action.text)}  via ${action.via}`)
   }
 }
 
@@ -330,7 +339,7 @@ export function listRuns({ positionals }: Args): void {
   try {
     const runs = finishedRuns(db, repo)
     if (!runs.length) {
-      console.log('no finished review runs in this repository yet.\nStart one with /review <N> in Claude Code or $review <N> in Codex; `reviewkit doctor` checks the setup first.')
+      console.log('no finished review runs in this repository yet.\nStart one with `reviewkit review <N> --headless`; `reviewkit doctor` checks the setup first.')
       return
     }
     console.log('RUN\tPR\tHEAD\tLEVEL\tFINISHED\tFINDINGS')

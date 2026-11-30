@@ -57,7 +57,7 @@ describe('picking what to review', () => {
   }
   function open(copied: string[] = []) {
     // A preview that never answers: these steps don't wait for it.
-    const starter: Starter = { runsApp: () => false, preview: () => new Promise(() => {}), start: () => new Promise(() => {}), targets: async () => TARGETS }
+    const starter: Starter = { runsApp: () => false, preview: () => new Promise(() => {}), targets: async () => TARGETS }
     const { source } = fixtureSource([])
     const app = render(<App source={source} starter={starter} start size={{ columns: 100, rows: 30 }} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
@@ -80,7 +80,7 @@ describe('picking what to review', () => {
     expect(await press('/', 'd', 'o', 'c', 's', KEY.enter)).not.toContain('#42')
     await press(KEY.escape)
     // The command shows on v before the confirm step.
-    expect(command(await press(KEY.enter, 'v'))).toMatch(/\$ reviewkit run start 42(?!\d)/)
+    expect(command(await press(KEY.enter, 'v'))).toContain('$ reviewkit review 42 --headless')
     app.unmount()
   })
 
@@ -99,15 +99,15 @@ describe('picking what to review', () => {
     await press(KEY.escape, 'k', KEY.enter)
     // A target: c copies the command exactly as it runs, without the prompt.
     expect(frame()).toContain('c copy command')
-    expect(await press('c')).toContain('copied the command')
-    expect(copied).toEqual(['reviewkit run start 42\n'])
+    expect(await press('c')).toContain('copied the review command')
+    expect(copied).toEqual(['reviewkit review 42 --headless\n'])
     // v shows it whole; c still copies there, and v goes back.
-    expect(command(await press('v'))).toMatch(/\$ reviewkit run start 42(?!\d)/)
+    expect(command(await press('v'))).toContain('$ reviewkit review 42 --headless')
     await press('c')
     expect(copied).toHaveLength(2)
     expect(await press('v')).toContain('Code review, or QA?')
     // The palette's entries run the same code.
-    await press('\u0010', ...'copy the command'.split(''), KEY.enter)
+    await press('\u0010', ...'copy the review command'.split(''), KEY.enter)
     expect(copied).toHaveLength(3)
     app.unmount()
   })
@@ -118,13 +118,13 @@ describe('picking what to review', () => {
     const commits = await press('j', KEY.enter)
     expect(commits).toContain('The whole branch: origin/main..HEAD')
     expect(commits).toMatch(/ccc3333  Initial\s+on origin\/main · 3d/)
-    // One commit.
-    expect(command(await press('j', 'j', KEY.enter, 'v'))).toContain('$ reviewkit run start --commit bbb2222')
+    // One commit: no command, as ReviewKit can't run it yet (#161), but the target the wizard took.
+    expect(await press('j', 'j', KEY.enter)).toContain('commit bbb2222')
     // Back, then a range: mark the newer end, enter on the older one.
-    await press('v', KEY.escape)
+    await press(KEY.escape)
     await press('j', ' ')
-    // The older end's parent to the newer end; quoted, as a shell reads ~.
-    expect(command(await press('j', KEY.enter, 'v'))).toContain("$ reviewkit run start --range 'bbb2222~1..aaa1111'")
+    // The older end's parent to the newer end.
+    expect(await press('j', KEY.enter)).toContain('range bbb2222~1..aaa1111')
     app.unmount()
   })
 })

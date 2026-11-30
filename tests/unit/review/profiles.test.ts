@@ -39,7 +39,7 @@ function profileView(): { instructions: string[]; specs: Record<string, unknown>
   const specs: Record<string, unknown> = {}
   for (const [purpose, runConfig] of Object.entries(CONFIGS)) {
     for (const level of STORED_LEVELS) {
-      for (const stage of STAGES) {
+      for (const stage of STAGES.filter((name) => name !== 'finish')) {
         const spec = stageSpec({ ...run, level, config: runConfig }, stage, 'claude', settings, root)
         specs[`${purpose} ${level} ${stage}`] = {
           purpose: 'purpose' in spec ? spec.purpose : null,
@@ -91,7 +91,8 @@ describe('profiles', () => {
         expect(profile).toMatchObject({ purpose, level })
         expect(resolveProfile(purpose, level)).toBe(profile)
         for (const stage of STAGES) {
-          expect(profile.skills[stage], `${purpose} ${level} ${stage}`).toMatch(/^review-/)
+          // Finish has no skill (#158): no session closes a run out.
+          expect(profile.skills[stage], `${purpose} ${level} ${stage}`).toMatch(stage === 'finish' ? /^$/ : /^review-/)
           expect(profile.inputs[stage].length, `${purpose} ${level} ${stage}`).toBeGreaterThan(0)
         }
       }

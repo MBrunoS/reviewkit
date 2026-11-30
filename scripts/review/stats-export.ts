@@ -3,9 +3,10 @@
  * CSV tables for spreadsheets. Unlike the state database, the document is a
  * public contract: spec/stats.schema.json and docs/stats-export.md.
  *
- *   statsExport(db, filter)   the document (version 1), for `stats --json` and reports
+ *   statsExport(db, filter)   the document (version 1), for `status --json` and the TUI's Usage screen
  *   statsCsv(doc, kind)       one table of it: runs, stages or findings
  *   statsSummary(doc)         the short text `reviewkit status --verbose` prints
+ *   stageOutcomes(runs)       each stage's final state, for `status --verbose` and the Usage screen
  *
  * Reads only what is stored. A measurement that was never recorded is null in
  * the document and an empty CSV cell, never zero.
@@ -23,11 +24,14 @@ import {
   type Decision, type Lifecycle, type NonFindingSuggestion, type ReadDismissalKind, type Status,
 } from './lifecycle'
 import { LEVELS } from './depth'
-import { levelTraits } from './profiles'
+import { levelHasStage, levelTraits } from './profiles'
 import { findingsOnCovered, liteStats, liteSuggestion, type LiteStats, type RouteRecord } from './lite-misses'
 import { SCOPE_RULE, type Scope } from './scope'
 import { stageYield, type StageYield } from './stage-yield'
+import { STAGES as WORKFLOW } from './runs'
+import { SKIP_KINDS, skipKind, type SkipKind } from './skip-reasons'
 import { stageOutputsOf, type StageOutputs } from './stage-outputs'
+import { runTimings, spansOf, sumKnown, type RunTimings } from './timings'
 import type { Db } from './db'
 import { getRun, publicRunConfig, reviewRecordOf, stagesOf, type Run, type RunConfig } from './run-records'
 import { finishedRunsWhere, runEstimateOf, usageCollectionOf, type RunFilter } from './history'
@@ -57,6 +61,15 @@ export interface StatsStage {
   startedAt: string | null
   endedAt: string | null
   elapsedMs: number | null
+  /**
+   * The stage's recorded attempts (timings.ts, #152), retries and failures
+   * included, and their time summed; null for runs before attempts were
+   * recorded. Added after version 1 shipped, so older documents may lack them.
+   */
+  attempts?: number | null
+  attemptsMs?: number | null
+  /** Script work recorded under the stage (submit's render and checks, closeout's usage under finish); null when none was recorded. Added after version 1 shipped (#152). */
+  scriptMs?: number | null
 }
 
 export interface StatsFinding {
@@ -187,6 +200,13 @@ export interface StatsRun {
    * Added after version 1 shipped, so older documents may lack it.
    */
   stageOutputs?: StageOutputs
+  /**
+   * Where the run's time went (timings.ts, #152): setup with its steps, the
+   * revert check with its passes, mutation, prepare, every stage attempt,
+   * script work and headless sessions. Null for runs before it was recorded.
+   * Added after version 1 shipped, so older documents may lack it.
+   */
+  timings?: RunTimings | null
 }
 
 export interface StatsEscalation {
@@ -292,7 +312,9 @@ export const allTokens = (t: Tokens) => inputOf(t) + t.output
 
 function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): StatsRun {
   const stages = stagesOf(db, run.key)
-  const { stages: spans, ...timing } = reviewTiming(stages)
+  const recorded = spansOf(db, run.key)
+  const timings = runTimings(recorded)
+  const { stages: spans, ...timing } = reviewTiming(stages, recorded)
   const elapsed = new Map(spans.map(({ stage, elapsedMs }) => [stage, elapsedMs]))
   const collection = usageCollectionOf(db, run.key)
   const gaps = collection
@@ -341,9 +363,15 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     settings: publicRunConfig(run.config),
     startedAt: run.createdAt, finishedAt: run.finishedAt,
     timing,
-    stages: stages.map(({ stage, state, reason, model, startedAt, endedAt }) => ({
-      stage, state, reason: reason ?? null, model, startedAt, endedAt, elapsedMs: elapsed.get(stage) ?? null,
-    })),
+    stages: stages.map(({ stage, state, reason, model, startedAt, endedAt }) => {
+      const attempts = timings?.attempts.filter((a) => a.stage === stage)
+      const scripts = timings?.scripts.filter((s) => s.stage === stage) ?? []
+      return {
+        stage, state, reason: reason ?? null, model, startedAt, endedAt, elapsedMs: elapsed.get(stage) ?? null,
+        attempts: attempts?.length || null, attemptsMs: attempts?.length ? sumKnown(attempts.map((a) => a.elapsedMs)) : null,
+        scriptMs: sumKnown(scripts.map((s) => s.elapsedMs)),
+      }
+    }),
     usage: summary && collection
       ? {
           collectedAt: collection.collectedAt, phase: collection.phase ?? null, sessions: summary.sessions,
@@ -369,6 +397,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     fastApproval,
     escalates,
     stageOutputs: stageOutputsOf(db, run.key),
+    timings,
   }
 }
 
@@ -376,9 +405,11 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
  * The export document for the finished runs `filter` selects, oldest first.
  * `filter.repo` absent means every repository in the database.
  * `nonFindingHeadings` are the entries the project's non-findings file already
- * has, so they aren't suggested again.
+ * has, so they aren't suggested again. `suggestions: false` leaves the
+ * suggestions out (the TUI's Usage screen doesn't show them, and they cost a
+ * pass over every dismissal); the default, for `status`, includes them.
  */
-export function statsExport(db: Db, filter: RunFilter, { nonFindingHeadings }: { nonFindingHeadings?: string[] } = {}): StatsExport {
+export function statsExport(db: Db, filter: RunFilter, { nonFindingHeadings, suggestions = true }: { nonFindingHeadings?: string[]; suggestions?: boolean } = {}): StatsExport {
   const runs = finishedRunsWhere(db, filter).map((run) => describe(db, run))
   const { schema: _schema, ...findingOutcomes } = findingStats(db, filter)
   const repositories = filter.repo === undefined
@@ -393,7 +424,7 @@ export function statsExport(db: Db, filter: RunFilter, { nonFindingHeadings }: {
     runs,
     findingOutcomes,
     stageYield: stageYield(runs),
-    nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings }),
+    ...(suggestions ? { nonFindingSuggestions: nonFindingSuggestions(db, filter, { headings: nonFindingHeadings }) } : {}),
     lite: liteStats(runs),
   }
 }
@@ -426,15 +457,17 @@ export const CSV_COLUMNS = {
     'new', 'still_there', 'resolved', 'filed', 'dismissed',
     'estimate_basis', 'estimated_input_tokens',
     'routing', 'automatic_level', 'lite_suggested', 'escalates', 'lite_misses', 'fast_approval', 'fast_approval_ready_misses',
+    'setup_ms', 'script_ms',
   ],
   stages: [
     'repository', 'run', 'pr', 'level', 'incremental', 'stage', 'state', 'reason', 'model',
     'started_at', 'ended_at', 'elapsed_ms', ...TOKEN_COLUMNS, 'usage_models',
+    'attempts', 'attempts_ms', 'script_ms',
   ],
   findings: [
     'repository', 'run', 'pr', 'head', 'level', 'incremental', 'finding_id', 'category', 'risk', 'rule',
     'path', 'start_line', 'end_line', 'quote', 'verification', 'models', 'status', 'decision', 'reason', 'stages',
-    'dismissal_kind',
+    'dismissal_kind', 'track',
   ],
 } as const
 export type CsvKind = keyof typeof CSV_COLUMNS
@@ -468,6 +501,7 @@ function runCells(run: StatsRun): Cell[] {
     run.estimate?.basis, run.estimate?.inputTokens,
     run.routing?.source, run.routing?.automatic, levelTraits(run.level).recordsCoverage && run.routing ? run.liteSuggestion !== null : null,
     run.escalates?.run, run.escalates?.misses, run.fastApproval, run.escalates?.readyMisses,
+    timing.setupMs, timing.scriptMs,
   ]
 }
 
@@ -491,6 +525,7 @@ function stageCells(run: StatsRun): Cell[][] {
     return [
       run.repository, run.id, run.pr, run.level, run.incremental, name, recorded?.state, recorded?.reason, recorded?.model,
       recorded?.startedAt, recorded?.endedAt, recorded?.elapsedMs, ...tokenCells(used ?? null), join(used ? [...used.models].sort() : []),
+      recorded?.attempts, recorded?.attemptsMs, recorded?.scriptMs,
     ]
   }
   const known = new Set(run.stages.map(({ stage: name }) => name))
@@ -502,7 +537,7 @@ function stageCells(run: StatsRun): Cell[][] {
 const findingCells = (run: StatsRun): Cell[][] => (run.findings?.items ?? []).map((f) => [
   run.repository, run.id, run.pr, run.head, run.level, run.incremental, f.findingId, f.category, f.risk, f.rule,
   f.path, f.startLine, f.endLine, f.quote, f.verification, join(f.models), f.status, f.decision, f.reason, join(f.stages ?? []),
-  f.dismissalKind,
+  f.dismissalKind, f.track,
 ])
 
 /** One CSV table of the export: a header row, then a row per run, per run stage, or per finding. */
@@ -520,6 +555,60 @@ function median(values: number[]): number | null {
   const sorted = [...values].sort((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)
   return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2)
+}
+
+/** One stage's final state across finished reviews, as `status --verbose` and the TUI's Usage screen count it. */
+export interface StageOutcome {
+  stage: string
+  /** Reviews where it ran: neither skipped nor still pending. A failed stage that was retried counts by its final state. */
+  ran: number
+  done: number
+  /** Left failed. */
+  failed: number
+  /** Still pending in a finished review: never started. */
+  pending: number
+  /** Skipped, leaving out skips of a stage the level never has (as stage yield does). */
+  skipped: number
+  /** Each review that left it failed, with the reason recorded. */
+  failures: { run: string; reason: string | null }[]
+  /** Skips by kind (skip-reasons.ts), then by the reason recorded, most first. */
+  skips: { kind: SkipKind; reason: string | null; runs: string[] }[]
+}
+
+/**
+ * Each stage's final state over `runs`, in workflow order (runs.ts `STAGES`, the
+ * order a run lists its stages in), then any stage this version doesn't know, by name.
+ */
+export function stageOutcomes(runs: StatsRun[]): StageOutcome[] {
+  const stages = new Map<string, StageOutcome>()
+  for (const run of runs) {
+    for (const { stage, state, reason } of run.stages) {
+      if (state === 'skipped' && !levelHasStage(run.level, stage)) continue
+      const entry = stages.get(stage) ?? { stage, ran: 0, done: 0, failed: 0, pending: 0, skipped: 0, failures: [], skips: [] }
+      stages.set(stage, entry)
+      if (state === 'pending') entry.pending++
+      else if (state === 'skipped') {
+        entry.skipped++
+        const kind = skipKind(reason)
+        const skip = entry.skips.find((s) => s.kind === kind && s.reason === reason)
+        if (skip) skip.runs.push(run.id)
+        else entry.skips.push({ kind, reason, runs: [run.id] })
+      } else {
+        entry.ran++
+        if (state === 'done') entry.done++
+        if (state === 'failed') {
+          entry.failed++
+          entry.failures.push({ run: run.id, reason })
+        }
+      }
+    }
+  }
+  const kindOrder = (kind: SkipKind) => SKIP_KINDS.indexOf(kind)
+  const order = (stage: string) => { const at = (WORKFLOW as readonly string[]).indexOf(stage); return at < 0 ? WORKFLOW.length : at }
+  return [...stages.values()].sort((a, b) => order(a.stage) - order(b.stage) || a.stage.localeCompare(b.stage)).map((entry) => ({
+    ...entry,
+    skips: entry.skips.sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind) || b.runs.length - a.runs.length || (a.reason ?? '').localeCompare(b.reason ?? '')),
+  }))
 }
 
 export const tokens = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n)
@@ -561,19 +650,9 @@ export function statsSummary(doc: StatsExport): string[] {
     lines.push(`Most tokens, over ${plural(withUsage, 'review')} with recorded usage:`, `  stages: ${top(stageTotals)}`, `  models: ${top(modelTotals)}`)
   } else lines.push('No usage recorded. reviewkit status <run> --verbose --record saves it while host logs are available.')
 
-  const ran = new Map<string, { ran: number; failed: number }>()
-  for (const run of doc.runs) {
-    for (const { stage, state } of run.stages) {
-      if (state === 'pending' || state === 'skipped') continue
-      const entry = ran.get(stage) ?? { ran: 0, failed: 0 }
-      entry.ran++
-      if (state === 'failed') entry.failed++
-      ran.set(stage, entry)
-    }
-  }
-  const failed = [...ran].filter(([, { failed: n }]) => n)
+  const failed = stageOutcomes(doc.runs).filter(({ failed: n }) => n)
   lines.push(failed.length
-    ? `Stages left failed: ${failed.map(([stage, { ran: n, failed: f }]) => `${stage} ${f} of ${n} (${Math.round(100 * f / n)}%)`).join(', ')}`
+    ? `Stages left failed: ${failed.map(({ stage, ran: n, failed: f }) => `${stage} ${f} of ${n} (${Math.round(100 * f / n)}%)`).join(', ')}`
     : 'Stages left failed: none. A failed stage that was retried is not counted.')
 
   const { runs: tracked, byRule, byModel } = doc.findingOutcomes

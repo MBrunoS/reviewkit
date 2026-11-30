@@ -21,6 +21,7 @@ import { runnerInScript, RUNNER_LABEL } from './runners'
 import { loadSettings, settingsPath, unfinishedDays } from './settings'
 import { describeSettled, sweepRuns } from './settle'
 import { openRepoDb } from './db'
+import { skillInstalls, type SkillInstall } from './agent-guide'
 
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'note'
 
@@ -47,6 +48,8 @@ export interface Probe {
    * state database can't be read.
    */
   unsettled?(root: string): string[]
+  /** Where the reviewkit skill is installed for each host, and whether it is this installation's (agent-guide.ts). Absent: not checked. */
+  skills?(): SkillInstall[]
 }
 
 const MIN_NODE: [number, number] = [22, 13]
@@ -93,6 +96,8 @@ export function diagnose(p: Probe): Check[] {
     ? { name: 'agents', status: 'ok', detail: `${agents.join(' and ')} on PATH` }
     : { name: 'agents', status: 'note', detail: 'neither claude nor codex is on PATH', fix: 'only `review --headless` and `watch` need one; in a session, the plugin is enough' })
 
+  if (p.skills) skillCheck(p.skills(), add)
+
   const s = p.settings()
   add(s.error
     ? { name: 'settings', status: 'fail', detail: s.error, fix: `fix or remove ${s.path}, then run \`reviewkit settings init\`` }
@@ -101,6 +106,27 @@ export function diagnose(p: Probe): Check[] {
       : { name: 'settings', status: 'note', detail: 'not created yet; defaults apply', fix: 'run `reviewkit settings init`, or start a review: the first one creates them' })
 
   return checks
+}
+
+const HOST_NAME = { claude: 'Claude Code', codex: 'Codex' } as const
+
+/**
+ * The reviewkit skill (#158), which lets the agent you hand a finished review
+ * to discuss and act on it: installed for which hosts, and whether it is this
+ * installation's. Optional: `reviewkit guide agent` stands in for it.
+ */
+function skillCheck(installs: SkillInstall[], add: (c: Check) => void): void {
+  const names = (list: SkillInstall[]) => list.map((one) => HOST_NAME[one.host]).join(' and ')
+  const stale = installs.filter((one) => one.state === 'stale')
+  const current = installs.filter((one) => one.state === 'current')
+  if (stale.length) {
+    add({ name: 'skill', status: 'warn', detail: `the reviewkit skill for ${names(stale)} isn't this installation's: ${stale.map((one) => one.path).join(', ')}`, fix: 're-run ./install.sh from this clone (or update the plugin), so the skill matches the reviewkit it calls' })
+  } else if (current.length) {
+    const missing = installs.filter((one) => one.state === 'missing')
+    add({ name: 'skill', status: 'ok', detail: `reviewkit skill for ${names(current)}${current.some((one) => one.plugin) ? ' (in the plugin)' : ''}, this version's${missing.length ? `; not installed for ${names(missing)}` : ''}` })
+  } else {
+    add({ name: 'skill', status: 'note', detail: 'the reviewkit skill is not installed; an agent you hand a review to runs `reviewkit guide agent` instead', fix: 'optional: ./install.sh offers it, and the plugin ships it' })
+  }
 }
 
 /** The repository's own setup: `.reviewkit/` and a test runner for the revert check. */
@@ -171,8 +197,8 @@ export function render(checks: Check[], colour = false): string {
   const summary = fails
     ? paint('fail', `${fails} problem${fails > 1 ? 's' : ''} to fix before a review`)
     : warns
-      ? paint('warn', `Ready, with ${warns} warning${warns > 1 ? 's' : ''}. Run /review <N> in Claude Code or $review <N> in Codex`)
-      : paint('ok', 'Ready. Run /review <N> in Claude Code or $review <N> in Codex')
+      ? paint('warn', `Ready, with ${warns} warning${warns > 1 ? 's' : ''}. Review a PR with reviewkit review <N> --headless`)
+      : paint('ok', 'Ready. Review a PR with reviewkit review <N> --headless')
   return [...lines, '', summary].join('\n')
 }
 
@@ -190,6 +216,7 @@ export function systemProbe(env: NodeJS.ProcessEnv = process.env): Probe {
     },
     exists: existsSync,
     read: (path) => readFileSync(path, 'utf8'),
+    skills: () => skillInstalls(env),
     unsettled(root) {
       // Doctor creates no state database: without one there is no run to settle.
       if (!existsSync(dbPath(env))) return []

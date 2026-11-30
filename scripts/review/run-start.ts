@@ -57,8 +57,8 @@ import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, limitsFor, mutationStage, unfinishedDays, type Host } from './settings'
 import { targetNumber, openRepoDb, type Db } from './db'
 import { getRun, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, stagesOf, type Run } from './run-records'
-import { cancelRun, reviewOfHead, resumeRun, startRun, waitForReviewer, type StartResult, type StartRun } from './run-lifecycle'
-import { saveRunEstimate } from './history'
+import { cancelRun, reviewOfHead, startRun, type StartResult, type StartRun } from './run-lifecycle'
+import { saveRunEstimate, unconfirmedDraft } from './history'
 import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from './testing'
 import {
   authorsWords, fetchPr, fetchPrContext, HeadChanged, HeadUnreachable, inferTarget, TargetUnresolved, viewPr,
@@ -68,11 +68,14 @@ import { changedLines, ofKind, plainDiffOf, shownDiff, type DiffCapture } from '
 import { coverageAt, findEscalation, UNSTATED_LEVEL, type Depth } from './start-routing'
 import { isAncestor, planReview } from './start-plan'
 import { writeWorkspace, type WorkspaceInput } from './start-workspace'
+import { SpanBuffer } from './timings'
 
 export { HeadChanged, HeadUnreachable, TargetUnresolved, type LocalRequest } from './start-target'
 
 /** The command, run by cli.ts with its arguments already parsed. */
 export function main(args: Args): void {
+  // Setup's time counts from here, its arguments (#152).
+  const startedAt = Date.now()
   // Before anything, inferring the target included: a testing run is pointless without a way to start the app.
   if (args.values[TESTING_FLAG] === true && !testingCanRun()) return
   const { positionals, values } = inferTarget(args)
@@ -103,7 +106,6 @@ export function main(args: Args): void {
     const problem = testingOptionProblem({ level: override.level, startsAt: startLevels(TESTING_PURPOSE), sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === 'string' ? intent : undefined })
     if (problem) usageError(problem)
   }
-  const session = coordinatorSession(values.session)
   // Incremental is the default: a follow-up review covers the commits since the last finished one.
   // A testing run always covers the whole change.
   const sinceLast = !full && !testing
@@ -125,7 +127,7 @@ export function main(args: Args): void {
   const root = repoRoot()
   const { db, repo } = openRepoDb(root)
   try {
-    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, session, host, exclude, ...(testing ? { testing } : {}), ...(post ? { post } : {}) })
+    const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, host, exclude, startedAt, ...(testing ? { testing } : {}), ...(post ? { post } : {}) })
     if (!('active' in result)) return
     const { active } = result
     const label = describeTarget(active.target)
@@ -147,14 +149,14 @@ export function main(args: Args): void {
       process.exitCode = 1
       return
     }
-    if (joinExisting && (active.coordinatorSession === undefined || active.coordinatorSession === session)) {
+    if (joinExisting && active.coordinatorSession === undefined) {
       console.log(`${label} → joined run ${active.id}, workspace ${active.workspace}`)
       return
     }
     console.error(
       `reviewkit run refused: run ${active.id} is already reviewing this head of ${label} (started ${active.createdAt}). ` +
-        (active.coordinatorSession && active.coordinatorSession !== session
-          ? 'Inspect its status and resume ownership after confirming its coordinator and workers stopped, or cancel that specific run.'
+        (active.coordinatorSession
+          ? 'Something still owns it: once it has stopped, cancel that specific run.'
           : 'Pass --join to continue it, or --replace after confirming its worker stopped.'),
     )
     process.exitCode = 1
@@ -175,25 +177,7 @@ function testingCanRun(): boolean {
   return false
 }
 
-const isSessionId = (id: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)
-
-function coordinatorSession(explicit: Args['values'][string]): string | undefined {
-  if (explicit !== undefined) {
-    if (typeof explicit !== 'string' || !isSessionId(explicit)) usageError('--session must be a UUID')
-    return explicit
-  }
-  const ambient = process.env.REVIEWKIT_SESSION
-  return ambient && isSessionId(ambient) ? ambient : undefined
-}
-
-function requireSession(explicit: Args['values'][string]): string {
-  const session = coordinatorSession(explicit)
-  if (session) return session
-  if (process.env.REVIEWKIT_SESSION !== undefined) usageError('REVIEWKIT_SESSION must be a UUID')
-  usageError('pass --session or set REVIEWKIT_SESSION to the coordinator UUID')
-}
-
-function manageRun(positionals: string[], action: 'cancel' | 'wait' | 'resume', apply: (db: Db, run: Run) => string): void {
+function manageRun(positionals: string[], action: 'cancel', apply: (db: Db, run: Run) => string): void {
   const [id] = positionals
   if (positionals.length !== 1 || !parseRunId(id)) usageError(`usage: reviewkit ${RUN_COMMANDS[action].usage}`)
   const { db, run } = openRun(id)
@@ -209,32 +193,7 @@ export function cancel({ positionals }: Args): void {
   })
 }
 
-export function wait({ positionals, values }: Args): void {
-  const { reason } = values
-  if (reason !== 'confirmation' && reason !== 'reviewer') usageError('--reason must be confirmation or reviewer')
-  const why = values.why === undefined ? undefined : typeof values.why === 'string' ? values.why.replace(/\s+/g, ' ').trim() : ''
-  if (why !== undefined && (!why || why.length > 80)) usageError('--why takes a few words saying what the run waits for, such as "choose the hand-off preparation"')
-  const session = requireSession(values.session)
-  manageRun(positionals, 'wait', (db, run) => {
-    waitForReviewer(db, run.key, session, reason, why)
-    return `waiting for ${reason}${why ? ` (${why})` : ''}`
-  })
-}
-
-export function resume({ positionals, values }: Args): void {
-  const recover = values.recover
-  if (recover !== undefined && recover !== 'unowned' && (typeof recover !== 'string' || !isSessionId(recover))) {
-    usageError('--recover requires the previous session UUID or unowned')
-  }
-  const session = requireSession(values.session)
-  manageRun(positionals, 'resume', (db, run) => {
-    resumeRun(db, run.key, session, recover)
-    return 'resumed'
-  })
-}
-
 interface StartOptions {
-  session?: string
   replaceRun?: string
   /** The level the reviewer asked for. Unset: route automatically. */
   level?: ReviewLevel
@@ -250,8 +209,10 @@ interface StartOptions {
   beforeNewRun?: () => void
   /** A testing run (testing.ts): plan, execute and hand-off, with no code review. */
   testing?: boolean
-  /** `--post`: the reviewer asked to post the review, so it waits for closeout once delivered (#153). */
+  /** `--post`: the reviewer asked to post the review, a task on the run until `reviewkit post` sends it (#158). */
   post?: boolean
+  /** When setup began (`Date.now()`), for its span: run start's argument parsing. Default: now. */
+  startedAt?: number
 }
 
 /**
@@ -271,6 +232,9 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   if (headless && typeof subject !== 'string') throw new Error('headless reviews are for PRs')
   const testing = options.testing === true
   const purpose: Purpose = testing ? TESTING_PURPOSE : 'review'
+  // Setup's steps, held until the run is activated (timings.ts). From run start's arguments,
+  // `args` covers what comes before the plan: inferring the target, the repository, the database.
+  const timer = new SpanBuffer(options.startedAt, options.startedAt === undefined ? undefined : 'args')
 
   // ── plan: target, baseline, diff, routing, estimate ────────────────────────
   // A level change replaces the selected snapshot, even if the developer has
@@ -285,7 +249,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     exclude: options.exclude, pinned, stopWhenUnchanged: true,
     defaultLevel: testing ? purposeDefinition(TESTING_PURPOSE).defaultLevel : undefined,
   }, {
-    root, sh, db: { db, repo }, log, warn: console.warn,
+    root, sh, db: { db, repo }, log, warn: console.warn, step: (name) => timer.step(name),
     onTarget({ key, local, unstated, settings }) {
       if (testing && (headless || unstated)) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`)
       ensureReviewDirExcluded(root)
@@ -336,12 +300,13 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     'explain.md': readPrevious('explain.md'),
   } : undefined
   const missingBaselineInputs = baseline && (['plan.md', 'explain.md'] as const).filter((file) => baseline[file] === undefined)
+  timer.step('context')
 
   // What Lite showed, so a deeper run that follows can count findings on it (#97).
   const coverage = depth.level === 'lite' ? coverageOf(shownDiff(diff, base, head, capture)) : undefined
   // A testing run builds on no review.
   const escalates = testing ? undefined : findEscalation({
-    finished: runsOf(db, repo, number).filter((r) => countsAsReview(r) && r.state === 'finished')
+    finished: runsOf(db, repo, number).filter((r) => countsAsReview(r) && r.state === 'finished' && !unconfirmedDraft(db, r.key))
       .map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage })),
     run: { level: depth.level, incremental, head, override: routing.source === 'override' },
     isAncestor: isAncestor(root),
@@ -365,6 +330,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const scope = assessScope(changedPaths, expectedPaths)
 
   // ── stages, config and estimate ────────────────────────────────────────────
+  timer.step('estimate')
   const { profile, layout, skip, second, lenses, estimate } = planned.atLevel(depth.level, purpose)
   const explainInline = layout.inline
   const testingPlan = testing ? { overridden: overriddenSettings(profile, effective) } : undefined
@@ -385,13 +351,14 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const start: StartRun = {
     repo, pr: number, ...(local ? { target: key } : {}), root, base, mergeBase, head, level: depth.level, incremental,
     mode: headless ? 'headless' : 'interactive',
-    coordinatorSession: headless ? randomUUID() : options.session,
-    waitingFor: !headless && estimate.confirm && (options.session || depth.level === 'ultra') ? 'confirmation' : undefined,
+    coordinatorSession: headless ? randomUUID() : undefined,
+    waitingFor: !headless && estimate.confirm && depth.level === 'ultra' ? 'confirmation' : undefined,
     previous: previous?.id ?? null, scope: scope ?? null, skip,
     config: runConfig,
   }
 
   // ── workspace ──────────────────────────────────────────────────────────────
+  timer.step('workspace')
   const workspace: WorkspaceInput = {
     root, label, view, local, cfg, testing, level: depth.level, routing, incremental, base, head, body,
     issues, missingIssueContext, reviewComments, capture, excluded, flagExcludes: options.exclude ?? [], units, shared, scope,
@@ -432,7 +399,9 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
           recordArtifactHashes(db, run, hashes)
           saveRunEstimate(db, run.key, estimate)
           recordArtifacts(db, run, ['meta.json'])
+          timer.step()
         },
+        spans: () => timer.close(),
       })
     } catch (error) {
       if (installedDir) discard(installedDir)
@@ -448,7 +417,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   log(startSummary({
     label, run, previous, headless, missingBaselineInputs, storedReport: storedReport !== undefined,
     skipped: stagesOf(db, run.key).filter((st) => st.state === 'skipped'),
-    depth, unstated, local, testing, testingPlan, layout, estimate, liteEstimate, session: options.session,
+    depth, unstated, local, testing, testingPlan, layout, estimate, liteEstimate,
     mutation: depth.level === 'ultra' ? mutationStage(run) : undefined, secondExplain: second.run, lenses,
     capture, excluded,
   }))
@@ -476,7 +445,6 @@ export function startSummary(input: {
   layout: { inline: boolean; reason?: string }
   estimate: ReviewEstimate
   liteEstimate: Pick<ReviewEstimate, 'inputTokens'>
-  session: string | undefined
   mutation: { run: boolean; reason?: string } | undefined
   secondExplain: boolean
   lenses: string[]
@@ -506,8 +474,6 @@ export function startSummary(input: {
     (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
     `  ${TOKEN_NOTE}\n` +
     (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}.${input.testing ? '' : ` ${levelName('lite')} estimate: ~${input.liteEstimate.inputTokens.toLocaleString('en-US')} tokens.`}\n` : '') +
-    (run.waitingFor === 'confirmation' && depth.level === 'ultra' && !input.session
-      ? `  To accept, set REVIEWKIT_SESSION to a UUID in your shell, then run reviewkit run resume ${run.id}.\n` : '') +
     `  source/config/docs: ${visible.length} files, ${lines('source') + lines('config') + lines('docs')} lines changed\n` +
     `  tests: ${ofKind(files, 'test').length} files, ${lines('test')} lines\n` +
     `  generated (hidden): ${ofKind(files, 'generated').length} files, ${lines('generated')} lines` +

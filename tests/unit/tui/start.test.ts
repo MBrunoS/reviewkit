@@ -1,11 +1,13 @@
-// The start wizard's command (start.ts): every choice becomes run start's argument array,
+// The start wizard's command (start.ts): every choice is checked as run start's argument array,
 // every typed value is checked first, and nothing typed can become a flag. The CLI's own
 // parser reads each array back, and a shell reads the shown command back to the same array.
+// What the wizard shows is headlessArgv's `reviewkit review <N> --headless`: until #161 the
+// only review ReviewKit runs itself.
 import { spawnSync } from 'node:child_process'
-import { COMMAND_REGISTRY, parseCommand, RUN_COMMANDS } from '../../../scripts/review/cli'
+import { COMMAND_REGISTRY, COMMANDS, parseCommand, RUN_COMMANDS } from '../../../scripts/review/cli'
 import {
   commandLine, estimateText, excludeGlobProblem, shellQuote, intentProblem, levelProblem, prProblem, qaProblem, rangeProblem, revProblem,
-  startArgv, startedRun, WIZARD_ACTIONS, type StartChoice,
+  headlessArgv, NOT_YET, startArgv, WIZARD_ACTIONS, type StartChoice,
 } from '../../../scripts/tui/start'
 
 const choice = (over: Partial<StartChoice> = {}): StartChoice => ({
@@ -102,11 +104,22 @@ describe('the run start command', () => {
     }
   })
 
-  it('reads the run run start started or joined from its first line', () => {
-    expect(startedRun('PR #7 → run 7-2, workspace .review/pr-7/runs/2\n  Review level: …')).toEqual({ id: '7-2', joined: false })
-    expect(startedRun('commit 0123456789ab → joined run commit-0123456789ab-1, workspace .review/commit-0123456789ab/runs/1')).toEqual({ id: 'commit-0123456789ab-1', joined: true })
-    expect(startedRun('PR #7 has no commits since the last completed review')).toBeUndefined()
-    expect(startedRun('x → run ../../etc, workspace y')).toBeUndefined()
+  it('shows a PR code review as the headless review that runs it, and says what ReviewKit can\'t run yet (#161)', () => {
+    const review = (argv: string[]) => {
+      expect(argv.slice(0, 1)).toEqual(['review'])
+      return parseCommand(COMMANDS.review as Parameters<typeof parseCommand>[0], argv.slice(1))
+    }
+    expect(headlessArgv(choice())).toEqual(['review', '7', '--headless'])
+    expect(review(headlessArgv(choice({ level: 'deep', full: true })))).toEqual({ positionals: ['7'], values: { headless: true, deep: true, full: true } })
+    expect(commandLine(headlessArgv(choice({ level: 'lite' })))).toBe('reviewkit review 7 --headless --lite')
+    for (const target of [{ kind: 'commit', rev: 'HEAD' }, { kind: 'range', range: 'HEAD~2..HEAD' }, { kind: 'uncommitted', staged: false }] as const) {
+      expect(() => headlessArgv(choice({ target }))).toThrow(NOT_YET)
+    }
+    expect(() => headlessArgv(choice({ purpose: 'testing', level: 'standard' }))).toThrow(NOT_YET)
+    expect(() => headlessArgv(choice({ exclude: ['vendor/**'] }))).toThrow(/no excludes/)
+    expect(() => headlessArgv(choice({ existing: 'join' }))).toThrow(/never joins or replaces/)
+    // run start's own checks come first.
+    expect(() => headlessArgv(choice({ target: { kind: 'pr', pr: 0 } }))).toThrow(/a PR is a number/)
   })
 
   it('says which levels, and QA, a choice rules out', () => {

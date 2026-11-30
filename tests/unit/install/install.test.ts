@@ -30,13 +30,32 @@ const allFiles = (d: string): string[] =>
   existsSync(d) ? readdirSync(d, { withFileTypes: true, recursive: true }).filter((e) => !e.isDirectory()).map((e) => join(e.parentPath, e.name)) : []
 
 describe('plan', () => {
-  it('always installs review-pr, the command and the settings', () => {
+  it('always installs the review skill, the command and the settings', () => {
     const { env, choices } = sandbox()
     const paths = plan(choices, env).map((a) => a.path)
     expect(paths).toContain(join(choices.binDir, 'reviewkit'))
-    expect(paths).toContain(join(env.claudeDir, 'skills', 'review-pr'))
-    expect(paths).toContain(join(env.agentsSkillsDir, 'review-pr'))
+    expect(paths).toContain(join(env.claudeDir, 'skills', 'review'))
+    expect(paths).toContain(join(env.agentsSkillsDir, 'review'))
     expect(paths).toContain(join(env.configDir, 'settings.json'))
+  })
+
+  it('offers the reviewkit skill (#158): installed for both hosts by default, left out when declined, and removed by a re-run that declines it', () => {
+    const { env, choices } = sandbox()
+    const links = (c: Choices) => plan(c, env).map((a) => a.path).filter((path) => path.endsWith('/reviewkit') && !path.startsWith(choices.binDir))
+    expect(choices.agentSkill).toBe(true)
+    expect(links(choices)).toEqual([join(env.claudeDir, 'skills', 'reviewkit'), join(env.agentsSkillsDir, 'reviewkit')])
+    expect(links({ ...choices, agentSkill: false })).toEqual([])
+    applyPlan(plan(choices, env), choices, env)
+    expect(lstatSync(join(env.claudeDir, 'skills', 'reviewkit')).isSymbolicLink()).toBe(true)
+    const declined = { ...choices, agentSkill: false }
+    const result = applyPlan(plan(declined, env), declined, env)
+    expect(result.find((r) => r.path === join(env.claudeDir, 'skills', 'reviewkit'))?.outcome).toBe('removed')
+    expect(existsSync(join(env.agentsSkillsDir, 'reviewkit'))).toBe(false)
+    expect(existsSync(join(env.agentsSkillsDir, 'review'))).toBe(true)
+    // The answer is kept for the next run; a manifest from before it was asked reads as yes.
+    expect(startingChoices(readManifest(env)?.choices, env, { claude: true, codex: true }).agentSkill).toBe(false)
+    const { agentSkill: _, ...older } = choices
+    expect(startingChoices(older, env, { claude: true, codex: true }).agentSkill).toBe(true)
   })
 
   it('never installs named agents; model choices stay in settings', () => {
@@ -89,7 +108,7 @@ describe('apply and uninstall', () => {
     expect(changed.filter((r) => r.outcome === 'removed').length).toBeGreaterThan(0)
     expect(existsSync(link)).toBe(true)
     expect(allFiles(env.agentsSkillsDir)).toEqual([])
-    expect(lstatSync(join(env.claudeDir, 'skills', 'review-pr')).isSymbolicLink()).toBe(true)
+    expect(lstatSync(join(env.claudeDir, 'skills', 'review')).isSymbolicLink()).toBe(true)
 
     uninstall(env)
     expect(allFiles(base)).toEqual([join(env.configDir, 'settings.json')])
