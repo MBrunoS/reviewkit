@@ -8,7 +8,7 @@ inputs:
     description: Expected pull request head SHA
     required: false
   host:
-    description: Preinstalled and authenticated agent (codex or claude)
+    description: Preinstalled agent (codex or claude), with its API key in the environment (CODEX_API_KEY or ANTHROPIC_API_KEY); a plan login is refused in CI
     required: true
   github-token:
     description: GitHub token with read access to the repository, pull requests and linked issues

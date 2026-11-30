@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentLaunch, headlessPromptLine, perStageSessions, runStages, sessionStages, stageSection } from '../../../scripts/review/headless'
+import { agentLaunch, ciVariable, headlessPromptLine, unattendedProblem, perStageSessions, runStages, sessionStages, stageSection } from '../../../scripts/review/headless'
 import { guardPinned, status } from '../../../scripts/review/stage'
 import { toolRoot } from '../../../scripts/review/cli'
 import type { Stage } from '../../../scripts/review/runs'
@@ -31,6 +31,51 @@ it('launches headless Claude with user settings but without the advisor tool (#8
   // Documented: "Set to 1 to disable the advisor tool ... any configured advisorModel is ignored."
   expect(env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL).toBe('1')
   expect(env.REVIEWKIT_HEADLESS_RUN).toBe('42-1')
+})
+
+describe('credentials (#161)', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('never passes a plan token to either host, and keeps each host\'s own API key', () => {
+    vi.stubEnv('CLAUDE_CODE_OAUTH_TOKEN', 'plan-token')
+    vi.stubEnv('ANTHROPIC_API_KEY', 'a-key')
+    vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'gateway')
+    vi.stubEnv('CODEX_API_KEY', 'c-key')
+    vi.stubEnv('GH_TOKEN', 'gh')
+    const claude = agentLaunch(run(), 'claude', join(dir, 'state.db'))
+    const codex = agentLaunch(run(), 'codex', join(dir, 'state.db'))
+    for (const { env, args } of [claude, codex]) {
+      expect(env).not.toHaveProperty('CLAUDE_CODE_OAUTH_TOKEN')
+      expect(env).not.toHaveProperty('GH_TOKEN')
+      expect(args.join(' ')).not.toContain('plan-token')
+    }
+    expect(claude.env).toMatchObject({ ANTHROPIC_API_KEY: 'a-key', ANTHROPIC_AUTH_TOKEN: 'gateway' })
+    expect(claude.env).not.toHaveProperty('CODEX_API_KEY')
+    expect(codex.env).toMatchObject({ CODEX_API_KEY: 'c-key' })
+    expect(codex.env).not.toHaveProperty('ANTHROPIC_API_KEY')
+    expect(codex.env).not.toHaveProperty('ANTHROPIC_AUTH_TOKEN')
+  })
+
+  it('reads CI from the variables CI services set', () => {
+    expect(ciVariable({})).toBeUndefined()
+    expect(ciVariable({ CI: 'true' })).toBe('CI')
+    expect(ciVariable({ CI: 'false' })).toBeUndefined()
+    expect(ciVariable({ CI: '0', GITHUB_ACTIONS: 'true' })).toBe('GITHUB_ACTIONS')
+    expect(ciVariable({ JENKINS_URL: 'https://ci' })).toBe('JENKINS_URL')
+  })
+
+  it('refuses a plan login in CI and in watch, and takes an API key', () => {
+    expect(unattendedProblem('claude', {}, 'review --headless')).toBeUndefined()
+    expect(unattendedProblem('claude', { CI: 'true' }, 'review --headless')).toMatch(/in CI \(CI is set\).*ANTHROPIC_API_KEY/)
+    expect(unattendedProblem('claude', { CI: 'true', ANTHROPIC_API_KEY: 'k' }, 'review --headless')).toBeUndefined()
+    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_USE_BEDROCK: '1' }, 'review --headless')).toBeUndefined()
+    // A plan token is not an API key.
+    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_OAUTH_TOKEN: 't' }, 'review --headless')).toBeDefined()
+    expect(unattendedProblem('codex', { GITLAB_CI: 'true' }, 'review --headless')).toMatch(/CODEX_API_KEY/)
+    expect(unattendedProblem('codex', { GITLAB_CI: 'true', OPENAI_API_KEY: 'k' }, 'review --headless')).toBeUndefined()
+    expect(unattendedProblem('claude', {}, 'watch')).toMatch(/watch runs claude unattended/)
+    expect(unattendedProblem('codex', { CODEX_API_KEY: 'k' }, 'watch')).toBeUndefined()
+  })
 })
 
 it('lets headless Claude validate its report, but not run the other checks', () => {

@@ -24258,19 +24258,34 @@ var init_work = __esm({
 // scripts/review/headless.ts
 var headless_exports = {};
 __export(headless_exports, {
+  API_AUTH: () => API_AUTH,
+  PLAN_TOKENS: () => PLAN_TOKENS,
   agentLaunch: () => agentLaunch,
+  ciVariable: () => ciVariable,
   headlessPromptLine: () => headlessPromptLine,
   main: () => main20,
   perStageSessions: () => perStageSessions,
   runStages: () => runStages,
   sessionStages: () => sessionStages,
   stageSection: () => stageSection,
+  unattendedProblem: () => unattendedProblem,
   watch: () => watch
 });
 import { randomUUID as randomUUID9 } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFileSync as readFileSync31, realpathSync as realpathSync7 } from "node:fs";
 import { delimiter as delimiter2, dirname as dirname10, join as join37, resolve as resolve7 } from "node:path";
+function ciVariable(env) {
+  if (isSet(env.CI) && !/^(?:false|0)$/i.test(env.CI.trim())) return "CI";
+  return CI_VARIABLES.find((name) => isSet(env[name]));
+}
+function unattendedProblem(host, env, command) {
+  const ci = ciVariable(env);
+  if (command === "review --headless" && !ci) return void 0;
+  if (API_AUTH[host].some((name) => isSet(env[name]))) return void 0;
+  const where = ci ? `in CI (${ci} is set)` : "unattended";
+  return `reviewkit ${command} runs ${host} ${where}, which needs an API key: set ${API_AUTH[host][0]}. A plan login (Claude Pro or Max, a ChatGPT plan) is only for reviews a person starts.`;
+}
 function requireHost(host) {
   if (!installed(host)) throw new Error(`could not find ${host} on PATH; install and authenticate the agent first`);
 }
@@ -24403,7 +24418,8 @@ function agentLaunch(run3, host, database, only) {
     "GITHUB_STATE",
     "GITHUB_STEP_SUMMARY",
     "GITHUB_EVENT_PATH",
-    ...host === "claude" ? ["CODEX_API_KEY", "OPENAI_API_KEY"] : ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]
+    ...PLAN_TOKENS,
+    ...host === "claude" ? ["CODEX_API_KEY", "OPENAI_API_KEY"] : ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
   ]) delete env[key];
   for (const key of Object.keys(env)) {
     if (key.startsWith("ACTIONS_")) delete env[key];
@@ -24583,6 +24599,8 @@ async function main20({ positionals, values: values2 }) {
     usageError(`usage: reviewkit ${COMMANDS.review.usage}`);
   }
   const options = optionsOf(values2);
+  const unattended = unattendedProblem(options.host, process.env, "review --headless");
+  if (unattended) throw new Error(unattended);
   await inRepository(async (db, repo, root, database, signal) => {
     const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead, resume: resume2 });
     if (!result) return;
@@ -24598,6 +24616,8 @@ async function watch({ positionals, values: values2 }) {
   if (positionals.length || !label2 && !author) usageError(`usage: reviewkit ${COMMANDS.watch.usage} (select at least one filter)`);
   const options = optionsOf(values2);
   requireHost(options.host);
+  const unattended = unattendedProblem(options.host, process.env, "watch");
+  if (unattended) throw new Error(unattended);
   await inRepository(async (db, repo, root, database, signal) => {
     const pages = JSON.parse(gh(["api", "--paginate", "--slurp", "repos/{owner}/{repo}/pulls?state=open&per_page=100"], {
       cwd: root,
@@ -24621,7 +24641,7 @@ async function watch({ positionals, values: values2 }) {
     }
   });
 }
-var isHead, installed, perStageSessions;
+var isHead, installed, PLAN_TOKENS, API_AUTH, CI_VARIABLES, isSet, perStageSessions;
 var init_headless = __esm({
   "scripts/review/headless.ts"() {
     "use strict";
@@ -24643,6 +24663,13 @@ var init_headless = __esm({
     init_budget();
     isHead = (head) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head);
     installed = (host) => onPath(host);
+    PLAN_TOKENS = ["CLAUDE_CODE_OAUTH_TOKEN"];
+    API_AUTH = {
+      claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"],
+      codex: ["CODEX_API_KEY", "OPENAI_API_KEY"]
+    };
+    CI_VARIABLES = ["GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "JENKINS_URL", "TF_BUILD", "TEAMCITY_VERSION", "BITBUCKET_BUILD_NUMBER", "CODEBUILD_BUILD_ID"];
+    isSet = (value2) => value2 !== void 0 && value2.trim() !== "";
     perStageSessions = (run3) => levelTraits(run3.level).perStageSessions;
   }
 });
