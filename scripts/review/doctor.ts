@@ -10,7 +10,7 @@
  *
  * The checks are pure over a Probe, so tests give them a fake machine.
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Args } from './args'
@@ -22,6 +22,7 @@ import { loadSettings, settingsPath, unfinishedDays } from './settings'
 import { describeSettled, sweepRuns } from './settle'
 import { openRepoDb } from './db'
 import { skillInstalls, type SkillInstall } from './agent-guide'
+import { describeAuthPath, detectAuthPath, type AuthHost } from './auth-path'
 
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'note'
 
@@ -48,6 +49,10 @@ export interface Probe {
    * state database can't be read.
    */
   unsettled?(root: string): string[]
+  /** The environment agents would launch with: which API key variables are set. Absent: treated as empty. */
+  env?: Record<string, string | undefined>
+  /** Like `run`, with stderr kept too and the output kept on failure (`codex login status` answers on stderr). Absent: `run`. */
+  runAll?(file: string, args: string[]): { ok: boolean; out: string }
   /** Where the reviewkit skill is installed for each host, and whether it is this installation's (agent-guide.ts). Absent: not checked. */
   skills?(): SkillInstall[]
 }
@@ -95,6 +100,7 @@ export function diagnose(p: Probe): Check[] {
   add(agents.length
     ? { name: 'agents', status: 'ok', detail: `${agents.join(' and ')} on PATH` }
     : { name: 'agents', status: 'note', detail: 'neither claude nor codex is on PATH', fix: 'only `review --headless` and `watch` need one; in a session, the plugin is enough' })
+  for (const host of agents) add(billCheck(p, host))
 
   if (p.skills) skillCheck(p.skills(), add)
 
@@ -109,6 +115,28 @@ export function diagnose(p: Probe): Check[] {
 }
 
 const HOST_NAME = { claude: 'Claude Code', codex: 'Codex' } as const
+
+/**
+ * Which bill a review this host runs would use (#161): the person's plan,
+ * signed in, or an API key in the environment, billed per token. Only the
+ * host's own status command and which variables are set; never a credential.
+ */
+function billCheck(p: Probe, host: AuthHost): Check {
+  const path = detectAuthPath(host, p.env ?? {}, (file, args) => (p.runAll ?? p.run)(file, args))
+  const name: string = host
+  const detail = describeAuthPath(path)
+  switch (path.kind) {
+    case 'plan':
+      return { name, status: 'ok', detail }
+    case 'api-key':
+    case 'cloud':
+      return { name, status: 'note', detail, fix: path.envVar ? `unset ${path.envVar} to use your plan instead` : `sign ${host} in to your plan to use it instead` }
+    case 'signed-out':
+      return { name, status: 'warn', detail, fix: host === 'claude' ? 'run `claude` and sign in, or set ANTHROPIC_API_KEY' : 'run `codex login`, or set CODEX_API_KEY' }
+    case 'unknown':
+      return { name, status: 'note', detail, fix: `run \`${host} ${host === 'claude' ? 'auth status' : 'login status'}\` yourself to see how it is signed in` }
+  }
+}
 
 /**
  * The reviewkit skill (#158), which lets the agent you hand a finished review
@@ -213,6 +241,12 @@ export function systemProbe(env: NodeJS.ProcessEnv = process.env): Probe {
       } catch {
         return { ok: false, out: '' }
       }
+    },
+    env,
+    runAll(file, args) {
+      const r = spawnSync(file, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000, env })
+      if (r.error) return { ok: false, out: '' }
+      return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() }
     },
     exists: existsSync,
     read: (path) => readFileSync(path, 'utf8'),

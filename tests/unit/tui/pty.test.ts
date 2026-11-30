@@ -248,9 +248,9 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       // The review of the run still going opens on its stages.
       { wait: 'last active first' }, { send: 'k' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Not started: nothing runs this review' },
       { send: '?' }, { wait: 'Keys: Review: stages' }, { send: '\u001B' },
-      // Settings, then the doctor in its child process, then back to run progress.
+      // Settings, then the doctor in its child process, then back to run progress. Its summary is below the fold at 100×30, after a check per installed agent (#161).
       { wait: 'Not started: nothing runs this review' }, { send: 's' }, { wait: 'Verify findings' }, { send: '?' }, { wait: 'Keys: Settings and doctor' }, { send: '\u001B' },
-      { wait: 'Verify findings' }, { send: '6' }, { wait: 'to fix before a review', timeout: 60 },
+      { wait: 'Verify findings' }, { send: '6' }, { wait: 'the gh CLI is not on PATH', timeout: 60 },
       // r: history. Then the start wizard from history, and esc back out of it.
       { send: 'r' }, { wait: 'last active first' }, { send: 'n' }, { wait: 'What do you want to review?' }, { send: '?' }, { wait: 'Keys: Start a review' },
       { send: '\u001B' }, { wait: 'What do you want to review?' }, { sleep: 0.2 }, { send: '\u001B' }, { wait: 'last active first' },

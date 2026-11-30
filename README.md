@@ -54,6 +54,20 @@ In a terminal, `reviewkit help` lists the commands a person types: `ui` (the ter
 
 You need git, Node 22.13+, and the `gh` CLI logged in.
 
+### Who pays for a review
+
+A review ReviewKit runs itself (`review --headless`, `watch`) launches your own installed `claude` or `codex` CLI, unmodified, and that CLI bills one of two ways:
+
+- **Your plan, through the signed-in CLI.** If you signed in to Claude Code with a Pro, Max or Ultra plan, or to Codex with a ChatGPT plan, a review counts against that plan's usage limits like any other session.
+- **An API key, billed per token.** `ANTHROPIC_API_KEY` in the environment wins over Claude Code's login; `CODEX_API_KEY` or `OPENAI_API_KEY` does the same for Codex. On Max or Ultra, a key from the Console organization linked to your plan draws from its monthly API credits.
+
+`reviewkit doctor` says which one each installed host would use, before anything starts. It asks the CLI itself (`claude auth status`, `codex login status`) and checks which of those variables are set; ReviewKit never reads, stores or passes your credentials.
+
+**Unattended runs, such as CI or a `watch` left running, need an API key.** Consumer plans are for a person using the tool: Anthropic and OpenAI restrict how third-party tools use them, and OpenAI's Codex docs recommend API keys for automation. Read their terms before pointing ReviewKit at your plan:
+
+- Anthropic: [Use Claude Code with your Pro, Max or Ultra plan](https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-max-or-ultra-plan), [Use the Claude Agent SDK with your Claude plan](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan), [Monthly API credits for Max, Ultra and Team plans](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans), [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), [headless use](https://code.claude.com/docs/en/headless).
+- OpenAI: [Using Codex with your ChatGPT plan](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan), [Codex authentication](https://learn.chatgpt.com/docs/auth), [non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode), [pricing](https://learn.chatgpt.com/docs/pricing).
+
 Reviews work on any PR description. ReviewKit also ships an optional [PR template](docs/pr-template.md) that asks authors for what the review can't get from the diff: the intent, the decisions behind it, where they were unsure, and what they ran. `reviewkit init` offers to add it.
 
 **JavaScript and TypeScript only, for now.** The revert check runs JS/TS test runners (vitest, jest, node:test, mocha, bun test, or any that writes JUnit XML), and the defaults assume a Node project. In a repository in another language, a review still plans, explains and audits, but no test is proven by revert, so the report is weaker.

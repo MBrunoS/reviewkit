@@ -44911,6 +44911,87 @@ var init_init = __esm({
   }
 });
 
+// scripts/review/auth-path.ts
+function parseClaudeAuthStatus(out) {
+  let parsed;
+  try {
+    parsed = JSON.parse(out);
+  } catch {
+    return void 0;
+  }
+  if (!parsed || typeof parsed !== "object") return void 0;
+  const o2 = parsed;
+  if (typeof o2.loggedIn !== "boolean") return void 0;
+  const text4 = (v) => typeof v === "string" && v ? v : void 0;
+  return { loggedIn: o2.loggedIn, authMethod: text4(o2.authMethod), apiProvider: text4(o2.apiProvider), subscriptionType: text4(o2.subscriptionType) };
+}
+function parseCodexLoginStatus(out) {
+  const text4 = out.trim();
+  if (/not logged in/i.test(text4)) return "signed-out";
+  if (/logged in using chatgpt/i.test(text4)) return "chatgpt";
+  if (/logged in using (an )?api key/i.test(text4)) return "api-key";
+  return void 0;
+}
+function apiKeyVar(host, env) {
+  return API_KEY_VARS[host].find((name) => Boolean(env[name]?.trim()));
+}
+function authPath(host, status2, env) {
+  const envVar = apiKeyVar(host, env);
+  if (host === "claude") {
+    const s = status2 === void 0 ? void 0 : parseClaudeAuthStatus(status2);
+    const plan = s?.subscriptionType;
+    if (s?.apiProvider && s.apiProvider !== "firstParty") return { host, kind: "cloud", provider: s.apiProvider };
+    if (envVar) return { host, kind: "api-key", envVar, ...plan ? { plan } : {} };
+    if (!s) return { host, kind: "unknown" };
+    if (!s.loggedIn) return { host, kind: "signed-out" };
+    if (s.authMethod === "claude.ai") return { host, kind: "plan", ...plan ? { plan } : {} };
+    return s.authMethod && /api.?key|console/i.test(s.authMethod) ? { host, kind: "api-key" } : { host, kind: "unknown" };
+  }
+  if (envVar) return { host, kind: "api-key", envVar };
+  const login = status2 === void 0 ? void 0 : parseCodexLoginStatus(status2);
+  if (login === "chatgpt") return { host, kind: "plan" };
+  if (login === "api-key") return { host, kind: "api-key" };
+  if (login === "signed-out") return { host, kind: "signed-out" };
+  return { host, kind: "unknown" };
+}
+function describeAuthPath(path2) {
+  switch (path2.kind) {
+    case "plan":
+      return `your ${PLAN_NAME[path2.host]} plan (signed in${path2.plan ? `, ${path2.plan}` : ""})`;
+    case "api-key": {
+      const where = path2.envVar ? `${path2.envVar} is set` : `${path2.host} is signed in with one`;
+      const credits = path2.host === "claude" && path2.plan && CREDIT_PLANS.has(path2.plan.toLowerCase()) ? `; a key from your ${path2.plan} plan's linked Console organization draws from its monthly API credits` : "";
+      return `API key (${where}): billed per token${credits}`;
+    }
+    case "cloud":
+      return `${path2.provider} (cloud provider): billed to that account`;
+    case "signed-out":
+      return `not signed in, and no API key (${API_KEY_VARS[path2.host].join(" or ")}) is set`;
+    case "unknown":
+      return `couldn't tell: \`${path2.host} ${AUTH_COMMAND[path2.host].join(" ")}\` gave no answer ReviewKit knows`;
+  }
+}
+function detectAuthPath(host, env, run3) {
+  const result = run3(host, AUTH_COMMAND[host]);
+  return authPath(host, result.out || (result.ok ? "" : void 0), env);
+}
+var AUTH_COMMAND, API_KEY_VARS, PLAN_NAME, CREDIT_PLANS;
+var init_auth_path = __esm({
+  "scripts/review/auth-path.ts"() {
+    "use strict";
+    AUTH_COMMAND = {
+      claude: ["auth", "status"],
+      codex: ["login", "status"]
+    };
+    API_KEY_VARS = {
+      claude: ["ANTHROPIC_API_KEY"],
+      codex: ["CODEX_API_KEY", "OPENAI_API_KEY"]
+    };
+    PLAN_NAME = { claude: "Claude", codex: "ChatGPT" };
+    CREDIT_PLANS = /* @__PURE__ */ new Set(["max", "ultra", "team"]);
+  }
+});
+
 // scripts/review/doctor.ts
 var doctor_exports = {};
 __export(doctor_exports, {
@@ -44919,7 +45000,7 @@ __export(doctor_exports, {
   render: () => render2,
   systemProbe: () => systemProbe
 });
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync as spawnSync7 } from "node:child_process";
 import { existsSync as existsSync31, readFileSync as readFileSync36 } from "node:fs";
 import { join as join46 } from "node:path";
 function diagnose(p3) {
@@ -44949,10 +45030,27 @@ function diagnose(p3) {
   }
   const agents = ["claude", "codex"].filter((a2) => p3.run(a2, ["--version"]).ok);
   add(agents.length ? { name: "agents", status: "ok", detail: `${agents.join(" and ")} on PATH` } : { name: "agents", status: "note", detail: "neither claude nor codex is on PATH", fix: "only `review --headless` and `watch` need one; in a session, the plugin is enough" });
+  for (const host of agents) add(billCheck(p3, host));
   if (p3.skills) skillCheck(p3.skills(), add);
   const s = p3.settings();
   add(s.error ? { name: "settings", status: "fail", detail: s.error, fix: `fix or remove ${s.path}, then run \`reviewkit settings init\`` } : s.exists ? { name: "settings", status: "ok", detail: s.path } : { name: "settings", status: "note", detail: "not created yet; defaults apply", fix: "run `reviewkit settings init`, or start a review: the first one creates them" });
   return checks2;
+}
+function billCheck(p3, host) {
+  const path2 = detectAuthPath(host, p3.env ?? {}, (file, args) => (p3.runAll ?? p3.run)(file, args));
+  const name = host;
+  const detail = describeAuthPath(path2);
+  switch (path2.kind) {
+    case "plan":
+      return { name, status: "ok", detail };
+    case "api-key":
+    case "cloud":
+      return { name, status: "note", detail, fix: path2.envVar ? `unset ${path2.envVar} to use your plan instead` : `sign ${host} in to your plan to use it instead` };
+    case "signed-out":
+      return { name, status: "warn", detail, fix: host === "claude" ? "run `claude` and sign in, or set ANTHROPIC_API_KEY" : "run `codex login`, or set CODEX_API_KEY" };
+    case "unknown":
+      return { name, status: "note", detail, fix: `run \`${host} ${host === "claude" ? "auth status" : "login status"}\` yourself to see how it is signed in` };
+  }
 }
 function skillCheck(installs, add) {
   const names = (list2) => list2.map((one) => HOST_NAME[one.host]).join(" and ");
@@ -45031,6 +45129,12 @@ function systemProbe(env = process.env) {
         return { ok: false, out: "" };
       }
     },
+    env,
+    runAll(file, args) {
+      const r2 = spawnSync7(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15e3, env });
+      if (r2.error) return { ok: false, out: "" };
+      return { ok: r2.status === 0, out: `${r2.stdout ?? ""}${r2.stderr ?? ""}`.trim() };
+    },
     exists: existsSync31,
     read: (path2) => readFileSync36(path2, "utf8"),
     skills: () => skillInstalls(env),
@@ -45078,6 +45182,7 @@ var init_doctor = __esm({
     init_settle();
     init_db();
     init_agent_guide();
+    init_auth_path();
     MIN_NODE = [22, 13];
     HOST_NAME = { claude: "Claude Code", codex: "Codex" };
     GLYPH = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
@@ -45093,7 +45198,7 @@ __export(prepare_exports, {
   preparationPlan: () => preparationPlan,
   takeLock: () => takeLock
 });
-import { spawnSync as spawnSync7 } from "node:child_process";
+import { spawnSync as spawnSync8 } from "node:child_process";
 import { closeSync as closeSync3, existsSync as existsSync32, mkdirSync as mkdirSync10, openSync as openSync3, readFileSync as readFileSync37, rmSync as rmSync11, writeFileSync as writeFileSync15 } from "node:fs";
 import { tmpdir as tmpdir6 } from "node:os";
 import { join as join47 } from "node:path";
@@ -45199,7 +45304,7 @@ function main25({ positionals, values: values2 }) {
           const log2 = openSync3(join47(ws, "prepare-install.log"), "w", 384);
           try {
             const installStarted = (/* @__PURE__ */ new Date()).toISOString();
-            const installed2 = spawnSync7(result.plan.manager, result.plan.install, { cwd: path2, stdio: ["ignore", log2, log2], timeout: 3e5 });
+            const installed2 = spawnSync8(result.plan.manager, result.plan.install, { cwd: path2, stdio: ["ignore", log2, log2], timeout: 3e5 });
             result.installed = installed2.status === 0;
             timing.spans.push({ name: "prepare/install", startedAt: installStarted, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome: result.installed ? null : "failed" });
             if (!result.installed) result.limitations.push(`Dependency installation failed (${installed2.error?.message ?? `exit ${installed2.status}`}); see prepare-install.log.`);
