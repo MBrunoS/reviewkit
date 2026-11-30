@@ -47,7 +47,7 @@ import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow }
 import { completeStage, guardPinned, runDetails } from './stage'
 import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, nearbyNotNeeded, runsInSubagent, secondExplainBlocker, specContext, type SpecContext } from './stage-spec'
 import { transaction, type Db } from './db'
-import { getRun, stagesOf, type Run } from './run-records'
+import { getRun, launched, stagesOf, type Run } from './run-records'
 import { assertCoordinator, coordinatorWait, checkStep, Refused, stageStep } from './run-lifecycle'
 import type { Host } from './settings'
 import { knownModel } from './verification'
@@ -581,7 +581,8 @@ export function submit({ positionals, values }: Args): void {
         return
       }
       // Delivered, with only closeout left: finish it when nobody is needed, else wait for the reviewer (#153).
-      const settled = (stage === 'report' || stage === 'handoff') && run.mode === 'interactive' ? settleDelivery(db, repo, id) : undefined
+      // A launched session never settles: its launcher does, once it has dropped its claim (#161).
+      const settled = (stage === 'report' || stage === 'handoff') && run.mode === 'interactive' && !launched(run) ? settleDelivery(db, repo, id) : undefined
       if (settled) {
         print({ run: run.id, ...done, ...delivery(settled, host) })
         return
@@ -590,7 +591,7 @@ export function submit({ positionals, values }: Args): void {
       const after = pinned ? getRun(db, repo, id) : undefined
       const following = pinned && after ? pinnedNext(db, after, pinned) : undefined
       const ready = following && standing(after!, stagesOf(db, after!.key)).ready.includes(following)
-      if (noClaim || (pinned && !ready) || (run.mode === 'headless' && stage === 'report')) {
+      if (noClaim || (pinned && !ready) || (launched(run) && stage === 'report')) {
         print(withRevertCheck(db, repo, id, { run: run.id, ...done, ...status() }))
         return
       }

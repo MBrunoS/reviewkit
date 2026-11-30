@@ -10722,11 +10722,11 @@ function skipKind(reason) {
   if (reason === NEARBY_NO_LEADS) return "no-leads";
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
   if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === SECOND_EXPLAIN_MODELS || reason.startsWith("subagents are off")) return "settings";
-  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN) return "headless";
+  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN || reason === DRIVEN_NO_PR_CODE) return "headless";
   if (reason === TRIVIAL) return "trivial";
   return "other";
 }
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
@@ -10739,6 +10739,7 @@ var init_skip_reasons = __esm({
     HEADLESS_CODEX_SECOND_EXPLAIN = "headless Codex cannot dispatch a distinct explainer model";
     HEADLESS_NO_PR_CODE = "headless review does not run PR code";
     HEADLESS_PHASE_A = "headless Phase A";
+    DRIVEN_NO_PR_CODE = "a review ReviewKit runs does not run PR code yet";
     BUDGET_SPENT = "review budget spent";
     BUDGET_FINISHED = "reviewer finished at the review budget";
     TRIVIAL = "trivial";
@@ -19908,10 +19909,149 @@ var init_config = __esm({
   }
 });
 
-// scripts/review/verification.ts
+// scripts/review/run-records.ts
 import { createHash } from "node:crypto";
 import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
 import { join as join5 } from "node:path";
+function projectConfigOf(run3) {
+  return run3.config?.project ? mergeConfig(run3.config.project) : loadConfig(run3.root);
+}
+function publicRunConfig(config) {
+  if (!config) return null;
+  const { project: _project, ...settings } = config;
+  return settings;
+}
+function reviewRecordOf(db, key) {
+  const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
+  return row && JSON.parse(row.record);
+}
+function saveReviewRecord(db, key, record3) {
+  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
+}
+function getRun(db, repo, id) {
+  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
+  return row && toRun(row);
+}
+function runsOf(db, repo, pr) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC"), repo, pr).map(toRun);
+}
+function stagesOf(db, run3) {
+  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run3);
+  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
+    const r = rows.find((row) => row.stage === stage);
+    return {
+      stage,
+      state: r?.state ?? "pending",
+      reason: r?.reason ?? null,
+      startedAt: r?.started_at ?? null,
+      endedAt: r?.ended_at ?? null,
+      model: r?.model ?? null,
+      attempt: r?.attempt ?? null,
+      claimedBy: r?.claimed_by ?? null,
+      attemptBound: r?.attempt_bound === 1,
+      inlineReason: r?.inline_reason ?? null
+    };
+  });
+}
+function reportDone(db, key) {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
+}
+function reportDoneAt(db, key) {
+  return db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key)?.ended_at ?? void 0;
+}
+function recordArtifacts(db, run3, files) {
+  recordArtifactHashes(db, run3, hashArtifacts(join5(run3.root, run3.workspace), files));
+}
+function hashArtifacts(directory, files) {
+  return files.flatMap((path) => {
+    const file = join5(directory, path);
+    return existsSync2(file) ? [{ path, sha256: sha256(file) }] : [];
+  });
+}
+function recordArtifactHashes(db, run3, artifacts) {
+  const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
+  for (const artifact of artifacts) save2.run(run3.key, artifact.path, artifact.sha256);
+}
+function artifactsOf(db, run3) {
+  return allRows(db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path"), run3);
+}
+function runOutcome(run3) {
+  const expired = run3.state === "active" && leaseExpired(run3);
+  const state = expired ? "interrupted" : run3.state;
+  const stopped = state === "abandoned" || state === "interrupted";
+  return { state, expired, disposition: expired ? "interrupted" : stopped ? run3.disposition : void 0 };
+}
+function runDetails(db, run3, stages) {
+  const { state, expired, disposition } = runOutcome(run3);
+  const draft = run3.mode === "headless" && run3.headlessLeaseUntil === void 0 && !run3.coordinatorSession && reportDone(db, run3.key);
+  const stopped = state === "abandoned" || state === "interrupted";
+  const activity = state !== "active" ? void 0 : draft ? "draft" : run3.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
+  return {
+    state,
+    activity,
+    coordinatorSession: run3.coordinatorSession,
+    waitingFor: state === "active" ? run3.waitingFor : void 0,
+    ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
+    ...state === "active" && run3.waitingFor && run3.waitingSince ? { waitingSince: run3.waitingSince } : {},
+    disposition,
+    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run3.dispositionDetail : void 0,
+    dispositionAt: expired ? new Date(run3.headlessLeaseUntil).toISOString() : stopped ? run3.dispositionAt : void 0,
+    replacedBy: run3.replacedBy,
+    finishedAt: run3.finishedAt
+  };
+}
+function activeRuns(db, repo) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun);
+}
+var toRun, launched, leaseExpired, sha256;
+var init_run_records = __esm({
+  "scripts/review/run-records.ts"() {
+    "use strict";
+    init_config();
+    init_target();
+    init_runs();
+    init_db();
+    toRun = (r) => ({
+      key: r.key,
+      repo: r.repo,
+      id: r.id,
+      pr: r.pr,
+      target: r.target ?? prKey(r.pr),
+      seq: r.seq,
+      root: r.root,
+      base: r.base,
+      mergeBase: r.merge_base,
+      head: r.head,
+      level: r.level,
+      incremental: r.incremental === 1,
+      mode: r.mode,
+      ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
+      coordinatorSession: r.coordinator_session ?? void 0,
+      waitingFor: r.waiting_for ?? void 0,
+      ...r.waiting_for && r.waiting_reason ? { waitingReason: r.waiting_reason } : {},
+      ...r.waiting_for && r.waiting_since ? { waitingSince: r.waiting_since } : {},
+      disposition: r.disposition ?? void 0,
+      dispositionAt: r.disposition_at ?? void 0,
+      dispositionDetail: r.disposition_detail ?? void 0,
+      replacedBy: r.replaced_by ?? void 0,
+      previous: r.previous,
+      ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
+      ...r.config_json ? { config: JSON.parse(r.config_json) } : {},
+      state: r.state,
+      createdAt: r.created_at,
+      finishedAt: r.finished_at,
+      workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
+    });
+    launched = (run3) => run3.mode === "headless" || run3.config?.driver !== void 0;
+    leaseExpired = (run3) => run3.headlessLeaseUntil !== void 0 && run3.headlessLeaseUntil <= Date.now();
+    sha256 = (path) => createHash("sha256").update(readFileSync3(path)).digest("hex");
+  }
+});
+
+// scripts/review/verification.ts
+import { createHash as createHash2 } from "node:crypto";
+import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
+import { join as join6 } from "node:path";
 function modelName(model) {
   const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
   const family = /(?:^|[^a-z0-9])(haiku|sonnet|opus)(?=[^a-z]|$)/.exec(name)?.[1];
@@ -19924,7 +20064,7 @@ function verificationCandidate(run3, finding, details, allFindings = false) {
   const { sourceModels, what, evidenceKind } = details ?? {};
   if (!allFindings && finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
   const kind = evidenceKind ?? (finding.category === "Blocker" ? "proof" : "claim");
-  const fingerprint2 = createHash("sha256").update(JSON.stringify([run3.id, run3.base, run3.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
+  const fingerprint2 = createHash2("sha256").update(JSON.stringify([run3.id, run3.base, run3.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
   return { ...finding, what, sourceModels, fingerprint: fingerprint2, ...allFindings ? { evidenceKind: kind } : {} };
 }
 function independent(model, candidate) {
@@ -19948,13 +20088,13 @@ function verificationExclusions(claims, candidates, model) {
   };
 }
 function readVerification(ws, candidates, expectedModels) {
-  const file = join5(ws, "verification.json");
+  const file = join6(ws, "verification.json");
   const decisions = /* @__PURE__ */ new Map();
   let stale = 0;
-  if (!existsSync2(file)) return { model: void 0, decisions, stale };
+  if (!existsSync3(file)) return { model: void 0, decisions, stale };
   let input;
   try {
-    input = JSON.parse(readFileSync3(file, "utf8"));
+    input = JSON.parse(readFileSync4(file, "utf8"));
   } catch (error) {
     throw new Error(`verification.json: ${error.message}`);
   }
@@ -19999,9 +20139,9 @@ var init_verification = __esm({
 });
 
 // scripts/review/settings.ts
-import { chmodSync, existsSync as existsSync3, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync4, realpathSync, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync5, realpathSync, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { dirname, isAbsolute as isAbsolute2, join as join6 } from "node:path";
+import { dirname, isAbsolute as isAbsolute2, join as join7 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 function verificationModels(settings, host) {
   const { verify, nearby, explain, explainDeep } = settings.models[host];
@@ -20019,7 +20159,7 @@ function verifySetting(on, subagents) {
 }
 function configDir(env3 = process.env) {
   if (env3.REVIEWKIT_CONFIG_DIR) return env3.REVIEWKIT_CONFIG_DIR;
-  return join6(env3.XDG_CONFIG_HOME || join6(env3.HOME || homedir2(), ".config"), "reviewkit");
+  return join7(env3.XDG_CONFIG_HOME || join7(env3.HOME || homedir2(), ".config"), "reviewkit");
 }
 function mergeSettings(partial, strict = true) {
   if (!isObject(partial)) throw new Error("settings must be an object");
@@ -20118,8 +20258,8 @@ function mergeBudget(budget, partial, strict) {
 }
 function loadSettings(env3 = process.env) {
   const file = settingsPath(env3);
-  if (!existsSync3(file)) return DEFAULT_SETTINGS;
-  const contents = readFileSync4(file, "utf8");
+  if (!existsSync4(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync5(file, "utf8");
   let parsed;
   try {
     parsed = JSON.parse(contents);
@@ -20133,8 +20273,8 @@ function saveSettings(file, settings, replace) {
   const target = replace ? realpathSync(file) : file;
   const mode = replace ? statSync(target).mode & 511 : 384;
   mkdirSync2(dirname(target), { recursive: true });
-  const temp = mkdtempSync2(join6(dirname(target), ".settings-"));
-  const draft = join6(temp, "settings.json");
+  const temp = mkdtempSync2(join7(dirname(target), ".settings-"));
+  const draft = join7(temp, "settings.json");
   try {
     writeFileSync2(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
     chmodSync(draft, mode);
@@ -20142,7 +20282,7 @@ function saveSettings(file, settings, replace) {
     else linkSync(draft, target);
     return true;
   } catch (error) {
-    if (!replace && error.code === "EEXIST" && existsSync3(file)) return false;
+    if (!replace && error.code === "EEXIST" && existsSync4(file)) return false;
     throw error;
   } finally {
     rmSync(temp, { recursive: true, force: true });
@@ -20150,7 +20290,7 @@ function saveSettings(file, settings, replace) {
 }
 function setupSettings(env3 = process.env, { settings, dryRun = false } = {}) {
   const file = settingsPath(env3);
-  if (!existsSync3(file)) {
+  if (!existsSync4(file)) {
     if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
   }
   const current = loadSettings(env3);
@@ -20173,7 +20313,7 @@ function secondExplainStage(run3, host = run3.config?.host) {
   const config = run3.config;
   if (!profileOf(run3).additions || !config?.stages.secondExplain) return { run: false };
   if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
-  if (run3.mode === "headless" && host === "codex") return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN };
+  if (launched(run3) && host === "codex") return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN };
   if (host) {
     const { explain, explainDeep } = config.models[host];
     if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
@@ -20184,7 +20324,7 @@ function secondExplainStage(run3, host = run3.config?.host) {
 }
 function ultraVerification(run3, host) {
   const config = run3.config;
-  if (!profileOf(run3).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run3.mode === "headless" && host === "codex") return void 0;
+  if (!profileOf(run3).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || launched(run3) && host === "codex") return void 0;
   const model = config.models[host]?.verifyUltra;
   return knownModel(model) ? { model } : void 0;
 }
@@ -20258,6 +20398,7 @@ var init_settings = __esm({
     init_depth();
     init_profiles();
     init_run_context();
+    init_run_records();
     init_target();
     init_verification();
     init_skip_reasons();
@@ -20286,7 +20427,7 @@ var init_settings = __esm({
       },
       stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true }
     };
-    settingsPath = (env3 = process.env) => join6(configDir(env3), "settings.json");
+    settingsPath = (env3 = process.env) => join7(configDir(env3), "settings.json");
     isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
     positive = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
     isLevel = (key) => LEVELS.includes(key);
@@ -20329,8 +20470,8 @@ __export(settled_exports, {
   renderComments: () => renderComments,
   settledProblems: () => settledProblems
 });
-import { existsSync as existsSync4, readFileSync as readFileSync5 } from "node:fs";
-import { join as join7 } from "node:path";
+import { existsSync as existsSync5, readFileSync as readFileSync6 } from "node:fs";
+import { join as join8 } from "node:path";
 function nonFindingEntries(text2) {
   const lines = text2.split(/\r?\n/);
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2);
@@ -20347,8 +20488,8 @@ function nonFindingEntries(text2) {
   return { entries, errors };
 }
 function nonFindingHeadings(root) {
-  const file = join7(root, ORG_NON_FINDINGS_PATH);
-  return existsSync4(file) ? nonFindingEntries(readFileSync5(file, "utf8")).entries.map(({ heading: heading2 }) => heading2) : [];
+  const file = join8(root, ORG_NON_FINDINGS_PATH);
+  return existsSync5(file) ? nonFindingEntries(readFileSync6(file, "utf8")).entries.map(({ heading: heading2 }) => heading2) : [];
 }
 function commentsQueryArgs(prUrl) {
   const url = new URL(prUrl);
@@ -20518,10 +20659,10 @@ var init_settled = __esm({
 });
 
 // scripts/review/fingerprint.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 function fingerprint(finding) {
   const key = finding.path ? [finding.rule, finding.path, normalizeText2(finding.quote)] : [finding.rule, normalizeText2(evidenceText(finding.evidence))];
-  return createHash2("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
+  return createHash3("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
 }
 function matchFindings(before, after) {
   const prints = new Map([...before, ...after].map((f) => [f, fingerprint(f)]));
@@ -20566,9 +20707,9 @@ var init_fingerprint = __esm({
 });
 
 // scripts/review/rates.ts
-import { readFileSync as readFileSync6 } from "node:fs";
+import { readFileSync as readFileSync7 } from "node:fs";
 function ratesFrom(path) {
-  const data = JSON.parse(readFileSync6(path, "utf8"));
+  const data = JSON.parse(readFileSync7(path, "utf8"));
   const date = data?.asOf && Date.parse(data.asOf);
   if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
     throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
@@ -20843,7 +20984,7 @@ var init_shell = __esm({
 });
 
 // scripts/review/log-reduce.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 import { basename as basename2 } from "node:path";
 function keptOutput(text2) {
   if (text2.length <= OUTPUT_HEAD) return text2;
@@ -20984,7 +21125,7 @@ var init_log_reduce = __esm({
     NO_REPLY = /\{"run":"|: (?:subagent|inline) \(|→ |: resumed|stage refused:| skipped \(run /;
     OUTPUT_HEAD = 2e3;
     CLI_CALL = new RegExp(String.raw`reviewkit(?:\\?["'])?\s|\$\{?[A-Za-z_]\w*\}?(?:\\?["'])?\s+(?:run|context|stage|work|submit|check(?:-report)?)\b|review/context\.ts\s`);
-    HEADLESS_LAUNCH = /^Run ReviewKit headless Phase A (?:stage ([a-z]+) )?for existing run ((\d+)-\d+) of PR #\3(?: \(created ([^)\s]+)\))?\./;
+    HEADLESS_LAUNCH = /^Run ReviewKit headless Phase A (?:stage ([a-z-]+) )?for existing run ([a-z0-9-]+?-\d+) of (?:PR #(\d+)|([a-z]+(?:-[0-9a-f]+)+))(?: \(created ([^)\s]+)\))?\./;
     FINISH_WINDOW = 160;
     CONTENT_READ = /* @__PURE__ */ new Set([OUTPUT.explain, OUTPUT["second-explain"]]);
     readByRule = (path) => CONTENT_READ.has(basename2(path.trim()));
@@ -20994,7 +21135,7 @@ var init_log_reduce = __esm({
     SPAWNED = ["prompt", "message"];
     MARKER = new RegExp(String.raw`${CLI}\s|\.review/|skills/review-|review/context\.ts|check(?:-|\s+)report|cleanup`);
     NESTING = 8;
-    callHash = (text2) => createHash3("sha256").update(text2).digest("base64url").slice(0, 22);
+    callHash = (text2) => createHash4("sha256").update(text2).digest("base64url").slice(0, 22);
   }
 });
 
@@ -21654,6 +21795,8 @@ var init_attribution = __esm({
   "scripts/review/attribution.ts"() {
     "use strict";
     init_runs();
+    init_run_records();
+    init_target();
     init_logs();
     init_log_reduce();
     STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
@@ -21883,144 +22026,6 @@ var init_pairs = __esm({
     init_profiles();
     init_skip_reasons();
     init_stage_yield();
-  }
-});
-
-// scripts/review/run-records.ts
-import { createHash as createHash4 } from "node:crypto";
-import { existsSync as existsSync5, readFileSync as readFileSync7 } from "node:fs";
-import { join as join8 } from "node:path";
-function projectConfigOf(run3) {
-  return run3.config?.project ? mergeConfig(run3.config.project) : loadConfig(run3.root);
-}
-function publicRunConfig(config) {
-  if (!config) return null;
-  const { project: _project, ...settings } = config;
-  return settings;
-}
-function reviewRecordOf(db, key) {
-  const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
-  return row && JSON.parse(row.record);
-}
-function saveReviewRecord(db, key, record3) {
-  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
-}
-function getRun(db, repo, id) {
-  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
-  return row && toRun(row);
-}
-function runsOf(db, repo, pr) {
-  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC"), repo, pr).map(toRun);
-}
-function stagesOf(db, run3) {
-  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run3);
-  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
-    const r = rows.find((row) => row.stage === stage);
-    return {
-      stage,
-      state: r?.state ?? "pending",
-      reason: r?.reason ?? null,
-      startedAt: r?.started_at ?? null,
-      endedAt: r?.ended_at ?? null,
-      model: r?.model ?? null,
-      attempt: r?.attempt ?? null,
-      claimedBy: r?.claimed_by ?? null,
-      attemptBound: r?.attempt_bound === 1,
-      inlineReason: r?.inline_reason ?? null
-    };
-  });
-}
-function reportDone(db, key) {
-  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
-}
-function reportDoneAt(db, key) {
-  return db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key)?.ended_at ?? void 0;
-}
-function recordArtifacts(db, run3, files) {
-  recordArtifactHashes(db, run3, hashArtifacts(join8(run3.root, run3.workspace), files));
-}
-function hashArtifacts(directory, files) {
-  return files.flatMap((path) => {
-    const file = join8(directory, path);
-    return existsSync5(file) ? [{ path, sha256: sha256(file) }] : [];
-  });
-}
-function recordArtifactHashes(db, run3, artifacts) {
-  const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
-  for (const artifact of artifacts) save2.run(run3.key, artifact.path, artifact.sha256);
-}
-function artifactsOf(db, run3) {
-  return allRows(db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path"), run3);
-}
-function runOutcome(run3) {
-  const expired = run3.state === "active" && leaseExpired(run3);
-  const state = expired ? "interrupted" : run3.state;
-  const stopped = state === "abandoned" || state === "interrupted";
-  return { state, expired, disposition: expired ? "interrupted" : stopped ? run3.disposition : void 0 };
-}
-function runDetails(db, run3, stages) {
-  const { state, expired, disposition } = runOutcome(run3);
-  const draft = run3.mode === "headless" && run3.headlessLeaseUntil === void 0 && !run3.coordinatorSession && reportDone(db, run3.key);
-  const stopped = state === "abandoned" || state === "interrupted";
-  const activity = state !== "active" ? void 0 : draft ? "draft" : run3.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
-  return {
-    state,
-    activity,
-    coordinatorSession: run3.coordinatorSession,
-    waitingFor: state === "active" ? run3.waitingFor : void 0,
-    ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
-    ...state === "active" && run3.waitingFor && run3.waitingSince ? { waitingSince: run3.waitingSince } : {},
-    disposition,
-    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run3.dispositionDetail : void 0,
-    dispositionAt: expired ? new Date(run3.headlessLeaseUntil).toISOString() : stopped ? run3.dispositionAt : void 0,
-    replacedBy: run3.replacedBy,
-    finishedAt: run3.finishedAt
-  };
-}
-function activeRuns(db, repo) {
-  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun);
-}
-var toRun, leaseExpired, sha256;
-var init_run_records = __esm({
-  "scripts/review/run-records.ts"() {
-    "use strict";
-    init_config();
-    init_target();
-    init_runs();
-    init_db();
-    toRun = (r) => ({
-      key: r.key,
-      repo: r.repo,
-      id: r.id,
-      pr: r.pr,
-      target: r.target ?? prKey(r.pr),
-      seq: r.seq,
-      root: r.root,
-      base: r.base,
-      mergeBase: r.merge_base,
-      head: r.head,
-      level: r.level,
-      incremental: r.incremental === 1,
-      mode: r.mode,
-      ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
-      coordinatorSession: r.coordinator_session ?? void 0,
-      waitingFor: r.waiting_for ?? void 0,
-      ...r.waiting_for && r.waiting_reason ? { waitingReason: r.waiting_reason } : {},
-      ...r.waiting_for && r.waiting_since ? { waitingSince: r.waiting_since } : {},
-      disposition: r.disposition ?? void 0,
-      dispositionAt: r.disposition_at ?? void 0,
-      dispositionDetail: r.disposition_detail ?? void 0,
-      replacedBy: r.replaced_by ?? void 0,
-      previous: r.previous,
-      ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
-      ...r.config_json ? { config: JSON.parse(r.config_json) } : {},
-      state: r.state,
-      createdAt: r.created_at,
-      finishedAt: r.finished_at,
-      workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
-    });
-    leaseExpired = (run3) => run3.headlessLeaseUntil !== void 0 && run3.headlessLeaseUntil <= Date.now();
-    sha256 = (path) => createHash4("sha256").update(readFileSync7(path)).digest("hex");
   }
 });
 
@@ -22466,6 +22471,7 @@ var init_run_lifecycle = __esm({
     init_db();
     init_run_records();
     init_stage_outputs();
+    init_skip_reasons();
     init_timings();
     Refused = class extends Error {
     };
@@ -23799,6 +23805,7 @@ function revertOff(run3, settingOn) {
   const off = profileOf(run3).noRevertCheck;
   if (off) return off;
   if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
+  if (launched(run3)) return DRIVEN_NO_PR_CODE;
   if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
   if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
@@ -23843,6 +23850,7 @@ var init_revert_job = __esm({
     "use strict";
     init_settings();
     init_target();
+    init_run_records();
     init_profiles();
     init_skip_reasons();
     REVERT_LOCK = "revert-check.lock";
@@ -23975,7 +23983,7 @@ function finishRefusal(db, run3) {
   return deliveryBlocker(db, run3);
 }
 function deliveryBlocker(db, run3) {
-  const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
+  const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
   if (run3.state === "finished") return `run ${run3.id} is already finished`;
   if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
   if (leaseExpired(run3)) return `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; ${resume}`;

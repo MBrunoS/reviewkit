@@ -10,6 +10,7 @@ commit bd86dcd75a74 → run commit-bd86dcd75a74-1, workspace .review/commit-bd86
   source/config/docs: 1 files, 2 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive commit-bd86dcd75a74-1
 --- stderr
 
 
@@ -396,6 +397,7 @@ range 79ed5031b4a1..43382bf3cc4b → run range-79ed5031b4a1-43382bf3cc4b-1, work
   source/config/docs: 2 files, 8 lines changed
   tests: 1 files, 2 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive range-79ed5031b4a1-43382bf3cc4b-1
 --- stderr
 
 
@@ -900,6 +902,7 @@ commit 43382bf3cc4b → run commit-43382bf3cc4b-1, workspace .review/commit-4338
   source/config/docs: 1 files, 6 lines changed
   tests: 1 files, 2 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive commit-43382bf3cc4b-1
 --- stderr
 
 

@@ -23,7 +23,7 @@ import { openRun } from './run-context'
 import type { Stage } from './runs'
 import { recordUnchecked } from './evidence'
 import { transaction, type Db } from './db'
-import { getRun, stagesOf, type Run } from './run-records'
+import { getRun, launched, stagesOf, type Run } from './run-records'
 import { assertCoordinator, Refused, stageStep } from './run-lifecycle'
 import { inputOf } from './logs'
 import { formatTokens } from './usage-format'
@@ -129,6 +129,11 @@ const STAGE_WORK: Partial<Record<Stage, string>> = {
   execute: 'no high-risk case was probed on the running app',
 }
 
+/**
+ * The mode the budget acts for: a run ReviewKit drives has nobody to ask in
+ * its sessions, so it applies the headless policy until the TUI asks (#161).
+ */
+const budgetMode = (run: Run): Run['mode'] => (launched(run) ? 'headless' : run.mode)
 const policyOf = (run: Run) => run.config?.budget?.headless ?? 'skip-optional'
 
 /**
@@ -150,7 +155,7 @@ export function checkpoint(db: Db, run: Run, measure: Measure = measureFromLogs)
   const stages = () => stagesOf(db, run.key)
   if (tokensOf(db, run) === null || run.state !== 'active') {
     const row = budgetRowOf(db, run.key)
-    return assess({ tokens: tokensOf(db, run), used: row?.used ?? null, decision: row?.decision ?? null, mode: run.mode, policy: policyOf(run), stages: stages() }).status
+    return assess({ tokens: tokensOf(db, run), used: row?.used ?? null, decision: row?.decision ?? null, mode: budgetMode(run), policy: policyOf(run), stages: stages() }).status
   }
   const { used: measured, gaps } = measure(db, run)
   return transaction(db, () => {
@@ -159,15 +164,15 @@ export function checkpoint(db: Db, run: Run, measure: Measure = measureFromLogs)
     const row = budgetRowOf(db, run.key)
     const decision = row?.decision ?? null
     const used = measured ?? row?.used ?? null
-    if (tokens === null) return assess({ tokens, used, decision, mode: run.mode, policy: policyOf(run), stages: stages(), gaps }).status
-    const { status, action } = assess({ tokens, used: measured, decision, mode: run.mode, policy: policyOf(run), stages: stages(), gaps })
+    if (tokens === null) return assess({ tokens, used, decision, mode: budgetMode(run), policy: policyOf(run), stages: stages(), gaps }).status
+    const { status, action } = assess({ tokens, used: measured, decision, mode: budgetMode(run), policy: policyOf(run), stages: stages(), gaps })
     let next = decision
     if (action === 'skip-optional') {
       stopOptional(db, run, status.optionalPending, skipReason(status, false))
       next = 'finish'
     } else if (action === 'continue') next = 'continue'
     saveBudget(db, run.key, { tokens, decision: next, used })
-    return next === decision ? status : assess({ tokens, used: measured, decision: next, mode: run.mode, policy: policyOf(run), stages: stages(), gaps }).status
+    return next === decision ? status : assess({ tokens, used: measured, decision: next, mode: budgetMode(run), policy: policyOf(run), stages: stages(), gaps }).status
   })
 }
 
@@ -177,7 +182,7 @@ export function continueBudget(db: Db, run: Run, tokens: number, used: number | 
     checkBudgetOwner(db, run)
     // A new budget clears the earlier decision, so spending it asks again.
     saveBudget(db, run.key, { tokens, decision: null, used: used ?? budgetRowOf(db, run.key)?.used ?? null })
-    return assess({ tokens, used, decision: null, mode: run.mode, policy: policyOf(run), stages: stagesOf(db, run.key) }).status
+    return assess({ tokens, used, decision: null, mode: budgetMode(run), policy: policyOf(run), stages: stagesOf(db, run.key) }).status
   })
 }
 
@@ -185,10 +190,10 @@ export function finishBudget(db: Db, run: Run, used: number | null): BudgetStatu
   return transaction(db, () => {
     checkBudgetOwner(db, run)
     const tokens = tokensOf(db, run)
-    const pending = assess({ tokens, used, decision: null, mode: run.mode, policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
+    const pending = assess({ tokens, used, decision: null, mode: budgetMode(run), policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
     stopOptional(db, run, pending.optionalPending, skipReason({ used, tokens }, true))
     saveBudget(db, run.key, { tokens, decision: 'finish', used: used ?? budgetRowOf(db, run.key)?.used ?? null })
-    return assess({ tokens, used, decision: 'finish', mode: run.mode, policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
+    return assess({ tokens, used, decision: 'finish', mode: budgetMode(run), policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
   })
 }
 

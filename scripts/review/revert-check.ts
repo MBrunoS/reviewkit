@@ -66,7 +66,7 @@ import { classifyPath, isExcluded } from './paths'
 import { mutationStage } from './settings'
 import { profileOf } from './profiles'
 import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMutations, writeMutationReport, type MutationOutcome } from './mutation-check'
-import { projectConfigOf } from './run-records'
+import { launched, projectConfigOf } from './run-records'
 import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
 import { recordSpans, SpanLog, type Span } from './timings'
@@ -164,8 +164,8 @@ export function main({ positionals, values }: Args): void {
     mutation = mutationStage(run).run
     if (profileOf(run).alwaysConfirms && run.waitingFor === 'confirmation') throw new Error(`run ${id} is awaiting Ultra confirmation`)
     excludedFiles = new Set(run.config?.exclude?.files)
-    if (run.mode === 'headless') {
-      console.error('reviewkit revert-check: headless Phase A does not execute PR code')
+    if (launched(run)) {
+      console.error(`reviewkit revert-check: ${run.mode === 'headless' ? 'headless Phase A' : 'a review ReviewKit runs'} does not execute PR code`)
       process.exit(1)
     }
     if (kindOf(run.target) === 'uncommitted') {

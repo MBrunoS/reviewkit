@@ -477,5 +477,7 @@ export function startSummary(input: {
     `  source/config/docs: ${visible.length} files, ${lines('source') + lines('config') + lines('docs')} lines changed\n` +
     `  tests: ${ofKind(files, 'test').length} files, ${lines('test')} lines\n` +
     `  generated (hidden): ${ofKind(files, 'generated').length} files, ${lines('generated')} lines` +
-    (excluded.length ? `\n  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(', ')})` : '')
+    (excluded.length ? `\n  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(', ')})` : '') +
+    // What runs it (#161): the launcher runs a headless start itself; QA needs execute, which it can't run yet.
+    (headless || input.testing ? '' : `\n  To run it: reviewkit run drive ${run.id}`)
 }

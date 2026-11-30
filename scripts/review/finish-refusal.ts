@@ -10,7 +10,7 @@ import { checkResults } from './manual'
 import { actionsOf } from './actions'
 import type { StageAction } from './runs'
 import type { Db } from './db'
-import { leaseExpired, reportDone, stagesOf, type Run } from './run-records'
+import { launched, leaseExpired, reportDone, stagesOf, type Run } from './run-records'
 import { Refused } from './run-lifecycle'
 
 /**
@@ -20,8 +20,8 @@ import { Refused } from './run-lifecycle'
  * `Refused`.
  */
 export function guardFinish(run: Run, _action: StageAction): void {
-  if (run.mode === 'headless' && process.env.REVIEWKIT_HEADLESS_RUN === run.id) {
-    throw new Refused(`headless Phase A stops after report; \`reviewkit run finish ${run.id}\` finishes the draft`)
+  if (launched(run) && process.env.REVIEWKIT_HEADLESS_RUN === run.id) {
+    throw new Refused(`a launched session stops after the report; \`reviewkit run finish ${run.id}\` finishes the ${run.mode === 'headless' ? 'draft' : 'review'}`)
   }
 }
 
@@ -40,7 +40,9 @@ export function finishRefusal(db: Db, run: Run): string | undefined {
  * done report, or with a stage still running. Undefined once it is. Read-only.
  */
 export function deliveryBlocker(db: Db, run: Run): string | undefined {
-  const resume = run.mode === 'headless' && run.pr > 0 ? `resume it with \`reviewkit review ${run.pr} --headless --resume ${run.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run.id}\``
+  const resume = run.mode === 'headless' && run.pr > 0 ? `resume it with \`reviewkit review ${run.pr} --headless --resume ${run.id}\`, or cancel it`
+    : run.mode === 'interactive' && launched(run) ? `resume it with \`reviewkit run drive ${run.id}\`, or cancel it`
+    : `cancel it with \`reviewkit run cancel ${run.id}\``
   if (run.state === 'finished') return `run ${run.id} is already finished`
   if (run.state !== 'active') return `run ${run.id} is ${run.disposition ? `${run.state} (${run.disposition})` : run.state}; only an active run can be finished`
   if (leaseExpired(run)) return `run ${run.id}'s headless launcher stopped before it published its draft, so the run was interrupted; ${resume}`

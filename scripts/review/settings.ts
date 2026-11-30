@@ -23,7 +23,7 @@ import { projectRunsApp } from './config'
 import { LEVELS, type ReviewLevel } from './depth'
 import { levelTraits, profileOf } from './profiles'
 import { tryRepoRoot } from './run-context'
-import type { Run } from './run-records'
+import { launched, type Run } from './run-records'
 import { kindOf } from './target'
 import { independent, knownModel } from './verification'
 import { HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, NO_RUNNING_THE_APP, SECOND_EXPLAIN_MODELS, SETTINGS_OFF } from './skip-reasons'
@@ -419,7 +419,7 @@ export function secondExplainStage(run: Pick<Run, 'level' | 'mode' | 'config'>, 
   const config = run.config
   if (!profileOf(run).additions || !config?.stages.secondExplain) return { run: false }
   if (!config.subagents) return { run: false, reason: 'subagents are off in settings' }
-  if (run.mode === 'headless' && host === 'codex') return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN }
+  if (launched(run) && host === 'codex') return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN }
   if (host) {
     const { explain, explainDeep } = config.models[host]
     if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
@@ -433,7 +433,7 @@ export function secondExplainStage(run: Pick<Run, 'level' | 'mode' | 'config'>, 
 export function ultraVerification(run: Pick<Run, 'level' | 'mode' | 'config'>, host: Host): { model: string } | undefined {
   const config = run.config
   if (!profileOf(run).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents ||
-      (config.host && config.host !== host) || (run.mode === 'headless' && host === 'codex')) return undefined
+      (config.host && config.host !== host) || (launched(run) && host === 'codex')) return undefined
   const model = config.models[host]?.verifyUltra
   return knownModel(model) ? { model } : undefined
 }

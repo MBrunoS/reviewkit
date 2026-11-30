@@ -10,6 +10,7 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
   source/config/docs: 1 files, 2 lines changed
   tests: 1 files, 2 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive 7-1
 --- stderr
 
 
@@ -456,6 +457,7 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   source/config/docs: 1 files, 2 lines changed
   tests: 1 files, 2 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive 7-2
 --- stderr
 warning: .reviewkit/project.md line 4: Risk paths bullet `(unclosed` is not a valid regex (Invalid regular expression: /(unclosed/: Unterminated group); skipped it. Fix it, then check with `reviewkit check config`
 warning: .reviewkit/project.md line 7: Shared paths bullet `[bad` is not a valid regex (Invalid regular expression: /[bad/: Unterminated character class); skipped it. Fix it, then check with `reviewkit check config`

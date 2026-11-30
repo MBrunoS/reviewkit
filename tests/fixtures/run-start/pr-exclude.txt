@@ -11,6 +11,7 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
   excluded: 2 files, 4 lines (^src/list[.]ts$, README.md, src/*.test.ts)
+  To run it: reviewkit run drive 7-1
 --- stderr
 
 
@@ -496,6 +497,7 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   tests: 1 files, 2 lines
   generated (hidden): 0 files, 0 lines
   excluded: 0 files, 0 lines (^src/list[.]ts$)
+  To run it: reviewkit run drive 7-2
 --- stderr
 
 

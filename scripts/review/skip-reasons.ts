@@ -22,6 +22,8 @@ export const HEADLESS_CODEX_SECOND_EXPLAIN = 'headless Codex cannot dispatch a d
 /** What headless Phase A leaves to the reviewer's finish. */
 export const HEADLESS_NO_PR_CODE = 'headless review does not run PR code'
 export const HEADLESS_PHASE_A = 'headless Phase A'
+/** Execute and hand-off in a run ReviewKit drives: a launched session runs no PR code yet (#161, #158). */
+export const DRIVEN_NO_PR_CODE = 'a review ReviewKit runs does not run PR code yet'
 /** The budget's skips (budget.ts `skipReason`) start with one of these, then the tokens used. */
 export const BUDGET_SPENT = 'review budget spent'
 export const BUDGET_FINISHED = 'reviewer finished at the review budget'
@@ -38,7 +40,7 @@ export function skipKind(reason: string | null | undefined): SkipKind {
   if (reason === NEARBY_NO_LEADS) return 'no-leads'
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return 'budget'
   if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === SECOND_EXPLAIN_MODELS || reason.startsWith('subagents are off')) return 'settings'
-  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN) return 'headless'
+  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN || reason === DRIVEN_NO_PR_CODE) return 'headless'
   if (reason === TRIVIAL) return 'trivial'
   return 'other'
 }

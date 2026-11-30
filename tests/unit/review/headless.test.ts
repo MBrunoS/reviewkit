@@ -3,14 +3,16 @@ import { spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentLaunch, ciVariable, headlessPromptLine, unattendedProblem, perStageSessions, runStages, sessionStages, stageSection } from '../../../scripts/review/headless'
+import { agentLaunch, AGENT_LOG, ciVariable, driveRun, headlessPromptLine, logTail, unattendedProblem, perStageSessions, runStages, sessionStages, stageSection } from '../../../scripts/review/headless'
+import { headlessLaunch } from '../../../scripts/review/attribution'
+import { pinnedStages } from '../../../scripts/review/runs'
 import { guardPinned } from '../../../scripts/review/stage'
 import { toolRoot } from '../../../scripts/review/cli'
 import type { Stage } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
-import { stagesOf, type Run } from '../../../scripts/review/run-records'
-import { Refused, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
+import { getRun, launched, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { claimDrive, Refused, releaseDrive, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 
 let dir: string
 beforeEach(() => {
@@ -365,5 +367,172 @@ describe('one agent session per stage (#91)', () => {
     expect(() => guardPinned(r, 'explain', 'done')).not.toThrow()
     expect(() => guardPinned(r, 'plan', 'begin')).not.toThrow()
     expect(() => guardPinned(r, 'audit', 'begin')).toThrow(/runs only explain and plan/)
+  })
+})
+
+describe('the launch line names any target (#161)', () => {
+  it('names a PR by number and another target by its key, and attribution reads both back', () => {
+    const pr = headlessPromptLine({ id: '42-1', pr: 42, target: 'pr-42', createdAt: '2026-11-30T10:00:00.000Z' }, 'audit')
+    expect(pr).toBe('Run ReviewKit headless Phase A stage audit for existing run 42-1 of PR #42 (created 2026-11-30T10:00:00.000Z).')
+    expect(headlessLaunch(pr)).toEqual({ run: '42-1', stage: 'audit', created: '2026-11-30T10:00:00.000Z' })
+    const commit = headlessPromptLine({ id: 'commit-0123456789ab-2', pr: -3, target: 'commit-0123456789ab', createdAt: '2026-11-30T10:00:00.000Z' })
+    expect(commit).toBe('Run ReviewKit headless Phase A for existing run commit-0123456789ab-2 of commit-0123456789ab (created 2026-11-30T10:00:00.000Z).')
+    expect(headlessLaunch(commit)).toEqual({ run: 'commit-0123456789ab-2', created: '2026-11-30T10:00:00.000Z' })
+    const range = headlessPromptLine({ id: 'range-0123456789ab-ba9876543210-1', pr: -4, target: 'range-0123456789ab-ba9876543210', createdAt: undefined } as never, 'second-explain')
+    expect(headlessLaunch(range)).toEqual({ run: 'range-0123456789ab-ba9876543210-1', stage: 'second-explain' })
+  })
+
+  it('reads lines older launchers wrote, and refuses a run that belongs to another PR or target', () => {
+    expect(headlessLaunch('Run ReviewKit headless Phase A for existing run 7-3 of PR #7.')).toEqual({ run: '7-3' })
+    expect(headlessLaunch('Run ReviewKit headless Phase A for existing run 7-3 of PR #8.')).toBeUndefined()
+    expect(headlessLaunch('Run ReviewKit headless Phase A for existing run commit-0123456789ab-1 of commit-ba9876543210.')).toBeUndefined()
+  })
+})
+
+describe('run drive (#161)', () => {
+  let db: Db
+  let repo: number
+  beforeEach(() => {
+    vi.stubEnv('REVIEWKIT_CONFIG_DIR', join(dir, 'config'))
+    db = openDb(join(dir, 'state.db'))
+    repo = ensureRepo(db, 'example.com/o/r')
+  })
+  afterEach(() => {
+    db.close()
+    vi.unstubAllEnvs()
+  })
+
+  const config: RunConfig = {
+    schema: 1, version: 'test', host: null, diffBytes: 10, subagents: true,
+    stages: { ...DEFAULT_SETTINGS.stages }, models: DEFAULT_SETTINGS.models,
+  } as RunConfig
+  /** An interactive Standard run as `run start` sets one up: no owner, no lease. */
+  const setUp = (extra: { waitingFor?: 'confirmation'; level?: string } = {}): Run => {
+    const result = startRun(db, {
+      repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h', level: extra.level ?? 'standard',
+      incremental: false, previous: null, mode: 'interactive', config, skip: { nearby: 'off in settings' }, ...(extra.waitingFor ? { waitingFor: extra.waitingFor } : {}),
+    })
+    if (!('started' in result)) throw new Error('expected a new run')
+    const run = result.started
+    const ws = join(run.root, run.workspace)
+    mkdirSync(ws, { recursive: true })
+    writeFileSync(join(ws, 'meta.json'), JSON.stringify({ run: run.id, head: 'h', base: 'b', diffBytes: 10 }))
+    return run
+  }
+  const state = (run: Run, stage: Stage) => stagesOf(db, run.key).find((row) => row.stage === stage)!
+
+  it('claims a run nobody works on: the launcher holds it, the host drives it, and execute and hand-off are skipped', () => {
+    const run = setUp()
+    expect(launched(run)).toBe(false)
+    const claimed = claimDrive(db, repo, run.id, 'codex', 'drive-1')
+    expect(claimed).toMatchObject({ mode: 'interactive', state: 'active', coordinatorSession: 'drive-1' })
+    expect(claimed.headlessLeaseUntil).toBeGreaterThan(Date.now())
+    expect(claimed.config).toMatchObject({ driver: 'codex', host: 'codex' })
+    // A run set up for one host and driven with another follows the driver (the verifier and explainers read config.host).
+    expect(launched(claimed)).toBe(true)
+    for (const stage of ['execute', 'handoff'] as const) {
+      expect(state(run, stage)).toMatchObject({ state: 'skipped', reason: 'a review ReviewKit runs does not run PR code yet' })
+    }
+    expect(() => claimDrive(db, repo, run.id, 'codex', 'drive-2')).toThrow(/a launcher already drives run/)
+  })
+
+  it('refuses a headless draft, a run with its report, an unconfirmed estimate without --confirm, and a run nobody can drive', () => {
+    const headless = startRun(db, { repo, pr: 9, root: dir, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, mode: 'headless', coordinatorSession: 's', config, skip: {} })
+    if (!('started' in headless)) throw new Error('expected a new run')
+    expect(() => claimDrive(db, repo, headless.started.id, 'claude', 'd')).toThrow(/headless draft: resume it with `reviewkit review 9 --headless --resume 9-1`/)
+    expect(() => claimDrive(db, repo, 'commit-0123456789ab-9', 'claude', 'd')).toThrow(/no run/)
+
+    const qa = startRun(db, { repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h2', level: 'standard', incremental: false, previous: null, mode: 'interactive', config: { ...config, purpose: 'testing' }, skip: {} })
+    if (!('started' in qa)) throw new Error('expected a new run')
+    expect(() => claimDrive(db, repo, qa.started.id, 'claude', 'd')).toThrow(/QA run: it needs execute/)
+
+    const waiting = setUp({ waitingFor: 'confirmation', level: 'ultra' })
+    expect(() => claimDrive(db, repo, waiting.id, 'claude', 'd')).toThrow(/waits for its estimate to be confirmed: pass --confirm/)
+    expect(claimDrive(db, repo, waiting.id, 'claude', 'd', { confirm: true }).waitingFor).toBeUndefined()
+  })
+
+  it('pins its stage sessions and lets nobody in them finish, as in a headless run', () => {
+    const run = claimDrive(db, repo, setUp().id, 'claude', 'd')
+    vi.stubEnv('REVIEWKIT_HEADLESS_RUN', run.id)
+    vi.stubEnv('REVIEWKIT_HEADLESS_STAGE', 'audit')
+    expect(pinnedStages(run)).toEqual(['audit'])
+    expect(pinnedStages({ ...run, config: { ...run.config!, driver: undefined } })).toBeUndefined()
+  })
+
+  it('drops its claim only once the report is done', () => {
+    const run = claimDrive(db, repo, setUp().id, 'claude', 'd')
+    expect(() => releaseDrive(db, run.key, 'd')).toThrow(/ended without completing the report/)
+    expect(() => releaseDrive(db, run.key, 'other')).toThrow(/lost its launcher's claim/)
+    for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
+      stageStep(db, run.key, 'begin', stage, undefined, { session: 'd' })
+      stageStep(db, run.key, 'done', stage, undefined, { session: 'd' })
+    }
+    const released = releaseDrive(db, run.key, 'd')
+    expect(released.headlessLeaseUntil).toBeUndefined()
+    expect(released.coordinatorSession).toBeUndefined()
+    expect(released).toMatchObject({ state: 'active', mode: 'interactive' })
+  })
+
+  it('runs every session under its own claim and interrupts a run that never reaches its report, with what the agent said last', async () => {
+    const run = setUp()
+    const log = join(run.root, run.workspace, AGENT_LOG)
+    const seen: (Stage[] | undefined)[] = []
+    const stop = new AbortController()
+    await expect(driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', stop.signal, {
+      launch: async (driven, _signal, stages) => {
+        seen.push(stages)
+        expect(driven.coordinatorSession).toBeDefined()
+        const session = getRun(db, repo, run.id)!.coordinatorSession
+        expect(session).toBe(driven.coordinatorSession)
+        for (const stage of stages ?? []) {
+          stageStep(db, run.key, 'begin', stage, undefined, { session })
+          if (stage === 'audit') {
+            writeFileSync(log, 'working\nYou\u001b[31m\'ve hit your limit · resets 5pm\n')
+            return `claude exited with status 1: ${logTail(log)}`
+          }
+          stageStep(db, run.key, 'done', stage, undefined, { session })
+        }
+        return undefined
+      },
+    })).rejects.toThrow(/ended without completing the report: the audit session ended without submitting it: claude exited with status 1/)
+    expect(seen).toEqual([['explain', 'plan'], ['audit']])
+    expect(state(run, 'audit')).toMatchObject({ state: 'failed' })
+    const after = getRun(db, repo, run.id)!
+    expect(after).toMatchObject({ state: 'interrupted', disposition: 'failed' })
+    expect(after.dispositionDetail).toContain("You've hit your limit · resets 5pm")
+    // It picks up where it stopped.
+    expect(claimDrive(db, repo, run.id, 'claude', 'again')).toMatchObject({ state: 'active', coordinatorSession: 'again' })
+  })
+
+  it('drives a run to its report and hands the delivery to settling, as a submitted report would be', async () => {
+    const run = setUp()
+    const result = await driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, {
+      launch: async (driven, _signal, stages) => {
+        for (const stage of stages ?? []) {
+          stageStep(db, run.key, 'begin', stage, undefined, { session: driven.coordinatorSession })
+          if (stage === 'audit') writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\nnone\n')
+          stageStep(db, run.key, 'done', stage, undefined, { session: driven.coordinatorSession })
+        }
+        return undefined
+      },
+    })
+    expect(result).toMatchObject({ run: run.id, report: join(run.root, run.workspace, 'report.md') })
+    const after = getRun(db, repo, run.id)!
+    expect(after.headlessLeaseUntil).toBeUndefined()
+    expect(after.mode).toBe('interactive')
+    expect(state(run, 'report').state).toBe('done')
+    // Finish is never a launched session's: settling does it. This fixture's report can't render
+    // a final review, so the delivered run waits for the person, saying why.
+    expect(result).toMatchObject({ status: 'waiting', reason: expect.stringMatching(/^the final report does not render/) })
+    expect(after.state).toBe('active')
+  })
+
+  it('reads the last lines of an agent log, cleaned, from where this session began', () => {
+    const log = join(dir, 'agent.log')
+    writeFileSync(log, 'an earlier session\n')
+    const from = 'an earlier session\n'.length
+    writeFileSync(log, 'an earlier session\none\n\ntwo\u001b]8;;x\u0007\nthree\nfour\n')
+    expect(logTail(log, from)).toBe('two / three / four')
+    expect(logTail(join(dir, 'missing.log'))).toBeUndefined()
   })
 })

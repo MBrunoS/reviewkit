@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { readFileSync, realpathSync } from 'node:fs'
+import { closeSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
 import { gh, onPath } from './proc'
 import { validateReviewArtifacts, type Review } from './check-review'
-import { COMMANDS, toolRoot } from './cli'
+import { COMMANDS, RUN_COMMANDS, toolRoot } from './cli'
 import { LEVEL_FLAGS, levelOverride, type ReviewLevel } from './depth'
 import { parseRunId } from './runs'
 import { levelTraits } from './profiles'
@@ -17,7 +17,9 @@ import { sectionBody } from './markdown'
 import type { Host } from './settings'
 import { openRepoDb, transaction, type Db } from './db'
 import { getRun, reportDone, stagesOf, type Run } from './run-records'
-import { enqueueReviews, HEADLESS_HEARTBEAT_MS, publishHeadlessReview, releaseHeadlessClaim, renewHeadlessLease, resumeHeadlessRun, stageStep } from './run-lifecycle'
+import { settleDelivery } from './settle'
+import { safeText } from './safe-text'
+import { claimDrive, enqueueReviews, HEADLESS_HEARTBEAT_MS, publishHeadlessReview, Refused, releaseDrive, releaseHeadlessClaim, renewHeadlessLease, resumeHeadlessRun, stageStep } from './run-lifecycle'
 import type { Stage, StageRow } from './runs'
 import { nextClaim, standing } from './work'
 import { checkpoint, type Measure } from './budget'
@@ -70,9 +72,9 @@ export function ciVariable(env: NodeJS.ProcessEnv): string | undefined {
  * reviews every matching PR on its own, the agent needs an API key. Only
  * the environment is read, never a credential file.
  */
-export function unattendedProblem(host: Host, env: NodeJS.ProcessEnv, command: 'review --headless' | 'watch'): string | undefined {
+export function unattendedProblem(host: Host, env: NodeJS.ProcessEnv, command: 'review --headless' | 'run drive' | 'watch'): string | undefined {
   const ci = ciVariable(env)
-  if (command === 'review --headless' && !ci) return undefined
+  if (command !== 'watch' && !ci) return undefined
   if (API_AUTH[host].some((name) => isSet(env[name]))) return undefined
   const where = ci ? `in CI (${ci} is set)` : 'unattended'
   return `reviewkit ${command} runs ${host} ${where}, which needs an API key: set ${API_AUTH[host][0]}. ` +
@@ -113,8 +115,9 @@ export const perStageSessions = (run: Pick<Run, 'level'>): boolean => levelTrait
  * creation time, which a resume keeps: another state database's run with the
  * same id in the same workspace has its own (#91, problem 4).
  */
-export function headlessPromptLine(run: Pick<Run, 'id' | 'pr' | 'createdAt'>, stage?: Stage): string {
-  return `Run ReviewKit headless Phase A ${stage ? `stage ${stage} ` : ''}for existing run ${run.id} of PR #${run.pr}${run.createdAt ? ` (created ${run.createdAt})` : ''}.`
+export function headlessPromptLine(run: Pick<Run, 'id' | 'pr' | 'target' | 'createdAt'>, stage?: Stage): string {
+  const subject = run.pr > 0 ? `PR #${run.pr}` : run.target
+  return `Run ReviewKit headless Phase A ${stage ? `stage ${stage} ` : ''}for existing run ${run.id} of ${subject}${run.createdAt ? ` (created ${run.createdAt})` : ''}.`
 }
 
 /**
@@ -245,17 +248,23 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
  * it, up to the agent's spawn (timings.ts, #152). The time from the spawn to
  * the session's first `work` shows as its first stage attempt's start.
  */
-function launchAgent(db: Db, run: Run, host: Host, database: string, signal: AbortSignal, stages?: Stage[]): Promise<string | undefined> {
+function launchAgent(db: Db, run: Run, host: Host, database: string, signal: AbortSignal, stages?: Stage[], log?: string): Promise<string | undefined> {
   const began = new Date().toISOString()
   const { args, env, cwd } = agentLaunch(run, host, database, stages)
+  // `run drive` keeps the agent's output in the run's workspace, so why it stopped can be read back (#161).
+  const out = log === undefined ? 2 : openSync(log, 'a')
+  const from = log === undefined ? 0 : statSync(log).size
   return new Promise((resolveLaunch) => {
     let spawned: string | null = null
-    const child = spawn(host, args, { cwd, env, signal, stdio: ['ignore', 2, 2] })
+    const child = spawn(host, args, { cwd, env, signal, stdio: ['ignore', out, out] })
     let error: Error | undefined
     child.once('spawn', () => { spawned = new Date().toISOString() })
     child.once('error', (cause) => { error = cause })
     child.once('close', (code, killedBy) => {
-      const failure = error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`)
+      if (log !== undefined) closeSync(out)
+      const exited = error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`)
+      const said = exited && log !== undefined ? logTail(log, from) : undefined
+      const failure = exited && said ? `${exited}: ${said}` : exited
       const stage = stages?.join(',') ?? null
       recordSpans(db, run.key, [
         { name: 'session', stage, startedAt: began, endedAt: new Date().toISOString(), outcome: failure ? 'failed' : null },
@@ -264,6 +273,22 @@ function launchAgent(db: Db, run: Run, host: Host, database: string, signal: Abo
       resolveLaunch(failure)
     })
   })
+}
+
+/** The agent log, as `run drive` writes it in the run's workspace. */
+export const AGENT_LOG = 'agent.log'
+
+/**
+ * What a session printed last, from byte `from` of its log: its last lines,
+ * one line of plain text, for a stopped run's reason. A host that hits its
+ * plan's limit says so there. The text is the agent's, so it is cleaned.
+ */
+export function logTail(log: string, from = 0, max = 400): string | undefined {
+  let text: string
+  try { text = readFileSync(log).subarray(from).toString('utf8') } catch { return undefined }
+  const lines = safeText(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-3)
+  const tail = lines.join(' / ')
+  return tail ? (tail.length > max ? `…${tail.slice(-max)}` : tail) : undefined
 }
 
 /** `checkpoint` as the coordinator session runs it. A failure is left to the stage's own `work`, which checks again. */
@@ -437,6 +462,82 @@ async function reviewHead(db: Db, repo: number, root: string, database: string, 
     releaseHeadlessClaim(db, started.key, started.coordinatorSession, interrupted ? 'interrupted' : 'failed',
       signal.aborted ? 'Headless launcher stopped by a signal' : failure, invalidReport)
   }
+}
+
+/** How a `run drive` ended: the review finished, or delivered and waiting for the person. */
+export interface DriveResult {
+  run: string
+  status: 'finished' | 'waiting' | 'abandoned' | 'delivered'
+  reason?: string
+  report: string
+}
+
+/**
+ * Drive an interactive run to its report (#161): claim it (`claimDrive`),
+ * hold its lease while `runStages` launches the agent sessions, then hand the
+ * delivered review to `settleDelivery`, as a submitted report in a session
+ * would be. A run that doesn't reach its report is interrupted with why,
+ * including what the agent printed last, and `run drive` picks it up again.
+ * `launch` replaces the agent sessions in tests.
+ */
+export async function driveRun(db: Db, repo: number, database: string, id: string, host: Host, signal: AbortSignal,
+  { confirm, launch }: { confirm?: boolean; launch?: (run: Run, stop: AbortSignal, stages?: Stage[]) => Promise<string | undefined> } = {}): Promise<DriveResult> {
+  const session = randomUUID()
+  const run = claimDrive(db, repo, id, host, session, { confirm })
+  const log = join(run.root, run.workspace, AGENT_LOG)
+  const lostClaim = new AbortController()
+  const heartbeat = setInterval(() => {
+    try {
+      if (!renewHeadlessLease(db, run.key, session)) lostClaim.abort()
+    } catch (error) {
+      console.error(`run ${id}: could not renew the launcher's claim: ${(error as Error).message}`)
+      lostClaim.abort()
+    }
+  }, HEADLESS_HEARTBEAT_MS)
+  let failure = 'The launcher stopped before the report'
+  try {
+    const stop = AbortSignal.any([signal, lostClaim.signal])
+    const error = reportDone(db, run.key) ? undefined : await runStages(db, repo, run, host,
+      (stages) => launch ? launch(run, stop, stages) : launchAgent(db, run, host, database, stop, stages, log), stop)
+    if (!reportDone(db, run.key)) throw new Error(`run ${id} ended without completing the report${error ? `: ${error}` : ''}`)
+    releaseDrive(db, run.key, session)
+    if (error) console.error(error)
+    const settled = settleDelivery(db, repo, id)
+    return { run: id, status: settled?.outcome ?? 'delivered', ...(settled?.reason ? { reason: settled.reason } : {}), report: join(run.root, run.workspace, 'report.md') }
+  } catch (error) {
+    failure = (error as Error).message
+    throw error
+  } finally {
+    clearInterval(heartbeat)
+    const interrupted = lostClaim.signal.aborted || signal.aborted
+    // Nothing to do once `releaseDrive` dropped the lease.
+    releaseHeadlessClaim(db, run.key, session, interrupted ? 'interrupted' : 'failed', signal.aborted ? 'The launcher was stopped' : failure)
+  }
+}
+
+/** `reviewkit run drive <run>`: run a review ReviewKit set up, to its report, with the person's own agent (#161). */
+export async function drive({ positionals, values }: Args): Promise<void> {
+  const [id] = positionals
+  const { host: asked } = values
+  if (positionals.length !== 1 || !parseRunId(id) || (asked !== undefined && asked !== 'claude' && asked !== 'codex')) {
+    usageError(`usage: reviewkit ${RUN_COMMANDS.drive.usage}`)
+  }
+  await inRepository(async (db, repo, _root, database, signal) => {
+    const recorded = getRun(db, repo, id)?.config
+    const host: Host = asked as Host | undefined ?? recorded?.driver ?? recorded?.host ?? (installed('claude') ? 'claude' : 'codex')
+    requireHost(host)
+    const unattended = unattendedProblem(host, process.env, 'run drive')
+    if (unattended) throw new Error(unattended)
+    try {
+      const result = await driveRun(db, repo, database, id, host, signal, { confirm: values.confirm === true })
+      const said = result.status === 'waiting' ? 'delivered, waiting for you' : result.status
+      console.log(values.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ''}`, result.report].join('\n'))
+    } catch (error) {
+      if (error instanceof Refused) throw new Error(`reviewkit run drive refused: ${error.message}`)
+      // The run is interrupted, not lost: the same command picks it up again.
+      throw new Error(`reviewkit run drive: ${(error as Error).message}\nRun \`reviewkit run drive ${id}\` to pick it up again, or \`reviewkit run cancel ${id}\` to stop.`)
+    }
+  })
 }
 
 async function inRepository(work: (db: Db, repo: number, root: string, database: string, signal: AbortSignal) => Promise<void>) {

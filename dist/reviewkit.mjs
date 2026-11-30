@@ -1323,11 +1323,11 @@ function skipKind(reason) {
   if (reason === NEARBY_NO_LEADS) return "no-leads";
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
   if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === SECOND_EXPLAIN_MODELS || reason.startsWith("subagents are off")) return "settings";
-  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN) return "headless";
+  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN || reason === DRIVEN_NO_PR_CODE) return "headless";
   if (reason === TRIVIAL) return "trivial";
   return "other";
 }
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
@@ -1340,6 +1340,7 @@ var init_skip_reasons = __esm({
     HEADLESS_CODEX_SECOND_EXPLAIN = "headless Codex cannot dispatch a distinct explainer model";
     HEADLESS_NO_PR_CODE = "headless review does not run PR code";
     HEADLESS_PHASE_A = "headless Phase A";
+    DRIVEN_NO_PR_CODE = "a review ReviewKit runs does not run PR code yet";
     BUDGET_SPENT = "review budget spent";
     BUDGET_FINISHED = "reviewer finished at the review budget";
     TRIVIAL = "trivial";
@@ -1415,7 +1416,7 @@ function overriddenSettings(plan, settings2) {
 }
 function pinnedStages(run3) {
   const list2 = process.env.REVIEWKIT_HEADLESS_STAGE;
-  if (run3.mode !== "headless" || process.env.REVIEWKIT_HEADLESS_RUN !== run3.id || !list2) return void 0;
+  if (run3.mode !== "headless" && run3.config?.driver === void 0 || process.env.REVIEWKIT_HEADLESS_RUN !== run3.id || !list2) return void 0;
   const stages = list2.split(",").map((s) => s.trim());
   return stages.every(isStage) ? stages : void 0;
 }
@@ -10370,7 +10371,7 @@ function runDetails(db, run3, stages) {
     finishedAt: run3.finishedAt
   };
 }
-var toRun, leaseExpired, sha256, workspaceFrom;
+var toRun, launched, leaseExpired, sha256, workspaceFrom;
 var init_run_records = __esm({
   "scripts/review/run-records.ts"() {
     "use strict";
@@ -10409,6 +10410,7 @@ var init_run_records = __esm({
       finishedAt: r2.finished_at,
       workspace: workspaceOf(r2.target ?? prKey(r2.pr), r2.seq)
     });
+    launched = (run3) => run3.mode === "headless" || run3.config?.driver !== void 0;
     leaseExpired = (run3) => run3.headlessLeaseUntil !== void 0 && run3.headlessLeaseUntil <= Date.now();
     sha256 = (path2) => createHash2("sha256").update(readFileSync4(path2)).digest("hex");
     workspaceFrom = (run3, root) => run3.root === root ? run3.workspace : join5(run3.root, run3.workspace);
@@ -10780,6 +10782,55 @@ function releaseHeadlessClaim(db, key, session, reason, detail, invalidReport = 
     }
   });
 }
+function claimDrive(db, repo, id, host, session, { confirm: confirm2 = false } = {}) {
+  return transaction(db, () => {
+    const run3 = getRun(db, repo, id);
+    if (!run3) throw new Refused(`no run ${id}`);
+    if (run3.mode !== "interactive") {
+      throw new Refused(`run ${id} is a headless draft${run3.pr > 0 ? `: resume it with \`reviewkit review ${run3.pr} --headless --resume ${id}\`` : ""}`);
+    }
+    const profile = profileOf(run3);
+    if (!profile.followsStageSettings && profile.stages.includes("execute")) {
+      throw new Refused(`run ${id} is a ${profile.label ?? "review"} run: it needs execute, which a review ReviewKit runs can't do yet`);
+    }
+    const expired = run3.state === "active" && leaseExpired(run3);
+    if (run3.state !== "interrupted" && run3.state !== "active") throw new Refused(`run ${id} is ${run3.state}: there is nothing to drive`);
+    if (run3.state === "active" && run3.headlessLeaseUntil !== void 0 && !expired) throw new Refused(`a launcher already drives run ${id}`);
+    if (run3.state === "active" && !expired && hasRunningStage(db, run3.key)) throw new Refused(`a stage of run ${id} is running outside ReviewKit's launcher; cancel the run or wait for it`);
+    if (stagesOf(db, run3.key).some((row) => row.stage === "report" && row.state === "done")) {
+      throw new Refused(`run ${id} already has its report: finish it with \`reviewkit run finish ${id}\``);
+    }
+    if (run3.waitingFor === "confirmation" && !confirm2) {
+      throw new Refused(`run ${id} waits for its estimate to be confirmed: pass --confirm to confirm it and start`);
+    }
+    if (prCleanupInProgress(db, repo, run3.pr)) throw new Refused(`${describeTarget(run3.target)} is being cleaned up; retry after cleanup`);
+    const preparing = preparingRun(db, repo, run3.pr, run3);
+    if (preparing) throw new Refused(`run ${preparing.id} is preparing a workspace for this head; retry after setup`);
+    if (expired) interruptRun(db, run3.key, "interrupted", "Launcher lease expired");
+    const config = run3.config ? { ...run3.config, driver: host, host } : null;
+    if (!config) throw new Refused(`run ${id} predates pinned run settings and can't be driven; start a new review`);
+    db.prepare(`UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ?, config_json = ?,
+      waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(Date.now() + HEADLESS_LEASE_MS, session, JSON.stringify(config), run3.key);
+    for (const stage of ["execute", "handoff"]) {
+      if (stagesOf(db, run3.key).find((row) => row.stage === stage)?.state === "pending") {
+        stageStep(db, run3.key, "skip", stage, DRIVEN_NO_PR_CODE, { session });
+      }
+    }
+    return runByKey(db, run3.key);
+  });
+}
+function releaseDrive(db, key, session) {
+  return transaction(db, () => {
+    const run3 = runByKey(db, key);
+    if (run3?.state !== "active" || run3.headlessLeaseUntil === void 0 || run3.headlessLeaseUntil <= Date.now() || run3.coordinatorSession !== session) {
+      throw new Refused(`run ${run3?.id ?? key} lost its launcher's claim`);
+    }
+    if (!stagesOf(db, key).some((row) => row.stage === "report" && row.state === "done")) throw new Refused(`run ${run3.id} ended without completing the report`);
+    db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL WHERE key = ?").run(key);
+    return runByKey(db, key);
+  });
+}
 function resumeHeadlessRun(db, repo, id, session) {
   return transaction(db, () => {
     const run3 = getRun(db, repo, id);
@@ -11095,6 +11146,7 @@ var init_run_lifecycle = __esm({
     init_db();
     init_run_records();
     init_stage_outputs();
+    init_skip_reasons();
     init_timings();
     HEADLESS_LEASE_MS = 12e4;
     HEADLESS_HEARTBEAT_MS = 2e4;
@@ -12425,15 +12477,15 @@ var init_manual = __esm({
 import { existsSync as existsSync9, readdirSync, readFileSync as readFileSync10 } from "node:fs";
 import { join as join10 } from "node:path";
 function guardFinish(run3, _action) {
-  if (run3.mode === "headless" && process.env.REVIEWKIT_HEADLESS_RUN === run3.id) {
-    throw new Refused(`headless Phase A stops after report; \`reviewkit run finish ${run3.id}\` finishes the draft`);
+  if (launched(run3) && process.env.REVIEWKIT_HEADLESS_RUN === run3.id) {
+    throw new Refused(`a launched session stops after the report; \`reviewkit run finish ${run3.id}\` finishes the ${run3.mode === "headless" ? "draft" : "review"}`);
   }
 }
 function finishRefusal(db, run3) {
   return deliveryBlocker(db, run3);
 }
 function deliveryBlocker(db, run3) {
-  const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
+  const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
   if (run3.state === "finished") return `run ${run3.id} is already finished`;
   if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
   if (leaseExpired(run3)) return `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; ${resume}`;
@@ -13217,7 +13269,7 @@ function secondExplainStage(run3, host = run3.config?.host) {
   const config = run3.config;
   if (!profileOf(run3).additions || !config?.stages.secondExplain) return { run: false };
   if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
-  if (run3.mode === "headless" && host === "codex") return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN };
+  if (launched(run3) && host === "codex") return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN };
   if (host) {
     const { explain, explainDeep } = config.models[host];
     if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
@@ -13228,7 +13280,7 @@ function secondExplainStage(run3, host = run3.config?.host) {
 }
 function ultraVerification(run3, host) {
   const config = run3.config;
-  if (!profileOf(run3).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || run3.mode === "headless" && host === "codex") return void 0;
+  if (!profileOf(run3).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || launched(run3) && host === "codex") return void 0;
   const model = config.models[host]?.verifyUltra;
   return knownModel(model) ? { model } : void 0;
 }
@@ -13310,6 +13362,7 @@ var init_settings = __esm({
     init_depth();
     init_profiles();
     init_run_context();
+    init_run_records();
     init_target();
     init_verification();
     init_skip_reasons();
@@ -14038,7 +14091,7 @@ var init_log_reduce = __esm({
     NO_REPLY = /\{"run":"|: (?:subagent|inline) \(|→ |: resumed|stage refused:| skipped \(run /;
     OUTPUT_HEAD = 2e3;
     CLI_CALL = new RegExp(String.raw`reviewkit(?:\\?["'])?\s|\$\{?[A-Za-z_]\w*\}?(?:\\?["'])?\s+(?:run|context|stage|work|submit|check(?:-report)?)\b|review/context\.ts\s`);
-    HEADLESS_LAUNCH = /^Run ReviewKit headless Phase A (?:stage ([a-z]+) )?for existing run ((\d+)-\d+) of PR #\3(?: \(created ([^)\s]+)\))?\./;
+    HEADLESS_LAUNCH = /^Run ReviewKit headless Phase A (?:stage ([a-z-]+) )?for existing run ([a-z0-9-]+?-\d+) of (?:PR #(\d+)|([a-z]+(?:-[0-9a-f]+)+))(?: \(created ([^)\s]+)\))?\./;
     finishPrompt = (pr) => new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`);
     FINISH_WINDOW = 160;
     CONTENT_READ = /* @__PURE__ */ new Set([OUTPUT.explain, OUTPUT["second-explain"]]);
@@ -14881,9 +14934,11 @@ function markedCalls(streams) {
 function headlessLaunch(text4) {
   const m3 = HEADLESS_LAUNCH.exec(text4);
   if (!m3) return void 0;
+  const id = parseRunIdOf(m3[2]);
+  if (!id || (m3[3] !== void 0 ? id.pr !== Number(m3[3]) : id.target !== m3[4])) return void 0;
   const stage = STAGES2.find((s) => s === m3[1] && s !== "setup" && s !== "other");
   if (m3[1] && !stage) return void 0;
-  return { run: m3[2], ...stage ? { stage } : {}, ...m3[4] ? { created: m3[4] } : {} };
+  return { run: m3[2], ...stage ? { stage } : {}, ...m3[5] ? { created: m3[5] } : {} };
 }
 function reviewSlices(streams, pr, startedBy, run3, marked = markedCalls(streams)) {
   const mayMark = (e) => marked.has(e);
@@ -14894,7 +14949,7 @@ function reviewSlices(streams, pr, startedBy, run3, marked = markedCalls(streams
   const touchesPr = touches(pr);
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`);
   const headlessRun = (e) => e.kind === "prompt" ? headlessLaunch(e.text)?.run : void 0;
-  const headless = run3?.mode === "headless";
+  const headless = run3 !== void 0 && launched(run3);
   const launchesHeadless = (e) => {
     const launch2 = e.kind === "prompt" ? headlessLaunch(e.text) : void 0;
     return !!launch2 && launch2.run === run3?.id && (!launch2.created || !startedBy || launch2.created === startedBy);
@@ -14985,8 +15040,8 @@ function reviewSlices(streams, pr, startedBy, run3, marked = markedCalls(streams
     }
     const other = s.events.findIndex((e, i2) => {
       if (i2 <= anchor || i2 >= to) return false;
-      const launched = headlessRun(e);
-      if (launched && run3 && launched !== run3.id) return true;
+      const launched2 = headlessRun(e);
+      if (launched2 && run3 && launched2 !== run3.id) return true;
       if (e.kind !== "call" || !mayMark(e) || NOTHING_NEW.test(e.result ?? "")) return false;
       const m3 = e.text.match(otherContext);
       if (m3 === null && !(ANY_START.test(e.text) && startedIn(e))) return false;
@@ -15134,6 +15189,8 @@ var init_attribution = __esm({
   "scripts/review/attribution.ts"() {
     "use strict";
     init_runs();
+    init_run_records();
+    init_target();
     init_logs();
     init_log_reduce();
     STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
@@ -15662,7 +15719,7 @@ function checkpoint(db, run3, measure = measureFromLogs) {
   const stages = () => stagesOf(db, run3.key);
   if (tokensOf(db, run3) === null || run3.state !== "active") {
     const row = budgetRowOf(db, run3.key);
-    return assess({ tokens: tokensOf(db, run3), used: row?.used ?? null, decision: row?.decision ?? null, mode: run3.mode, policy: policyOf(run3), stages: stages() }).status;
+    return assess({ tokens: tokensOf(db, run3), used: row?.used ?? null, decision: row?.decision ?? null, mode: budgetMode(run3), policy: policyOf(run3), stages: stages() }).status;
   }
   const { used: measured, gaps } = measure(db, run3);
   return transaction(db, () => {
@@ -15671,15 +15728,15 @@ function checkpoint(db, run3, measure = measureFromLogs) {
     const row = budgetRowOf(db, run3.key);
     const decision = row?.decision ?? null;
     const used = measured ?? row?.used ?? null;
-    if (tokens2 === null) return assess({ tokens: tokens2, used, decision, mode: run3.mode, policy: policyOf(run3), stages: stages(), gaps }).status;
-    const { status: status2, action } = assess({ tokens: tokens2, used: measured, decision, mode: run3.mode, policy: policyOf(run3), stages: stages(), gaps });
+    if (tokens2 === null) return assess({ tokens: tokens2, used, decision, mode: budgetMode(run3), policy: policyOf(run3), stages: stages(), gaps }).status;
+    const { status: status2, action } = assess({ tokens: tokens2, used: measured, decision, mode: budgetMode(run3), policy: policyOf(run3), stages: stages(), gaps });
     let next2 = decision;
     if (action === "skip-optional") {
       stopOptional(db, run3, status2.optionalPending, skipReason(status2, false));
       next2 = "finish";
     } else if (action === "continue") next2 = "continue";
     saveBudget(db, run3.key, { tokens: tokens2, decision: next2, used });
-    return next2 === decision ? status2 : assess({ tokens: tokens2, used: measured, decision: next2, mode: run3.mode, policy: policyOf(run3), stages: stages(), gaps }).status;
+    return next2 === decision ? status2 : assess({ tokens: tokens2, used: measured, decision: next2, mode: budgetMode(run3), policy: policyOf(run3), stages: stages(), gaps }).status;
   });
 }
 function continueBudget(db, run3, tokens2, used) {
@@ -15687,17 +15744,17 @@ function continueBudget(db, run3, tokens2, used) {
   return transaction(db, () => {
     checkBudgetOwner(db, run3);
     saveBudget(db, run3.key, { tokens: tokens2, decision: null, used: used ?? budgetRowOf(db, run3.key)?.used ?? null });
-    return assess({ tokens: tokens2, used, decision: null, mode: run3.mode, policy: policyOf(run3), stages: stagesOf(db, run3.key) }).status;
+    return assess({ tokens: tokens2, used, decision: null, mode: budgetMode(run3), policy: policyOf(run3), stages: stagesOf(db, run3.key) }).status;
   });
 }
 function finishBudget(db, run3, used) {
   return transaction(db, () => {
     checkBudgetOwner(db, run3);
     const tokens2 = tokensOf(db, run3);
-    const pending = assess({ tokens: tokens2, used, decision: null, mode: run3.mode, policy: "skip-optional", stages: stagesOf(db, run3.key) }).status;
+    const pending = assess({ tokens: tokens2, used, decision: null, mode: budgetMode(run3), policy: "skip-optional", stages: stagesOf(db, run3.key) }).status;
     stopOptional(db, run3, pending.optionalPending, skipReason({ used, tokens: tokens2 }, true));
     saveBudget(db, run3.key, { tokens: tokens2, decision: "finish", used: used ?? budgetRowOf(db, run3.key)?.used ?? null });
-    return assess({ tokens: tokens2, used, decision: "finish", mode: run3.mode, policy: "skip-optional", stages: stagesOf(db, run3.key) }).status;
+    return assess({ tokens: tokens2, used, decision: "finish", mode: budgetMode(run3), policy: "skip-optional", stages: stagesOf(db, run3.key) }).status;
   });
 }
 function budgetNote(db, run3) {
@@ -15743,7 +15800,7 @@ function main7({ positionals, values: values2 }) {
     db.close();
   }
 }
-var OPTIONAL_WORK, ENFORCEMENT, tokensOf, measureFromLogs, skipReason, STAGE_WORK, policyOf;
+var OPTIONAL_WORK, ENFORCEMENT, tokensOf, measureFromLogs, skipReason, STAGE_WORK, budgetMode, policyOf;
 var init_budget = __esm({
   "scripts/review/budget.ts"() {
     "use strict";
@@ -15775,6 +15832,7 @@ var init_budget = __esm({
       nearby: "nearby leads were not investigated",
       execute: "no high-risk case was probed on the running app"
     };
+    budgetMode = (run3) => launched(run3) ? "headless" : run3.mode;
     policyOf = (run3) => run3.config?.budget?.headless ?? "skip-optional";
   }
 });
@@ -20152,6 +20210,7 @@ function revertOff(run3, settingOn) {
   const off = profileOf(run3).noRevertCheck;
   if (off) return off;
   if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
+  if (launched(run3)) return DRIVEN_NO_PR_CODE;
   if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
   if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
@@ -20265,6 +20324,7 @@ var init_revert_job = __esm({
     "use strict";
     init_settings();
     init_target();
+    init_run_records();
     init_profiles();
     init_skip_reasons();
     REVERT_LOCK = "revert-check.lock";
@@ -20311,7 +20371,7 @@ function routing(run3, stage, host, settings2, trivialCandidate, noNearbyLeads) 
   if (stage !== "explain" && stage !== "nearby" || !isStoredLevel(run3.level)) return { background: false };
   if (stage === "explain" && trivialCandidate) return { background: false, reason: "trivial candidate: plan runs first and may skip explain" };
   const pinned = stage === "explain" && secondExplainStage(run3, host).run;
-  const layout = profileOf(run3).layout({ subagents: pinned ? run3.config.subagents : settings2.subagents, host, headless: run3.mode === "headless" });
+  const layout = profileOf(run3).layout({ subagents: pinned ? run3.config.subagents : settings2.subagents, host, headless: launched(run3) });
   if (layout.inline) return { background: false, reason: layout.reason };
   if (stage === "nearby" && noNearbyLeads) return { background: false, reason: "the CLI found no nearby leads" };
   if (trivialCandidate) return { background: false, reason: "trivial candidate: the plan may skip it" };
@@ -20406,7 +20466,7 @@ function stageSpec(run3, stage, host, settings2, root, trivialCandidate = false,
       "Read skillPath and follow it with this run id as $ARGUMENTS. The run already exists. Use this workspace and the recorded base/head; never start a run.",
       "Bind <cli> to the absolute cli field and quote it in shell commands. Run it from the repository under review.",
       // Claude permission rules can't express a quoted path holding * or ?, so only there a headless worker falls back to PATH.
-      ...run3.mode === "headless" && host === "claude" && /[*?]/.test(root) ? ["For headless Phase A, use reviewkit on PATH as <cli>: the installation path contains shell glob characters."] : [],
+      ...launched(run3) && host === "claude" && /[*?]/.test(root) ? ["For headless Phase A, use reviewkit on PATH as <cli>: the installation path contains shell glob characters."] : [],
       "The coordinator owns begin/done/fail. Do not repeat lifecycle commands from the stage skill. Take its coordinated branch. Do not clean up.",
       ...Object.keys(limits).length ? [`Optional investigation limits: ${Object.entries(limits).map(([key, n3]) => `at most ${n3} ${limitWords(stage, key)}`).join("; ")}. These replace any number in the skill. Rank by risk and stop at the limit.${second ? " Note relevant areas you could not inspect in your explanation." : ' Record what remains with evidence add as kind "unchecked", reason "limit".'}`] : [],
       ...fullCallChains ? ["The additional-file limit applies to unrelated investigation. Reads needed to trace removed call chains or check callers of changed signatures follow the full call-chain instructions."] : [],
@@ -20414,7 +20474,7 @@ function stageSpec(run3, stage, host, settings2, root, trivialCandidate = false,
       ...!second ? [`Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`] : [],
       ...blind ? [`${second ? "Work independently of test evidence even if another stage started reading tests." : `${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them.`} Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
-      ...run3.mode === "headless" && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : [],
+      ...launched(run3) && !second ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run3.id} ${STAGES.filter((s) => !REQUIRED.includes(s) && (!isOptInStage(s) || s === "lenses" && lenses.length > 0)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       ...!second ? ["For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only."] : [],
       ...stage === "report" && profile.readsSettled ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join24(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
@@ -23641,7 +23701,9 @@ function startSummary(input) {
 ` : "") + `  source/config/docs: ${visible.length} files, ${lines("source") + lines("config") + lines("docs")} lines changed
   tests: ${ofKind(files, "test").length} files, ${lines("test")} lines
   generated (hidden): ${ofKind(files, "generated").length} files, ${lines("generated")} lines` + (excluded.length ? `
-  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(", ")})` : "");
+  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(", ")})` : "") + // What runs it (#161): the launcher runs a headless start itself; QA needs execute, which it can't run yet.
+  (headless || input.testing ? "" : `
+  To run it: reviewkit run drive ${run3.id}`);
 }
 var init_run_start = __esm({
   "scripts/review/run-start.ts"() {
@@ -23680,623 +23742,24 @@ var init_run_start = __esm({
   }
 });
 
-// scripts/review/check-config.ts
-var check_config_exports = {};
-__export(check_config_exports, {
-  inspect: () => inspect,
-  main: () => main18,
-  validateShape: () => validateShape
-});
-import { existsSync as existsSync25, readFileSync as readFileSync30 } from "node:fs";
-import { join as join34 } from "node:path";
-function validateShape(raw) {
-  const errors = [];
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return ["the config must be a JSON object"];
-  const c3 = raw;
-  const regex = (where, value2) => {
-    if (typeof value2 !== "string") return errors.push(`${where} must be a string (a regex)`);
-    try {
-      new RegExp(value2);
-    } catch (e) {
-      errors.push(`${where} is not a valid regex: ${e.message}`);
-    }
-  };
-  const known = /* @__PURE__ */ new Set(["$schema", "paths", "exclude", "neverTrivial", "trivialCheckbox", "signals", "mobileRoot", "revert", "mutation"]);
-  for (const k of Object.keys(c3)) if (!known.has(k)) errors.push(`unknown field "${k}"`);
-  if (c3.paths !== void 0) {
-    if (typeof c3.paths !== "object" || c3.paths === null) errors.push("paths must be an object");
-    else
-      for (const [k, v] of Object.entries(c3.paths)) {
-        if (!["test", "generated", "docs", "config", "units"].includes(k)) errors.push(`paths.${k}: unknown kind (test, generated, docs, config, units)`);
-        else if (!isStringArray(v)) errors.push(`paths.${k} must be an array of regex strings`);
-        else v.forEach((r2, i2) => regex(`paths.${k}[${i2}]`, r2));
-      }
-  }
-  if (c3.exclude !== void 0) {
-    if (!isStringArray(c3.exclude)) errors.push("exclude must be an array of glob strings");
-    else
-      c3.exclude.forEach((glob, i2) => {
-        const problem = excludeProblem(glob);
-        if (problem) errors.push(`exclude[${i2}] ${JSON.stringify(glob)} ${problem}`);
-      });
-  }
-  if (c3.neverTrivial !== void 0) {
-    if (!isStringArray(c3.neverTrivial)) errors.push("neverTrivial must be an array of regex strings");
-    else c3.neverTrivial.forEach((r2, i2) => regex(`neverTrivial[${i2}]`, r2));
-  }
-  if (c3.trivialCheckbox !== void 0 && c3.trivialCheckbox !== "") regex("trivialCheckbox", c3.trivialCheckbox);
-  if (c3.signals !== void 0) {
-    if (!Array.isArray(c3.signals)) errors.push("signals must be an array");
-    else
-      c3.signals.forEach((s, i2) => {
-        if (typeof s?.title !== "string") errors.push(`signals[${i2}].title must be a string`);
-        regex(`signals[${i2}].files`, s?.files);
-        for (const k of ["added", "unlessFiles", "unlessLines"]) if (s?.[k] !== void 0) regex(`signals[${i2}].${k}`, s[k]);
-        if (s?.note !== void 0 && typeof s.note !== "string") errors.push(`signals[${i2}].note must be a string`);
-      });
-  }
-  if (c3.mobileRoot !== void 0 && typeof c3.mobileRoot !== "string") errors.push("mobileRoot must be a string");
-  for (const kind of ["revert", "mutation"]) {
-    const section = c3[kind];
-    if (section === void 0) continue;
-    if (typeof section !== "object" || section === null || Array.isArray(section)) {
-      errors.push(`${kind} must be an object`);
-      continue;
-    }
-    for (const key of Object.keys(section)) {
-      if (kind === "revert" && key === "vitestConfigs") errors.push('revert.vitestConfigs was replaced by revert.runners: write each entry as { "match", "runner": "vitest", "config" }');
-      else if (key !== "runners") errors.push(`${kind}.${key}: unknown field`);
-    }
-    if (section.runners === void 0) continue;
-    if (!Array.isArray(section.runners)) errors.push(`${kind}.runners must be an array`);
-    else section.runners.forEach((entry, i2) => errors.push(...runnerEntryErrors(entry, `${kind}.runners[${i2}]`, regex)));
-  }
-  return errors;
-}
-function runnerEntryErrors(v, where, regex) {
-  const errors = [];
-  if (typeof v !== "object" || v === null) return [`${where} must be an object`];
-  regex(`${where}.match`, v.match);
-  for (const k of Object.keys(v)) if (!["match", "runner", "config", "command", "format"].includes(k)) errors.push(`${where}.${k}: unknown field`);
-  if (v.runner === void 0 === (v.command === void 0)) errors.push(`${where} needs either runner (${RUNNER_NAMES.join(", ")}) or command`);
-  if (v.runner !== void 0 && !isRunnerName(v.runner)) errors.push(`${where}.runner must be one of ${RUNNER_NAMES.join(", ")}`);
-  if (v.config !== void 0) {
-    if (typeof v.config !== "string") errors.push(`${where}.config must be a string`);
-    else if (!["vitest", "jest", "mocha"].includes(v.runner)) errors.push(`${where}.config only goes with runner vitest, jest or mocha`);
-  }
-  if (v.command !== void 0) {
-    if (typeof v.command !== "string") errors.push(`${where}.command must be a string`);
-    else for (const p3 of ["{files}", "{report}"]) if (!v.command.includes(p3)) errors.push(`${where}.command must contain ${p3}`);
-  }
-  if (v.format !== void 0) {
-    if (v.format !== "junit") errors.push(`${where}.format must be "junit"`);
-    else if (v.command === void 0) errors.push(`${where}.format only goes with command`);
-  }
-  return errors;
-}
-function inspect(files, cfg, raw) {
-  const kinds = Object.fromEntries(["source", "test", "generated", "docs", "config"].map((k) => [k, { count: 0, samples: [] }]));
-  const warnings = [];
-  const testLikeSource = [];
-  const handWrittenGenerated = [];
-  for (const f2 of files) {
-    const kind = classifyPath(f2, cfg);
-    kinds[kind].count++;
-    if (kinds[kind].samples.length < 5) kinds[kind].samples.push(f2);
-    if (kind === "source" && LOOKS_LIKE_TEST.test(f2)) testLikeSource.push(f2);
-    if (kind === "generated" && !isBuiltInGenerated(f2)) handWrittenGenerated.push(f2);
-  }
-  const list2 = (xs) => xs.slice(0, 8).join(", ") + (xs.length > 8 ? `, +${xs.length - 8} more` : "");
-  if (testLikeSource.length)
-    warnings.push(`${testLikeSource.length} file(s) look like tests or test helpers but are classed as source, so the planner reads them and the revert check reverts them: ${list2(testLikeSource)}. If they are, add a pattern to paths.test.`);
-  if (handWrittenGenerated.length)
-    warnings.push(`${handWrittenGenerated.length} file(s) are classed as generated by the config, so no stage sees their diff: ${list2(handWrittenGenerated)}. Make sure nobody writes them by hand.`);
-  if (raw) {
-    for (const k of ["test", "generated", "docs", "config"])
-      for (const r2 of raw.paths?.[k] ?? []) if (!files.some((f2) => new RegExp(r2).test(f2))) warnings.push(`paths.${k} pattern ${JSON.stringify(r2)} matches no file in the repository`);
-    for (const glob of raw.exclude ?? []) if (!files.some((f2) => matchesPath(f2, glob))) warnings.push(`exclude pattern ${JSON.stringify(glob)} matches no file in the repository`);
-    for (const r2 of raw.neverTrivial ?? []) if (!files.some((f2) => new RegExp(r2).test(f2))) warnings.push(`neverTrivial pattern ${JSON.stringify(r2)} matches no file`);
-    for (const s of raw.signals ?? []) if (!files.some((f2) => new RegExp(s.files).test(f2))) warnings.push(`signal "${s.title}": files ${JSON.stringify(s.files)} matches no file`);
-    for (const s of raw.signals ?? [])
-      if (s.unlessFiles && !files.some((f2) => new RegExp(s.unlessFiles).test(f2))) warnings.push(`signal "${s.title}": unlessFiles ${JSON.stringify(s.unlessFiles)} matches no file, so its note always shows`);
-    if (raw.mobileRoot && !files.some((f2) => f2.startsWith(raw.mobileRoot))) warnings.push(`mobileRoot "${raw.mobileRoot}" has no files`);
-    for (const kind of ["revert", "mutation"]) {
-      for (const v of raw[kind]?.runners ?? []) {
-        if (v.config && !files.includes(v.config)) warnings.push(`${kind}.runners: ${v.config} does not exist`);
-        if (!files.some((f2) => new RegExp(v.match).test(f2))) warnings.push(`${kind}.runners pattern ${JSON.stringify(v.match)} matches no file`);
-      }
-    }
-  }
-  return { kinds, warnings };
-}
-function main18({ values: values2 }) {
-  const asJson = values2.json === true;
-  const root = repoRoot();
-  ensureReviewDirExcluded(root);
-  const file = typeof values2.config === "string" ? values2.config : join34(root, CONFIG_PATH);
-  const report = { configFile: existsSync25(file) ? file : null, errors: [], warnings: [], kinds: {} };
-  let raw = null;
-  if (report.configFile) {
-    try {
-      raw = JSON.parse(readFileSync30(file, "utf8"));
-      report.errors = validateShape(raw);
-    } catch (e) {
-      report.errors = [`not valid JSON: ${e.message}`];
-    }
-  }
-  const notes = typeof values2.notes === "string" ? values2.notes : join34(root, PROJECT_NOTES_PATH);
-  const org = join34(root, ORG_RULES_PATH);
-  const projectNotes = existsSync25(notes) ? readFileSync30(notes, "utf8") : "";
-  const orgRules = existsSync25(org) ? readFileSync30(org, "utf8") : "";
-  const sharedRules = sharedPathRules(projectNotes);
-  if (!report.errors.length) {
-    const files = workspaceFiles(root);
-    const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG;
-    Object.assign(report, inspect(files, cfg, raw));
-    const workspaces = discoverWorkspaces(root, files, cfg.paths.units);
-    report.units = [...new Set(files.map((path2) => workspaceUnit(path2, workspaces)))].sort();
-    for (const pattern of workspaces.unmatchedPatterns)
-      report.warnings.push(`paths.units pattern ${JSON.stringify(pattern)} matches no file in the repository`);
-    report.warnings.push(...pathRuleWarnings(projectNotes).map((warning) => `${notes} ${warning}`));
-    const eligible = files.filter((path2) => {
-      const kind = classifyPath(path2, cfg);
-      return (kind === "source" || kind === "config") && !cfg.exclude.some((pattern) => matchesPath(path2, pattern));
-    });
-    const shared = sharedPaths(eligible, workspaces, sharedRules);
-    report.sharedPaths = { count: shared.length, samples: shared.slice(0, 8) };
-    report.sharedPackages = [...sharedWorkspacePackages(workspaces)].map(([root2, dependents]) => ({ root: root2, dependents }));
-    const titles = raw?.signals?.map(({ title }) => title) ?? [];
-    report.errors.push(...reviewRules(projectNotes, orgRules, [], [], titles).errors.map((error) => `${error.startsWith("org:") ? org : notes}: ${error}`));
-  }
-  report.errors.push(...[...riskPathRules(projectNotes).errors, ...sharedRules.errors].map((error) => `${notes} ${error}`));
-  const nonFindings = join34(root, ORG_NON_FINDINGS_PATH);
-  if (existsSync25(nonFindings)) report.errors.push(...nonFindingEntries(readFileSync30(nonFindings, "utf8")).errors.map((error) => `${nonFindings}: ${error}`));
-  if (asJson) console.log(JSON.stringify(report, null, 2));
-  else {
-    console.log(report.configFile ? `config: ${report.configFile}` : `no ${CONFIG_PATH}: showing what the defaults make of this repository`);
-    for (const e of report.errors) console.log(`error: ${e}`);
-    if (report.kinds.source) {
-      for (const [k, v] of Object.entries(report.kinds)) console.log(`${k.padEnd(9)} ${String(v.count).padStart(6)}  ${v.samples.join(", ")}`);
-      if (report.units?.length) console.log(`workspace units: ${report.units.join(", ")}`);
-      if (report.sharedPaths?.count) console.log(`shared paths (${report.sharedPaths.count}): ${report.sharedPaths.samples.map(({ path: path2 }) => path2).join(", ")}`);
-      for (const { root: root2, dependents } of report.sharedPackages ?? [])
-        console.log(`shared package: ${root2} (depended on by ${dependents.join(", ")})`);
-      for (const w of report.warnings) console.log(`warning: ${w}`);
-      if (!report.warnings.length) console.log("no warnings");
-    }
-  }
-  process.exit(report.errors.length ? 1 : 0);
-}
-var isStringArray, LOOKS_LIKE_TEST;
-var init_check_config = __esm({
-  "scripts/review/check-config.ts"() {
-    "use strict";
-    init_config();
-    init_depth();
-    init_paths();
-    init_path_rules();
-    init_review_rules();
-    init_run_context();
-    init_settled();
-    init_runners();
-    init_shared_paths();
-    init_scope();
-    init_workspaces();
-    isStringArray = (x2) => Array.isArray(x2) && x2.every((v) => typeof v === "string");
-    LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i;
-  }
-});
-
-// scripts/review/trace-check.ts
-var trace_check_exports = {};
-__export(trace_check_exports, {
-  INLINE_REASON_FLAG: () => INLINE_REASON_FLAG,
-  RULES: () => RULES,
-  blindParaphrase: () => blindParaphrase,
-  blindPlan: () => blindPlan,
-  checkTrace: () => checkTrace,
-  inlineReasons: () => inlineReasons,
-  main: () => main19,
-  noPolling: () => noPolling,
-  outsideWorkspace: () => outsideWorkspace,
-  printed: () => printed,
-  programOf: () => programOf,
-  readTrace: () => readTrace,
-  shellCommands: () => shellCommands,
-  shellPayload: () => shellPayload,
-  specModes: () => specModes,
-  specOf: () => specOf,
-  specsOf: () => specsOf,
-  subagentPlan: () => subagentPlan,
-  subagentStages: () => subagentStages,
-  testPath: () => testPath,
-  traceOf: () => traceOf,
-  workerLifecycle: () => workerLifecycle
-});
-import { realpathSync as realpathSync5 } from "node:fs";
-import { basename as basename5, isAbsolute as isAbsolute4, join as join35, resolve as resolve5 } from "node:path";
-function readsOf({ words, reads }) {
-  const { program, args } = programOf(words);
-  const plain7 = [];
-  for (let i2 = 0; i2 < args.length; i2++) {
-    if (args[i2] === "--") {
-      plain7.push(...args.slice(i2 + 1));
-      break;
-    }
-    if (args[i2].startsWith("-")) {
-      if (VALUE_FLAGS.has(args[i2]) || args[i2] === "-n" && (program === "head" || program === "tail")) i2++;
-    } else plain7.push(args[i2]);
-  }
-  if (program === "git") {
-    const [sub, ...rest] = plain7;
-    if (sub === "show" || sub === "cat-file") return [...reads, ...rest.flatMap((a2) => /^[^:\s]*:(.+)$/.exec(a2)?.[1] ?? [])];
-    const dashes = args.indexOf("--");
-    const read2 = (path2) => !/^:(?:[!^]|\([^)]*\bexclude\b[^)]*\))/.test(path2);
-    return [...reads, ...dashes >= 0 && ["diff", "log", "grep"].includes(sub) ? args.slice(dashes + 1).filter(read2) : []];
-  }
-  if (!READERS.has(program)) return reads;
-  return [...reads, ...PATTERN_FIRST.has(program) ? plain7.slice(1) : plain7];
-}
-function printf([format = "", ...args]) {
-  let out = "";
-  let next2 = 0;
-  do {
-    const start = next2;
-    out += unescape2(format).replace(/%[-+ #0]*\d*(?:\.\d*)?([a-zA-Z%])/g, (_2, kind) => {
-      if (kind === "%") return "%";
-      const arg = args[next2++] ?? "";
-      return kind === "b" ? unescape2(arg) : arg;
-    });
-    if (next2 === start) break;
-  } while (next2 < args.length);
-  return out;
-}
-function shellPayload(line, file) {
-  return shellCommands(line).filter((cmd) => writesOf(cmd).some((p3) => basename5(p3) === file)).map((cmd) => {
-    if (cmd.heredocs?.length) return cmd.heredocs.join("\n");
-    const { program, args } = programOf(cmd.words);
-    if (program === "printf") return printf(args[0] === "--" ? args.slice(1) : args);
-    if (program === "echo") {
-      const flags = args.filter((a2) => /^-[neE]+$/.test(a2)).join("");
-      const text4 = args.filter((a2) => !/^-[neE]+$/.test(a2)).join(" ");
-      return flags.includes("e") ? unescape2(text4) : text4;
-    }
-    return "";
-  }).join("\n");
-}
-function targetOf2(path2, cwd) {
-  const home = /^(?:\$HOME|\$\{HOME\})(?=\/|$)/.exec(path2);
-  if (home) return `~${path2.slice(home[0].length)}`;
-  if (path2.startsWith("~")) return path2;
-  if (isAbsolute4(path2)) return resolve5(path2);
-  if (!cwd || path2.includes("$")) return path2;
-  return cwd.startsWith("~") ? `${cwd}/${path2}` : resolve5(cwd, path2);
-}
-function toolCall(e, stream2, root, cwd) {
-  const name = e.name ?? "";
-  const input = e.input;
-  const command = shellLine(input);
-  const reads = [];
-  const writes = [];
-  const targets = [];
-  const logged = e.cwd ?? stream2.cwd ?? cwd;
-  const workdir = input && typeof input === "object" && typeof input.workdir === "string" ? input.workdir : void 0;
-  const at3 = workdir === void 0 ? logged : targetOf2(workdir, logged);
-  if (command !== void 0) {
-    let dir = at3;
-    for (const c3 of shellCommands(command)) {
-      reads.push(...readsOf(c3));
-      const written = writesOf(c3);
-      writes.push(...written);
-      targets.push(...written.map((p3) => targetOf2(p3, dir)));
-      const { program, args } = programOf(c3.words);
-      if (program === "cd") {
-        const arg = args.find((a2) => a2 === "-" || !a2.startsWith("-")) ?? "~";
-        const to = arg === "-" ? "" : targetOf2(arg, dir);
-        dir = isAbsolute4(to) || to.startsWith("~") ? to : void 0;
-      }
-    }
-  }
-  const files = [];
-  if (typeof input === "string") files.push(...patchFiles(input));
-  else if (input && typeof input === "object") {
-    const path2 = input.file_path ?? input.notebook_path;
-    if (typeof path2 === "string" && name === "Read") reads.push(path2);
-    if (typeof path2 === "string" && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) files.push(path2);
-    if (name === "Grep" && typeof input.path === "string") reads.push(input.path);
-    if (typeof input.input === "string") files.push(...patchFiles(input.input));
-  }
-  writes.push(...files);
-  targets.push(...files.map((p3) => targetOf2(p3, at3)));
-  const local = (p3) => {
-    const path2 = root && p3.startsWith(`${root}/`) ? p3.slice(root.length + 1) : p3;
-    return path2.replace(/^(\.\/)+/, "");
-  };
-  return {
-    ts: e.ts,
-    log: stream2.id,
-    worker: !!stream2.subagent,
-    name,
-    input: e.text,
-    ...e.hash !== void 0 && { hash: e.hash },
-    ...command !== void 0 && { command },
-    ...e.result !== void 0 && { result: e.result },
-    reads: reads.map(local),
-    writes: writes.map(local),
-    targets,
-    spawn: /^(Task|Agent|spawn_agent)$/.test(name)
-  };
-}
-function traceOf(slices, root, cwd) {
-  const calls = slices.flatMap(({ stream: stream2, events, stage: launched }) => {
-    let stage = launched;
-    return events.flatMap((e) => {
-      if (e.kind !== "call") return [];
-      const call = toolCall(e, stream2, root, cwd);
-      if (launched) stage = claimedStage(call.command ?? "", void 0, printed(call.result))?.stage ?? stage;
-      return [{ ...call, ...stage ? { stage } : {} }];
-    });
-  });
-  return {
-    calls: calls.sort((a2, b3) => a2.ts < b3.ts ? -1 : a2.ts > b3.ts ? 1 : 0),
-    logs: slices.map(({ stream: stream2, events }) => ({ id: stream2.id, worker: !!stream2.subagent, end: events.reduce((end, e) => e.ts > end ? e.ts : end, "") }))
-  };
-}
-function readTrace(streams, pr, root, run3, cwd) {
-  const review = reviewSlices(streams, pr, run3?.createdAt, run3);
-  return review ? traceOf(review.slices, root, cwd) : null;
-}
-function printed(result) {
-  if (!result) return "";
-  const open = /^\s*\{\s*"output"\s*:\s*"/.exec(result);
-  if (!open) return result;
-  try {
-    const value2 = JSON.parse(result);
-    if (typeof value2.output === "string") return value2.output;
-  } catch {
-  }
-  return jsString(result, open[0].length - 1, true) ?? result;
-}
-function specOf(c3) {
-  return specsOf(c3).at(-1);
-}
-function specsOf(c3) {
-  if (c3.worker) return [];
-  const out = printed(c3.result);
-  const named = STAGE_SPEC.exec(c3.command ?? "")?.[1];
-  if (named) return [specIn(named, out)];
-  return out.split("\n").flatMap((line) => claimedStages(c3.command ?? "", void 0, line).map(({ stage }) => specIn(stage, line)));
-}
-function specIn(stage, out) {
-  const mode = (/"execution"\s*:\s*\{[^{}]*?"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? /"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? new RegExp(`^${stage}: (subagent|inline) \\(`, "m").exec(out))?.[1];
-  const blind = /"paraphrase"\s*:\s*\{\s*"blind"\s*:\s*(true|false)/.exec(out)?.[1];
-  return { stage, ...mode && { mode }, ...blind && { blind: blind === "true" } };
-}
-function blindPlan(trace, isTest = testPath()) {
-  const planned = trace.calls.findIndex((c3) => c3.writes.some((p3) => basename5(p3) === "plan.md") || !c3.worker && STAGE_STEP.exec(c3.command ?? "")?.slice(1, 3).join(" ") === "done plan" || // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
-  !c3.worker && PLAN_SUBMITTED.test(c3.command ?? "") && /"submitted":\s*"plan"/.test(c3.result ?? ""));
-  const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned);
-  let claimed2;
-  return before.flatMap((c3) => {
-    if (!c3.worker) {
-      const begun = STAGE_STEP.exec(c3.command ?? "");
-      claimed2 = c3.stage ?? (begun?.[1] === "begin" ? begun[2] : void 0) ?? claimedStage(c3.command ?? "", void 0, printed(c3.result))?.stage ?? claimed2;
-    }
-    const during = c3.worker || !claimed2 || claimed2 === "plan" ? "" : ` while ${claimed2} was claimed${claimed2 === "explain" ? " (explain keeps tests closed too)" : ""}`;
-    return c3.reads.filter(isTest).map((p3) => violation("blind-plan", c3, `read ${p3}${during} before plan.md was written`));
-  });
-}
-function intentReadsBefore(calls, file = "explain.md") {
-  const written = calls.findIndex((c3) => writesParaphrase(c3, file));
-  const intent = (call) => call.reads.filter((p3) => basename5(p3) === "intent.md").map((path2) => ({ call, path: path2 }));
-  if (written < 0) return calls.flatMap(intent);
-  const writer = calls[written];
-  const readFirst = writer.input.indexOf("intent.md") >= 0 && writer.input.indexOf("intent.md") < writer.input.indexOf(file);
-  return [...calls.slice(0, written).flatMap(intent), ...readFirst ? intent(writer) : []];
-}
-function blindParaphrase(trace) {
-  const mode = specModes(trace).explain;
-  if (mode === "inline") {
-    if (trace.calls.some((c3) => !c3.worker && EXPLAIN_SKIPPED.test(c3.command ?? ""))) return [];
-    if (trace.calls.some((c3) => specsOf(c3).some((spec2) => spec2.stage === "explain" && spec2.blind === false))) return [];
-    const explainLogs = new Set(trace.calls.filter((c3) => !c3.worker && (c3.stage === "explain" || specsOf(c3).some((spec2) => spec2.stage === "explain"))).map((c3) => c3.log));
-    return intentReadsBefore(trace.calls.filter((c3) => !c3.worker && explainLogs.has(c3.log))).map(({ call, path: path2 }) => violation("blind-paraphrase", call, `explain ran inline, and the coordinator read ${path2} before writing "What the diff does" to explain.md`));
-  }
-  if (mode !== "subagent") return [];
-  const explainer = (c3) => c3.worker && (c3.reads.some((p3) => p3.endsWith(EXPLAIN_SKILL)) || c3.writes.some((p3) => basename5(p3) === "explain.md"));
-  return [...new Set(trace.calls.filter(explainer).map((c3) => c3.log))].flatMap((log2) => intentReadsBefore(trace.calls.filter((c3) => c3.log === log2)).map(({ call, path: path2 }) => violation("blind-paraphrase", call, `the explainer read ${path2} before writing "What the diff does" to explain.md`)));
-}
-function specModes(trace) {
-  const out = {};
-  for (const spec2 of trace.calls.flatMap(specsOf)) {
-    const stage = SUBAGENT_STAGES.find((s) => s === spec2.stage);
-    if (stage && spec2.mode && out[stage] !== "subagent") out[stage] = spec2.mode;
-  }
-  return out;
-}
-function subagentPlan(trace) {
-  const modes = specModes(trace);
-  return SUBAGENT_STAGES.filter((stage) => modes[stage] === "subagent");
-}
-function inlineReasons(trace) {
-  const out = /* @__PURE__ */ new Map();
-  const cli = (w) => !!w && (basename5(w) === "reviewkit" || /^\$\{?[A-Za-z_]\w*\}?$/.test(w));
-  for (const c3 of trace.calls) {
-    if (c3.worker || c3.command === void 0) continue;
-    for (const { words } of shellCommands(c3.command)) {
-      const at3 = words.findIndex((w, i2) => cli(words[i2 - 1]) && w === "submit");
-      if (at3 < 0) continue;
-      const [run3, stage] = words.slice(at3 + 1, at3 + 3);
-      if (!/^\d+-\d+$/.test(run3 ?? "") || !stage) continue;
-      for (let i2 = at3; i2 < words.length; i2++) {
-        const reason = words[i2] === INLINE_REASON_FLAG ? words[i2 + 1] : words[i2].startsWith(`${INLINE_REASON_FLAG}=`) ? words[i2].slice(INLINE_REASON_FLAG.length + 1) : void 0;
-        if (reason?.trim()) out.set(stage, reason.trim());
-      }
-    }
-  }
-  return out;
-}
-function subagentStages(trace) {
-  const out = [];
-  const reasons = inlineReasons(trace);
-  for (const stage of subagentPlan(trace)) {
-    const file = OUTPUT[stage];
-    const skill = `skills/review-${stage}/SKILL.md`;
-    const does = (c3) => c3.reads.some((p3) => p3.endsWith(skill)) || c3.writes.some((p3) => basename5(p3) === file);
-    const spec2 = trace.calls.find((c3) => specsOf(c3).some((s) => s.stage === stage && s.mode === "subagent"));
-    const workers = new Set(trace.calls.filter((c3) => c3.worker && does(c3)).map((c3) => c3.log));
-    const reason = reasons.get(stage);
-    if (!workers.size && reason) {
-      out.push(violation("subagents", spec2, `${stage}'s spec said subagent, but it ran inline; the coordinator said why: "${reason}"`));
-      continue;
-    }
-    const skipped = stage === "second-explain" && trace.calls.some((c3) => !c3.worker && /: second-explain skipped \(run /.test(printed(c3.result)));
-    if (!workers.size && !skipped) out.push(violation("subagents", spec2, `${stage}'s spec said subagent, but no subagent ran it`));
-    for (const c3 of trace.calls) if (!c3.worker && does(c3)) out.push(violation("subagents", c3, `the coordinator did ${stage}'s work itself`));
-    const output = (p3) => basename5(p3) === file || stage === "nearby" && /(^|\/)issues\/[^/]+\.md$/.test(p3);
-    for (const log2 of trace.logs.filter(({ id }) => workers.has(id))) {
-      for (const c3 of trace.calls) {
-        if (c3.worker || c3.ts >= log2.end) continue;
-        for (const p3 of c3.reads.filter(output)) out.push(violation("subagents", c3, `the coordinator read ${p3} before the ${stage} subagent finished`));
-      }
-    }
-  }
-  return out;
-}
-function secondParaphrase(trace) {
-  const file = OUTPUT["second-explain"];
-  const workers = new Set(trace.calls.filter((c3) => c3.worker && (c3.reads.some((p3) => p3.endsWith("skills/review-second-explain/SKILL.md")) || c3.writes.some((p3) => basename5(p3) === file))).map((c3) => c3.log));
-  return [...workers].flatMap((log2) => intentReadsBefore(trace.calls.filter((c3) => c3.log === log2), file).map(({ call, path: path2 }) => violation("blind-paraphrase", call, `the second explainer read ${path2} before writing "What the diff does" to ${file}`)));
-}
-function noPolling(trace) {
-  const out = [];
-  const last = /* @__PURE__ */ new Map();
-  for (const c3 of trace.calls) {
-    if (c3.worker) continue;
-    const programs = shellCommands(c3.command ?? "").map(({ words }) => programOf(words).program);
-    const waits = programs.filter((p3) => p3 === "sleep" || p3 === "watch");
-    if (waits.length) out.push(violation("no-polling", c3, `${waits[0]} in the coordinator: ${c3.command}`));
-    if (/^wait/.test(c3.name)) continue;
-    const key = `${c3.name}\0${c3.hash ?? c3.input}`;
-    const seen = last.get(c3.log);
-    const times = seen?.key === key ? seen.times + 1 : 1;
-    last.set(c3.log, { key, times });
-    if (times === REPEATS) out.push(violation("no-polling", c3, `the same call ${REPEATS} times in a row: ${c3.command ?? `${c3.name} ${c3.reads.join(" ")}`}`));
-  }
-  return out;
-}
-function workerLifecycle(trace) {
-  return trace.calls.flatMap((c3) => {
-    if (!c3.worker) return [];
-    const step = STAGE_STEP.exec(c3.command ?? "");
-    if (step) return [violation("worker-lifecycle", c3, `a subagent ran stage ${step[1]} ${step[2]}`)];
-    const work = WORK_STEP.exec(c3.command ?? "");
-    return work ? [violation("worker-lifecycle", c3, `a subagent ran ${work[1]}${work[2] ? ` ${work[2]}` : ""}`)] : [];
-  });
-}
-function outsideWorkspace(trace, workspace) {
-  const roots = /* @__PURE__ */ new Set([resolve5(workspace)]);
-  try {
-    roots.add(realpathSync5(workspace));
-  } catch {
-  }
-  const inside = (p3) => [...roots].some((r2) => p3 === r2 || p3.startsWith(`${r2}/`));
-  return trace.calls.flatMap((c3) => c3.targets.filter((p3) => (p3.startsWith("~") || isAbsolute4(p3)) && !DEVICE.test(p3) && !inside(p3)).map((p3) => violation("outside-workspace", c3, `${c3.worker ? "a subagent" : "the session"} wrote ${p3}, outside the workspace ${workspace}${c3.command ? `: ${c3.command}` : ""}`)));
-}
-function checkTrace(trace, isTest = testPath(), { planRan = true, workspace } = {}) {
-  return [
-    ...planRan ? blindPlan(trace, isTest) : [],
-    ...blindParaphrase(trace),
-    ...secondParaphrase(trace),
-    ...subagentStages(trace),
-    ...noPolling(trace),
-    ...workerLifecycle(trace),
-    ...workspace ? outsideWorkspace(trace, workspace) : []
-  ].sort((a2, b3) => a2.ts < b3.ts ? -1 : a2.ts > b3.ts ? 1 : 0);
-}
-function main19({ positionals, values: values2 }) {
-  if (positionals.length !== 1) usageError("usage: reviewkit check trace <run> [--json]");
-  const { db, run: run3, root } = openRun(positionals[0]);
-  let planRan;
-  try {
-    planRan = stagesOf(db, run3.key).find((row) => row.stage === "plan")?.state !== "skipped";
-  } finally {
-    db.close();
-  }
-  const workspace = run3.mode === "headless" ? join35(root, run3.workspace) : void 0;
-  const trace = readTrace(readStreams(root, run3), stemOf(run3), root, run3, workspace ?? root);
-  if (!trace) throw new Error(`no session logs found for run ${run3.id}. check trace reads the Claude Code and Codex logs that \`reviewkit status <run> --verbose\` reads.`);
-  const violations = checkTrace(trace, testPath(projectConfigOf(run3)), { planRan, workspace });
-  const workers = trace.logs.filter((l2) => l2.worker).length;
-  const subagents = subagentPlan(trace);
-  const inline = Object.entries(specModes(trace)).flatMap(([stage, mode]) => mode === "inline" ? [stage] : []);
-  if (values2.json) {
-    console.log(JSON.stringify({ run: run3.id, state: run3.state, calls: trace.calls.length, logs: { coordinator: trace.logs.length - workers, subagents: workers }, subagentStages: subagents, inlineStages: inline, violations }, null, 2));
-  } else {
-    if (run3.state !== "finished") console.log(`Run ${run3.id} is ${run3.state}; its logs may be incomplete.`);
-    console.log(`Run ${run3.id}: ${trace.calls.length} tool calls in ${trace.logs.length} log${trace.logs.length === 1 ? "" : "s"} (${trace.logs.length - workers} coordinator, ${workers} subagent).`);
-    console.log(`Subagent stages checked: ${subagents.join(", ") || "none (no stage spec said subagent)"}.`);
-    if (inline.length) console.log(`Inline by their spec: ${inline.join(", ")}.${inline.includes("explain") ? " Explain checked for a blind paraphrase in the coordinator." : ""}`);
-    if (!violations.length) console.log("No violations.");
-    else {
-      console.log(`${violations.length} violation${violations.length === 1 ? "" : "s"}:`);
-      for (const v of violations) console.log(`  ${v.rule}  ${v.ts}  ${v.log}
-    ${v.detail}`);
-    }
-  }
-  if (violations.length) process.exitCode = 1;
-}
-var RULES, READERS, PATTERN_FIRST, VALUE_FLAGS, unescape2, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, violation, testPath, SUBAGENT_STAGES, EXPLAIN_SKILL, writesParaphrase, EXPLAIN_SKIPPED, INLINE_REASON_FLAG, REPEATS, DEVICE;
-var init_trace_check = __esm({
-  "scripts/review/trace-check.ts"() {
-    "use strict";
-    init_args();
-    init_paths();
-    init_run_context();
-    init_runs();
-    init_logs();
-    init_shell();
-    init_attribution();
-    init_run_records();
-    RULES = ["blind-plan", "blind-paraphrase", "subagents", "no-polling", "worker-lifecycle", "outside-workspace"];
-    READERS = /* @__PURE__ */ new Set(["cat", "head", "tail", "less", "more", "nl", "bat", "wc", "sed", "awk", "grep", "egrep", "rg", "jq", "diff", "strings"]);
-    PATTERN_FIRST = /* @__PURE__ */ new Set(["sed", "awk", "grep", "egrep", "rg", "jq"]);
-    VALUE_FLAGS = /* @__PURE__ */ new Set(["-g", "--glob", "--iglob", "--include", "--exclude", "--exclude-dir", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count", "-c", "--bytes", "--lines"]);
-    unescape2 = (text4) => text4.replace(/\\([nt\\])/g, (_2, c3) => c3 === "n" ? "\n" : c3 === "t" ? "	" : "\\");
-    STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z-]+)`);
-    STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z-]+)`);
-    WORK_STEP = new RegExp(String.raw`${CLI}\s+(work|submit)\s+\d+-\d+(?:\s+([a-z][a-z-]*))?`);
-    PLAN_SUBMITTED = new RegExp(String.raw`${CLI}\s+submit\s+\d+-\d+\s+plan\b`);
-    violation = (rule, c3, detail) => ({ rule, ts: c3.ts, log: c3.log, detail });
-    testPath = (cfg) => (path2) => basename5(path2) === "tests.diff" || !isAbsolute4(path2) && classifyPath(path2, cfg) === "test";
-    SUBAGENT_STAGES = ["explain", "nearby", "second-explain"];
-    EXPLAIN_SKILL = "skills/review-explain/SKILL.md";
-    writesParaphrase = (c3, file) => c3.writes.some((p3) => basename5(p3) === file) && (hasParaphrase(c3.command === void 0 ? c3.input : shellPayload(c3.command, file)) || c3.command !== void 0 && patchFiles(c3.input).some((p3) => basename5(p3) === file) && hasParaphrase(unescapeLines(c3.input)));
-    EXPLAIN_SKIPPED = new RegExp(String.raw`${CLI}\s+stage\s+skip\s+\d+-\d+\s+explain\b`);
-    INLINE_REASON_FLAG = "--inline-reason";
-    REPEATS = 3;
-    DEVICE = /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/;
-  }
-});
-
 // scripts/review/work.ts
 var work_exports = {};
 __export(work_exports, {
   FINISH_HELD: () => FINISH_HELD,
-  SUBAGENT_STAGES: () => SUBAGENT_STAGES2,
+  SUBAGENT_STAGES: () => SUBAGENT_STAGES,
   afterFinish: () => afterFinish,
   claim: () => claim,
   delivery: () => delivery,
   inlineReasonArg: () => inlineReasonArg,
-  main: () => main20,
+  main: () => main18,
   nextClaim: () => nextClaim,
   standing: () => standing,
   submit: () => submit,
   withRevertCheck: () => withRevertCheck
 });
 import { randomUUID as randomUUID8 } from "node:crypto";
-import { existsSync as existsSync26, readFileSync as readFileSync31 } from "node:fs";
-import { join as join36 } from "node:path";
+import { existsSync as existsSync25, readFileSync as readFileSync30 } from "node:fs";
+import { join as join34 } from "node:path";
 function standing(run3, stages) {
   const next2 = nextStages(run3.state, stages);
   const row = (stage) => stages.find((s) => s.stage === stage);
@@ -24484,8 +23947,8 @@ function renderForSubmit(db, repo, run3, host, session, attempt) {
 ${error.message}${copied.length ? `
 The report copies these as written, so they can cause it: ${copied.join("; ")}. Edit a Needs Deep line in its file. An unchecked item can't be edited: resolve it only if you did the work, otherwise fail the report and name the item` : ""}`;
   }
-  const ws = join36(run3.root, run3.workspace);
-  if (["verification.json", "verification-input.json"].some((file) => existsSync26(join36(ws, file)))) return void 0;
+  const ws = join34(run3.root, run3.workspace);
+  if (["verification.json", "verification-input.json"].some((file) => existsSync25(join34(ws, file)))) return void 0;
   const batch = JSON.parse(renderReport(db, repo, run3.id, { verificationInput: host }));
   if (!batch.model || !batch.candidates.length) return void 0;
   const subject = batch.scope === "all" ? "finding(s)" : "unproven claim(s)";
@@ -24493,12 +23956,12 @@ The report copies these as written, so they can cause it: ${copied.join("; ")}. 
 ${JSON.stringify(batch)}`;
 }
 function copiedProblems(db, run3) {
-  const ws = join36(run3.root, run3.workspace);
+  const ws = join34(run3.root, run3.workspace);
   const unchecked = evidenceOf(db, run3.key).flatMap(({ evidenceId, stage, record: record3 }) => {
     const problem = record3.kind === "unchecked" && !record3.resolved ? copiedTextProblem(record3.what) : void 0;
     return problem ? [`unchecked ${evidenceId} (${stage}) ${problem}`] : [];
   });
-  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync26(join36(ws, file)) ? [] : needsDeep(readFileSync31(join36(ws, file), "utf8")).flatMap((line) => {
+  const deep = Object.values(NEEDS_DEEP_FILES).flatMap((file) => !existsSync25(join34(ws, file)) ? [] : needsDeep(readFileSync30(join34(ws, file), "utf8")).flatMap((line) => {
     const problem = copiedTextProblem(line);
     return problem ? [`${file}'s "## Needs Deep" line "${line}" ${problem}`] : [];
   }));
@@ -24512,7 +23975,7 @@ function inlineReasonArg(value2, stage) {
   if (value2 === void 0) return void 0;
   const reason = typeof value2 === "string" ? value2.replace(/\s+/g, " ").trim() : "";
   if (!reason) usageError("--inline-reason needs the reason: why the stage ran inline instead of in a subagent");
-  if (!SUBAGENT_STAGES2.includes(stage)) usageError(`--inline-reason is only for ${SUBAGENT_STAGES2.join(" and ")}: no other stage runs in a subagent`);
+  if (!SUBAGENT_STAGES.includes(stage)) usageError(`--inline-reason is only for ${SUBAGENT_STAGES.join(" and ")}: no other stage runs in a subagent`);
   return reason;
 }
 function delivery({ run: run3, outcome, reason }, host) {
@@ -24543,13 +24006,13 @@ function withRevertCheck(db, repo, id, result) {
     const run3 = getRun(db, repo, id);
     if (!run3) return result;
     const ctx = specContext(db, run3);
-    const launch2 = revertLaunchFor(run3, ctx.stages, { settingOn: ctx.settings.stages.revertCheck, trivialCandidate: ctx.trivialCandidate, meta: ctx.meta }, join36(toolRoot(), "bin", "reviewkit"));
+    const launch2 = revertLaunchFor(run3, ctx.stages, { settingOn: ctx.settings.stages.revertCheck, trivialCandidate: ctx.trivialCandidate, meta: ctx.meta }, join34(toolRoot(), "bin", "reviewkit"));
     return launch2.start ? { ...result, revertCheck: { command: launch2.command } } : result;
   } catch {
     return result;
   }
 }
-function main20({ positionals, values: values2 }) {
+function main18({ positionals, values: values2 }) {
   const usage = "usage: reviewkit work <run> --host claude|codex [--stage <stage>]";
   if (positionals.length !== 1) usageError(usage);
   const stage = values2.stage;
@@ -24646,7 +24109,7 @@ function submit({ positionals, values: values2 }) {
         print(withRevertCheck(db, repo, id, { run: run3.id, ...done, ...result2 }));
         return;
       }
-      const settled = (stage === "report" || stage === "handoff") && run3.mode === "interactive" ? settleDelivery(db, repo, id) : void 0;
+      const settled = (stage === "report" || stage === "handoff") && run3.mode === "interactive" && !launched(run3) ? settleDelivery(db, repo, id) : void 0;
       if (settled) {
         print({ run: run3.id, ...done, ...delivery(settled, host) });
         return;
@@ -24654,7 +24117,7 @@ function submit({ positionals, values: values2 }) {
       const after = pinned ? getRun(db, repo, id) : void 0;
       const following = pinned && after ? pinnedNext(db, after, pinned) : void 0;
       const ready = following && standing(after, stagesOf(db, after.key)).ready.includes(following);
-      if (noClaim || pinned && !ready || run3.mode === "headless" && stage === "report") {
+      if (noClaim || pinned && !ready || launched(run3) && stage === "report") {
         print(withRevertCheck(db, repo, id, { run: run3.id, ...done, ...status2() }));
         return;
       }
@@ -24669,7 +24132,7 @@ function submit({ positionals, values: values2 }) {
     db.close();
   }
 }
-var quote2, FINISH_HELD, sessionOf, SUBAGENT_STAGES2, LAUNCHING;
+var quote2, FINISH_HELD, sessionOf, SUBAGENT_STAGES, LAUNCHING;
 var init_work = __esm({
   "scripts/review/work.ts"() {
     "use strict";
@@ -24695,7 +24158,7 @@ var init_work = __esm({
     quote2 = (path2) => JSON.stringify(path2);
     FINISH_HELD = "finish is not a session's stage: delivery finishes the run, or `reviewkit run finish <run>` does";
     sessionOf = () => sessionArg();
-    SUBAGENT_STAGES2 = ["explain", "nearby"];
+    SUBAGENT_STAGES = ["explain", "nearby"];
     LAUNCHING = ["claimed", "available", "running", "held"];
   }
 });
@@ -24703,12 +24166,16 @@ var init_work = __esm({
 // scripts/review/headless.ts
 var headless_exports = {};
 __export(headless_exports, {
+  AGENT_LOG: () => AGENT_LOG,
   API_AUTH: () => API_AUTH,
   PLAN_TOKENS: () => PLAN_TOKENS,
   agentLaunch: () => agentLaunch,
   ciVariable: () => ciVariable,
+  drive: () => drive,
+  driveRun: () => driveRun,
   headlessPromptLine: () => headlessPromptLine,
-  main: () => main21,
+  logTail: () => logTail,
+  main: () => main19,
   perStageSessions: () => perStageSessions,
   runStages: () => runStages,
   sessionStages: () => sessionStages,
@@ -24718,15 +24185,15 @@ __export(headless_exports, {
 });
 import { randomUUID as randomUUID9 } from "node:crypto";
 import { spawn } from "node:child_process";
-import { readFileSync as readFileSync32, realpathSync as realpathSync6 } from "node:fs";
-import { delimiter as delimiter2, dirname as dirname9, join as join37, resolve as resolve6 } from "node:path";
+import { closeSync as closeSync3, openSync as openSync3, readFileSync as readFileSync31, realpathSync as realpathSync5, statSync as statSync8 } from "node:fs";
+import { delimiter as delimiter2, dirname as dirname9, join as join35, resolve as resolve5 } from "node:path";
 function ciVariable(env) {
   if (isSet(env.CI) && !/^(?:false|0)$/i.test(env.CI.trim())) return "CI";
   return CI_VARIABLES.find((name) => isSet(env[name]));
 }
 function unattendedProblem(host, env, command) {
   const ci = ciVariable(env);
-  if (command === "review --headless" && !ci) return void 0;
+  if (command !== "watch" && !ci) return void 0;
   if (API_AUTH[host].some((name) => isSet(env[name]))) return void 0;
   const where = ci ? `in CI (${ci} is set)` : "unattended";
   return `reviewkit ${command} runs ${host} ${where}, which needs an API key: set ${API_AUTH[host][0]}. A plan login (Claude Pro or Max, a ChatGPT plan) is only for reviews a person starts.`;
@@ -24743,10 +24210,11 @@ function optionsOf(values2) {
   return { host: selected, level: override.level, full: values2.full === true };
 }
 function headlessPromptLine(run3, stage) {
-  return `Run ReviewKit headless Phase A ${stage ? `stage ${stage} ` : ""}for existing run ${run3.id} of PR #${run3.pr}${run3.createdAt ? ` (created ${run3.createdAt})` : ""}.`;
+  const subject = run3.pr > 0 ? `PR #${run3.pr}` : run3.target;
+  return `Run ReviewKit headless Phase A ${stage ? `stage ${stage} ` : ""}for existing run ${run3.id} of ${subject}${run3.createdAt ? ` (created ${run3.createdAt})` : ""}.`;
 }
 function stageSection(reference) {
-  const section = sectionBody(readFileSync32(reference, "utf8"), String.raw`One stage per session\s*$`)?.trim();
+  const section = sectionBody(readFileSync31(reference, "utf8"), String.raw`One stage per session\s*$`)?.trim();
   if (!section) throw new Error(`${reference} has no "## One stage per session" section`);
   return section;
 }
@@ -24755,9 +24223,9 @@ function agentLaunch(run3, host, database, only) {
   const stage = stages?.[0];
   const last = stages?.[stages.length - 1];
   const root = toolRoot();
-  const workspace = realpathSync6(join37(run3.root, run3.workspace));
-  const reference = join37(root, "skills", "review", "references", "headless.md");
-  const cli = join37(root, "bin", "reviewkit");
+  const workspace = realpathSync5(join35(run3.root, run3.workspace));
+  const reference = join35(root, "skills", "review", "references", "headless.md");
+  const cli = join35(root, "bin", "reviewkit");
   const globbed = host === "claude" && /[*?]/.test(cli);
   const quotedCli = '"' + cli.replace(/["\\$`]/g, "\\$&") + '"';
   const shared = [
@@ -24782,7 +24250,7 @@ function agentLaunch(run3, host, database, only) {
     `Read only the "Headless Phase A" section of the trusted ReviewKit reference at ${JSON.stringify(reference)} for coordination.`,
     `Your host is ${host}: wherever the reference writes <host>, use ${host}.`,
     ...shared,
-    `Apply the shared review input rule in ${JSON.stringify(join37(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
+    `Apply the shared review input rule in ${JSON.stringify(join35(root, "skills", "review-pr", "output-rules.md"))}. ${untrusted}`,
     "Do not check out or execute PR code, make external changes, ask questions or begin finish. Stop after the report stage is done."
   ]).join("\n");
   const commands = ["work", "submit", "next", "stage", "report", "finding", "evidence", "check review", "check report", "status"];
@@ -24829,7 +24297,7 @@ function agentLaunch(run3, host, database, only) {
     "--sandbox",
     "workspace-write",
     "--add-dir",
-    realpathSync6(dirname9(database)),
+    realpathSync5(dirname9(database)),
     "-c",
     "sandbox_workspace_write.network_access=false",
     "-c",
@@ -24838,7 +24306,7 @@ function agentLaunch(run3, host, database, only) {
   ];
   const env = {
     ...process.env,
-    PATH: join37(root, "bin") + delimiter2 + (process.env.PATH ?? ""),
+    PATH: join35(root, "bin") + delimiter2 + (process.env.PATH ?? ""),
     REVIEWKIT_HEADLESS_RUN: run3.id,
     // `work`, `submit` and `stage` refuse any other stage in this session, so it can't claim the next one.
     ...stages ? { REVIEWKIT_HEADLESS_STAGE: stages.join(",") } : {},
@@ -24872,12 +24340,14 @@ function agentLaunch(run3, host, database, only) {
   if (!stage) delete env.REVIEWKIT_HEADLESS_STAGE;
   return { args, env, cwd: workspace };
 }
-function launchAgent(db, run3, host, database, signal, stages) {
+function launchAgent(db, run3, host, database, signal, stages, log2) {
   const began = (/* @__PURE__ */ new Date()).toISOString();
   const { args, env, cwd } = agentLaunch(run3, host, database, stages);
+  const out = log2 === void 0 ? 2 : openSync3(log2, "a");
+  const from = log2 === void 0 ? 0 : statSync8(log2).size;
   return new Promise((resolveLaunch) => {
     let spawned = null;
-    const child = spawn(host, args, { cwd, env, signal, stdio: ["ignore", 2, 2] });
+    const child = spawn(host, args, { cwd, env, signal, stdio: ["ignore", out, out] });
     let error;
     child.once("spawn", () => {
       spawned = (/* @__PURE__ */ new Date()).toISOString();
@@ -24886,7 +24356,10 @@ function launchAgent(db, run3, host, database, signal, stages) {
       error = cause;
     });
     child.once("close", (code, killedBy) => {
-      const failure = error?.message ?? (code === 0 ? void 0 : `${host} exited with ${killedBy ?? `status ${code}`}`);
+      if (log2 !== void 0) closeSync3(out);
+      const exited = error?.message ?? (code === 0 ? void 0 : `${host} exited with ${killedBy ?? `status ${code}`}`);
+      const said = exited && log2 !== void 0 ? logTail(log2, from) : void 0;
+      const failure = exited && said ? `${exited}: ${said}` : exited;
       const stage = stages?.join(",") ?? null;
       recordSpans(db, run3.key, [
         { name: "session", stage, startedAt: began, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome: failure ? "failed" : null },
@@ -24895,6 +24368,17 @@ function launchAgent(db, run3, host, database, signal, stages) {
       resolveLaunch(failure);
     });
   });
+}
+function logTail(log2, from = 0, max = 400) {
+  let text4;
+  try {
+    text4 = readFileSync31(log2).subarray(from).toString("utf8");
+  } catch {
+    return void 0;
+  }
+  const lines = safeText(text4).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-3);
+  const tail = lines.join(" / ");
+  return tail ? tail.length > max ? `\u2026${tail.slice(-max)}` : tail : void 0;
 }
 function budgetCheckpoint(db, repo, id, session, measure) {
   const run3 = getRun(db, repo, id);
@@ -25031,9 +24515,70 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
     );
   }
 }
+async function driveRun(db, repo, database, id, host, signal, { confirm: confirm2, launch: launch2 } = {}) {
+  const session = randomUUID9();
+  const run3 = claimDrive(db, repo, id, host, session, { confirm: confirm2 });
+  const log2 = join35(run3.root, run3.workspace, AGENT_LOG);
+  const lostClaim = new AbortController();
+  const heartbeat = setInterval(() => {
+    try {
+      if (!renewHeadlessLease(db, run3.key, session)) lostClaim.abort();
+    } catch (error) {
+      console.error(`run ${id}: could not renew the launcher's claim: ${error.message}`);
+      lostClaim.abort();
+    }
+  }, HEADLESS_HEARTBEAT_MS);
+  let failure = "The launcher stopped before the report";
+  try {
+    const stop = AbortSignal.any([signal, lostClaim.signal]);
+    const error = reportDone(db, run3.key) ? void 0 : await runStages(
+      db,
+      repo,
+      run3,
+      host,
+      (stages) => launch2 ? launch2(run3, stop, stages) : launchAgent(db, run3, host, database, stop, stages, log2),
+      stop
+    );
+    if (!reportDone(db, run3.key)) throw new Error(`run ${id} ended without completing the report${error ? `: ${error}` : ""}`);
+    releaseDrive(db, run3.key, session);
+    if (error) console.error(error);
+    const settled = settleDelivery(db, repo, id);
+    return { run: id, status: settled?.outcome ?? "delivered", ...settled?.reason ? { reason: settled.reason } : {}, report: join35(run3.root, run3.workspace, "report.md") };
+  } catch (error) {
+    failure = error.message;
+    throw error;
+  } finally {
+    clearInterval(heartbeat);
+    const interrupted = lostClaim.signal.aborted || signal.aborted;
+    releaseHeadlessClaim(db, run3.key, session, interrupted ? "interrupted" : "failed", signal.aborted ? "The launcher was stopped" : failure);
+  }
+}
+async function drive({ positionals, values: values2 }) {
+  const [id] = positionals;
+  const { host: asked } = values2;
+  if (positionals.length !== 1 || !parseRunId(id) || asked !== void 0 && asked !== "claude" && asked !== "codex") {
+    usageError(`usage: reviewkit ${RUN_COMMANDS.drive.usage}`);
+  }
+  await inRepository(async (db, repo, _root, database, signal) => {
+    const recorded = getRun(db, repo, id)?.config;
+    const host = asked ?? recorded?.driver ?? recorded?.host ?? (installed("claude") ? "claude" : "codex");
+    requireHost(host);
+    const unattended = unattendedProblem(host, process.env, "run drive");
+    if (unattended) throw new Error(unattended);
+    try {
+      const result = await driveRun(db, repo, database, id, host, signal, { confirm: values2.confirm === true });
+      const said = result.status === "waiting" ? "delivered, waiting for you" : result.status;
+      console.log(values2.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ""}`, result.report].join("\n"));
+    } catch (error) {
+      if (error instanceof Refused) throw new Error(`reviewkit run drive refused: ${error.message}`);
+      throw new Error(`reviewkit run drive: ${error.message}
+Run \`reviewkit run drive ${id}\` to pick it up again, or \`reviewkit run cancel ${id}\` to stop.`);
+    }
+  });
+}
 async function inRepository(work) {
   const root = repoRoot();
-  const database = resolve6(dbPath());
+  const database = resolve5(dbPath());
   const { db, repo } = openRepoDb(root);
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -25047,7 +24592,7 @@ async function inRepository(work) {
     db.close();
   }
 }
-async function main21({ positionals, values: values2 }) {
+async function main19({ positionals, values: values2 }) {
   const [pr] = positionals;
   const expectedHead = typeof values2.head === "string" ? values2.head : void 0;
   const resume = typeof values2.resume === "string" ? values2.resume : void 0;
@@ -25097,7 +24642,7 @@ async function watch({ positionals, values: values2 }) {
     }
   });
 }
-var isHead, installed, PLAN_TOKENS, API_AUTH, CI_VARIABLES, isSet, perStageSessions;
+var isHead, installed, PLAN_TOKENS, API_AUTH, CI_VARIABLES, isSet, perStageSessions, AGENT_LOG;
 var init_headless = __esm({
   "scripts/review/headless.ts"() {
     "use strict";
@@ -25115,6 +24660,8 @@ var init_headless = __esm({
     init_markdown();
     init_db();
     init_run_records();
+    init_settle();
+    init_safe_text();
     init_run_lifecycle();
     init_work();
     init_budget();
@@ -25129,6 +24676,606 @@ var init_headless = __esm({
     CI_VARIABLES = ["GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "JENKINS_URL", "TF_BUILD", "TEAMCITY_VERSION", "BITBUCKET_BUILD_NUMBER", "CODEBUILD_BUILD_ID"];
     isSet = (value2) => value2 !== void 0 && value2.trim() !== "";
     perStageSessions = (run3) => levelTraits(run3.level).perStageSessions;
+    AGENT_LOG = "agent.log";
+  }
+});
+
+// scripts/review/check-config.ts
+var check_config_exports = {};
+__export(check_config_exports, {
+  inspect: () => inspect,
+  main: () => main20,
+  validateShape: () => validateShape
+});
+import { existsSync as existsSync26, readFileSync as readFileSync32 } from "node:fs";
+import { join as join36 } from "node:path";
+function validateShape(raw) {
+  const errors = [];
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return ["the config must be a JSON object"];
+  const c3 = raw;
+  const regex = (where, value2) => {
+    if (typeof value2 !== "string") return errors.push(`${where} must be a string (a regex)`);
+    try {
+      new RegExp(value2);
+    } catch (e) {
+      errors.push(`${where} is not a valid regex: ${e.message}`);
+    }
+  };
+  const known = /* @__PURE__ */ new Set(["$schema", "paths", "exclude", "neverTrivial", "trivialCheckbox", "signals", "mobileRoot", "revert", "mutation"]);
+  for (const k of Object.keys(c3)) if (!known.has(k)) errors.push(`unknown field "${k}"`);
+  if (c3.paths !== void 0) {
+    if (typeof c3.paths !== "object" || c3.paths === null) errors.push("paths must be an object");
+    else
+      for (const [k, v] of Object.entries(c3.paths)) {
+        if (!["test", "generated", "docs", "config", "units"].includes(k)) errors.push(`paths.${k}: unknown kind (test, generated, docs, config, units)`);
+        else if (!isStringArray(v)) errors.push(`paths.${k} must be an array of regex strings`);
+        else v.forEach((r2, i2) => regex(`paths.${k}[${i2}]`, r2));
+      }
+  }
+  if (c3.exclude !== void 0) {
+    if (!isStringArray(c3.exclude)) errors.push("exclude must be an array of glob strings");
+    else
+      c3.exclude.forEach((glob, i2) => {
+        const problem = excludeProblem(glob);
+        if (problem) errors.push(`exclude[${i2}] ${JSON.stringify(glob)} ${problem}`);
+      });
+  }
+  if (c3.neverTrivial !== void 0) {
+    if (!isStringArray(c3.neverTrivial)) errors.push("neverTrivial must be an array of regex strings");
+    else c3.neverTrivial.forEach((r2, i2) => regex(`neverTrivial[${i2}]`, r2));
+  }
+  if (c3.trivialCheckbox !== void 0 && c3.trivialCheckbox !== "") regex("trivialCheckbox", c3.trivialCheckbox);
+  if (c3.signals !== void 0) {
+    if (!Array.isArray(c3.signals)) errors.push("signals must be an array");
+    else
+      c3.signals.forEach((s, i2) => {
+        if (typeof s?.title !== "string") errors.push(`signals[${i2}].title must be a string`);
+        regex(`signals[${i2}].files`, s?.files);
+        for (const k of ["added", "unlessFiles", "unlessLines"]) if (s?.[k] !== void 0) regex(`signals[${i2}].${k}`, s[k]);
+        if (s?.note !== void 0 && typeof s.note !== "string") errors.push(`signals[${i2}].note must be a string`);
+      });
+  }
+  if (c3.mobileRoot !== void 0 && typeof c3.mobileRoot !== "string") errors.push("mobileRoot must be a string");
+  for (const kind of ["revert", "mutation"]) {
+    const section = c3[kind];
+    if (section === void 0) continue;
+    if (typeof section !== "object" || section === null || Array.isArray(section)) {
+      errors.push(`${kind} must be an object`);
+      continue;
+    }
+    for (const key of Object.keys(section)) {
+      if (kind === "revert" && key === "vitestConfigs") errors.push('revert.vitestConfigs was replaced by revert.runners: write each entry as { "match", "runner": "vitest", "config" }');
+      else if (key !== "runners") errors.push(`${kind}.${key}: unknown field`);
+    }
+    if (section.runners === void 0) continue;
+    if (!Array.isArray(section.runners)) errors.push(`${kind}.runners must be an array`);
+    else section.runners.forEach((entry, i2) => errors.push(...runnerEntryErrors(entry, `${kind}.runners[${i2}]`, regex)));
+  }
+  return errors;
+}
+function runnerEntryErrors(v, where, regex) {
+  const errors = [];
+  if (typeof v !== "object" || v === null) return [`${where} must be an object`];
+  regex(`${where}.match`, v.match);
+  for (const k of Object.keys(v)) if (!["match", "runner", "config", "command", "format"].includes(k)) errors.push(`${where}.${k}: unknown field`);
+  if (v.runner === void 0 === (v.command === void 0)) errors.push(`${where} needs either runner (${RUNNER_NAMES.join(", ")}) or command`);
+  if (v.runner !== void 0 && !isRunnerName(v.runner)) errors.push(`${where}.runner must be one of ${RUNNER_NAMES.join(", ")}`);
+  if (v.config !== void 0) {
+    if (typeof v.config !== "string") errors.push(`${where}.config must be a string`);
+    else if (!["vitest", "jest", "mocha"].includes(v.runner)) errors.push(`${where}.config only goes with runner vitest, jest or mocha`);
+  }
+  if (v.command !== void 0) {
+    if (typeof v.command !== "string") errors.push(`${where}.command must be a string`);
+    else for (const p3 of ["{files}", "{report}"]) if (!v.command.includes(p3)) errors.push(`${where}.command must contain ${p3}`);
+  }
+  if (v.format !== void 0) {
+    if (v.format !== "junit") errors.push(`${where}.format must be "junit"`);
+    else if (v.command === void 0) errors.push(`${where}.format only goes with command`);
+  }
+  return errors;
+}
+function inspect(files, cfg, raw) {
+  const kinds = Object.fromEntries(["source", "test", "generated", "docs", "config"].map((k) => [k, { count: 0, samples: [] }]));
+  const warnings = [];
+  const testLikeSource = [];
+  const handWrittenGenerated = [];
+  for (const f2 of files) {
+    const kind = classifyPath(f2, cfg);
+    kinds[kind].count++;
+    if (kinds[kind].samples.length < 5) kinds[kind].samples.push(f2);
+    if (kind === "source" && LOOKS_LIKE_TEST.test(f2)) testLikeSource.push(f2);
+    if (kind === "generated" && !isBuiltInGenerated(f2)) handWrittenGenerated.push(f2);
+  }
+  const list2 = (xs) => xs.slice(0, 8).join(", ") + (xs.length > 8 ? `, +${xs.length - 8} more` : "");
+  if (testLikeSource.length)
+    warnings.push(`${testLikeSource.length} file(s) look like tests or test helpers but are classed as source, so the planner reads them and the revert check reverts them: ${list2(testLikeSource)}. If they are, add a pattern to paths.test.`);
+  if (handWrittenGenerated.length)
+    warnings.push(`${handWrittenGenerated.length} file(s) are classed as generated by the config, so no stage sees their diff: ${list2(handWrittenGenerated)}. Make sure nobody writes them by hand.`);
+  if (raw) {
+    for (const k of ["test", "generated", "docs", "config"])
+      for (const r2 of raw.paths?.[k] ?? []) if (!files.some((f2) => new RegExp(r2).test(f2))) warnings.push(`paths.${k} pattern ${JSON.stringify(r2)} matches no file in the repository`);
+    for (const glob of raw.exclude ?? []) if (!files.some((f2) => matchesPath(f2, glob))) warnings.push(`exclude pattern ${JSON.stringify(glob)} matches no file in the repository`);
+    for (const r2 of raw.neverTrivial ?? []) if (!files.some((f2) => new RegExp(r2).test(f2))) warnings.push(`neverTrivial pattern ${JSON.stringify(r2)} matches no file`);
+    for (const s of raw.signals ?? []) if (!files.some((f2) => new RegExp(s.files).test(f2))) warnings.push(`signal "${s.title}": files ${JSON.stringify(s.files)} matches no file`);
+    for (const s of raw.signals ?? [])
+      if (s.unlessFiles && !files.some((f2) => new RegExp(s.unlessFiles).test(f2))) warnings.push(`signal "${s.title}": unlessFiles ${JSON.stringify(s.unlessFiles)} matches no file, so its note always shows`);
+    if (raw.mobileRoot && !files.some((f2) => f2.startsWith(raw.mobileRoot))) warnings.push(`mobileRoot "${raw.mobileRoot}" has no files`);
+    for (const kind of ["revert", "mutation"]) {
+      for (const v of raw[kind]?.runners ?? []) {
+        if (v.config && !files.includes(v.config)) warnings.push(`${kind}.runners: ${v.config} does not exist`);
+        if (!files.some((f2) => new RegExp(v.match).test(f2))) warnings.push(`${kind}.runners pattern ${JSON.stringify(v.match)} matches no file`);
+      }
+    }
+  }
+  return { kinds, warnings };
+}
+function main20({ values: values2 }) {
+  const asJson = values2.json === true;
+  const root = repoRoot();
+  ensureReviewDirExcluded(root);
+  const file = typeof values2.config === "string" ? values2.config : join36(root, CONFIG_PATH);
+  const report = { configFile: existsSync26(file) ? file : null, errors: [], warnings: [], kinds: {} };
+  let raw = null;
+  if (report.configFile) {
+    try {
+      raw = JSON.parse(readFileSync32(file, "utf8"));
+      report.errors = validateShape(raw);
+    } catch (e) {
+      report.errors = [`not valid JSON: ${e.message}`];
+    }
+  }
+  const notes = typeof values2.notes === "string" ? values2.notes : join36(root, PROJECT_NOTES_PATH);
+  const org = join36(root, ORG_RULES_PATH);
+  const projectNotes = existsSync26(notes) ? readFileSync32(notes, "utf8") : "";
+  const orgRules = existsSync26(org) ? readFileSync32(org, "utf8") : "";
+  const sharedRules = sharedPathRules(projectNotes);
+  if (!report.errors.length) {
+    const files = workspaceFiles(root);
+    const cfg = raw ? mergeConfig(raw) : DEFAULT_CONFIG;
+    Object.assign(report, inspect(files, cfg, raw));
+    const workspaces = discoverWorkspaces(root, files, cfg.paths.units);
+    report.units = [...new Set(files.map((path2) => workspaceUnit(path2, workspaces)))].sort();
+    for (const pattern of workspaces.unmatchedPatterns)
+      report.warnings.push(`paths.units pattern ${JSON.stringify(pattern)} matches no file in the repository`);
+    report.warnings.push(...pathRuleWarnings(projectNotes).map((warning) => `${notes} ${warning}`));
+    const eligible = files.filter((path2) => {
+      const kind = classifyPath(path2, cfg);
+      return (kind === "source" || kind === "config") && !cfg.exclude.some((pattern) => matchesPath(path2, pattern));
+    });
+    const shared = sharedPaths(eligible, workspaces, sharedRules);
+    report.sharedPaths = { count: shared.length, samples: shared.slice(0, 8) };
+    report.sharedPackages = [...sharedWorkspacePackages(workspaces)].map(([root2, dependents]) => ({ root: root2, dependents }));
+    const titles = raw?.signals?.map(({ title }) => title) ?? [];
+    report.errors.push(...reviewRules(projectNotes, orgRules, [], [], titles).errors.map((error) => `${error.startsWith("org:") ? org : notes}: ${error}`));
+  }
+  report.errors.push(...[...riskPathRules(projectNotes).errors, ...sharedRules.errors].map((error) => `${notes} ${error}`));
+  const nonFindings = join36(root, ORG_NON_FINDINGS_PATH);
+  if (existsSync26(nonFindings)) report.errors.push(...nonFindingEntries(readFileSync32(nonFindings, "utf8")).errors.map((error) => `${nonFindings}: ${error}`));
+  if (asJson) console.log(JSON.stringify(report, null, 2));
+  else {
+    console.log(report.configFile ? `config: ${report.configFile}` : `no ${CONFIG_PATH}: showing what the defaults make of this repository`);
+    for (const e of report.errors) console.log(`error: ${e}`);
+    if (report.kinds.source) {
+      for (const [k, v] of Object.entries(report.kinds)) console.log(`${k.padEnd(9)} ${String(v.count).padStart(6)}  ${v.samples.join(", ")}`);
+      if (report.units?.length) console.log(`workspace units: ${report.units.join(", ")}`);
+      if (report.sharedPaths?.count) console.log(`shared paths (${report.sharedPaths.count}): ${report.sharedPaths.samples.map(({ path: path2 }) => path2).join(", ")}`);
+      for (const { root: root2, dependents } of report.sharedPackages ?? [])
+        console.log(`shared package: ${root2} (depended on by ${dependents.join(", ")})`);
+      for (const w of report.warnings) console.log(`warning: ${w}`);
+      if (!report.warnings.length) console.log("no warnings");
+    }
+  }
+  process.exit(report.errors.length ? 1 : 0);
+}
+var isStringArray, LOOKS_LIKE_TEST;
+var init_check_config = __esm({
+  "scripts/review/check-config.ts"() {
+    "use strict";
+    init_config();
+    init_depth();
+    init_paths();
+    init_path_rules();
+    init_review_rules();
+    init_run_context();
+    init_settled();
+    init_runners();
+    init_shared_paths();
+    init_scope();
+    init_workspaces();
+    isStringArray = (x2) => Array.isArray(x2) && x2.every((v) => typeof v === "string");
+    LOOKS_LIKE_TEST = /(^|\/)(fixtures?|mocks?|__mocks__|testdata|testing|test-utils|test-helpers)(\/|$)|(^|[/._-])(test|spec)s?([._-]|\.\w+$)/i;
+  }
+});
+
+// scripts/review/trace-check.ts
+var trace_check_exports = {};
+__export(trace_check_exports, {
+  INLINE_REASON_FLAG: () => INLINE_REASON_FLAG,
+  RULES: () => RULES,
+  blindParaphrase: () => blindParaphrase,
+  blindPlan: () => blindPlan,
+  checkTrace: () => checkTrace,
+  inlineReasons: () => inlineReasons,
+  main: () => main21,
+  noPolling: () => noPolling,
+  outsideWorkspace: () => outsideWorkspace,
+  printed: () => printed,
+  programOf: () => programOf,
+  readTrace: () => readTrace,
+  shellCommands: () => shellCommands,
+  shellPayload: () => shellPayload,
+  specModes: () => specModes,
+  specOf: () => specOf,
+  specsOf: () => specsOf,
+  subagentPlan: () => subagentPlan,
+  subagentStages: () => subagentStages,
+  testPath: () => testPath,
+  traceOf: () => traceOf,
+  workerLifecycle: () => workerLifecycle
+});
+import { realpathSync as realpathSync6 } from "node:fs";
+import { basename as basename5, isAbsolute as isAbsolute4, join as join37, resolve as resolve6 } from "node:path";
+function readsOf({ words, reads }) {
+  const { program, args } = programOf(words);
+  const plain7 = [];
+  for (let i2 = 0; i2 < args.length; i2++) {
+    if (args[i2] === "--") {
+      plain7.push(...args.slice(i2 + 1));
+      break;
+    }
+    if (args[i2].startsWith("-")) {
+      if (VALUE_FLAGS.has(args[i2]) || args[i2] === "-n" && (program === "head" || program === "tail")) i2++;
+    } else plain7.push(args[i2]);
+  }
+  if (program === "git") {
+    const [sub, ...rest] = plain7;
+    if (sub === "show" || sub === "cat-file") return [...reads, ...rest.flatMap((a2) => /^[^:\s]*:(.+)$/.exec(a2)?.[1] ?? [])];
+    const dashes = args.indexOf("--");
+    const read2 = (path2) => !/^:(?:[!^]|\([^)]*\bexclude\b[^)]*\))/.test(path2);
+    return [...reads, ...dashes >= 0 && ["diff", "log", "grep"].includes(sub) ? args.slice(dashes + 1).filter(read2) : []];
+  }
+  if (!READERS.has(program)) return reads;
+  return [...reads, ...PATTERN_FIRST.has(program) ? plain7.slice(1) : plain7];
+}
+function printf([format = "", ...args]) {
+  let out = "";
+  let next2 = 0;
+  do {
+    const start = next2;
+    out += unescape2(format).replace(/%[-+ #0]*\d*(?:\.\d*)?([a-zA-Z%])/g, (_2, kind) => {
+      if (kind === "%") return "%";
+      const arg = args[next2++] ?? "";
+      return kind === "b" ? unescape2(arg) : arg;
+    });
+    if (next2 === start) break;
+  } while (next2 < args.length);
+  return out;
+}
+function shellPayload(line, file) {
+  return shellCommands(line).filter((cmd) => writesOf(cmd).some((p3) => basename5(p3) === file)).map((cmd) => {
+    if (cmd.heredocs?.length) return cmd.heredocs.join("\n");
+    const { program, args } = programOf(cmd.words);
+    if (program === "printf") return printf(args[0] === "--" ? args.slice(1) : args);
+    if (program === "echo") {
+      const flags = args.filter((a2) => /^-[neE]+$/.test(a2)).join("");
+      const text4 = args.filter((a2) => !/^-[neE]+$/.test(a2)).join(" ");
+      return flags.includes("e") ? unescape2(text4) : text4;
+    }
+    return "";
+  }).join("\n");
+}
+function targetOf2(path2, cwd) {
+  const home = /^(?:\$HOME|\$\{HOME\})(?=\/|$)/.exec(path2);
+  if (home) return `~${path2.slice(home[0].length)}`;
+  if (path2.startsWith("~")) return path2;
+  if (isAbsolute4(path2)) return resolve6(path2);
+  if (!cwd || path2.includes("$")) return path2;
+  return cwd.startsWith("~") ? `${cwd}/${path2}` : resolve6(cwd, path2);
+}
+function toolCall(e, stream2, root, cwd) {
+  const name = e.name ?? "";
+  const input = e.input;
+  const command = shellLine(input);
+  const reads = [];
+  const writes = [];
+  const targets = [];
+  const logged = e.cwd ?? stream2.cwd ?? cwd;
+  const workdir = input && typeof input === "object" && typeof input.workdir === "string" ? input.workdir : void 0;
+  const at3 = workdir === void 0 ? logged : targetOf2(workdir, logged);
+  if (command !== void 0) {
+    let dir = at3;
+    for (const c3 of shellCommands(command)) {
+      reads.push(...readsOf(c3));
+      const written = writesOf(c3);
+      writes.push(...written);
+      targets.push(...written.map((p3) => targetOf2(p3, dir)));
+      const { program, args } = programOf(c3.words);
+      if (program === "cd") {
+        const arg = args.find((a2) => a2 === "-" || !a2.startsWith("-")) ?? "~";
+        const to = arg === "-" ? "" : targetOf2(arg, dir);
+        dir = isAbsolute4(to) || to.startsWith("~") ? to : void 0;
+      }
+    }
+  }
+  const files = [];
+  if (typeof input === "string") files.push(...patchFiles(input));
+  else if (input && typeof input === "object") {
+    const path2 = input.file_path ?? input.notebook_path;
+    if (typeof path2 === "string" && name === "Read") reads.push(path2);
+    if (typeof path2 === "string" && /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(name)) files.push(path2);
+    if (name === "Grep" && typeof input.path === "string") reads.push(input.path);
+    if (typeof input.input === "string") files.push(...patchFiles(input.input));
+  }
+  writes.push(...files);
+  targets.push(...files.map((p3) => targetOf2(p3, at3)));
+  const local = (p3) => {
+    const path2 = root && p3.startsWith(`${root}/`) ? p3.slice(root.length + 1) : p3;
+    return path2.replace(/^(\.\/)+/, "");
+  };
+  return {
+    ts: e.ts,
+    log: stream2.id,
+    worker: !!stream2.subagent,
+    name,
+    input: e.text,
+    ...e.hash !== void 0 && { hash: e.hash },
+    ...command !== void 0 && { command },
+    ...e.result !== void 0 && { result: e.result },
+    reads: reads.map(local),
+    writes: writes.map(local),
+    targets,
+    spawn: /^(Task|Agent|spawn_agent)$/.test(name)
+  };
+}
+function traceOf(slices, root, cwd) {
+  const calls = slices.flatMap(({ stream: stream2, events, stage: launched2 }) => {
+    let stage = launched2;
+    return events.flatMap((e) => {
+      if (e.kind !== "call") return [];
+      const call = toolCall(e, stream2, root, cwd);
+      if (launched2) stage = claimedStage(call.command ?? "", void 0, printed(call.result))?.stage ?? stage;
+      return [{ ...call, ...stage ? { stage } : {} }];
+    });
+  });
+  return {
+    calls: calls.sort((a2, b3) => a2.ts < b3.ts ? -1 : a2.ts > b3.ts ? 1 : 0),
+    logs: slices.map(({ stream: stream2, events }) => ({ id: stream2.id, worker: !!stream2.subagent, end: events.reduce((end, e) => e.ts > end ? e.ts : end, "") }))
+  };
+}
+function readTrace(streams, pr, root, run3, cwd) {
+  const review = reviewSlices(streams, pr, run3?.createdAt, run3);
+  return review ? traceOf(review.slices, root, cwd) : null;
+}
+function printed(result) {
+  if (!result) return "";
+  const open = /^\s*\{\s*"output"\s*:\s*"/.exec(result);
+  if (!open) return result;
+  try {
+    const value2 = JSON.parse(result);
+    if (typeof value2.output === "string") return value2.output;
+  } catch {
+  }
+  return jsString(result, open[0].length - 1, true) ?? result;
+}
+function specOf(c3) {
+  return specsOf(c3).at(-1);
+}
+function specsOf(c3) {
+  if (c3.worker) return [];
+  const out = printed(c3.result);
+  const named = STAGE_SPEC.exec(c3.command ?? "")?.[1];
+  if (named) return [specIn(named, out)];
+  return out.split("\n").flatMap((line) => claimedStages(c3.command ?? "", void 0, line).map(({ stage }) => specIn(stage, line)));
+}
+function specIn(stage, out) {
+  const mode = (/"execution"\s*:\s*\{[^{}]*?"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? /"mode"\s*:\s*"(subagent|inline)"/.exec(out) ?? new RegExp(`^${stage}: (subagent|inline) \\(`, "m").exec(out))?.[1];
+  const blind = /"paraphrase"\s*:\s*\{\s*"blind"\s*:\s*(true|false)/.exec(out)?.[1];
+  return { stage, ...mode && { mode }, ...blind && { blind: blind === "true" } };
+}
+function blindPlan(trace, isTest = testPath()) {
+  const planned = trace.calls.findIndex((c3) => c3.writes.some((p3) => basename5(p3) === "plan.md") || !c3.worker && STAGE_STEP.exec(c3.command ?? "")?.slice(1, 3).join(" ") === "done plan" || // Only a submission whose reply says it completed plan: a refusal or a usage error left the plan unwritten.
+  !c3.worker && PLAN_SUBMITTED.test(c3.command ?? "") && /"submitted":\s*"plan"/.test(c3.result ?? ""));
+  const before = planned < 0 ? trace.calls : trace.calls.slice(0, planned);
+  let claimed2;
+  return before.flatMap((c3) => {
+    if (!c3.worker) {
+      const begun = STAGE_STEP.exec(c3.command ?? "");
+      claimed2 = c3.stage ?? (begun?.[1] === "begin" ? begun[2] : void 0) ?? claimedStage(c3.command ?? "", void 0, printed(c3.result))?.stage ?? claimed2;
+    }
+    const during = c3.worker || !claimed2 || claimed2 === "plan" ? "" : ` while ${claimed2} was claimed${claimed2 === "explain" ? " (explain keeps tests closed too)" : ""}`;
+    return c3.reads.filter(isTest).map((p3) => violation("blind-plan", c3, `read ${p3}${during} before plan.md was written`));
+  });
+}
+function intentReadsBefore(calls, file = "explain.md") {
+  const written = calls.findIndex((c3) => writesParaphrase(c3, file));
+  const intent = (call) => call.reads.filter((p3) => basename5(p3) === "intent.md").map((path2) => ({ call, path: path2 }));
+  if (written < 0) return calls.flatMap(intent);
+  const writer = calls[written];
+  const readFirst = writer.input.indexOf("intent.md") >= 0 && writer.input.indexOf("intent.md") < writer.input.indexOf(file);
+  return [...calls.slice(0, written).flatMap(intent), ...readFirst ? intent(writer) : []];
+}
+function blindParaphrase(trace) {
+  const mode = specModes(trace).explain;
+  if (mode === "inline") {
+    if (trace.calls.some((c3) => !c3.worker && EXPLAIN_SKIPPED.test(c3.command ?? ""))) return [];
+    if (trace.calls.some((c3) => specsOf(c3).some((spec2) => spec2.stage === "explain" && spec2.blind === false))) return [];
+    const explainLogs = new Set(trace.calls.filter((c3) => !c3.worker && (c3.stage === "explain" || specsOf(c3).some((spec2) => spec2.stage === "explain"))).map((c3) => c3.log));
+    return intentReadsBefore(trace.calls.filter((c3) => !c3.worker && explainLogs.has(c3.log))).map(({ call, path: path2 }) => violation("blind-paraphrase", call, `explain ran inline, and the coordinator read ${path2} before writing "What the diff does" to explain.md`));
+  }
+  if (mode !== "subagent") return [];
+  const explainer = (c3) => c3.worker && (c3.reads.some((p3) => p3.endsWith(EXPLAIN_SKILL)) || c3.writes.some((p3) => basename5(p3) === "explain.md"));
+  return [...new Set(trace.calls.filter(explainer).map((c3) => c3.log))].flatMap((log2) => intentReadsBefore(trace.calls.filter((c3) => c3.log === log2)).map(({ call, path: path2 }) => violation("blind-paraphrase", call, `the explainer read ${path2} before writing "What the diff does" to explain.md`)));
+}
+function specModes(trace) {
+  const out = {};
+  for (const spec2 of trace.calls.flatMap(specsOf)) {
+    const stage = SUBAGENT_STAGES2.find((s) => s === spec2.stage);
+    if (stage && spec2.mode && out[stage] !== "subagent") out[stage] = spec2.mode;
+  }
+  return out;
+}
+function subagentPlan(trace) {
+  const modes = specModes(trace);
+  return SUBAGENT_STAGES2.filter((stage) => modes[stage] === "subagent");
+}
+function inlineReasons(trace) {
+  const out = /* @__PURE__ */ new Map();
+  const cli = (w) => !!w && (basename5(w) === "reviewkit" || /^\$\{?[A-Za-z_]\w*\}?$/.test(w));
+  for (const c3 of trace.calls) {
+    if (c3.worker || c3.command === void 0) continue;
+    for (const { words } of shellCommands(c3.command)) {
+      const at3 = words.findIndex((w, i2) => cli(words[i2 - 1]) && w === "submit");
+      if (at3 < 0) continue;
+      const [run3, stage] = words.slice(at3 + 1, at3 + 3);
+      if (!/^\d+-\d+$/.test(run3 ?? "") || !stage) continue;
+      for (let i2 = at3; i2 < words.length; i2++) {
+        const reason = words[i2] === INLINE_REASON_FLAG ? words[i2 + 1] : words[i2].startsWith(`${INLINE_REASON_FLAG}=`) ? words[i2].slice(INLINE_REASON_FLAG.length + 1) : void 0;
+        if (reason?.trim()) out.set(stage, reason.trim());
+      }
+    }
+  }
+  return out;
+}
+function subagentStages(trace) {
+  const out = [];
+  const reasons = inlineReasons(trace);
+  for (const stage of subagentPlan(trace)) {
+    const file = OUTPUT[stage];
+    const skill = `skills/review-${stage}/SKILL.md`;
+    const does = (c3) => c3.reads.some((p3) => p3.endsWith(skill)) || c3.writes.some((p3) => basename5(p3) === file);
+    const spec2 = trace.calls.find((c3) => specsOf(c3).some((s) => s.stage === stage && s.mode === "subagent"));
+    const workers = new Set(trace.calls.filter((c3) => c3.worker && does(c3)).map((c3) => c3.log));
+    const reason = reasons.get(stage);
+    if (!workers.size && reason) {
+      out.push(violation("subagents", spec2, `${stage}'s spec said subagent, but it ran inline; the coordinator said why: "${reason}"`));
+      continue;
+    }
+    const skipped = stage === "second-explain" && trace.calls.some((c3) => !c3.worker && /: second-explain skipped \(run /.test(printed(c3.result)));
+    if (!workers.size && !skipped) out.push(violation("subagents", spec2, `${stage}'s spec said subagent, but no subagent ran it`));
+    for (const c3 of trace.calls) if (!c3.worker && does(c3)) out.push(violation("subagents", c3, `the coordinator did ${stage}'s work itself`));
+    const output = (p3) => basename5(p3) === file || stage === "nearby" && /(^|\/)issues\/[^/]+\.md$/.test(p3);
+    for (const log2 of trace.logs.filter(({ id }) => workers.has(id))) {
+      for (const c3 of trace.calls) {
+        if (c3.worker || c3.ts >= log2.end) continue;
+        for (const p3 of c3.reads.filter(output)) out.push(violation("subagents", c3, `the coordinator read ${p3} before the ${stage} subagent finished`));
+      }
+    }
+  }
+  return out;
+}
+function secondParaphrase(trace) {
+  const file = OUTPUT["second-explain"];
+  const workers = new Set(trace.calls.filter((c3) => c3.worker && (c3.reads.some((p3) => p3.endsWith("skills/review-second-explain/SKILL.md")) || c3.writes.some((p3) => basename5(p3) === file))).map((c3) => c3.log));
+  return [...workers].flatMap((log2) => intentReadsBefore(trace.calls.filter((c3) => c3.log === log2), file).map(({ call, path: path2 }) => violation("blind-paraphrase", call, `the second explainer read ${path2} before writing "What the diff does" to ${file}`)));
+}
+function noPolling(trace) {
+  const out = [];
+  const last = /* @__PURE__ */ new Map();
+  for (const c3 of trace.calls) {
+    if (c3.worker) continue;
+    const programs = shellCommands(c3.command ?? "").map(({ words }) => programOf(words).program);
+    const waits = programs.filter((p3) => p3 === "sleep" || p3 === "watch");
+    if (waits.length) out.push(violation("no-polling", c3, `${waits[0]} in the coordinator: ${c3.command}`));
+    if (/^wait/.test(c3.name)) continue;
+    const key = `${c3.name}\0${c3.hash ?? c3.input}`;
+    const seen = last.get(c3.log);
+    const times = seen?.key === key ? seen.times + 1 : 1;
+    last.set(c3.log, { key, times });
+    if (times === REPEATS) out.push(violation("no-polling", c3, `the same call ${REPEATS} times in a row: ${c3.command ?? `${c3.name} ${c3.reads.join(" ")}`}`));
+  }
+  return out;
+}
+function workerLifecycle(trace) {
+  return trace.calls.flatMap((c3) => {
+    if (!c3.worker) return [];
+    const step = STAGE_STEP.exec(c3.command ?? "");
+    if (step) return [violation("worker-lifecycle", c3, `a subagent ran stage ${step[1]} ${step[2]}`)];
+    const work = WORK_STEP.exec(c3.command ?? "");
+    return work ? [violation("worker-lifecycle", c3, `a subagent ran ${work[1]}${work[2] ? ` ${work[2]}` : ""}`)] : [];
+  });
+}
+function outsideWorkspace(trace, workspace) {
+  const roots = /* @__PURE__ */ new Set([resolve6(workspace)]);
+  try {
+    roots.add(realpathSync6(workspace));
+  } catch {
+  }
+  const inside = (p3) => [...roots].some((r2) => p3 === r2 || p3.startsWith(`${r2}/`));
+  return trace.calls.flatMap((c3) => c3.targets.filter((p3) => (p3.startsWith("~") || isAbsolute4(p3)) && !DEVICE.test(p3) && !inside(p3)).map((p3) => violation("outside-workspace", c3, `${c3.worker ? "a subagent" : "the session"} wrote ${p3}, outside the workspace ${workspace}${c3.command ? `: ${c3.command}` : ""}`)));
+}
+function checkTrace(trace, isTest = testPath(), { planRan = true, workspace } = {}) {
+  return [
+    ...planRan ? blindPlan(trace, isTest) : [],
+    ...blindParaphrase(trace),
+    ...secondParaphrase(trace),
+    ...subagentStages(trace),
+    ...noPolling(trace),
+    ...workerLifecycle(trace),
+    ...workspace ? outsideWorkspace(trace, workspace) : []
+  ].sort((a2, b3) => a2.ts < b3.ts ? -1 : a2.ts > b3.ts ? 1 : 0);
+}
+function main21({ positionals, values: values2 }) {
+  if (positionals.length !== 1) usageError("usage: reviewkit check trace <run> [--json]");
+  const { db, run: run3, root } = openRun(positionals[0]);
+  let planRan;
+  try {
+    planRan = stagesOf(db, run3.key).find((row) => row.stage === "plan")?.state !== "skipped";
+  } finally {
+    db.close();
+  }
+  const workspace = launched(run3) ? join37(root, run3.workspace) : void 0;
+  const trace = readTrace(readStreams(root, run3), stemOf(run3), root, run3, workspace ?? root);
+  if (!trace) throw new Error(`no session logs found for run ${run3.id}. check trace reads the Claude Code and Codex logs that \`reviewkit status <run> --verbose\` reads.`);
+  const violations = checkTrace(trace, testPath(projectConfigOf(run3)), { planRan, workspace });
+  const workers = trace.logs.filter((l2) => l2.worker).length;
+  const subagents = subagentPlan(trace);
+  const inline = Object.entries(specModes(trace)).flatMap(([stage, mode]) => mode === "inline" ? [stage] : []);
+  if (values2.json) {
+    console.log(JSON.stringify({ run: run3.id, state: run3.state, calls: trace.calls.length, logs: { coordinator: trace.logs.length - workers, subagents: workers }, subagentStages: subagents, inlineStages: inline, violations }, null, 2));
+  } else {
+    if (run3.state !== "finished") console.log(`Run ${run3.id} is ${run3.state}; its logs may be incomplete.`);
+    console.log(`Run ${run3.id}: ${trace.calls.length} tool calls in ${trace.logs.length} log${trace.logs.length === 1 ? "" : "s"} (${trace.logs.length - workers} coordinator, ${workers} subagent).`);
+    console.log(`Subagent stages checked: ${subagents.join(", ") || "none (no stage spec said subagent)"}.`);
+    if (inline.length) console.log(`Inline by their spec: ${inline.join(", ")}.${inline.includes("explain") ? " Explain checked for a blind paraphrase in the coordinator." : ""}`);
+    if (!violations.length) console.log("No violations.");
+    else {
+      console.log(`${violations.length} violation${violations.length === 1 ? "" : "s"}:`);
+      for (const v of violations) console.log(`  ${v.rule}  ${v.ts}  ${v.log}
+    ${v.detail}`);
+    }
+  }
+  if (violations.length) process.exitCode = 1;
+}
+var RULES, READERS, PATTERN_FIRST, VALUE_FLAGS, unescape2, STAGE_STEP, STAGE_SPEC, WORK_STEP, PLAN_SUBMITTED, violation, testPath, SUBAGENT_STAGES2, EXPLAIN_SKILL, writesParaphrase, EXPLAIN_SKIPPED, INLINE_REASON_FLAG, REPEATS, DEVICE;
+var init_trace_check = __esm({
+  "scripts/review/trace-check.ts"() {
+    "use strict";
+    init_args();
+    init_paths();
+    init_run_context();
+    init_runs();
+    init_logs();
+    init_shell();
+    init_attribution();
+    init_run_records();
+    RULES = ["blind-plan", "blind-paraphrase", "subagents", "no-polling", "worker-lifecycle", "outside-workspace"];
+    READERS = /* @__PURE__ */ new Set(["cat", "head", "tail", "less", "more", "nl", "bat", "wc", "sed", "awk", "grep", "egrep", "rg", "jq", "diff", "strings"]);
+    PATTERN_FIRST = /* @__PURE__ */ new Set(["sed", "awk", "grep", "egrep", "rg", "jq"]);
+    VALUE_FLAGS = /* @__PURE__ */ new Set(["-g", "--glob", "--iglob", "--include", "--exclude", "--exclude-dir", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count", "-c", "--bytes", "--lines"]);
+    unescape2 = (text4) => text4.replace(/\\([nt\\])/g, (_2, c3) => c3 === "n" ? "\n" : c3 === "t" ? "	" : "\\");
+    STAGE_STEP = new RegExp(String.raw`${CLI}\s+stage\s+(begin|done|fail)\s+\d+-\d+\s+([a-z-]+)`);
+    STAGE_SPEC = new RegExp(String.raw`${CLI}\s+stage\s+spec\s+\d+-\d+\s+([a-z-]+)`);
+    WORK_STEP = new RegExp(String.raw`${CLI}\s+(work|submit)\s+\d+-\d+(?:\s+([a-z][a-z-]*))?`);
+    PLAN_SUBMITTED = new RegExp(String.raw`${CLI}\s+submit\s+\d+-\d+\s+plan\b`);
+    violation = (rule, c3, detail) => ({ rule, ts: c3.ts, log: c3.log, detail });
+    testPath = (cfg) => (path2) => basename5(path2) === "tests.diff" || !isAbsolute4(path2) && classifyPath(path2, cfg) === "test";
+    SUBAGENT_STAGES2 = ["explain", "nearby", "second-explain"];
+    EXPLAIN_SKILL = "skills/review-explain/SKILL.md";
+    writesParaphrase = (c3, file) => c3.writes.some((p3) => basename5(p3) === file) && (hasParaphrase(c3.command === void 0 ? c3.input : shellPayload(c3.command, file)) || c3.command !== void 0 && patchFiles(c3.input).some((p3) => basename5(p3) === file) && hasParaphrase(unescapeLines(c3.input)));
+    EXPLAIN_SKIPPED = new RegExp(String.raw`${CLI}\s+stage\s+skip\s+\d+-\d+\s+explain\b`);
+    INLINE_REASON_FLAG = "--inline-reason";
+    REPEATS = 3;
+    DEVICE = /^\/dev\/(?:null|stdout|stderr|tty|fd\/\d+)$/;
   }
 });
 
@@ -41290,8 +41437,8 @@ function main22({ positionals, values: values2 }) {
     mutation = mutationStage(run3).run;
     if (profileOf(run3).alwaysConfirms && run3.waitingFor === "confirmation") throw new Error(`run ${id} is awaiting Ultra confirmation`);
     excludedFiles = new Set(run3.config?.exclude?.files);
-    if (run3.mode === "headless") {
-      console.error("reviewkit revert-check: headless Phase A does not execute PR code");
+    if (launched(run3)) {
+      console.error(`reviewkit revert-check: ${run3.mode === "headless" ? "headless Phase A" : "a review ReviewKit runs"} does not execute PR code`);
       process.exit(1);
     }
     if (kindOf(run3.target) === "uncommitted") {
@@ -45121,7 +45268,7 @@ __export(prepare_exports, {
   takeLock: () => takeLock
 });
 import { spawnSync as spawnSync7 } from "node:child_process";
-import { closeSync as closeSync3, existsSync as existsSync32, mkdirSync as mkdirSync10, openSync as openSync3, readFileSync as readFileSync37, rmSync as rmSync11, writeFileSync as writeFileSync15 } from "node:fs";
+import { closeSync as closeSync4, existsSync as existsSync32, mkdirSync as mkdirSync10, openSync as openSync4, readFileSync as readFileSync37, rmSync as rmSync11, writeFileSync as writeFileSync15 } from "node:fs";
 import { tmpdir as tmpdir6 } from "node:os";
 import { join as join47 } from "node:path";
 function installerCodeSettings(manager, config) {
@@ -45181,7 +45328,7 @@ function main25({ positionals, values: values2 }) {
   const { db, run: run3 } = openRun(positionals[0]);
   try {
     if (run3.state !== "active") throw new Error(`run ${run3.id} is ${run3.state}`);
-    if (run3.mode === "headless" || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not prepare or execute PR code");
+    if (launched(run3) || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error(`${run3.mode === "headless" ? "headless Phase A" : "a review ReviewKit runs"} does not prepare or execute PR code`);
     if (run3.waitingFor === "confirmation") throw new Error(`run ${run3.id} is awaiting confirmation`);
     const ws = join47(run3.root, run3.workspace);
     const lock = join47(ws, "prepare.lock");
@@ -45223,7 +45370,7 @@ function main25({ positionals, values: values2 }) {
         if (values2.install && !result.installed && result.plan.blocked) {
           result.limitations.push(`Dependency installation refused: ${result.plan.blocked}. Inspect that file, then install yourself if you trust it.`);
         } else if (values2.install && !result.installed) {
-          const log2 = openSync3(join47(ws, "prepare-install.log"), "w", 384);
+          const log2 = openSync4(join47(ws, "prepare-install.log"), "w", 384);
           try {
             const installStarted = (/* @__PURE__ */ new Date()).toISOString();
             const installed2 = spawnSync7(result.plan.manager, result.plan.install, { cwd: path2, stdio: ["ignore", log2, log2], timeout: 3e5 });
@@ -45231,7 +45378,7 @@ function main25({ positionals, values: values2 }) {
             timing.spans.push({ name: "prepare/install", startedAt: installStarted, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome: result.installed ? null : "failed" });
             if (!result.installed) result.limitations.push(`Dependency installation failed (${installed2.error?.message ?? `exit ${installed2.status}`}); see prepare-install.log.`);
           } finally {
-            closeSync3(log2);
+            closeSync4(log2);
           }
         }
         if (!result.installed && !result.plan.blocked) result.limitations.push("Dependencies are not installed; rerun prepare with --install after selecting worktree preparation.");
@@ -45254,6 +45401,7 @@ var init_prepare = __esm({
     init_args();
     init_proc();
     init_run_context();
+    init_run_records();
     init_cleanup();
     init_package_manager();
     init_timings();
@@ -45649,6 +45797,13 @@ var init_cli = __esm({
         row: END_ROW,
         load: async () => ({ main: (await Promise.resolve().then(() => (init_run_start(), run_start_exports))).cancel })
       },
+      drive: {
+        usage: "run drive <run> [--host claude|codex] [--confirm] [--json]",
+        summary: "run a review to its report with your own Claude Code or Codex",
+        audience: "user",
+        options: { host: value, confirm: flag, json: flag },
+        load: async () => ({ main: (await Promise.resolve().then(() => (init_headless(), headless_exports))).drive })
+      },
       finish: {
         usage: "run finish <run>",
         summary: "finish a delivered review that needs nothing more from you",
@@ -45691,7 +45846,7 @@ var init_cli = __esm({
     SEND_ROW = { name: "post|issue", summary: "show what a PR comment or an issue would say; --confirm <token> sends it" };
     COMMANDS = {
       run: {
-        usage: "run <start|cancel|finish> [options]",
+        usage: "run <start|drive|cancel|finish> [options]",
         summary: "start or manage a review run",
         subcommands: RUN_COMMANDS
       },

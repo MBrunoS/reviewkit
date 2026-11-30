@@ -11,6 +11,7 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-1, 
   source/config/docs: 2 files, 3 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive uncommitted-31eedb85d840-1
 --- stderr
 
 
@@ -418,6 +419,7 @@ uncommitted changes (snapshot 9eb47ec941c9) → run uncommitted-9eb47ec941c9-1, 
   source/config/docs: 1 files, 2 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive uncommitted-9eb47ec941c9-1
 --- stderr
 
 
@@ -839,6 +841,7 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-2, 
   source/config/docs: 2 files, 3 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive uncommitted-31eedb85d840-2
 --- stderr
 
 
