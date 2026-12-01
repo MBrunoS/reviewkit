@@ -250,6 +250,7 @@ describe('in scripts/review/ and scripts/tui/, every git and gh call goes throug
     'scripts/review/proc.ts runAsync: execFile(cmd': 'proc.ts itself: git or gh, off the caller',
     'scripts/review/doctor.ts run: execFileSync(file': "doctor's probe runner: whether git, gh and the agent CLIs are installed at all, where a missing program is an answer",
     'scripts/review/doctor.ts runAll: spawnSync(file': "doctor's probe runner for the agents' own auth status commands, which answer on stderr and exit non-zero when signed out (#161)",
+    'scripts/review/auth-path.ts readAuthPath: execFile(host': "the start wizard's bill: the agent's own auth status command, off the TUI's keys (#161)",
     'scripts/review/revert-check.ts step: spawnSync(cmd': 'the install the revert check runs (revertInstall)',
     'scripts/review/revert-check.ts runGroup: spawnSync(inv.cmd': 'a test runner (runners.ts)',
     'scripts/review/mutation-check.ts timedRunner: spawn(cmd': "a test runner, inside timedRunner's `node -e` script",

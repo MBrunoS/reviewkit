@@ -61,7 +61,7 @@ A review ReviewKit runs itself (`review --headless`, `watch`) launches your own 
 - **Your plan, through the signed-in CLI.** If you signed in to Claude Code with a Pro, Max or Ultra plan, or to Codex with a ChatGPT plan, a review counts against that plan's usage limits like any other session.
 - **An API key, billed per token.** `ANTHROPIC_API_KEY` in the environment wins over Claude Code's login; `CODEX_API_KEY` or `OPENAI_API_KEY` does the same for Codex. On Max or Ultra, a key from the Console organization linked to your plan draws from its monthly API credits.
 
-`reviewkit doctor` says which one each installed host would use, before anything starts. It asks the CLI itself (`claude auth status`, `codex login status`) and checks which of those variables are set; ReviewKit never reads, stores or passes your credentials.
+`reviewkit doctor` says which one each installed host would use, and the TUI's start wizard says it for the host a review would run on, on its last step, before anything starts. It asks the CLI itself (`claude auth status`, `codex login status`) and checks which of those variables are set; ReviewKit never reads, stores or passes your credentials.
 
 **Unattended runs, such as CI or a `watch` left running, need an API key.** Consumer plans are for a person using the tool: Anthropic and OpenAI restrict how third-party tools use them, and OpenAI's Codex docs recommend API keys for automation. Read their terms before pointing ReviewKit at your plan:
 
