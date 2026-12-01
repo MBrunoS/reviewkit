@@ -114,6 +114,13 @@ export const RUN_COMMANDS: Record<string, Command> = {
     row: END_ROW,
     load: async () => ({ main: (await import('./run-start')).cancel }),
   },
+  drive: {
+    usage: 'run drive <run> [--host claude|codex] [--confirm] [--take-over] [--json]',
+    summary: 'run a review to its report with your own Claude Code or Codex',
+    audience: 'user',
+    options: { host: value, confirm: flag, 'take-over': flag, json: flag },
+    load: async () => ({ main: (await import('./headless')).drive }),
+  },
   finish: {
     usage: 'run finish <run>',
     summary: 'finish a delivered review that needs nothing more from you',
@@ -167,7 +174,7 @@ const SEND_ROW: HelpRow = { name: 'post|issue', summary: 'show what a PR comment
 
 export const COMMANDS: Record<string, Command | CommandGroup> = {
   run: {
-    usage: 'run <start|cancel|finish> [options]',
+    usage: 'run <start|drive|cancel|finish> [options]',
     summary: 'start or manage a review run',
     subcommands: RUN_COMMANDS,
   },

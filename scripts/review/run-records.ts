@@ -50,6 +50,11 @@ export interface RunConfig {
   escalates?: Escalation
   /** The run's purpose by name (profiles.ts), such as `testing` for a QA run (#59). Absent for a code review. */
   purpose?: RecordedPurpose | (string & {})
+  /**
+   * The host whose agent sessions `run drive` launches for this run (#161).
+   * Set when the launcher first claims it; absent on a run nobody drove.
+   */
+  driver?: Host
   /** `run start --post`: the reviewer asked to post the review. It doesn't keep the run open: the post is a task on the run until it is sent (#158). */
   post?: true
 }
@@ -283,6 +288,14 @@ export function lastActivityAt(db: Db, key: number): string {
       UNION ALL SELECT started_at FROM stages WHERE run = ?
       UNION ALL SELECT ended_at FROM stages WHERE run = ?)`).get(key, key, key, key) as { at: string }).at
 }
+
+/**
+ * Whether ReviewKit launches this run's agent sessions (#161): a headless
+ * draft, or an interactive run `run drive` drives. Nobody is in those
+ * sessions, so they run no PR code, ask nothing, stop at the report and never
+ * finish. Whether the review is an advisory draft is `mode`'s, not this.
+ */
+export const launched = (run: Pick<Run, 'mode' | 'config'>): boolean => run.mode === 'headless' || run.config?.driver !== undefined
 
 export const leaseExpired = (run: Pick<Run, 'headlessLeaseUntil'>) => run.headlessLeaseUntil !== undefined && run.headlessLeaseUntil <= Date.now()
 

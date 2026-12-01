@@ -333,6 +333,22 @@ describe('summarize', () => {
     expect(summary.sessions.claude).toBe(4)
   })
 
+  it('counts a driven interactive run on a commit by its launch prompts, not a `run start` (#161)', () => {
+    const created = '2026-11-10T12:00:00.000Z'
+    const id = 'commit-0123456789ab-1'
+    const session = (stage: string, input: number) => parseClaudeLog(jsonl([
+      prompt(`Run ReviewKit headless Phase A stage ${stage} for existing run ${id} of commit-0123456789ab (created ${created}).\nClaim the stage with: reviewkit work ${id} --host claude --stage ${stage}`, { sessionId: `d-${stage}` }),
+      reply(`reviewkit work ${id} --host claude --stage ${stage}`, { in: input, read: 0, out: 0 }, { sessionId: `d-${stage}` }),
+      reply(`reviewkit submit ${id} ${stage} --attempt a --host claude`, { in: input, read: 0, out: 0 }, { sessionId: `d-${stage}` }),
+    ]), `d-${stage}.jsonl`)
+    const logs = ['audit', 'report'].flatMap((stage, i) => session(stage, i + 1))
+    const driven = { id, mode: 'interactive' as const, config: { driver: 'claude' } as never }
+    const summary = summarize(logs, 'commit-0123456789ab', created, driven)!
+    expect(inputByStage(summary.rows)).toEqual({ audit: 2, report: 4 })
+    // Without a driver, an interactive run starts at `run start`, which these logs don't have.
+    expect(summarize(logs, 'commit-0123456789ab', created, { id, mode: 'interactive', config: undefined } as never)).toBeNull()
+  })
+
   it('splits Standard\'s shared explain and plan session at the claim its explain submit made', () => {
     const created = '2026-11-10T12:00:00.000Z'
     const call = (id: string, command: string, input: number, result: string) => [

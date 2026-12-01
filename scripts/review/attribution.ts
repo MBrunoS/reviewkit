@@ -33,7 +33,8 @@
  * it served at the time (`guardianOwner`).
  */
 import { STAGES as RUN_STAGES } from './runs'
-import type { Run } from './run-records'
+import { launched, type Run } from './run-records'
+import { parseRunIdOf } from './target'
 import { addTokens, CLI, noTokens, RUN_ID, RUN_STEM, STAGE_NAMES, type LogEvent, type LogStream, type Tokens } from './logs'
 import { finishPrompt, HEADLESS_LAUNCH } from './log-reduce'
 
@@ -210,9 +211,12 @@ export interface ReviewSlice {
 export function headlessLaunch(text: string): { run: string; stage?: Stage; created?: string } | undefined {
   const m = HEADLESS_LAUNCH.exec(text)
   if (!m) return undefined
+  // The run must belong to the PR or target the line names.
+  const id = parseRunIdOf(m[2])
+  if (!id || (m[3] !== undefined ? id.pr !== Number(m[3]) : id.target !== m[4])) return undefined
   const stage = STAGES.find((s) => s === m[1] && s !== 'setup' && s !== 'other')
   if (m[1] && !stage) return undefined
-  return { run: m[2], ...(stage ? { stage } : {}), ...(m[4] ? { created: m[4] } : {}) }
+  return { run: m[2], ...(stage ? { stage } : {}), ...(m[5] ? { created: m[5] } : {}) }
 }
 
 /**
@@ -233,7 +237,8 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
   const touchesPr = touches(pr)
   const closesPr = new RegExp(`${CLI}\\s+cleanup\\s+(?:--trim\\s+)?${pr}(?!\\d)`)
   const headlessRun = (e: LogEvent) => (e.kind === 'prompt' ? headlessLaunch(e.text)?.run : undefined)
-  const headless = run?.mode === 'headless'
+  // A run whose sessions ReviewKit launched starts at its launch prompt, not at `run start` (#161).
+  const headless = run !== undefined && launched(run)
   // A launch names its run's creation time (#91): another state database's run with the
   // same id in the same workspace, such as an earlier failed attempt, has its own.
   const launchesHeadless = (e: LogEvent) => {

@@ -28,7 +28,7 @@ Everything lands in one short report for the reviewer, who decides.
 
 Everything a run needs is on disk in its folder, `.review/pr-<N>/runs/<seq>/`, and the run's record says where it stands.
 
-Until ReviewKit runs every target itself from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)), only PR reviews run: commits, ranges, uncommitted work, the hand-off and QA mode don't.
+Until ReviewKit runs every target itself from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)), a commit, a range or uncommitted work runs from the command line: `reviewkit run start --commit <rev>` (or `--range`, `--uncommitted`) sets the run up, and `reviewkit run drive <run>` runs it to its report with your own Claude Code or Codex. The hand-off and QA mode don't run yet: a launched session runs no PR code.
 
 ## Review depth and budget
 

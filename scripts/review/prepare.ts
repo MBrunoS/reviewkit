@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { usageError, type Args } from './args'
 import { git as runGit } from './proc'
 import { openRun } from './run-context'
+import { launched } from './run-records'
 import { APP_WORKTREE_PREFIX, worktreeOwner } from './cleanup'
 import { detectPackageManager, LOCKFILES, lockedInstall } from './package-manager'
 import { recordSpans, SpanLog } from './timings'
@@ -89,7 +90,7 @@ export function main({ positionals, values }: Args): void {
   const { db, run } = openRun(positionals[0])
   try {
     if (run.state !== 'active') throw new Error(`run ${run.id} is ${run.state}`)
-    if (run.mode === 'headless' || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error('headless Phase A does not prepare or execute PR code')
+    if (launched(run) || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error(`${run.mode === 'headless' ? 'headless Phase A' : 'a review ReviewKit runs'} does not prepare or execute PR code`)
     if (run.waitingFor === 'confirmation') throw new Error(`run ${run.id} is awaiting confirmation`)
     const ws = join(run.root, run.workspace)
     const lock = join(ws, 'prepare.lock')

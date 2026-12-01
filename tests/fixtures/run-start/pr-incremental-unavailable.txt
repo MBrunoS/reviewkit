@@ -10,6 +10,7 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
   source/config/docs: 1 files, 2 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive 7-1
 --- stderr
 No compatible completed review was found. Reviewing from the PR merge base.
 
@@ -25,6 +26,7 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   source/config/docs: 1 files, 4 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive 7-2
 --- stderr
 The last completed review (run 7-1) has no saved report. Reviewing from the PR merge base.
 

@@ -14,7 +14,7 @@ import { keptCommands, waitingMessage } from '../../../scripts/review/process-gr
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
 import { ACTIONS, countOf } from '../../../scripts/tui/screens/ReportBrowser'
 import { RUN_ACTIONS } from '../../../scripts/tui/run-commands'
-import { initialRun, openSource, type SendRequest } from '../../../scripts/tui/source'
+import { initialRun, openSource, progressOf, type SendRequest } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
 import { makeRepo, seedActive, seedRun } from './seed'
 
@@ -434,5 +434,18 @@ describe('a delivered run, as the source reads it (#153)', () => {
     const { active, targets } = read()
     expect(active[0]).toMatchObject({ id: '7-1', deliveredAt: expect.any(String), waitingFor: 'reviewer', waitingReason: '2 issue drafts' })
     expect(targets.find((t) => t.pr === 8)?.runs[0]).toMatchObject({ state: 'abandoned', disposition: 'stale' })
+  })
+})
+
+describe('a run nothing runs yet, as the source reads it (#161)', () => {
+  it('is unclaimed once set up, and no longer once `run drive` holds it, before its first stage begins', async () => {
+    const { claimDrive } = await import('../../../scripts/review/run-lifecycle')
+    const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root)
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    try {
+      expect(progressOf(db, getRun(db, run.repo, run.id)!, null, true).unclaimed).toBe(true)
+      const driven = claimDrive(db, run.repo, run.id, 'claude', 'drive-1')
+      expect(progressOf(db, driven, null, true).unclaimed).toBeUndefined()
+    } finally { db.close() }
   })
 })

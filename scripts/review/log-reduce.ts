@@ -91,8 +91,12 @@ export function callResult(call: { text: string; input?: unknown }, text: string
 
 // ---- prompts ----
 
-/** A headless launch prompt's first line (attribution.ts `headlessLaunch`). */
-export const HEADLESS_LAUNCH = /^Run ReviewKit headless Phase A (?:stage ([a-z]+) )?for existing run ((\d+)-\d+) of PR #\3(?: \(created ([^)\s]+)\))?\./
+/**
+ * A launch prompt's first line (attribution.ts `headlessLaunch`): the stage,
+ * the run, then `PR #N` or, for another target (#161), its key, and the run's
+ * creation time. Whether the run belongs to that PR or target is checked there.
+ */
+export const HEADLESS_LAUNCH = /^Run ReviewKit headless Phase A (?:stage ([a-z-]+) )?for existing run ([a-z0-9-]+?-\d+) of (?:PR #(\d+)|([a-z]+(?:-[0-9a-f]+)+))(?: \(created ([^)\s]+)\))?\./
 
 /** A Phase B prompt for `pr`: `/review-pr N --finish`, as Claude Code logs a slash command too (`<command-name>/review-pr</command-name>\n<command-args>7 --finish</command-args>`). */
 export const finishPrompt = (pr: number | string) => new RegExp(`review(?:-pr)?\\b[\\s\\S]{0,60}?\\b${pr}(?!\\d)[^\\n]{0,40}?--finish`)
