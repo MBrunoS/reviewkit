@@ -146,7 +146,7 @@ reviewkit review 123 --headless --host codex
 reviewkit watch --label agent-review --author 'my-agent[bot]' --host codex
 ```
 
-Use `--host claude` for Claude Code. With no host specified, ReviewKit picks Claude Code if it's on PATH and Codex otherwise. The chosen agent uses its existing login or API key. Its account or API project pays for model usage. GitHub authentication comes from `gh`. Use `--lite`, `--standard`, `--deep` or `--ultra` to select the review level and `--head <sha>` to require a particular PR head.
+Use `--host claude` for Claude Code. With no host specified, ReviewKit picks Claude Code if it's on PATH and Codex otherwise. The chosen agent uses its existing login or API key. Its account or API project pays for model usage. A plan login (Claude Pro or Max, a ChatGPT plan) is only for reviews a person starts: `watch`, and `review --headless` in CI (when `CI` or another CI service's variable is set), refuse to start without an API key in the environment (`ANTHROPIC_API_KEY`, or Bedrock or Vertex, for Claude; `CODEX_API_KEY` or `OPENAI_API_KEY` for Codex). ReviewKit never passes a plan token such as `CLAUDE_CODE_OAUTH_TOKEN` to the agent. GitHub authentication comes from `gh`. Use `--lite`, `--standard`, `--deep` or `--ultra` to select the review level and `--head <sha>` to require a particular PR head.
 
 Headless Phase A reads the diff and tests, then saves `report.md` and a validated `review.json` with `phase: draft` and `mode: headless`. It skips test execution, the local app and the hand-off. These artifacts are advisory AI evidence only. They can inform a gate but never count as a human review. The draft waits for you to read it: `reviewkit run finish <run>` or F in `reviewkit ui` finishes it, and a week later (`retention.unfinishedDays`) the next start or `reviewkit cleanup` does. Its final review keeps `mode: headless`, with no `confirmedBy`, since no person confirmed it.
 
@@ -158,7 +158,7 @@ A new head of a PR that a person has finished reviewing gets an incremental revi
 
 #### GitHub Actions
 
-The composite action runs on a trusted checkout with a preinstalled, authenticated agent. It uploads the two review files when available. It also shows the report on the workflow run's summary page, without the `Usage:` line; set the `summary` input to `'false'` to turn that off. Deduplication uses the checkout’s shared SQLite state, so separate fresh runners have separate review histories. Use a read-only GitHub token and a dedicated model credential. Start with a maintainer-triggered workflow for trusted PRs. Keep the PR head out of the runner's checkout and use a pinned ReviewKit action revision.
+The composite action runs on a trusted checkout with a preinstalled agent and its API key in the environment, as below: in CI, a plan login is refused. It uploads the two review files when available. It also shows the report on the workflow run's summary page, without the `Usage:` line; set the `summary` input to `'false'` to turn that off. Deduplication uses the checkout’s shared SQLite state, so separate fresh runners have separate review histories. Use a read-only GitHub token and a dedicated model credential. Start with a maintainer-triggered workflow for trusted PRs. Keep the PR head out of the runner's checkout and use a pinned ReviewKit action revision.
 
 ```yaml
 name: Advisory PR review
