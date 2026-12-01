@@ -19,7 +19,7 @@ import {
   purposeFor, purposeOptions, purposeText, rangeProblem, revProblem, targetText,
   type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
-import type { PreviewInput, StartPreview, Starter } from '../start-preview'
+import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview'
 import type { Targets } from '../targets'
 import { ACCENT, C, GLYPH, MUTED, PLAIN, TONE, TONE_GLYPH } from '../theme'
 import { HELP, KeyHelp } from '../components/Help'
@@ -109,6 +109,12 @@ export function StartWizard({ starter, width, height, onBack }: {
   /** The last row the whole command can scroll to, from its last draw. */
   const lastRow = useRef(0)
   useEffect(() => () => abort.current.abort(), [])
+
+  /** Which bill the review would use, read once in the background (#161). */
+  const [bill, setBill] = useState<Bill>()
+  useEffect(() => {
+    starter.bill?.(abort.current.signal).then((read) => { if (read && !abort.current.signal.aborted) setBill(read) }, () => {})
+  }, [])
 
   const remember = (input: PreviewInput, entry: Previewed) => setPreviews((all) => ({ ...all, [keyOf(input)]: entry }))
 
@@ -439,6 +445,13 @@ export function StartWizard({ starter, width, height, onBack }: {
   if (step === 'confirm' && !showCommand && target && !compact) {
     info.unshift({ label: 'Target', text: truncate(targetText(target), W - CARD) }, { label: 'Purpose', text: purposeText(purpose) })
     if (!info.some((line) => line.label === 'Level')) info.push({ label: 'Level', text: levelText(level) })
+    // Who pays, before anything starts: the plan, or an API key billed per token (#161).
+    if (bill) {
+      info.push({
+        label: 'Bill', text: truncate(`${HOST_NAME[bill.host]} · ${bill.text}`, W - CARD),
+        ...(bill.kind === 'signed-out' ? { color: TONE.warn } : {}),
+      })
+    }
   }
 
   // The command exactly as it runs: cut at the column's width, every character kept, so the rows joined are the command.
@@ -571,7 +584,7 @@ export function StartWizard({ starter, width, height, onBack }: {
           {summary && step !== 'confirm' ? <Text color={MUTED} wrap="truncate-end">{changed ? `${summary} · ${changed}` : summary}</Text> : null}
           {step === 'confirm' && info.length ? <Text> </Text> : null}
           {info.map((line, i) => line.label
-            ? <Text key={`info:${i}`} wrap="truncate-end"><Text color={MUTED}>{line.label.padEnd(CARD)}</Text><Text>{line.text}</Text></Text>
+            ? <Text key={`info:${i}`} wrap="truncate-end"><Text color={MUTED}>{line.label.padEnd(CARD)}</Text><Text color={line.color}>{line.text}</Text></Text>
             : <Text key={`info:${i}`} color={line.color ?? MUTED} wrap="truncate-end">{line.text}</Text>)}
           {compact ? null : <Text> </Text>}
           {filterRow}
@@ -594,6 +607,8 @@ export function StartWizard({ starter, width, height, onBack }: {
 
 /** A count with thousands separated: 11,603. */
 const count = (n: number) => n.toLocaleString('en-US')
+
+const HOST_NAME = { claude: 'Claude Code', codex: 'Codex' } as const
 
 /** The width of a label on the confirm step's card. */
 const CARD = 10

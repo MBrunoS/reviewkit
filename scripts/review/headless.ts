@@ -4,6 +4,7 @@ import { closeSync, openSync, readFileSync, realpathSync, statSync } from 'node:
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
 import { gh, onPath } from './proc'
+import { API_KEY_VARS } from './auth-path'
 import { validateReviewArtifacts, type Review } from './check-review'
 import { COMMANDS, RUN_COMMANDS, toolRoot } from './cli'
 import { LEVEL_FLAGS, levelOverride, type ReviewLevel } from './depth'
@@ -51,8 +52,8 @@ export const PLAN_TOKENS = ['CLAUDE_CODE_OAUTH_TOKEN'] as const
  * token, so it counts and is passed on.
  */
 export const API_AUTH: Record<Host, readonly string[]> = {
-  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'],
-  codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
+  claude: [...API_KEY_VARS.claude, 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'],
+  codex: API_KEY_VARS.codex,
 }
 
 /** Variables CI services set; `CI` itself counts unless it is false or 0. */

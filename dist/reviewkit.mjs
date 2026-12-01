@@ -23747,6 +23747,87 @@ var init_run_start = __esm({
   }
 });
 
+// scripts/review/auth-path.ts
+function parseClaudeAuthStatus(out) {
+  let parsed;
+  try {
+    parsed = JSON.parse(out);
+  } catch {
+    return void 0;
+  }
+  if (!parsed || typeof parsed !== "object") return void 0;
+  const o2 = parsed;
+  if (typeof o2.loggedIn !== "boolean") return void 0;
+  const text4 = (v) => typeof v === "string" && v ? v : void 0;
+  return { loggedIn: o2.loggedIn, authMethod: text4(o2.authMethod), apiProvider: text4(o2.apiProvider), subscriptionType: text4(o2.subscriptionType) };
+}
+function parseCodexLoginStatus(out) {
+  const text4 = out.trim();
+  if (/not logged in/i.test(text4)) return "signed-out";
+  if (/logged in using chatgpt/i.test(text4)) return "chatgpt";
+  if (/logged in using (an )?api key/i.test(text4)) return "api-key";
+  return void 0;
+}
+function apiKeyVar(host, env) {
+  return API_KEY_VARS[host].find((name) => Boolean(env[name]?.trim()));
+}
+function authPath(host, status2, env) {
+  const envVar = apiKeyVar(host, env);
+  if (host === "claude") {
+    const s = status2 === void 0 ? void 0 : parseClaudeAuthStatus(status2);
+    const plan = s?.subscriptionType;
+    if (s?.apiProvider && s.apiProvider !== "firstParty") return { host, kind: "cloud", provider: s.apiProvider };
+    if (envVar) return { host, kind: "api-key", envVar, ...plan ? { plan } : {} };
+    if (!s) return { host, kind: "unknown" };
+    if (!s.loggedIn) return { host, kind: "signed-out" };
+    if (s.authMethod === "claude.ai") return { host, kind: "plan", ...plan ? { plan } : {} };
+    return s.authMethod && /api.?key|console/i.test(s.authMethod) ? { host, kind: "api-key" } : { host, kind: "unknown" };
+  }
+  if (envVar) return { host, kind: "api-key", envVar };
+  const login = status2 === void 0 ? void 0 : parseCodexLoginStatus(status2);
+  if (login === "chatgpt") return { host, kind: "plan" };
+  if (login === "api-key") return { host, kind: "api-key" };
+  if (login === "signed-out") return { host, kind: "signed-out" };
+  return { host, kind: "unknown" };
+}
+function describeAuthPath(path2) {
+  switch (path2.kind) {
+    case "plan":
+      return `your ${PLAN_NAME[path2.host]} plan (signed in${path2.plan ? `, ${path2.plan}` : ""})`;
+    case "api-key": {
+      const where = path2.envVar ? `${path2.envVar} is set` : `${path2.host} is signed in with one`;
+      const credits = path2.host === "claude" && path2.plan && CREDIT_PLANS.has(path2.plan.toLowerCase()) ? `; a key from your ${path2.plan} plan's linked Console organization draws from its monthly API credits` : "";
+      return `API key (${where}): billed per token${credits}`;
+    }
+    case "cloud":
+      return `${path2.provider} (cloud provider): billed to that account`;
+    case "signed-out":
+      return `not signed in, and no API key (${API_KEY_VARS[path2.host].join(" or ")}) is set`;
+    case "unknown":
+      return `couldn't tell: \`${path2.host} ${AUTH_COMMAND[path2.host].join(" ")}\` gave no answer ReviewKit knows`;
+  }
+}
+function detectAuthPath(host, env, run3) {
+  const result = run3(host, AUTH_COMMAND[host]);
+  return authPath(host, result.out || (result.ok ? "" : void 0), env);
+}
+var AUTH_COMMAND, API_KEY_VARS, PLAN_NAME, CREDIT_PLANS;
+var init_auth_path = __esm({
+  "scripts/review/auth-path.ts"() {
+    "use strict";
+    AUTH_COMMAND = {
+      claude: ["auth", "status"],
+      codex: ["login", "status"]
+    };
+    API_KEY_VARS = {
+      claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+      codex: ["CODEX_API_KEY", "OPENAI_API_KEY"]
+    };
+    PLAN_NAME = { claude: "Claude", codex: "ChatGPT" };
+    CREDIT_PLANS = /* @__PURE__ */ new Set(["max", "ultra", "team"]);
+  }
+});
+
 // scripts/review/work.ts
 var work_exports = {};
 __export(work_exports, {
@@ -24653,6 +24734,7 @@ var init_headless = __esm({
     "use strict";
     init_args();
     init_proc();
+    init_auth_path();
     init_check_review();
     init_cli();
     init_depth();
@@ -24675,8 +24757,8 @@ var init_headless = __esm({
     installed = (host) => onPath(host);
     PLAN_TOKENS = ["CLAUDE_CODE_OAUTH_TOKEN"];
     API_AUTH = {
-      claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"],
-      codex: ["CODEX_API_KEY", "OPENAI_API_KEY"]
+      claude: [...API_KEY_VARS.claude, "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"],
+      codex: API_KEY_VARS.codex
     };
     CI_VARIABLES = ["GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI", "JENKINS_URL", "TF_BUILD", "TEAMCITY_VERSION", "BITBUCKET_BUILD_NUMBER", "CODEBUILD_BUILD_ID"];
     isSet = (value2) => value2 !== void 0 && value2.trim() !== "";
@@ -45087,87 +45169,6 @@ var init_init = __esm({
       "then writes them only after you approve. Nothing is committed."
     ].join("\n");
     NEXT = "Next: run reviewkit in this repository to start a review.";
-  }
-});
-
-// scripts/review/auth-path.ts
-function parseClaudeAuthStatus(out) {
-  let parsed;
-  try {
-    parsed = JSON.parse(out);
-  } catch {
-    return void 0;
-  }
-  if (!parsed || typeof parsed !== "object") return void 0;
-  const o2 = parsed;
-  if (typeof o2.loggedIn !== "boolean") return void 0;
-  const text4 = (v) => typeof v === "string" && v ? v : void 0;
-  return { loggedIn: o2.loggedIn, authMethod: text4(o2.authMethod), apiProvider: text4(o2.apiProvider), subscriptionType: text4(o2.subscriptionType) };
-}
-function parseCodexLoginStatus(out) {
-  const text4 = out.trim();
-  if (/not logged in/i.test(text4)) return "signed-out";
-  if (/logged in using chatgpt/i.test(text4)) return "chatgpt";
-  if (/logged in using (an )?api key/i.test(text4)) return "api-key";
-  return void 0;
-}
-function apiKeyVar(host, env) {
-  return API_KEY_VARS[host].find((name) => Boolean(env[name]?.trim()));
-}
-function authPath(host, status2, env) {
-  const envVar = apiKeyVar(host, env);
-  if (host === "claude") {
-    const s = status2 === void 0 ? void 0 : parseClaudeAuthStatus(status2);
-    const plan = s?.subscriptionType;
-    if (s?.apiProvider && s.apiProvider !== "firstParty") return { host, kind: "cloud", provider: s.apiProvider };
-    if (envVar) return { host, kind: "api-key", envVar, ...plan ? { plan } : {} };
-    if (!s) return { host, kind: "unknown" };
-    if (!s.loggedIn) return { host, kind: "signed-out" };
-    if (s.authMethod === "claude.ai") return { host, kind: "plan", ...plan ? { plan } : {} };
-    return s.authMethod && /api.?key|console/i.test(s.authMethod) ? { host, kind: "api-key" } : { host, kind: "unknown" };
-  }
-  if (envVar) return { host, kind: "api-key", envVar };
-  const login = status2 === void 0 ? void 0 : parseCodexLoginStatus(status2);
-  if (login === "chatgpt") return { host, kind: "plan" };
-  if (login === "api-key") return { host, kind: "api-key" };
-  if (login === "signed-out") return { host, kind: "signed-out" };
-  return { host, kind: "unknown" };
-}
-function describeAuthPath(path2) {
-  switch (path2.kind) {
-    case "plan":
-      return `your ${PLAN_NAME[path2.host]} plan (signed in${path2.plan ? `, ${path2.plan}` : ""})`;
-    case "api-key": {
-      const where = path2.envVar ? `${path2.envVar} is set` : `${path2.host} is signed in with one`;
-      const credits = path2.host === "claude" && path2.plan && CREDIT_PLANS.has(path2.plan.toLowerCase()) ? `; a key from your ${path2.plan} plan's linked Console organization draws from its monthly API credits` : "";
-      return `API key (${where}): billed per token${credits}`;
-    }
-    case "cloud":
-      return `${path2.provider} (cloud provider): billed to that account`;
-    case "signed-out":
-      return `not signed in, and no API key (${API_KEY_VARS[path2.host].join(" or ")}) is set`;
-    case "unknown":
-      return `couldn't tell: \`${path2.host} ${AUTH_COMMAND[path2.host].join(" ")}\` gave no answer ReviewKit knows`;
-  }
-}
-function detectAuthPath(host, env, run3) {
-  const result = run3(host, AUTH_COMMAND[host]);
-  return authPath(host, result.out || (result.ok ? "" : void 0), env);
-}
-var AUTH_COMMAND, API_KEY_VARS, PLAN_NAME, CREDIT_PLANS;
-var init_auth_path = __esm({
-  "scripts/review/auth-path.ts"() {
-    "use strict";
-    AUTH_COMMAND = {
-      claude: ["auth", "status"],
-      codex: ["login", "status"]
-    };
-    API_KEY_VARS = {
-      claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
-      codex: ["CODEX_API_KEY", "OPENAI_API_KEY"]
-    };
-    PLAN_NAME = { claude: "Claude", codex: "ChatGPT" };
-    CREDIT_PLANS = /* @__PURE__ */ new Set(["max", "ultra", "team"]);
   }
 });
 
