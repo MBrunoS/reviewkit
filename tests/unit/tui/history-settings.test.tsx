@@ -27,7 +27,7 @@ const KEY = { enter: '\r', escape: '\u001B', tab: '\t' }
 const settle = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms))
 const bundle = join(__dirname, '..', '..', '..', 'dist', 'reviewkit.mjs')
 
-/** A machine as doctor sees it: Node, git in a repository with an origin, gh not logged in, Claude Code, no .reviewkit/ files, a Vitest test script. */
+/** A machine as doctor sees it: Node, git in a repository with an origin, gh not logged in, Claude Code signed in to a Pro plan, no .reviewkit/ files, a Vitest test script. */
 function machine(): Probe {
   const answers: Record<string, { ok: boolean; out: string }> = {
     'git --version': { ok: true, out: 'git version 2.47.0' },
@@ -36,6 +36,7 @@ function machine(): Probe {
     'gh --version': { ok: true, out: 'gh version 2.60.0 (2026-10-01)' },
     'gh auth status': { ok: false, out: '' },
     'claude --version': { ok: true, out: '2.1.0' },
+    'claude auth status': { ok: true, out: '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"pro"}' },
   }
   return {
     nodeVersion: 'v22.13.0',
@@ -131,6 +132,8 @@ describe.each(SIZES)('settings and doctor at $columns×$rows', (size) => {
     finish(DOCTOR)
     await settle()
     frames.doctor = frame()
+    // At 60×20 the summary is below the fold, after one check per installed agent (#161).
+    frames.doctorEnd = await press('G')
     frames.help = await press('?')
     await press(KEY.escape)
     for (const [label, text] of Object.entries(frames)) {
@@ -145,7 +148,8 @@ describe.each(SIZES)('settings and doctor at $columns×$rows', (size) => {
     expect(frames.doctorRunning).toContain('Running reviewkit doctor')
     expect(frames.doctor).toMatch(/✗ gh\s+gh 2\.60\.0, not logged in/)
     expect(frames.doctor).toContain('run `gh auth login`')
-    expect(paneText(frames.doctor)).toContain('1 problem to fix before a review')
+    expect(frames.doctor).toMatch(/✓ Claude\s+your Claude plan \(signed in, pro\)/)
+    expect(paneText(frames.doctorEnd)).toContain('1 problem to fix before a review')
     expect(frames.help).toContain('Keys: Settings and doctor')
     // esc goes to the sidebar; without one (under 80 columns), back to the report it was opened from.
     expect(await press(KEY.escape)).toContain(size.columns >= 80 ? ' NAV ' : 'Request changes')
@@ -429,7 +433,12 @@ describe('the setup source against the CLI', () => {
     const config = join(dir, 'config')
     const state = join(dir, 'state.db')
     // The stand-in gh answers no --version, so doctor finds a problem and exits 1: the JSON still comes through.
-    const env = { ...GIT_ENV, PATH: `${repo.tools}:${process.env.PATH}`, HOME: dir, TMPDIR: dir, REVIEWKIT_CONFIG_DIR: config, REVIEWKIT_STATE_DB: state }
+    // Stand-in agents: the real claude and codex create their own files in an empty HOME when asked how they are signed in (#161).
+    const agents = join(dir, 'agents')
+    mkdirSync(agents)
+    writeFileSync(join(agents, 'claude'), `#!/bin/sh\ncase "$1" in --version) echo 2.1.0;; auth) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}';; esac\n`, { mode: 0o755 })
+    writeFileSync(join(agents, 'codex'), `#!/bin/sh\ncase "$1" in --version) echo codex 0.50;; login) echo 'Logged in using ChatGPT' >&2;; esac\n`, { mode: 0o755 })
+    const env = { ...GIT_ENV, PATH: `${repo.tools}:${agents}:${process.env.PATH}`, HOME: dir, TMPDIR: dir, REVIEWKIT_CONFIG_DIR: config, REVIEWKIT_STATE_DB: state }
     const cli = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { cwd: repo.root, env: { ...process.env, ...env }, encoding: 'utf8' })
     restore = useEnv(env)
     const before = { files: readdirSync(dir).sort(), status: repo.git('status', '--porcelain', '--ignored') }
@@ -443,6 +452,7 @@ describe('the setup source against the CLI', () => {
     const result = await openSetup(repo.root).doctor()
     expect(result).toEqual(JSON.parse(doctor.stdout))
     expect(result.checks.find((c) => c.name === 'gh')).toMatchObject({ status: 'fail' })
+    expect(result.checks.find((c) => c.name === 'codex')).toMatchObject({ status: 'ok', detail: 'your ChatGPT plan (signed in)' })
 
     // Neither wrote a settings file, a state database or anything in the repository.
     expect(existsSync(config)).toBe(false)
