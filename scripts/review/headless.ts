@@ -35,6 +35,50 @@ const isHead = (head: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
 
 const installed = (host: Host): boolean => onPath(host)
 
+/**
+ * A plan's login token, which ReviewKit never passes to an agent (#161): a
+ * launched agent uses the login its person made in the unmodified CLI, or an
+ * API key. Passing a plan token on would be routing requests through plan
+ * credentials on the person's behalf.
+ */
+export const PLAN_TOKENS = ['CLAUDE_CODE_OAUTH_TOKEN'] as const
+
+/**
+ * What makes a host bill an API or a cloud provider instead of the person's
+ * plan login. `ANTHROPIC_AUTH_TOKEN` is a gateway's bearer token, not a plan
+ * token, so it counts and is passed on.
+ */
+export const API_AUTH: Record<Host, readonly string[]> = {
+  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX'],
+  codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
+}
+
+/** Variables CI services set; `CI` itself counts unless it is false or 0. */
+const CI_VARIABLES = ['GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'CIRCLECI', 'JENKINS_URL', 'TF_BUILD', 'TEAMCITY_VERSION', 'BITBUCKET_BUILD_NUMBER', 'CODEBUILD_BUILD_ID']
+
+const isSet = (value: string | undefined) => value !== undefined && value.trim() !== ''
+
+/** The CI variable that is set, if any. */
+export function ciVariable(env: NodeJS.ProcessEnv): string | undefined {
+  if (isSet(env.CI) && !/^(?:false|0)$/i.test(env.CI!.trim())) return 'CI'
+  return CI_VARIABLES.find((name) => isSet(env[name]))
+}
+
+/**
+ * Why `host` may not run unattended here, or undefined (#161, decision 1).
+ * A plan login is for reviews a person starts: in CI, and in `watch`, which
+ * reviews every matching PR on its own, the agent needs an API key. Only
+ * the environment is read, never a credential file.
+ */
+export function unattendedProblem(host: Host, env: NodeJS.ProcessEnv, command: 'review --headless' | 'watch'): string | undefined {
+  const ci = ciVariable(env)
+  if (command === 'review --headless' && !ci) return undefined
+  if (API_AUTH[host].some((name) => isSet(env[name]))) return undefined
+  const where = ci ? `in CI (${ci} is set)` : 'unattended'
+  return `reviewkit ${command} runs ${host} ${where}, which needs an API key: set ${API_AUTH[host][0]}. ` +
+    'A plan login (Claude Pro or Max, a ChatGPT plan) is only for reviews a person starts.'
+}
+
 function requireHost(host: Host): void {
   if (!installed(host)) throw new Error(`could not find ${host} on PATH; install and authenticate the agent first`)
 }
@@ -183,7 +227,8 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   for (const key of [
     'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'SSH_AUTH_SOCK',
     'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY', 'GITHUB_EVENT_PATH',
-    ...(host === 'claude' ? ['CODEX_API_KEY', 'OPENAI_API_KEY'] : ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN']),
+    ...PLAN_TOKENS,
+    ...(host === 'claude' ? ['CODEX_API_KEY', 'OPENAI_API_KEY'] : ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']),
   ]) delete env[key]
   for (const key of Object.keys(env)) {
     if (key.startsWith('ACTIONS_')) delete env[key]
@@ -422,6 +467,8 @@ export async function main({ positionals, values }: Args): Promise<void> {
     usageError(`usage: reviewkit ${COMMANDS.review.usage}`)
   }
   const options = optionsOf(values)
+  const unattended = unattendedProblem(options.host, process.env, 'review --headless')
+  if (unattended) throw new Error(unattended)
   await inRepository(async (db, repo, root, database, signal) => {
     const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead, resume })
     if (!result) return
@@ -447,6 +494,8 @@ export async function watch({ positionals, values }: Args): Promise<void> {
   if (positionals.length || (!label && !author)) usageError(`usage: reviewkit ${COMMANDS.watch.usage} (select at least one filter)`)
   const options = optionsOf(values)
   requireHost(options.host)
+  const unattended = unattendedProblem(options.host, process.env, 'watch')
+  if (unattended) throw new Error(unattended)
   await inRepository(async (db, repo, root, database, signal) => {
     // Every page of open PRs: a large repository's list takes a while, so it gets longer than gh's usual minute.
     const pages = JSON.parse(gh(['api', '--paginate', '--slurp', 'repos/{owner}/{repo}/pulls?state=open&per_page=100'], {

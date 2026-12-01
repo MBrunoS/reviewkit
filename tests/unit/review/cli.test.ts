@@ -895,7 +895,8 @@ ${commands}
     expect(cliBindings()).toEqual([env.REVIEWKIT_TEST_CLI])
     expect(existsSync(join(repo, 'impostor-ran'))).toBe(false)
     expect(agentEnv().present)
-      .toEqual([...claudeAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
+      // A plan token never reaches the agent (#161): only the host's API key and gateway token.
+      .toEqual([...claudeAuth.filter((key) => key !== 'CLAUDE_CODE_OAUTH_TOKEN'), ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/) })
     expect(artifact('7-1', 'report.md')).toContain('Headless')
     expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
