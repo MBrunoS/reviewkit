@@ -36,7 +36,8 @@ import { loadConfig, projectRunsApp } from '../review/config'
 import { LEVELS, type ReviewLevel } from '../review/depth'
 import type { ReviewEstimate } from '../review/estimate'
 import { excludeProblem } from '../review/paths'
-import { git, runner } from '../review/proc'
+import { git, onPath, runner } from '../review/proc'
+import { describeAuthPath, readAuthPath, type AuthKind } from '../review/auth-path'
 import { dbPath, repoKey } from '../review/repo'
 import { repoRoot } from '../review/run-context'
 import { changedLines } from '../review/start-diff'
@@ -309,6 +310,27 @@ export interface Starter {
   preview(input: PreviewInput, signal?: AbortSignal): Promise<StartPreview>
   /** The open PRs, this branch's commits and the uncommitted work, for the wizard's lists (targets.ts). Without it, targets are typed. */
   targets?(signal?: AbortSignal): Promise<Targets>
+  /**
+   * Which bill the review would use (#161 part c): the host the command runs
+   * (Claude Code when it is on PATH, as `review --headless` picks) and whether
+   * it bills the person's plan or an API key. Undefined when no host is on PATH.
+   */
+  bill?(signal?: AbortSignal): Promise<Bill | undefined>
+}
+
+/** The host a review would run on, and what it bills, in words (auth-path.ts). */
+export interface Bill {
+  host: 'claude' | 'codex'
+  kind: AuthKind
+  text: string
+}
+
+/** The bill of the host `review --headless` would pick: never a credential, only the host's own status command and which variables are set. */
+export async function readBill(env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal): Promise<Bill | undefined> {
+  const host = onPath('claude', env) ? 'claude' : onPath('codex', env) ? 'codex' : undefined
+  if (!host) return undefined
+  const path = await readAuthPath(host, env, signal)
+  return { host, kind: path.kind, text: describeAuthPath(path) }
 }
 
 export function openStarter(root: string): Starter {
@@ -316,6 +338,7 @@ export function openStarter(root: string): Starter {
     runsApp: () => projectRunsApp(root),
     preview: (input, signal) => previewInChild(root, input, signal),
     targets: (signal) => readTargets(root, signal),
+    bill: (signal) => readBill(process.env, signal),
   }
 }
 
@@ -339,6 +362,10 @@ export function safeStarter(starter: Starter): Starter {
           return Promise.reject(new Error(safeText((error as Error).message)))
         }
       },
+    } : {}),
+    ...(starter.bill ? {
+      // A bill that can't be read is left out, never an error on the screen.
+      bill: (signal?: AbortSignal) => starter.bill!(signal).then((bill) => bill && { ...bill, text: safeText(bill.text) }, () => undefined),
     } : {}),
   }
 }

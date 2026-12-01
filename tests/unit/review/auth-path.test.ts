@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { apiKeyVar, authPath, describeAuthPath, detectAuthPath, parseClaudeAuthStatus, parseCodexLoginStatus } from '../../../scripts/review/auth-path'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readBill } from '../../../scripts/tui/start-preview'
 
 const claudePlan = JSON.stringify({
   loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty', email: 'me@example.com', orgId: 'org', subscriptionType: 'pro',
@@ -99,5 +103,25 @@ describe('detectAuthPath', () => {
     expect(detectAuthPath('codex', {}, run).kind).toBe('signed-out')
     expect(calls).toEqual(['codex login status'])
     expect(detectAuthPath('claude', {}, () => ({ ok: false, out: '' })).kind).toBe('unknown')
+  })
+})
+
+describe('readBill (#161)', () => {
+  const tools = (scripts: Record<string, string>) => {
+    const bin = mkdtempSync(join(tmpdir(), 'reviewkit-bill-'))
+    for (const [name, body] of Object.entries(scripts)) writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+    return bin
+  }
+
+  it('asks the host review --headless would pick, Claude Code first, without blocking', async () => {
+    const bin = tools({ claude: `echo '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}'`, codex: 'exit 9' })
+    expect(await readBill({ PATH: bin })).toEqual({ host: 'claude', kind: 'plan', text: 'your Claude plan (signed in, max)' })
+    expect(await readBill({ PATH: bin, ANTHROPIC_API_KEY: 'k' })).toMatchObject({ host: 'claude', kind: 'api-key' })
+  })
+
+  it('reads Codex signed out from its non-zero exit, and nothing when no host is on PATH', async () => {
+    const bin = tools({ codex: 'echo "Not logged in" >&2; exit 1' })
+    expect(await readBill({ PATH: bin })).toMatchObject({ host: 'codex', kind: 'signed-out' })
+    expect(await readBill({ PATH: tools({}) })).toBeUndefined()
   })
 })

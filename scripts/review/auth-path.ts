@@ -8,8 +8,10 @@
  * keychain, `~/.codex/auth.json`), never reads a key's value, and never keeps
  * any of the status output beyond the fields below.
  *
- * The parsers and `authPath` are pure; `detectAuthPath` runs the command.
+ * The parsers and `authPath` are pure; `detectAuthPath` runs the command,
+ * and `readAuthPath` runs it without blocking (the TUI's wizard).
  */
+import { execFile } from 'node:child_process'
 
 export type AuthHost = 'claude' | 'codex'
 
@@ -154,4 +156,20 @@ export function detectAuthPath(
   const result = run(host, AUTH_COMMAND[host])
   // `codex login status` exits non-zero when signed out, and still says so.
   return authPath(host, result.out || (result.ok ? '' : undefined), env)
+}
+
+/**
+ * `detectAuthPath` without blocking: the TUI's keys keep answering while the
+ * host's status command runs. Never rejects; a command that fails or hangs
+ * reads as `unknown`.
+ */
+export function readAuthPath(host: AuthHost, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<AuthPath> {
+  return new Promise((resolve) => {
+    execFile(host, AUTH_COMMAND[host], { encoding: 'utf8', timeout: 15_000, env, signal }, (error, stdout, stderr) => {
+      // Not started, timed out or stopped: no answer. A non-zero exit still answers (`codex login status` signed out).
+      const noAnswer = error && (typeof (error as { code?: unknown }).code === 'string' || (error as { killed?: boolean }).killed)
+      const out = `${stdout ?? ''}${stderr ?? ''}`.trim()
+      resolve(authPath(host, noAnswer ? undefined : out || (error ? undefined : ''), env))
+    })
+  })
 }

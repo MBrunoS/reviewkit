@@ -55,7 +55,8 @@ function prWork() {
 
 function open(size: Size, { start = true, starter, copied = [] }: { start?: boolean; starter?: Starter; copied?: string[] } = {}) {
   const source = openSource(repo.root)
-  const app = render(<App source={source} starter={starter ?? openStarter(repo.root)} start={start} size={size} pollMs={200} measureMs={60_000} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
+  // No bill unless a test gives one: what `claude auth status` says on this machine is not the wizard's to pin.
+  const app = render(<App source={source} starter={starter ?? { ...openStarter(repo.root), bill: undefined }} start={start} size={size} pollMs={200} measureMs={60_000} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
     for (const key of keys) {
@@ -92,6 +93,22 @@ function fits(frame: string, { columns, rows }: Size) {
 
 /** The parts of a frame that change from run to run: none, once SHAs are fixed, but the temporary directory. */
 const stable = (frame: string) => frame.split(dir).join('<dir>')
+
+it('says on the last step which bill the review would use, before anything starts (#161)', async () => {
+  prWork()
+  const bill = { host: 'claude' as const, kind: 'plan' as const, text: 'your Claude plan (signed in, pro)' }
+  const view = open({ columns: 100, rows: 30 }, { starter: { ...openStarter(repo.root), bill: async () => bill } })
+  await view.until('A pull request (found)')
+  await view.press(KEY.enter)
+  await view.until('Which pull request?')
+  await view.press(KEY.enter)
+  await view.until('Code review, or QA?')
+  await view.press(KEY.enter)
+  await view.until((now) => now.includes('Automatic →') && !now.includes('Working out'))
+  const confirm = await view.press(KEY.enter)
+  expect(paneText(confirm)).toMatch(/Bill\s+Claude Code · your Claude plan \(signed in, pro\)/)
+  view.close()
+})
 
 describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
   const name = `${size.columns}x${size.rows}`

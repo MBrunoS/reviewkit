@@ -40314,6 +40314,89 @@ init_runners();
 init_settings();
 init_settle();
 init_db();
+
+// scripts/review/auth-path.ts
+import { execFile as execFile2 } from "node:child_process";
+var AUTH_COMMAND = {
+  claude: ["auth", "status"],
+  codex: ["login", "status"]
+};
+var API_KEY_VARS = {
+  claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
+  codex: ["CODEX_API_KEY", "OPENAI_API_KEY"]
+};
+function parseClaudeAuthStatus(out) {
+  let parsed;
+  try {
+    parsed = JSON.parse(out);
+  } catch {
+    return void 0;
+  }
+  if (!parsed || typeof parsed !== "object") return void 0;
+  const o = parsed;
+  if (typeof o.loggedIn !== "boolean") return void 0;
+  const text2 = (v) => typeof v === "string" && v ? v : void 0;
+  return { loggedIn: o.loggedIn, authMethod: text2(o.authMethod), apiProvider: text2(o.apiProvider), subscriptionType: text2(o.subscriptionType) };
+}
+function parseCodexLoginStatus(out) {
+  const text2 = out.trim();
+  if (/not logged in/i.test(text2)) return "signed-out";
+  if (/logged in using chatgpt/i.test(text2)) return "chatgpt";
+  if (/logged in using (an )?api key/i.test(text2)) return "api-key";
+  return void 0;
+}
+function apiKeyVar(host, env3) {
+  return API_KEY_VARS[host].find((name) => Boolean(env3[name]?.trim()));
+}
+function authPath(host, status, env3) {
+  const envVar = apiKeyVar(host, env3);
+  if (host === "claude") {
+    const s = status === void 0 ? void 0 : parseClaudeAuthStatus(status);
+    const plan = s?.subscriptionType;
+    if (s?.apiProvider && s.apiProvider !== "firstParty") return { host, kind: "cloud", provider: s.apiProvider };
+    if (envVar) return { host, kind: "api-key", envVar, ...plan ? { plan } : {} };
+    if (!s) return { host, kind: "unknown" };
+    if (!s.loggedIn) return { host, kind: "signed-out" };
+    if (s.authMethod === "claude.ai") return { host, kind: "plan", ...plan ? { plan } : {} };
+    return s.authMethod && /api.?key|console/i.test(s.authMethod) ? { host, kind: "api-key" } : { host, kind: "unknown" };
+  }
+  if (envVar) return { host, kind: "api-key", envVar };
+  const login = status === void 0 ? void 0 : parseCodexLoginStatus(status);
+  if (login === "chatgpt") return { host, kind: "plan" };
+  if (login === "api-key") return { host, kind: "api-key" };
+  if (login === "signed-out") return { host, kind: "signed-out" };
+  return { host, kind: "unknown" };
+}
+var PLAN_NAME = { claude: "Claude", codex: "ChatGPT" };
+var CREDIT_PLANS = /* @__PURE__ */ new Set(["max", "ultra", "team"]);
+function describeAuthPath(path) {
+  switch (path.kind) {
+    case "plan":
+      return `your ${PLAN_NAME[path.host]} plan (signed in${path.plan ? `, ${path.plan}` : ""})`;
+    case "api-key": {
+      const where = path.envVar ? `${path.envVar} is set` : `${path.host} is signed in with one`;
+      const credits = path.host === "claude" && path.plan && CREDIT_PLANS.has(path.plan.toLowerCase()) ? `; a key from your ${path.plan} plan's linked Console organization draws from its monthly API credits` : "";
+      return `API key (${where}): billed per token${credits}`;
+    }
+    case "cloud":
+      return `${path.provider} (cloud provider): billed to that account`;
+    case "signed-out":
+      return `not signed in, and no API key (${API_KEY_VARS[path.host].join(" or ")}) is set`;
+    case "unknown":
+      return `couldn't tell: \`${path.host} ${AUTH_COMMAND[path.host].join(" ")}\` gave no answer ReviewKit knows`;
+  }
+}
+function readAuthPath(host, env3, signal) {
+  return new Promise((resolve4) => {
+    execFile2(host, AUTH_COMMAND[host], { encoding: "utf8", timeout: 15e3, env: env3, signal }, (error, stdout, stderr) => {
+      const noAnswer = error && (typeof error.code === "string" || error.killed);
+      const out = `${stdout ?? ""}${stderr ?? ""}`.trim();
+      resolve4(authPath(host, noAnswer ? void 0 : out || (error ? void 0 : ""), env3));
+    });
+  });
+}
+
+// scripts/review/doctor.ts
 var GLYPH2 = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
 var COLOUR = { ok: 32, warn: 33, fail: 31, note: 2 };
 function render3(checks2, colour2 = false) {
@@ -41397,6 +41480,13 @@ function StartWizard({ starter, width, height, onBack }) {
   const abort = (0, import_react46.useRef)(new AbortController());
   const lastRow = (0, import_react46.useRef)(0);
   (0, import_react46.useEffect)(() => () => abort.current.abort(), []);
+  const [bill, setBill] = (0, import_react46.useState)();
+  (0, import_react46.useEffect)(() => {
+    starter.bill?.(abort.current.signal).then((read2) => {
+      if (read2 && !abort.current.signal.aborted) setBill(read2);
+    }, () => {
+    });
+  }, []);
   const remember = (input, entry) => setPreviews((all) => ({ ...all, [keyOf(input)]: entry }));
   (0, import_react46.useEffect)(() => {
     starter.targets?.(abort.current.signal).then(
@@ -41731,6 +41821,13 @@ function StartWizard({ starter, width, height, onBack }) {
   if (step === "confirm" && !showCommand && target && !compact) {
     info.unshift({ label: "Target", text: truncate(targetText(target), W - CARD) }, { label: "Purpose", text: purposeText(purpose) });
     if (!info.some((line) => line.label === "Level")) info.push({ label: "Level", text: levelText(level) });
+    if (bill) {
+      info.push({
+        label: "Bill",
+        text: truncate(`${HOST_NAME[bill.host]} \xB7 ${bill.text}`, W - CARD),
+        ...bill.kind === "signed-out" ? { color: TONE.warn } : {}
+      });
+    }
   }
   const commandText = argv ? `$ ${commandLine(argv)}` : "";
   const allCommandRows = commandText ? commandRows(commandText, W) : [];
@@ -41848,7 +41945,7 @@ function StartWizard({ starter, width, height, onBack }) {
         step === "confirm" && info.length ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: " " }) : null,
         info.map((line, i) => line.label ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Text, { wrap: "truncate-end", children: [
           /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, children: line.label.padEnd(CARD) }),
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: line.text })
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: line.color, children: line.text })
         ] }, `info:${i}`) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: line.color ?? MUTED, wrap: "truncate-end", children: line.text }, `info:${i}`)),
         compact ? null : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: " " }),
         filterRow,
@@ -41873,6 +41970,7 @@ function StartWizard({ starter, width, height, onBack }) {
   );
 }
 var count = (n) => n.toLocaleString("en-US");
+var HOST_NAME = { claude: "Claude Code", codex: "Codex" };
 var CARD = 10;
 var COLUMN = 72;
 var QUESTION = {
@@ -42475,12 +42573,12 @@ init_config();
 init_depth();
 init_paths();
 init_proc();
-init_repo();
-init_run_context();
 import { existsSync as existsSync20, mkdtempSync as mkdtempSync4, rmSync as rmSync5 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { dirname as dirname6, join as join25 } from "node:path";
 import { fileURLToPath as fileURLToPath4, pathToFileURL } from "node:url";
+init_repo();
+init_run_context();
 
 // scripts/review/start-diff.ts
 init_paths();
@@ -43027,11 +43125,18 @@ function previewInChild2(root, input, signal, bundle = tuiBundle(), timeoutMs = 
     }
   });
 }
+async function readBill(env3 = process.env, signal) {
+  const host = onPath("claude", env3) ? "claude" : onPath("codex", env3) ? "codex" : void 0;
+  if (!host) return void 0;
+  const path = await readAuthPath(host, env3, signal);
+  return { host, kind: path.kind, text: describeAuthPath(path) };
+}
 function openStarter(root) {
   return {
     runsApp: () => projectRunsApp(root),
     preview: (input, signal) => previewInChild2(root, input, signal),
-    targets: (signal) => readTargets(root, signal)
+    targets: (signal) => readTargets(root, signal),
+    bill: (signal) => readBill(process.env, signal)
   };
 }
 function safeStarter(starter) {
@@ -43055,6 +43160,10 @@ function safeStarter(starter) {
           return Promise.reject(new Error(safeText(error.message)));
         }
       }
+    } : {},
+    ...starter.bill ? {
+      // A bill that can't be read is left out, never an error on the screen.
+      bill: (signal) => starter.bill(signal).then((bill) => bill && { ...bill, text: safeText(bill.text) }, () => void 0)
     } : {}
   };
 }
