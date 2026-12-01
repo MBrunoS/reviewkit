@@ -37155,7 +37155,7 @@ function revertSetting() {
     return DEFAULT_SETTINGS.stages.revertCheck;
   }
 }
-var unclaimed = (run3, state, stages) => state === "active" && run3.mode === "interactive" && !stages.some((s) => s.startedAt);
+var unclaimed = (run3, state, stages) => state === "active" && run3.mode === "interactive" && run3.headlessLeaseUntil === void 0 && !stages.some((s) => s.startedAt);
 function progressOf(db, run3, measured, settingOn) {
   const stages = stagesOf(db, run3.key);
   const details = runDetails(db, run3, stages);

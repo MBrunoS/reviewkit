@@ -10797,7 +10797,7 @@ function claimDrive(db, repo, id, host, session, { confirm: confirm2 = false } =
     if (run3.state !== "interrupted" && run3.state !== "active") throw new Refused(`run ${id} is ${run3.state}: there is nothing to drive`);
     if (run3.state === "active" && run3.headlessLeaseUntil !== void 0 && !expired) throw new Refused(`a launcher already drives run ${id}`);
     if (run3.state === "active" && !expired && hasRunningStage(db, run3.key)) throw new Refused(`a stage of run ${id} is running outside ReviewKit's launcher; cancel the run or wait for it`);
-    if (stagesOf(db, run3.key).some((row) => row.stage === "report" && row.state === "done")) {
+    if (!launched(run3) && stagesOf(db, run3.key).some((row) => row.stage === "report" && row.state === "done")) {
       throw new Refused(`run ${id} already has its report: finish it with \`reviewkit run finish ${id}\``);
     }
     if (run3.waitingFor === "confirmation" && !confirm2) {

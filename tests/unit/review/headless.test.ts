@@ -12,7 +12,7 @@ import type { Stage } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, launched, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
-import { claimDrive, Refused, releaseDrive, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
+import { claimDrive, Refused, releaseDrive, releaseHeadlessClaim, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 
 let dir: string
 beforeEach(() => {
@@ -407,9 +407,9 @@ describe('run drive (#161)', () => {
     stages: { ...DEFAULT_SETTINGS.stages }, models: DEFAULT_SETTINGS.models,
   } as RunConfig
   /** An interactive Standard run as `run start` sets one up: no owner, no lease. */
-  const setUp = (extra: { waitingFor?: 'confirmation'; level?: string } = {}): Run => {
+  const setUp = (extra: { waitingFor?: 'confirmation'; level?: string; head?: string } = {}): Run => {
     const result = startRun(db, {
-      repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h', level: extra.level ?? 'standard',
+      repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: extra.head ?? 'h', level: extra.level ?? 'standard',
       incremental: false, previous: null, mode: 'interactive', config, skip: { nearby: 'off in settings' }, ...(extra.waitingFor ? { waitingFor: extra.waitingFor } : {}),
     })
     if (!('started' in result)) throw new Error('expected a new run')
@@ -525,6 +525,40 @@ describe('run drive (#161)', () => {
     // a final review, so the delivered run waits for the person, saying why.
     expect(result).toMatchObject({ status: 'waiting', reason: expect.stringMatching(/^the final report does not render/) })
     expect(after.state).toBe('active')
+  })
+
+  it('settles a report an earlier drive completed but never released, whether its lease ran out or it was interrupted', async () => {
+    const reported = (session: string | undefined) => (run: Run) => {
+      for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
+        stageStep(db, run.key, 'begin', stage, undefined, { session })
+        if (stage === 'audit') writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\nnone\n')
+        stageStep(db, run.key, 'done', stage, undefined, { session })
+      }
+    }
+    const noSession = async (): Promise<string | undefined> => { throw new Error('a done report needs no session') }
+    const drive = (run: Run) => driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, { launch: noSession })
+
+    // The launcher died after the report: its lease ran out while the run was still active.
+    const expired = setUp()
+    reported('d')(claimDrive(db, repo, expired.id, 'claude', 'd'))
+    db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, expired.key)
+    expect(await drive(expired)).toMatchObject({ run: expired.id, status: 'waiting' })
+    expect(getRun(db, repo, expired.id)).toMatchObject({ state: 'active', mode: 'interactive' })
+    expect(getRun(db, repo, expired.id)!.headlessLeaseUntil).toBeUndefined()
+
+    // It lost its claim after the report, and interrupted the run on its way out.
+    const interrupted = setUp({ head: 'h2' })
+    reported('e')(claimDrive(db, repo, interrupted.id, 'claude', 'e'))
+    releaseHeadlessClaim(db, interrupted.key, 'e', 'interrupted', 'The launcher was stopped')
+    expect(getRun(db, repo, interrupted.id)!.state).toBe('interrupted')
+    expect(await drive(interrupted)).toMatchObject({ run: interrupted.id, status: 'waiting' })
+    expect(getRun(db, repo, interrupted.id)!.headlessLeaseUntil).toBeUndefined()
+
+    // A report nobody drove is the person's to finish.
+    const own = setUp({ head: 'h3' })
+    stageStep(db, own.key, 'skip', 'execute', 'off')
+    reported(undefined)(own)
+    expect(() => claimDrive(db, repo, own.id, 'claude', 'f')).toThrow(/already has its report: finish it with `reviewkit run finish/)
   })
 
   it('reads the last lines of an agent log, cleaned, from where this session began', () => {

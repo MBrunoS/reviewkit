@@ -17,6 +17,7 @@ import { AFTER, refusal, runId, type Stage, type StageAction } from './runs'
 import { allRows, now, transaction, type Db } from './db'
 import {
   getRun,
+  launched,
   leaseExpired,
   runByKey,
   stagesOf,
@@ -144,7 +145,9 @@ export function claimDrive(db: Db, repo: number, id: string, host: Host, session
     if (run.state !== 'interrupted' && run.state !== 'active') throw new Refused(`run ${id} is ${run.state}: there is nothing to drive`)
     if (run.state === 'active' && run.headlessLeaseUntil !== undefined && !expired) throw new Refused(`a launcher already drives run ${id}`)
     if (run.state === 'active' && !expired && hasRunningStage(db, run.key)) throw new Refused(`a stage of run ${id} is running outside ReviewKit's launcher; cancel the run or wait for it`)
-    if (stagesOf(db, run.key).some((row) => row.stage === 'report' && row.state === 'done')) {
+    // A report an earlier drive completed, but whose launcher stopped before it dropped its claim,
+    // is claimed again: `driveRun` then only releases and settles it. Any other is the person's to finish.
+    if (!launched(run) && stagesOf(db, run.key).some((row) => row.stage === 'report' && row.state === 'done')) {
       throw new Refused(`run ${id} already has its report: finish it with \`reviewkit run finish ${id}\``)
     }
     if (run.waitingFor === 'confirmation' && !confirm) {
