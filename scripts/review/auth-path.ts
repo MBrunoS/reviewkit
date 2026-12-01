@@ -25,7 +25,7 @@ export const AUTH_COMMAND: Record<AuthHost, string[]> = {
  * `ANTHROPIC_API_KEY` over the signed-in plan whenever it is set.
  */
 export const API_KEY_VARS: Record<AuthHost, string[]> = {
-  claude: ['ANTHROPIC_API_KEY'],
+  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
   codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
 }
 
@@ -104,7 +104,7 @@ export function authPath(host: AuthHost, status: string | undefined, env: Record
     const plan = s?.subscriptionType
     if (s?.apiProvider && s.apiProvider !== 'firstParty') return { host, kind: 'cloud', provider: s.apiProvider }
     // `claude auth status` still says `claude.ai` with a key set, but `claude -p` uses the key.
-  if (envVar) return { host, kind: 'api-key', envVar, ...(plan ? { plan } : {}) }
+    if (envVar) return { host, kind: 'api-key', envVar, ...(plan ? { plan } : {}) }
     if (!s) return { host, kind: 'unknown' }
     if (!s.loggedIn) return { host, kind: 'signed-out' }
     if (s.authMethod === 'claude.ai') return { host, kind: 'plan', ...(plan ? { plan } : {}) }

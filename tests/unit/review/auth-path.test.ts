@@ -71,8 +71,10 @@ describe('authPath', () => {
     expect(bedrock).toEqual({ host: 'claude', kind: 'cloud', provider: 'bedrock' })
     expect(describeAuthPath(bedrock)).toBe('bedrock (cloud provider): billed to that account')
     expect(authPath('claude', '{"loggedIn":false}', {}).kind).toBe('signed-out')
-    expect(describeAuthPath(authPath('claude', '{"loggedIn":false}', {}))).toBe('not signed in, and no API key (ANTHROPIC_API_KEY) is set')
+    expect(describeAuthPath(authPath('claude', '{"loggedIn":false}', {}))).toBe('not signed in, and no API key (ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN) is set')
     expect(authPath('claude', undefined, {}).kind).toBe('unknown')
+    // A gateway's bearer token bills per token too, as the launcher's CI check counts it (#174).
+    expect(authPath('claude', '{"loggedIn":true,"authMethod":"claude.ai"}', { ANTHROPIC_AUTH_TOKEN: 't' })).toMatchObject({ kind: 'api-key', envVar: 'ANTHROPIC_AUTH_TOKEN' })
     expect(authPath('claude', '{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}', {}).kind).toBe('unknown')
     expect(authPath('claude', 'not json', {}).kind).toBe('unknown')
   })

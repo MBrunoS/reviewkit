@@ -45011,7 +45011,7 @@ var init_auth_path = __esm({
       codex: ["login", "status"]
     };
     API_KEY_VARS = {
-      claude: ["ANTHROPIC_API_KEY"],
+      claude: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
       codex: ["CODEX_API_KEY", "OPENAI_API_KEY"]
     };
     PLAN_NAME = { claude: "Claude", codex: "ChatGPT" };
