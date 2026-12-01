@@ -295,6 +295,29 @@ exports[`settings and doctor at 60×20 > shows the settings in force, then runs 
     ✗ gh        gh 2.60.0, not logged in
                 → run \`gh auth login\`
     ✓ Agents    claude on PATH
+    ✓ Claude    your Claude plan (signed in, pro)
+    · Settings  not created yet; defaults apply
+                → run \`reviewkit settings init\`, or start
+                a review: the first one creates them
+
+ READ-ONLY  ↑/↓ scroll · ←/→ switch · ? help · q quit"
+`;
+
+exports[`settings and doctor at 60×20 > shows the settings in force, then runs the doctor when its tab opens > 60x20 doctorEnd 1`] = `
+"◆ reviewkit  settings                           ✗ not ready
+  In force   Doctor
+  ───────────━━━━━━───────────────────────────────────────
+    ✓ git       git 2.47.0, in /home/reviewer/tasks
+    ✓ Origin    github.com/example/tasks
+    · Project   no .reviewkit/ files; reviews use the
+                defaults
+                → optional: \`reviewkit init\` drafts notes
+                and config so reviews know this project
+    ✓ Tests     vitest, from the test script
+    ✗ gh        gh 2.60.0, not logged in
+                → run \`gh auth login\`
+    ✓ Agents    claude on PATH
+    ✓ Claude    your Claude plan (signed in, pro)
     · Settings  not created yet; defaults apply
                 → run \`reviewkit settings init\`, or start
                 a review: the first one creates them
@@ -411,12 +434,45 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
     │    ✗ gh        gh 2.60.0, not logged in
     │                → run \`gh auth login\`
     │    ✓ Agents    claude on PATH
+    │    ✓ Claude    your Claude plan (signed in, pro)
     │    · Settings  not created yet; defaults apply
     │                → run \`reviewkit settings init\`, or start a review: the first one creates
     │                them
     │
     │  ✗ 1 problem to fix before a review
     │
+    │
+    │
+    │
+    │
+    │
+    │
+    │
+ READ-ONLY  ↑/↓ scroll · ←/→ switch · c copy · R check again · ? help · q quit"
+`;
+
+exports[`settings and doctor at 100×30 > shows the settings in force, then runs the doctor when its tab opens > 100x30 doctorEnd 1`] = `
+"◆ reviewkit  settings                                                                   ✗ not ready
+  ⌂ │  In force   Doctor
+  ▤ │  ───────────━━━━━━──────────────────────────────────────────────────────────────────────────
+  ↺ │  Is this machine and repository ready for a review
+  ∑ │
+▌ ⚙ │    ✓ node      Node v22.13.0
+    │    ✓ git       git 2.47.0, in /home/reviewer/tasks
+    │    ✓ Origin    github.com/example/tasks
+    │    · Project   no .reviewkit/ files; reviews use the defaults
+    │                → optional: \`reviewkit init\` drafts notes and config so reviews know this
+    │                project
+    │    ✓ Tests     vitest, from the test script
+    │    ✗ gh        gh 2.60.0, not logged in
+    │                → run \`gh auth login\`
+    │    ✓ Agents    claude on PATH
+    │    ✓ Claude    your Claude plan (signed in, pro)
+    │    · Settings  not created yet; defaults apply
+    │                → run \`reviewkit settings init\`, or start a review: the first one creates
+    │                them
+    │
+    │  ✗ 1 problem to fix before a review
     │
     │
     │

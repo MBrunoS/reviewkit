@@ -265,6 +265,7 @@ const ALLOWED: { file: string; rule: Rule; code: string; why: string }[] = [
   { file: 'scripts/review/settings.ts', rule: 'map keyed by level or purpose', code: '{ additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } }', why: "the default per-level limits, which the user's settings override" },
   { file: 'scripts/review/stage-spec.ts', rule: 'indexed by level', code: 'settings.budget.tokens[run.level as BudgetLevel]', why: "the user's per-level token budget" },
   // Two levels compared: the level routing would have picked and the run's.
+  { file: 'scripts/review/auth-path.ts', rule: 'list of levels or purposes', code: 'CREDIT_PLANS.has(path.plan.toLowerCase())', why: "Claude's plan names (max, ultra, team), not a review level: which plans get monthly API credits (#161)" },
   { file: 'scripts/review/fast-approval.ts', rule: 'level compared', code: 'run.config.routing.automatic !== run.level', why: 'routed automatically to the level it runs at' },
   // Counting by level in stats: one bucket per level, not a decision.
   { file: 'scripts/review/lite-misses.ts', rule: 'indexed by level', code: 'counts[run.level as ReviewLevel]', why: 'stats count runs per level' },

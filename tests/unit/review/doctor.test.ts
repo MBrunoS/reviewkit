@@ -70,6 +70,41 @@ describe('diagnose', () => {
   })
 })
 
+describe('which bill each host uses (#161)', () => {
+  const both = { 'claude --version': { ok: true, out: '2.1.0' }, 'codex --version': { ok: true, out: 'codex 0.50' } }
+  const plan = '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"pro"}'
+
+  it('says each installed host bills your plan when signed in', () => {
+    const p = { ...probe({ programs: both }), env: {}, runAll: (file: string, args: string[]) => ({ ok: true, out: file === 'claude' ? plan : 'Logged in using ChatGPT' }) }
+    const checks = byName(diagnose(p))
+    expect(checks.claude).toEqual({ name: 'claude', status: 'ok', detail: 'your Claude plan (signed in, pro)' })
+    expect(checks.codex).toEqual({ name: 'codex', status: 'ok', detail: 'your ChatGPT plan (signed in)' })
+    expect(render(diagnose(p))).toMatch(/claude\s+your Claude plan \(signed in, pro\)/)
+  })
+
+  it('calls out an API key in the environment, billed per token', () => {
+    const p = { ...probe({ programs: both }), env: { ANTHROPIC_API_KEY: 'k', CODEX_API_KEY: 'k' }, runAll: (file: string) => ({ ok: true, out: file === 'claude' ? plan : 'Logged in using ChatGPT' }) }
+    const checks = byName(diagnose(p))
+    expect(checks.claude).toMatchObject({ status: 'note', detail: 'API key (ANTHROPIC_API_KEY is set): billed per token', fix: 'unset ANTHROPIC_API_KEY to use your plan instead' })
+    expect(checks.codex).toMatchObject({ status: 'note', detail: 'API key (CODEX_API_KEY is set): billed per token' })
+    const text = render(diagnose(p))
+    expect(text).toContain('API key (ANTHROPIC_API_KEY is set): billed per token')
+    expect(text).toContain('→ unset ANTHROPIC_API_KEY to use your plan instead')
+    expect(text).not.toContain('k)')
+  })
+
+  it('warns when a host is signed out with no key, and checks only installed hosts', () => {
+    const p = { ...probe(), runAll: () => ({ ok: false, out: '{"loggedIn":false}' }) }
+    const checks = byName(diagnose(p))
+    expect(checks.claude).toMatchObject({ status: 'warn', fix: 'run `claude` and sign in, or set ANTHROPIC_API_KEY' })
+    expect(checks.codex).toBeUndefined()
+  })
+
+  it('falls back to run and says it could not tell', () => {
+    expect(byName(diagnose(probe())).claude).toMatchObject({ status: 'note', fix: 'run `claude auth status` yourself to see how it is signed in' })
+  })
+})
+
 describe('render', () => {
   it('lists the runs a cleanup would settle, and says none when there are none (#153)', () => {
     const quiet = byName(diagnose({ ...probe(), unsettled: () => [] }))
