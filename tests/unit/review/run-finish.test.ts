@@ -141,11 +141,11 @@ describe('run finish', () => {
     expect(refusalOf(begun)).toMatch(/finish is still running/)
     const leased = delivered()
     db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() + 60_000, leased.key)
-    expect(refusalOf(leased)).toBe(`the headless launcher still holds run ${leased.id}; wait for it to publish its draft, or cancel the run`)
+    expect(refusalOf(leased)).toBe(`ReviewKit's launcher still holds run ${leased.id}; wait for it to finish, or cancel the run`)
     // A lease that ran out means the launcher stopped: nothing will publish, so waiting is the wrong advice.
     const lapsed = delivered()
     db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, lapsed.key)
-    expect(refusalOf(lapsed)).toBe(`run ${lapsed.id}'s headless launcher stopped before it published its draft, so the run was interrupted; cancel it with \`reviewkit run cancel ${lapsed.id}\``)
+    expect(refusalOf(lapsed)).toBe(`run ${lapsed.id}'s launcher stopped before it ${lapsed.mode === 'headless' ? 'published its draft' : 'released its report'}, so the run was interrupted; cancel it with \`reviewkit run cancel ${lapsed.id}\``)
     const cancelled = delivered()
     db.prepare("UPDATE runs SET state = 'abandoned', disposition = 'cancelled' WHERE key = ?").run(cancelled.key)
     expect(refusalOf(cancelled)).toBe(`run ${cancelled.id} is abandoned (cancelled); only an active run can be finished`)

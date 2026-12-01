@@ -10,6 +10,7 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
   source/config/docs: 1 files, 2 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive 7-1
 --- stderr
 
 
@@ -400,6 +401,7 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   source/config/docs: 1 files, 2 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive 7-2
 --- stderr
 warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.
 
@@ -791,6 +793,7 @@ PR #7 → run 7-3, workspace .review/pr-7/runs/3
   source/config/docs: 1 files, 2 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive 7-3
 --- stderr
 
 

@@ -18,10 +18,10 @@ import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, wri
 import { join } from 'node:path'
 import { mutationStage } from './settings'
 import { kindOf, UNCOMMITTED_REVERT } from './target'
-import type { Run } from './run-records'
+import { launched, type Run } from './run-records'
 import { profileOf } from './profiles'
 import type { StageRow, StageState } from './runs'
-import { HEADLESS_NO_PR_CODE } from './skip-reasons'
+import { DRIVEN_NO_PR_CODE, HEADLESS_NO_PR_CODE } from './skip-reasons'
 
 export const REVERT_LOCK = 'revert-check.lock'
 export const REVERT_LOG = 'revert-check.log'
@@ -31,6 +31,7 @@ export function revertOff(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>
   const off = profileOf(run).noRevertCheck
   if (off) return off
   if (run.mode === 'headless') return HEADLESS_NO_PR_CODE
+  if (launched(run)) return DRIVEN_NO_PR_CODE
   if (kindOf(run.target) === 'uncommitted') return UNCOMMITTED_REVERT
   if (!(run.config?.stages.revertCheck ?? settingOn)) return 'turned off in your reviewkit settings'
   return undefined

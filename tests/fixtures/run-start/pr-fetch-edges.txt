@@ -10,6 +10,7 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
   source/config/docs: 1 files, 2 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive 7-1
 --- stderr
 warning: fetched head f7897821af76a87d4b55dd972e46eafd7b5c7619 differs from GitHub's ffffffffffffffffffffffffffffffffffffffff; re-run after the push lands
 
@@ -403,6 +404,7 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   source/config/docs: 1 files, 2 lines changed
   tests: 0 files, 0 lines
   generated (hidden): 0 files, 0 lines
+  To run it: reviewkit run drive 7-2
 --- stderr
 fatal: couldn't find remote ref gone
 warning: base branch gone is gone; diffing against base

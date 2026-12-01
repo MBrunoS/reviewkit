@@ -191,7 +191,7 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run cancel', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
+      'run cancel', 'run drive', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
       'guide agent', 'guide run', 'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
@@ -768,10 +768,19 @@ for stage in $stages; do
   "$cli" stage done "$run" "$stage"
 done
 if [ -n "$pinned" ] && [ "$pinned" != report ]; then exit 0; fi
+if [ -n "${'${REVIEWKIT_TEST_SUBMIT:-}'}" ]; then
+  # As a real agent does: claim the report with work, submit it with submit.
+  "$cli" work "$run" --host "${host}" --stage report > claim.json
+  attempt=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("claim.json", "utf8")).attempt)')
+  printf '{"trivial":"Trivial: fixture"}\n' > report-prose.json
+  "$cli" report "$run"
+  "$cli" submit "$run" report --attempt "$attempt" --host "${host}" > "$REVIEWKIT_TEST_SUBMIT"
+else
 "$cli" stage begin "$run" report
 printf '{"trivial":"Trivial: fixture"}\n' > report-prose.json
 "$cli" report "$run"
 "$cli" stage done "$run" report
+fi
 if [ -n "${'${REVIEWKIT_TEST_CORRUPT:-}'}" ]; then rm review.json; fi
 if [ -n "${'${REVIEWKIT_TEST_PAUSE:-}'}" ]; then
   touch "$REVIEWKIT_TEST_PAUSE.ready"
@@ -880,6 +889,43 @@ ${commands}
       coverage: { skipped: expect.arrayContaining([{ stage: 'plan', reason: 'Lite' }, { stage: 'execute', reason: 'headless review does not run PR code' }]) },
     })
     step('check', 'review', '7-1')
+  })
+
+  it('drives a review run start set up to a finished interactive review, with its own sessions and log (#161)', () => {
+    prepare('claude')
+    const start = run('run', 'start', '7', '--standard', '--host', 'claude')
+    expect(start.status, start.stderr).toBe(0)
+    expect(start.stdout).toContain('→ run 7-1, workspace')
+    expect(start.stdout).toContain('To run it: reviewkit run drive 7-1')
+    const result = run('run', 'drive', '7-1', '--json')
+    expect(result.status, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', status: 'finished', report: expect.stringMatching(/report\.md$/) })
+    // One session per Standard stage, each pinned, as a headless launch; the agent bound this checkout's CLI.
+    expect(stagesLaunched()).toEqual(['explain,plan', 'audit', 'report'])
+    expect(cliBindings()).toEqual([env.REVIEWKIT_TEST_CLI])
+    expect(agentEnv().present).toEqual([...claudeAuth.filter((key) => key !== 'CLAUDE_CODE_OAUTH_TOKEN'), ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
+    expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '1', 'agent.log'))).toBe(true)
+    const status = JSON.parse(run('status', '7-1', '--json').stdout)
+    expect(status.runs).toEqual([expect.objectContaining({ run: '7-1', mode: 'interactive', finishedAt: expect.any(String), next: expect.objectContaining({ done: true }) })])
+    // A review, not an advisory draft: the person's own, with execute and hand-off left to them.
+    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ mode: 'interactive', phase: 'final' })
+    expect(JSON.parse(artifact('7-1', 'review.json')).coverage.skipped).toEqual(expect.arrayContaining([{ stage: 'handoff', reason: 'a review ReviewKit runs does not run PR code yet' }]))
+    // Finished: nothing to drive again.
+    expect(run('run', 'drive', '7-1').stderr).toContain('run 7-1 is finished: there is nothing to drive')
+  })
+
+  it('lets a driven session submit its report without settling it: the launcher finishes the run once it lets go (#161)', () => {
+    prepare('claude')
+    expect(run('run', 'start', '7', '--standard', '--host', 'claude').status).toBe(0)
+    env.REVIEWKIT_TEST_SUBMIT = join(repo, 'submit.json')
+    const result = run('run', 'drive', '7-1', '--json')
+    expect(result.status, result.stderr).toBe(0)
+    expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', status: 'finished' })
+    // submit claimed nothing after the report, and settled nothing while the launcher held the run.
+    const submitted = JSON.parse(readFileSync(env.REVIEWKIT_TEST_SUBMIT, 'utf8'))
+    expect(submitted).toMatchObject({ submitted: 'report', status: 'held' })
+    expect(submitted).not.toHaveProperty('finishedOnDelivery')
+    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({ finishedAt: expect.any(String) })
   })
 
   it('launches Claude in print mode and keeps the validated draft available for human confirmation', () => {

@@ -64,10 +64,12 @@ describe('run-lifecycle.ts', () => {
     expect(transitions).toEqual([
       'abandonRun', // a run stops for good: cancelled, replaced, setup failed or stale
       'cancelRun', // a reviewer abandons a run
+      'claimDrive', // `run drive` claims an interactive run for ReviewKit's launcher (#161)
       'claimPrCleanup', // cleanup holds a PR off new runs, abandoning a dead installer's reservation
       'interruptStages', // running stages fail: their workers are gone
       'markDeliveredWaiting', // a delivered run waits for the reviewer's closeout
       'publishHeadlessReview', // a headless launcher's draft is published and waits for the reviewer
+      'releaseDrive', // `run drive` drops its claim once the report is done (#161)
       'releaseForCloseout', // `run finish` closes a run out unowned
       'releaseHeadlessClaim', // a headless launcher gives its run up, interrupted or failed
       'renewHeadlessLease', // a headless launcher keeps its claim

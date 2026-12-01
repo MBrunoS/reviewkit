@@ -36,7 +36,7 @@ import { hasParaphrase, OUTPUT } from './runs'
 import { readStreams, type LogEvent, type LogStream } from './logs'
 import { jsString, patchFiles, programOf, shellCommands, shellLine, unescapeLines, writesOf, type ShellCommand } from './shell'
 import { claimedStage, claimedStages, CLI, reviewSlices, stemOf, type Stem, type ReviewSlice } from './attribution'
-import { projectConfigOf, stagesOf, type Run } from './run-records'
+import { launched, projectConfigOf, stagesOf, type Run } from './run-records'
 
 export interface ToolCall {
   ts: string
@@ -564,7 +564,7 @@ export function main({ positionals, values }: Args): void {
   let planRan: boolean
   try { planRan = stagesOf(db, run.key).find((row) => row.stage === 'plan')?.state !== 'skipped' } finally { db.close() }
   // A headless session runs in the run's workspace; an interactive one, which may write elsewhere, in the repository.
-  const workspace = run.mode === 'headless' ? join(root, run.workspace) : undefined
+  const workspace = launched(run) ? join(root, run.workspace) : undefined
   const trace = readTrace(readStreams(root, run), stemOf(run), root, run, workspace ?? root)
   if (!trace) throw new Error(`no session logs found for run ${run.id}. check trace reads the Claude Code and Codex logs that \`reviewkit status <run> --verbose\` reads.`)
   const violations = checkTrace(trace, testPath(projectConfigOf(run)), { planRan, workspace })

@@ -17,6 +17,7 @@ import { AFTER, refusal, runId, type Stage, type StageAction } from './runs'
 import { allRows, now, transaction, type Db } from './db'
 import {
   getRun,
+  launched,
   leaseExpired,
   runByKey,
   stagesOf,
@@ -28,6 +29,8 @@ import {
   type WaitingFor,
 } from './run-records'
 import { recordStageOutputs } from './stage-outputs'
+import { DRIVEN_NO_PR_CODE } from './skip-reasons'
+import type { Host } from './settings'
 import { beginAttempt, endAttempts, recordSpans, type Span } from './timings'
 
 export interface StartRun {
@@ -113,6 +116,83 @@ export function releaseHeadlessClaim(db: Db, key: number, session: string | unde
       db.prepare("UPDATE stages SET state = 'failed', reason = ?, ended_at = ? WHERE run = ? AND stage = 'report' AND state = 'done'")
         .run(detail, now(), key)
     }
+  })
+}
+
+/**
+ * Claim an interactive run for `run drive` (#161): ReviewKit's launcher holds
+ * its lease and runs its agent sessions. Takes a run `run start` set up that
+ * nobody works on, or one an earlier drive left interrupted (or whose lease
+ * ran out). Records the host as the run's driver, which makes its sessions
+ * unattended (`launched`), and skips execute and hand-off, which a launched
+ * session can't do yet. An estimate waiting for confirmation is confirmed
+ * only with `confirm`: the person running the command, or the TUI that
+ * asked them. A run already under way in a person's own session is taken
+ * only with `takeOver`.
+ */
+export function claimDrive(db: Db, repo: number, id: string, host: Host, session: string, { confirm = false, takeOver = false }: { confirm?: boolean; takeOver?: boolean } = {}): Run {
+  return transaction(db, () => {
+    const run = getRun(db, repo, id)
+    if (!run) throw new Refused(`no run ${id}`)
+    if (run.mode !== 'interactive') {
+      throw new Refused(`run ${id} is a headless draft${run.pr > 0 ? `: resume it with \`reviewkit review ${run.pr} --headless --resume ${id}\`` : ''}`)
+    }
+    // A purpose that always runs execute (QA) has nothing to do without it.
+    const profile = profileOf(run)
+    if (!profile.followsStageSettings && profile.stages.includes('execute')) {
+      throw new Refused(`run ${id} is a ${profile.label ?? 'review'} run: it needs execute, which a review ReviewKit runs can't do yet`)
+    }
+    const expired = run.state === 'active' && leaseExpired(run)
+    if (run.state !== 'interrupted' && run.state !== 'active') throw new Refused(`run ${id} is ${run.state}: there is nothing to drive`)
+    if (run.state === 'active' && run.headlessLeaseUntil !== undefined && !expired) throw new Refused(`a launcher already drives run ${id}`)
+    if (run.state === 'active' && !expired && hasRunningStage(db, run.key)) throw new Refused(`a stage of run ${id} is running outside ReviewKit's launcher; cancel the run or wait for it`)
+    // A report an earlier drive completed, but whose launcher stopped before it dropped its claim,
+    // is claimed again: `driveRun` then only releases and settles it. Any other is the person's to finish.
+    if (!launched(run) && stagesOf(db, run.key).some((row) => row.stage === 'report' && row.state === 'done')) {
+      throw new Refused(`run ${id} already has its report: finish it with \`reviewkit run finish ${id}\``)
+    }
+    // A run a person is reviewing in their own agent session, partway through: taking it over would
+    // refuse that session's next step, so only on request (`--take-over`, e.g. after the session died).
+    const started = stagesOf(db, run.key).filter((row) => row.state === 'done' || row.state === 'failed').map((row) => row.stage)
+    if (run.state === 'active' && !launched(run) && started.length && !takeOver) {
+      throw new Refused(`run ${id} is being reviewed in an agent session (${started.join(', ')} done): continue it there, or pass --take-over to drive it from here`)
+    }
+    if (run.waitingFor === 'confirmation' && !confirm) {
+      throw new Refused(`run ${id} waits for its estimate to be confirmed: pass --confirm to confirm it and start`)
+    }
+    if (prCleanupInProgress(db, repo, run.pr)) throw new Refused(`${describeTarget(run.target)} is being cleaned up; retry after cleanup`)
+    const preparing = preparingRun(db, repo, run.pr, run)
+    if (preparing) throw new Refused(`run ${preparing.id} is preparing a workspace for this head; retry after setup`)
+    if (expired) interruptRun(db, run.key, 'interrupted', 'Launcher lease expired')
+    const config: RunConfig | null = run.config ? { ...run.config, driver: host, host } : null
+    if (!config) throw new Refused(`run ${id} predates pinned run settings and can't be driven; start a new review`)
+    db.prepare(`UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ?, config_json = ?,
+      waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL,
+      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`)
+      .run(Date.now() + HEADLESS_LEASE_MS, session, JSON.stringify(config), run.key)
+    for (const stage of ['execute', 'handoff'] as const) {
+      if (stagesOf(db, run.key).find((row) => row.stage === stage)?.state === 'pending') {
+        stageStep(db, run.key, 'skip', stage, DRIVEN_NO_PR_CODE, { session })
+      }
+    }
+    return runByKey(db, run.key)!
+  })
+}
+
+/**
+ * Drop a driven run's lease once its report is done, so the delivery can be
+ * settled as any interactive review's is (`settleDelivery`). Refuses when the
+ * lease isn't this launcher's any more or the report isn't done.
+ */
+export function releaseDrive(db: Db, key: number, session: string): Run {
+  return transaction(db, () => {
+    const run = runByKey(db, key)
+    if (run?.state !== 'active' || run.headlessLeaseUntil === undefined || run.headlessLeaseUntil <= Date.now() || run.coordinatorSession !== session) {
+      throw new Refused(`run ${run?.id ?? key} lost its launcher's claim`)
+    }
+    if (!stagesOf(db, key).some((row) => row.stage === 'report' && row.state === 'done')) throw new Refused(`run ${run.id} ended without completing the report`)
+    db.prepare('UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL WHERE key = ?').run(key)
+    return runByKey(db, key)!
   })
 }
 
