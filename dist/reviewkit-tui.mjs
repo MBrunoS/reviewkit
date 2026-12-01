@@ -23986,8 +23986,9 @@ function deliveryBlocker(db, run3) {
   const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
   if (run3.state === "finished") return `run ${run3.id} is already finished`;
   if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
-  if (leaseExpired(run3)) return `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; ${resume}`;
-  if (run3.headlessLeaseUntil !== void 0) return `the headless launcher still holds run ${run3.id}; wait for it to publish its draft, or cancel the run`;
+  const output = run3.mode === "headless" ? "published its draft" : "released its report";
+  if (leaseExpired(run3)) return `run ${run3.id}'s launcher stopped before it ${output}, so the run was interrupted; ${resume}`;
+  if (run3.headlessLeaseUntil !== void 0) return `ReviewKit's launcher still holds run ${run3.id}; wait for it to finish, or cancel the run`;
   if (run3.waitingFor === "confirmation") return `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run3.id}\` cancels it`;
   if (!reportDone(db, run3.key)) return `run ${run3.id} has no finished report yet; ${resume}`;
   const running2 = stagesOf(db, run3.key).filter(({ state }) => state === "running").map(({ stage }) => stage);

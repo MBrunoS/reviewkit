@@ -481,9 +481,9 @@ export interface DriveResult {
  * `launch` replaces the agent sessions in tests.
  */
 export async function driveRun(db: Db, repo: number, database: string, id: string, host: Host, signal: AbortSignal,
-  { confirm, launch }: { confirm?: boolean; launch?: (run: Run, stop: AbortSignal, stages?: Stage[]) => Promise<string | undefined> } = {}): Promise<DriveResult> {
+  { confirm, takeOver, launch }: { confirm?: boolean; takeOver?: boolean; launch?: (run: Run, stop: AbortSignal, stages?: Stage[]) => Promise<string | undefined> } = {}): Promise<DriveResult> {
   const session = randomUUID()
-  const run = claimDrive(db, repo, id, host, session, { confirm })
+  const run = claimDrive(db, repo, id, host, session, { confirm, takeOver })
   const log = join(run.root, run.workspace, AGENT_LOG)
   const lostClaim = new AbortController()
   const heartbeat = setInterval(() => {
@@ -529,7 +529,7 @@ export async function drive({ positionals, values }: Args): Promise<void> {
     const unattended = unattendedProblem(host, process.env, 'run drive')
     if (unattended) throw new Error(unattended)
     try {
-      const result = await driveRun(db, repo, database, id, host, signal, { confirm: values.confirm === true })
+      const result = await driveRun(db, repo, database, id, host, signal, { confirm: values.confirm === true, takeOver: values['take-over'] === true })
       const said = result.status === 'waiting' ? 'delivered, waiting for you' : result.status
       console.log(values.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ''}`, result.report].join('\n'))
     } catch (error) {

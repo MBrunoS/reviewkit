@@ -127,9 +127,10 @@ export function releaseHeadlessClaim(db: Db, key: number, session: string | unde
  * unattended (`launched`), and skips execute and hand-off, which a launched
  * session can't do yet. An estimate waiting for confirmation is confirmed
  * only with `confirm`: the person running the command, or the TUI that
- * asked them.
+ * asked them. A run already under way in a person's own session is taken
+ * only with `takeOver`.
  */
-export function claimDrive(db: Db, repo: number, id: string, host: Host, session: string, { confirm = false }: { confirm?: boolean } = {}): Run {
+export function claimDrive(db: Db, repo: number, id: string, host: Host, session: string, { confirm = false, takeOver = false }: { confirm?: boolean; takeOver?: boolean } = {}): Run {
   return transaction(db, () => {
     const run = getRun(db, repo, id)
     if (!run) throw new Refused(`no run ${id}`)
@@ -149,6 +150,12 @@ export function claimDrive(db: Db, repo: number, id: string, host: Host, session
     // is claimed again: `driveRun` then only releases and settles it. Any other is the person's to finish.
     if (!launched(run) && stagesOf(db, run.key).some((row) => row.stage === 'report' && row.state === 'done')) {
       throw new Refused(`run ${id} already has its report: finish it with \`reviewkit run finish ${id}\``)
+    }
+    // A run a person is reviewing in their own agent session, partway through: taking it over would
+    // refuse that session's next step, so only on request (`--take-over`, e.g. after the session died).
+    const started = stagesOf(db, run.key).filter((row) => row.state === 'done' || row.state === 'failed').map((row) => row.stage)
+    if (run.state === 'active' && !launched(run) && started.length && !takeOver) {
+      throw new Refused(`run ${id} is being reviewed in an agent session (${started.join(', ')} done): continue it there, or pass --take-over to drive it from here`)
     }
     if (run.waitingFor === 'confirmation' && !confirm) {
       throw new Refused(`run ${id} waits for its estimate to be confirmed: pass --confirm to confirm it and start`)

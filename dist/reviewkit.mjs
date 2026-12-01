@@ -10782,7 +10782,7 @@ function releaseHeadlessClaim(db, key, session, reason, detail, invalidReport = 
     }
   });
 }
-function claimDrive(db, repo, id, host, session, { confirm: confirm2 = false } = {}) {
+function claimDrive(db, repo, id, host, session, { confirm: confirm2 = false, takeOver = false } = {}) {
   return transaction(db, () => {
     const run3 = getRun(db, repo, id);
     if (!run3) throw new Refused(`no run ${id}`);
@@ -10799,6 +10799,10 @@ function claimDrive(db, repo, id, host, session, { confirm: confirm2 = false } =
     if (run3.state === "active" && !expired && hasRunningStage(db, run3.key)) throw new Refused(`a stage of run ${id} is running outside ReviewKit's launcher; cancel the run or wait for it`);
     if (!launched(run3) && stagesOf(db, run3.key).some((row) => row.stage === "report" && row.state === "done")) {
       throw new Refused(`run ${id} already has its report: finish it with \`reviewkit run finish ${id}\``);
+    }
+    const started = stagesOf(db, run3.key).filter((row) => row.state === "done" || row.state === "failed").map((row) => row.stage);
+    if (run3.state === "active" && !launched(run3) && started.length && !takeOver) {
+      throw new Refused(`run ${id} is being reviewed in an agent session (${started.join(", ")} done): continue it there, or pass --take-over to drive it from here`);
     }
     if (run3.waitingFor === "confirmation" && !confirm2) {
       throw new Refused(`run ${id} waits for its estimate to be confirmed: pass --confirm to confirm it and start`);
@@ -12488,8 +12492,9 @@ function deliveryBlocker(db, run3) {
   const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
   if (run3.state === "finished") return `run ${run3.id} is already finished`;
   if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
-  if (leaseExpired(run3)) return `run ${run3.id}'s headless launcher stopped before it published its draft, so the run was interrupted; ${resume}`;
-  if (run3.headlessLeaseUntil !== void 0) return `the headless launcher still holds run ${run3.id}; wait for it to publish its draft, or cancel the run`;
+  const output = run3.mode === "headless" ? "published its draft" : "released its report";
+  if (leaseExpired(run3)) return `run ${run3.id}'s launcher stopped before it ${output}, so the run was interrupted; ${resume}`;
+  if (run3.headlessLeaseUntil !== void 0) return `ReviewKit's launcher still holds run ${run3.id}; wait for it to finish, or cancel the run`;
   if (run3.waitingFor === "confirmation") return `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run3.id}\` cancels it`;
   if (!reportDone(db, run3.key)) return `run ${run3.id} has no finished report yet; ${resume}`;
   const running = stagesOf(db, run3.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
@@ -24515,9 +24520,9 @@ async function reviewHead(db, repo, root, database, pr, options, signal, selecti
     );
   }
 }
-async function driveRun(db, repo, database, id, host, signal, { confirm: confirm2, launch: launch2 } = {}) {
+async function driveRun(db, repo, database, id, host, signal, { confirm: confirm2, takeOver, launch: launch2 } = {}) {
   const session = randomUUID9();
-  const run3 = claimDrive(db, repo, id, host, session, { confirm: confirm2 });
+  const run3 = claimDrive(db, repo, id, host, session, { confirm: confirm2, takeOver });
   const log2 = join35(run3.root, run3.workspace, AGENT_LOG);
   const lostClaim = new AbortController();
   const heartbeat = setInterval(() => {
@@ -24566,7 +24571,7 @@ async function drive({ positionals, values: values2 }) {
     const unattended = unattendedProblem(host, process.env, "run drive");
     if (unattended) throw new Error(unattended);
     try {
-      const result = await driveRun(db, repo, database, id, host, signal, { confirm: values2.confirm === true });
+      const result = await driveRun(db, repo, database, id, host, signal, { confirm: values2.confirm === true, takeOver: values2["take-over"] === true });
       const said = result.status === "waiting" ? "delivered, waiting for you" : result.status;
       console.log(values2.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ""}`, result.report].join("\n"));
     } catch (error) {
@@ -45903,10 +45908,10 @@ var init_cli = __esm({
         load: async () => ({ main: (await Promise.resolve().then(() => (init_run_start(), run_start_exports))).cancel })
       },
       drive: {
-        usage: "run drive <run> [--host claude|codex] [--confirm] [--json]",
+        usage: "run drive <run> [--host claude|codex] [--confirm] [--take-over] [--json]",
         summary: "run a review to its report with your own Claude Code or Codex",
         audience: "user",
-        options: { host: value, confirm: flag, json: flag },
+        options: { host: value, confirm: flag, "take-over": flag, json: flag },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_headless(), headless_exports))).drive })
       },
       finish: {

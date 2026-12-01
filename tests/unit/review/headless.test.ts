@@ -561,6 +561,17 @@ describe('run drive (#161)', () => {
     expect(() => claimDrive(db, repo, own.id, 'claude', 'f')).toThrow(/already has its report: finish it with `reviewkit run finish/)
   })
 
+  it('takes a run a person is partway through in their own session only with --take-over', () => {
+    const mine = setUp()
+    stageStep(db, mine.key, 'begin', 'explain', undefined, { session: 'person' })
+    stageStep(db, mine.key, 'done', 'explain', undefined, { session: 'person' })
+    expect(() => claimDrive(db, repo, mine.id, 'claude', 'd')).toThrow(/being reviewed in an agent session \(explain done\).*--take-over/)
+    expect(getRun(db, repo, mine.id)!.headlessLeaseUntil).toBeUndefined()
+    const taken = claimDrive(db, repo, mine.id, 'claude', 'd', { takeOver: true })
+    expect(taken.headlessLeaseUntil).toBeDefined()
+    expect(launched(taken)).toBe(true)
+  })
+
   it('reads the last lines of an agent log, cleaned, from where this session began', () => {
     const log = join(dir, 'agent.log')
     writeFileSync(log, 'an earlier session\n')

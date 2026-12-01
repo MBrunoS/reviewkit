@@ -36,7 +36,7 @@ export function finishRefusal(db: Db, run: Run): string | undefined {
 
 /**
  * Why the run isn't a delivered review that only closeout is left of: not
- * active, held by a headless launcher, waiting for its estimate, without a
+ * active, held by a launcher, waiting for its estimate, without a
  * done report, or with a stage still running. Undefined once it is. Read-only.
  */
 export function deliveryBlocker(db: Db, run: Run): string | undefined {
@@ -45,8 +45,9 @@ export function deliveryBlocker(db: Db, run: Run): string | undefined {
     : `cancel it with \`reviewkit run cancel ${run.id}\``
   if (run.state === 'finished') return `run ${run.id} is already finished`
   if (run.state !== 'active') return `run ${run.id} is ${run.disposition ? `${run.state} (${run.disposition})` : run.state}; only an active run can be finished`
-  if (leaseExpired(run)) return `run ${run.id}'s headless launcher stopped before it published its draft, so the run was interrupted; ${resume}`
-  if (run.headlessLeaseUntil !== undefined) return `the headless launcher still holds run ${run.id}; wait for it to publish its draft, or cancel the run`
+  const output = run.mode === 'headless' ? 'published its draft' : 'released its report'
+  if (leaseExpired(run)) return `run ${run.id}'s launcher stopped before it ${output}, so the run was interrupted; ${resume}`
+  if (run.headlessLeaseUntil !== undefined) return `ReviewKit's launcher still holds run ${run.id}; wait for it to finish, or cancel the run`
   if (run.waitingFor === 'confirmation') return `run ${run.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run.id}\` cancels it`
   if (!reportDone(db, run.key)) return `run ${run.id} has no finished report yet; ${resume}`
   const running = stagesOf(db, run.key).filter(({ state }) => state === 'running').map(({ stage }) => stage)

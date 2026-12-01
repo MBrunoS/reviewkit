@@ -115,10 +115,10 @@ export const RUN_COMMANDS: Record<string, Command> = {
     load: async () => ({ main: (await import('./run-start')).cancel }),
   },
   drive: {
-    usage: 'run drive <run> [--host claude|codex] [--confirm] [--json]',
+    usage: 'run drive <run> [--host claude|codex] [--confirm] [--take-over] [--json]',
     summary: 'run a review to its report with your own Claude Code or Codex',
     audience: 'user',
-    options: { host: value, confirm: flag, json: flag },
+    options: { host: value, confirm: flag, 'take-over': flag, json: flag },
     load: async () => ({ main: (await import('./headless')).drive }),
   },
   finish: {
