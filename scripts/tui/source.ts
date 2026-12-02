@@ -5,8 +5,7 @@
  * `finding file|dismiss` (decideFindings). Never report.md.
  */
 import { existsSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { assess, budgetRowOf, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
@@ -27,6 +26,7 @@ import { sumKnown, timingsOf } from '../review/timings'
 import type { UsageSummary } from '../review/attribution'
 import { findingCounts, safeText, sanitize, type Mark, type Review, type ReviewFinding } from './model'
 import { runGroup, withoutSession } from '../review/process-group'
+import { selfArgs } from '../review/self'
 import { actionsOf, actionText, originText } from '../review/actions'
 import { recordCheckResult, withRecorded, type CheckResultStatus } from '../review/manual'
 import { agentPrompt } from '../review/agent-guide'
@@ -245,7 +245,8 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
 /** When a run was delivered: its hand-off's end when it ran, else its report's. */
 function deliveryOf(db: Db, run: Run): string | undefined {
   const handoff = stagesOf(db, run.key).find(({ stage }) => stage === 'handoff')
-  return (handoff?.state === 'done' ? handoff.endedAt ?? undefined : undefined) ?? reportDoneAt(db, run.key)
+  const handedOff = handoff?.state === 'done' ? handoff.endedAt : null
+  return handedOff ?? reportDoneAt(db, run.key)
 }
 
 /** The newest moment a run was active: its finish, else its start. */
@@ -382,13 +383,6 @@ export function reviewOfRun(db: Db, run: Run): Review | undefined {
   return review as Review
 }
 
-/** The CLI bundle: beside this file in dist/, or the clone's dist/reviewkit.mjs when run from scripts/tui (tests). */
-export function cliBundle(from = dirname(fileURLToPath(import.meta.url))): string {
-  const file = [join(from, 'reviewkit.mjs'), join(from, '..', '..', 'dist', 'reviewkit.mjs')].find((path) => existsSync(path))
-  if (!file) throw new Error('reviewkit ui: dist/reviewkit.mjs not found, so tokens can\'t be measured')
-  return file
-}
-
 /** How long `run cancel` or `run finish` may take before it is stopped. */
 export const ACT_TIMEOUT_MS = 2 * 60_000
 
@@ -409,9 +403,9 @@ const said = (text: string) => text.split('\n').map((line) => line.trim()).filte
  * would type it, with the TUI as its origin: resolves to what it printed,
  * rejects with the first line of its refusal. Left to finish if the TUI exits.
  */
-export function cliInChild(root: string, args: string[], { bundle = cliBundle(), timeoutMs = ACT_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<string> {
+export function cliInChild(root: string, args: string[], { bundle, timeoutMs = ACT_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<string> {
   const name = args.slice(0, args[0] === 'run' ? 2 : 1).join(' ')
-  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args],
+  return runGroup(process.execPath, selfArgs(args, bundle),
     { cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: 'tui' }, timeoutMs, killOnExit: false, label: name }).then(({ code, stdout, stderr, error, stopped }) => {
     if (stopped) throw new Error(`reviewkit ${name} ${stopped}`)
     if (code !== 0) {
@@ -449,8 +443,8 @@ export const MEASURE_TIMEOUT_MS = 5 * 60_000
  * abort (leaving run progress), the timeout or the TUI's exit stops the git
  * or gh it waits on too.
  */
-export function measureInChild(root: string, id: string, active: boolean, signal?: AbortSignal, { bundle = cliBundle(), timeoutMs = MEASURE_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<Usage> {
-  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status', id, '--verbose', '--json'],
+export function measureInChild(root: string, id: string, active: boolean, signal?: AbortSignal, { bundle, timeoutMs = MEASURE_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<Usage> {
+  return runGroup(process.execPath, selfArgs(['status', id, '--verbose', '--json'], bundle),
     { cwd: root, signal, timeoutMs }).then(({ code, stdout, stderr, error, stopped }) => {
     if (stopped) throw new Error(`tokens not measured: reviewkit status ${stopped}`)
     // It exits 1 when nothing could be attributed, and still prints the collection's gaps.
