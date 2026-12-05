@@ -102,8 +102,8 @@ describe('the guide (guide agent)', () => {
   const guide = agentGuide(toolRoot)
 
   it('is headed with this version', () => {
-    expect(guide.split('\n')[0]).toBe(`ReviewKit ${guideVersion(toolRoot)}: discussing a review in your agent (reviewkit guide agent)`)
-    expect(guideVersion(toolRoot)).toBe(JSON.parse(readFileSync(join(toolRoot, 'package.json'), 'utf8')).version)
+    expect(guide.split('\n')[0]).toBe(`ReviewKit ${guideVersion()}: discussing a review in your agent (reviewkit guide agent)`)
+    expect(guideVersion()).toBe(JSON.parse(readFileSync(join(toolRoot, 'package.json'), 'utf8')).version)
   })
 
   /** Every `reviewkit …` span, as the command and flags it names. */

@@ -4,8 +4,9 @@
  * the TUI opens, so plain commands never load Ink, React or Yoga. cli.ts
  * checks for a terminal and handles NO_COLOR before importing this file.
  *
- * The start wizard's preview runs this bundle again in a child process, as
- * `previewChild` (start-preview.ts), so it is exported here.
+ * The start wizard's preview runs `previewChild` (start-preview.ts) in a child
+ * process, through the CLI's hidden `internal preview-start`, which reaches it
+ * by the same import as the TUI, so it is exported here.
  */
 import { basename } from 'node:path'
 import { render } from 'ink'

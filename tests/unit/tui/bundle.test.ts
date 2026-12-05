@@ -39,7 +39,7 @@ describe('the two bundles', () => {
     }
     // The only way in: a dynamic import, never a static one esbuild would hoist.
     expect(cli.match(/["']\.\/reviewkit-tui\.mjs["']/g)).toHaveLength(1)
-    expect(cli).toMatch(/await import\(["']\.\/reviewkit-tui\.mjs["']\)/)
+    expect(cli).toMatch(/\bimport\(["']\.\/reviewkit-tui\.mjs["']\)/)
     expect(cli).not.toMatch(/from ["']\.\/reviewkit-tui\.mjs["']/)
   })
 

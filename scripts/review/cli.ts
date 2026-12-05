@@ -1,5 +1,6 @@
-// The review CLI's single entry point, bundled into dist/reviewkit.mjs by
-// `pnpm build`. bin/reviewkit only finds the clone and runs this.
+// The review CLI: its command table and how a command line runs. entry.ts
+// runs it, and is what `pnpm build` bundles into dist/reviewkit.mjs, so
+// importing this file (the tests do) runs nothing.
 //
 // Every command is a row in COMMANDS: its usage line, its options, and a lazy
 // import of the module whose main() runs it. Each command loads only when it
@@ -425,9 +426,12 @@ async function openTui(args: Args): Promise<void> {
   }
   // Ink's colours ignore NO_COLOR (https://no-color.org); FORCE_COLOR=0 turns them off, and must be set before Ink loads.
   if (process.env.NO_COLOR) process.env.FORCE_COLOR = '0'
-  const { main } = await import('../tui/index')
+  const { main } = await loadTui()
   await main(args)
 }
+
+/** The TUI bundle: the CLI's one way in, a dynamic import (scripts/build.mjs). */
+const loadTui = () => import('../tui/index')
 
 /**
  * Whether plain `reviewkit` opens the TUI: in a terminal (stdin and stdout)
@@ -536,6 +540,18 @@ function commandHelp(command: Command | CommandGroup | Form): string {
   return [`usage: reviewkit ${command.usage}`, `  ${command.summary}`, ...details].join('\n')
 }
 
+/**
+ * `reviewkit internal <verb> <json>`: what the CLI runs in its own child
+ * processes (self.ts), with JSON the parent wrote. Not for people or agents,
+ * so it is outside COMMANDS, and no help or COMMAND_REGISTRY lists it.
+ */
+const INTERNAL: Record<string, (json: string) => void | Promise<void>> = {
+  /** The start wizard's preview (start-preview.ts), from the TUI bundle, which exports it. */
+  'preview-start': async (json) => (await loadTui()).previewChild(json),
+  /** One mutation check test run, under its deadline (mutation-check.ts). */
+  'timed-run': async (json) => (await import('./mutation-check')).timedRun(json),
+}
+
 async function run(argv: string[]): Promise<void> {
   const [major, minor] = process.versions.node.split('.').map(Number)
   if (major < 22 || (major === 22 && minor < 13)) {
@@ -543,6 +559,14 @@ async function run(argv: string[]): Promise<void> {
     process.exit(2)
   }
   const [name, ...rest] = argv
+  if (name === 'internal') {
+    const [verb, json, ...extra] = rest
+    if (verb === undefined || !Object.hasOwn(INTERNAL, verb) || json === undefined || extra.length) {
+      console.error(`reviewkit internal: ReviewKit runs this itself; usage: reviewkit internal ${Object.keys(INTERNAL).join('|')} <json>`)
+      process.exit(2)
+    }
+    return INTERNAL[verb](json)
+  }
   if (name === undefined && opensTui()) return run(['ui'])
   if (name === undefined || name === 'help' || name === '-h' || name === '--help') {
     const all = rest.includes('--all')
@@ -597,13 +621,15 @@ async function run(argv: string[]): Promise<void> {
   await main(args)
 }
 
-// Only when run as the CLI, so tests can import the table.
-if (process.argv[1] && /(?:reviewkit\.mjs|cli\.ts)$/.test(process.argv[1])) {
-  run(process.argv.slice(2)).catch((error: unknown) => {
+/** `reviewkit <argv>`, from entry.ts. A failure prints its message, and exits 1. */
+export async function runCli(argv: string[]): Promise<void> {
+  try {
+    await run(argv)
+  } catch (error) {
     // The message says what went wrong and what to do; the stack only helps when debugging ReviewKit itself.
     const debug = Boolean(process.env.REVIEWKIT_DEBUG)
     console.error(error instanceof Error ? (debug ? (error.stack ?? error.message) : error.message.startsWith('reviewkit') ? error.message : `reviewkit: ${error.message}`) : error)
     process.exit(1)
-  })
+  }
 }
 

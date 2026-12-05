@@ -32,17 +32,13 @@ import type { Host } from './settings'
 import { describeTarget } from './target'
 import { toolRoot } from './tool-root'
 import { AGENT_SKILL, envFrom } from '../install/plan'
+import versionInfo from '../../package.json'
 
 export { AGENT_SKILL }
 
-/** The installed version: package.json's at the tool root, or `unknown`. */
-export function guideVersion(root = toolRoot()): string {
-  try {
-    const version = (JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: unknown }).version
-    return typeof version === 'string' ? version : 'unknown'
-  } catch {
-    return 'unknown'
-  }
+/** The installed version: package.json's, bundled in, as the reports record it (report.ts). */
+export function guideVersion(): string {
+  return versionInfo.version
 }
 
 /** The line every prompt ends with: the skill by name, and the command that stands in for it. */
@@ -55,7 +51,7 @@ export const SKILL_LINE = "Use the ReviewKit skill. If you don't have it, run `r
  */
 export function agentGuide(root = toolRoot()): string {
   const cli = join(root, 'bin', 'reviewkit')
-  return `ReviewKit ${guideVersion(root)}: discussing a review in your agent (reviewkit guide agent)
+  return `ReviewKit ${guideVersion()}: discussing a review in your agent (reviewkit guide agent)
 
 The person pasted a prompt about one ReviewKit run: its run id (like 42-3), its
 repository, and where its report is. ReviewKit ran that review and owns it: the

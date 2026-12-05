@@ -11,7 +11,7 @@ import type { Check } from '../review/doctor'
 import { applySettingsPatch, loadSettings, settingsInForce, type SettingsInForce, type SettingsPatch, type UserSettings } from '../review/settings'
 import { safeText, sanitize } from './model'
 import { spawnGroup, stopGroup } from '../review/process-group'
-import { cliBundle } from './source'
+import { selfArgs } from '../review/self'
 
 export type { Check, SettingsInForce, SettingsPatch, UserSettings }
 
@@ -39,11 +39,11 @@ export interface SetupSource {
 export const DOCTOR_TIMEOUT_MS = 120_000
 
 /** `reviewkit doctor --json` in its own process group; on abort, timeout or exit the group gets SIGTERM, then SIGKILL. */
-export function doctorInChild(root: string, signal?: AbortSignal, { bundle = cliBundle(), timeoutMs = DOCTOR_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<DoctorResult> {
+export function doctorInChild(root: string, signal?: AbortSignal, { bundle, timeoutMs = DOCTOR_TIMEOUT_MS }: { bundle?: string; timeoutMs?: number } = {}): Promise<DoctorResult> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('reviewkit doctor was stopped'))
     // In its own process group (process-group.ts): stopping it stops the gh, git or agent CLI it waits on.
-    const child = spawnGroup(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'doctor', '--json'], {
+    const child = spawnGroup(process.execPath, selfArgs(['doctor', '--json'], bundle), {
       cwd: root, stdio: ['ignore', 'pipe', 'ignore'],
     })
     let stdout = ''

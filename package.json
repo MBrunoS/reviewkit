@@ -11,7 +11,7 @@
     "build": "node scripts/build.mjs",
     "test": "vitest run tests",
     "typecheck": "tsc --noEmit",
-    "review:purge": "tsx scripts/review/cli.ts cleanup --purge"
+    "review:purge": "tsx scripts/review/entry.ts cleanup --purge"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

@@ -8,7 +8,8 @@
  * finds already there, as it does whenever it would write an object again.)
  *
  *   previewStart    the preview itself, in the calling process
- *   previewChild    the same, as the child process's entry point
+ *   previewChild    the same, as the child process's entry point (the CLI's
+ *                   hidden `internal preview-start`)
  *   openStarter     what the wizard uses: the preview in a child process, and
  *                   `reviewkit run start` itself, both off the UI thread
  *
@@ -30,13 +31,13 @@
 import { readTargets, type Targets } from './targets'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { join } from 'node:path'
 import { loadConfig, projectRunsApp } from '../review/config'
 import { LEVELS, type ReviewLevel } from '../review/depth'
 import type { ReviewEstimate } from '../review/estimate'
 import { excludeProblem } from '../review/paths'
 import { git, onPath, runner } from '../review/proc'
+import { selfArgs } from '../review/self'
 import { describeAuthPath, readAuthPath, type AuthKind } from '../review/auth-path'
 import { dbPath, repoKey } from '../review/repo'
 import { repoRoot } from '../review/run-context'
@@ -247,13 +248,6 @@ export function previewChild(json: string): void {
   }
 }
 
-/** The TUI bundle: this file's bundle in dist/, or the clone's dist/reviewkit-tui.mjs when run from scripts/tui (tests). */
-export function tuiBundle(from = dirname(fileURLToPath(import.meta.url))): string {
-  const file = [join(from, 'reviewkit-tui.mjs'), join(from, '..', '..', 'dist', 'reviewkit-tui.mjs')].find((path) => existsSync(path))
-  if (!file) throw new Error('reviewkit ui: dist/reviewkit-tui.mjs not found, so the start can\'t be previewed')
-  return file
-}
-
 /** The first line of a failed child's stderr that says something, without run start's prefix. */
 const firstLine = (text: string, fallback: string) =>
   text.split('\n').map((line) => line.trim()).find(Boolean)?.replace(/^reviewkit run start: /, '') ?? fallback
@@ -272,11 +266,13 @@ const MAX_OUTPUT = 64 * 1024 * 1024
 
 /**
  * previewStart in a child process: gh and git can take seconds, and the screen
- * keeps answering keys meanwhile. The child leads its own process group
- * (process-group.ts), so an abort (the wizard closing) or the timeout stops
- * the gh or git it waits on too.
+ * keeps answering keys meanwhile. The child is the CLI's hidden
+ * `internal preview-start` (cli.ts), which runs previewChild from the TUI
+ * bundle; `bundle` overrides the CLI bundle under Node (self.ts). The child
+ * leads its own process group (process-group.ts), so an abort (the wizard
+ * closing) or the timeout stops the gh or git it waits on too.
  */
-export function previewInChild(root: string, input: PreviewInput, signal?: AbortSignal, bundle = tuiBundle(), timeoutMs = PREVIEW_TIMEOUT_MS): Promise<StartPreview> {
+export function previewInChild(root: string, input: PreviewInput, signal?: AbortSignal, bundle?: string, timeoutMs = PREVIEW_TIMEOUT_MS): Promise<StartPreview> {
   if (signal?.aborted) return Promise.reject(new Error('the preview was stopped'))
   let objects: string
   let env: NodeJS.ProcessEnv
@@ -286,8 +282,7 @@ export function previewInChild(root: string, input: PreviewInput, signal?: Abort
   } catch (error) {
     return Promise.reject(error)
   }
-  const script = `const { previewChild } = await import(${JSON.stringify(pathToFileURL(bundle).href)}); previewChild(process.argv.at(-1))`
-  return runGroup(process.execPath, ['--disable-warning=ExperimentalWarning', '--input-type=module', '-e', script, JSON.stringify(input)],
+  return runGroup(process.execPath, selfArgs(['internal', 'preview-start', JSON.stringify(input)], bundle),
     { cwd: root, env, signal, timeoutMs, maxBuffer: MAX_OUTPUT }).then(({ code, stdout, stderr, error, stopped }) => {
     rmSync(objects, { recursive: true, force: true })
     if (stopped) throw new Error(`the preview ${stopped}`)
