@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CaseResult, FileResult } from './runners'
+import { signalGroup, spawnGroup } from './process-group'
+import { selfArgs } from './self'
 
 export const MUTATION_LIMITS = { mutants: 12, totalMs: 120_000, perMutantMs: 15_000 }
 
@@ -137,41 +139,39 @@ export function selectMutations(candidates: Mutation[], cap: number): Mutation[]
   return selected
 }
 
+/** What `internal timed-run` runs: a test runner's command, and how long it may take. */
+interface TimedRun { cmd: string; args: string[]; shell: boolean | undefined; timeout: number }
+
 /**
- * Start the test runner as a process group on POSIX so timeout also stops its
- * workers. The wrapper reserves exit 124 for its deadline. It is a string for
- * `node -e`, so it can't import anything: process-group.ts (spawnGroup,
- * signalGroup) is the reference for how a group is started and killed, and a
- * change there belongs here too.
+ * The CLI's hidden `internal timed-run <json>` (cli.ts): the test runner as a
+ * process group (process-group.ts), so the timeout also stops its workers.
+ * Exit 124 is the deadline, 125 a runner that couldn't start, 1 a failure.
  */
-const timedRunner = `
-  const { spawn } = require('node:child_process')
-  const { cmd, args, shell, timeout } = JSON.parse(process.argv[1])
-  const detached = process.platform !== 'win32'
-  const child = spawn(cmd, args, { shell, detached, stdio: 'inherit' })
+export function timedRun(json: string): void {
+  const { cmd, args, shell, timeout } = JSON.parse(json) as TimedRun
+  const child = spawnGroup(cmd, args, { shell, stdio: 'inherit' })
   const timer = setTimeout(() => {
-    try {
-      if (detached) process.kill(-child.pid, 'SIGKILL')
-      else child.kill('SIGKILL')
-    } catch {}
+    signalGroup(child, 'SIGKILL')
     process.exit(124)
   }, timeout)
-  child.on('error', error => {
+  child.on('error', (error) => {
     clearTimeout(timer)
     console.error(error.message)
     process.exitCode = 125
   })
-  child.on('close', code => {
+  child.on('close', (code) => {
     clearTimeout(timer)
     if (process.exitCode === undefined) process.exitCode = code === 0 ? 0 : 1
   })
-`
+}
 
+/** A test runner's command under timedRun, in a child process; `bundle` overrides the CLI bundle under Node (self.ts). */
 export function runTimedTest(
   cmd: string, args: string[], shell: boolean | undefined, timeout: number,
-  cwd: string, env: NodeJS.ProcessEnv,
+  cwd: string, env: NodeJS.ProcessEnv, bundle?: string,
 ) {
-  return spawnSync(process.execPath, ['-e', timedRunner, JSON.stringify({ cmd, args, shell, timeout })], {
+  const run: TimedRun = { cmd, args, shell, timeout }
+  return spawnSync(process.execPath, selfArgs(['internal', 'timed-run', JSON.stringify(run)], bundle), {
     cwd, env, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024, timeout: timeout + 1000, killSignal: 'SIGKILL',
   })

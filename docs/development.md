@@ -11,7 +11,7 @@ pnpm typecheck
 pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs, and scripts/tui/ into dist/reviewkit-tui.mjs
 ```
 
-**Rebuild after changing `scripts/review/` or `scripts/tui/`, and commit `dist/` with it.** `reviewkit` runs the bundle, not the sources, so until you rebuild it runs the old code. CI (`.github/workflows/ci.yml`) rebuilds and fails when the committed bundle differs. `esbuild` is pinned to an exact version, because its output can change between versions. To run a command from the sources instead, use `pnpm exec tsx scripts/review/cli.ts <command> …`.
+**Rebuild after changing `scripts/review/` or `scripts/tui/`, and commit `dist/` with it.** `reviewkit` runs the bundle, not the sources, so until you rebuild it runs the old code. CI (`.github/workflows/ci.yml`) rebuilds and fails when the committed bundle differs. `esbuild` is pinned to an exact version, because its output can change between versions. To run a command from the sources instead, use `pnpm exec tsx scripts/review/entry.ts <command> …`.
 
 | Tests | Cover |
 | --- | --- |

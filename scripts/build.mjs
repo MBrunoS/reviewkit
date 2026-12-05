@@ -1,5 +1,5 @@
 // `pnpm build`: two bundles, so plain commands never parse the TUI (#124).
-//   dist/reviewkit.mjs      scripts/review/cli.ts, the CLI. Only Node's built-in modules stay outside it.
+//   dist/reviewkit.mjs      scripts/review/entry.ts, the CLI (cli.ts). Only Node's built-in modules stay outside it.
 //   dist/reviewkit-tui.mjs  scripts/tui/index.tsx: Ink, React and Yoga, plus the review modules it reads with.
 // cli.ts imports ../tui/index only when the TUI opens; here that import becomes
 // import('./reviewkit-tui.mjs'), next to the CLI bundle. Both are committed.
@@ -9,7 +9,7 @@ const common = { bundle: true, platform: 'node', format: 'esm', target: 'node22'
 
 await build({
   ...common,
-  entryPoints: ['scripts/review/cli.ts'],
+  entryPoints: ['scripts/review/entry.ts'],
   outfile: 'dist/reviewkit.mjs',
   banner: { js: '// Generated from scripts/review by pnpm build. Do not edit.' },
   plugins: [{

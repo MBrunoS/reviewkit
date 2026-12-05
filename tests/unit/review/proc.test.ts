@@ -204,7 +204,7 @@ describe('in scripts/review/ and scripts/tui/, every git and gh call goes throug
     for (let i = at - 1; i >= 0; i--) {
       if (indent(lines[i]) >= indent(lines[at]) || !lines[i].trim()) continue
       const m = /function\s+(\w+)/.exec(lines[i])
-        // An arrow function whose body goes on below, or a script in a template string (mutation-check.ts's timedRunner).
+        // An arrow function whose body goes on below, or a script in a template string.
         ?? (/=>.*(?:[{(]|=>)\s*$|`\s*$/.test(lines[i]) ? /(?:const|let)\s+(\w+)\s*(?::[^=]+)?=|^\s*(\w+)\s*:\s*(?:async\s*)?\(/.exec(lines[i]) : null)
         ?? /^\s*(?!(?:if|for|while|switch|catch)\b)(\w+)\s*\([^)]*\)\s*(?::[^{]+)?\{/.exec(lines[i])
       if (m) return m[1] ?? m[2]
@@ -253,7 +253,6 @@ describe('in scripts/review/ and scripts/tui/, every git and gh call goes throug
     'scripts/review/auth-path.ts readAuthPath: execFile(host': "the start wizard's bill: the agent's own auth status command, off the TUI's keys (#161)",
     'scripts/review/revert-check.ts step: spawnSync(cmd': 'the install the revert check runs (revertInstall)',
     'scripts/review/revert-check.ts runGroup: spawnSync(inv.cmd': 'a test runner (runners.ts)',
-    'scripts/review/mutation-check.ts timedRunner: spawn(cmd': "a test runner, inside timedRunner's `node -e` script",
     'scripts/review/prepare.ts main: spawnSync(result.plan.manager': 'the package manager installing the prepared worktree',
     'scripts/review/headless.ts launchAgent: spawn(host': 'the agent CLI running a headless stage',
     'scripts/review/init.ts launch: spawnSync(cmd': 'the agent CLI, interactive, running review-init',

@@ -6,9 +6,14 @@
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { compiled } from './self'
 
-/** The clone: the folder above this file (dist/ or scripts/review/) that holds skills/. */
-export function toolRoot(from = dirname(fileURLToPath(import.meta.url))): string {
+/**
+ * The clone: the folder above this file (dist/ or scripts/review/) that holds
+ * skills/. A compiled executable's own modules are inside it (self.ts), so it
+ * looks above the executable instead, which lives in the clone.
+ */
+export function toolRoot(from = compiled ? dirname(process.execPath) : dirname(fileURLToPath(import.meta.url))): string {
   for (let dir = from; ; dir = dirname(dir)) {
     if (existsSync(join(dir, 'skills'))) return dir
     if (dirname(dir) === dir) return from
