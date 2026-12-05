@@ -449,6 +449,15 @@ const BUILT_IN_PURPOSES = {
   },
 } as const satisfies Record<string, PurposeDefinition>
 
+/**
+ * Whether a purpose's runs always need execute (QA's do), which a run ReviewKit drives with the
+ * person's agent skips until #158 settles how it runs (#161): the TUI can't start one.
+ */
+export function needsExecute(purpose: string): boolean {
+  const { plan } = purposeDefinition(purpose)
+  return Boolean(plan && !plan.followsStageSettings && plan.stages.includes('execute'))
+}
+
 /** The purposes that ship. */
 export type BuiltInPurpose = keyof typeof BUILT_IN_PURPOSES
 /** The purposes a run records by name: every one but the code review. */

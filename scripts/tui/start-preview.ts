@@ -11,7 +11,8 @@
  *   previewChild    the same, as the child process's entry point (the CLI's
  *                   hidden `internal preview-start`)
  *   openStarter     what the wizard uses: the preview in a child process, and
- *                   `reviewkit run start` itself, both off the UI thread
+ *                   `reviewkit run start` itself, both off the UI thread; the
+ *                   review screen's source drives the run it sets up (#161)
  *
  * How it stays read-only, where run start writes:
  *
@@ -49,7 +50,9 @@ import { describeTarget, prKey, short } from '../review/target'
 import { TESTING_PURPOSE } from '../review/testing'
 import { safeText, sanitize } from './model'
 import { runGroup, withoutSession } from '../review/process-group'
-import type { Purpose, TargetChoice } from './start'
+import { startedRun, type Purpose, type TargetChoice } from './start'
+import { cliInChild } from './source'
+import type { Host } from '../review/settings'
 
 export interface PreviewInput {
   /** Undefined: find it as `run start` with no target does. */
@@ -306,12 +309,39 @@ export interface Starter {
   /** The open PRs, this branch's commits and the uncommitted work, for the wizard's lists (targets.ts). Without it, targets are typed. */
   targets?(signal?: AbortSignal): Promise<Targets>
   /**
-   * Which bill the review would use (#161 part c): the host the command runs
-   * (Claude Code when it is on PATH, as `review --headless` picks) and whether
-   * it bills the person's plan or an API key. Undefined when no host is on PATH.
+   * Which bill the review would use (#161 part c): whether `host` bills the
+   * person's plan or an API key. Without a host, the one `run drive` picks
+   * (Claude Code when it is on PATH). Undefined when that host isn't on PATH.
    */
-  bill?(signal?: AbortSignal): Promise<Bill | undefined>
+  bill?(host?: Host, signal?: AbortSignal): Promise<Bill | undefined>
+  /** The agent CLIs on PATH that can run a review, Claude Code first. Absent: the wizard can't tell, and `run drive` picks. */
+  hosts?(): Host[]
+  /**
+   * `reviewkit run start <argv…>` in a child process (#161): sets the run up,
+   * and resolves to its id and what run start printed. Rejects with run
+   * start's refusal. Absent where nothing can start a review (a fixture).
+   */
+  start?(argv: string[]): Promise<Started>
 }
+
+/** A run `run start` set up: its id, and what it printed. */
+export interface Started { run: string; lines: string[] }
+
+/** How long `run start` may take: it fetches a PR, snapshots work and captures the diff. */
+export const START_TIMEOUT_MS = 10 * 60_000
+
+/** `run start` in a child process, as a person would type it, and the run it set up (startedRun). */
+export async function startInChild(root: string, argv: string[], options: { bundle?: string; timeoutMs?: number } = {}): Promise<Started> {
+  if (argv[0] !== 'run' || argv[1] !== 'start') throw new Error('only run start sets a run up')
+  const stdout = await cliInChild(root, argv, { timeoutMs: START_TIMEOUT_MS, ...options })
+  const lines = stdout.split('\n').map((line) => line.trim()).filter(Boolean)
+  const run = startedRun(stdout)
+  if (!run) throw new Error(lines.at(-1) ?? 'run start set no run up')
+  return { run, lines }
+}
+
+/** The hosts on PATH, Claude Code first, as `run drive` prefers it. */
+export const installedHosts = (env: NodeJS.ProcessEnv = process.env): Host[] => (['claude', 'codex'] as const).filter((host) => onPath(host, env))
 
 /** The host a review would run on, and what it bills, in words (auth-path.ts). */
 export interface Bill {
@@ -320,9 +350,9 @@ export interface Bill {
   text: string
 }
 
-/** The bill of the host `review --headless` would pick: never a credential, only the host's own status command and which variables are set. */
-export async function readBill(env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal): Promise<Bill | undefined> {
-  const host = onPath('claude', env) ? 'claude' : onPath('codex', env) ? 'codex' : undefined
+/** The bill of `host`, else of the host `run drive` would pick: never a credential, only the host's own status command and which variables are set. */
+export async function readBill(env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal, asked?: Host): Promise<Bill | undefined> {
+  const host = asked ? (onPath(asked, env) ? asked : undefined) : installedHosts(env)[0]
   if (!host) return undefined
   const path = await readAuthPath(host, env, signal)
   return { host, kind: path.kind, text: describeAuthPath(path) }
@@ -333,7 +363,9 @@ export function openStarter(root: string): Starter {
     runsApp: () => projectRunsApp(root),
     preview: (input, signal) => previewInChild(root, input, signal),
     targets: (signal) => readTargets(root, signal),
-    bill: (signal) => readBill(process.env, signal),
+    bill: (host, signal) => readBill(process.env, signal, host),
+    hosts: () => installedHosts(),
+    start: (argv) => startInChild(root, argv),
   }
 }
 
@@ -360,7 +392,17 @@ export function safeStarter(starter: Starter): Starter {
     } : {}),
     ...(starter.bill ? {
       // A bill that can't be read is left out, never an error on the screen.
-      bill: (signal?: AbortSignal) => starter.bill!(signal).then((bill) => bill && { ...bill, text: safeText(bill.text) }, () => undefined),
+      bill: (host?: Host, signal?: AbortSignal) => starter.bill!(host, signal).then((bill) => bill && { ...bill, text: safeText(bill.text) }, () => undefined),
+    } : {}),
+    ...(starter.hosts ? { hosts: () => starter.hosts!() } : {}),
+    ...(starter.start ? {
+      start: (argv: string[]) => {
+        try {
+          return starter.start!(argv).then(sanitize, clean)
+        } catch (error) {
+          return Promise.reject(new Error(safeText((error as Error).message)))
+        }
+      },
     } : {}),
   }
 }

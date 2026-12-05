@@ -58,7 +58,7 @@ function read(source: ReviewSource, id: string, measured: number | null | undefi
 /** What the review screen keeps of the stages while another tab is open: the selected stage, and the last measurement. */
 export interface StagesMemory { stage?: string; usage?: Usage & { at: number } }
 
-export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, onChanged, header, crumb }: {
+export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, onChanged, header, crumb, notice }: {
   source: ReviewSource
   id: string
   width: number
@@ -77,6 +77,8 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   header?: { node?: ReactNode; width: number }
   /** Where you are, in place of the run's id: the report's, so the header is the same on every tab. */
   crumb?: string
+  /** Said once when the screen opens: what the start wizard did with this run (#161). */
+  notice?: Toast
   /** History (`r`). */
   onPick: () => void
   /** esc: the screen this one was opened from; history when there is none. */
@@ -86,7 +88,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
 }) {
   const { exit } = useApp()
   const { active, focusNav, hasNav, copy } = useShell()
-  const [toast, setShownToast] = useState<Toast>()
+  const [toast, setShownToast] = useState<Toast | undefined>(() => notice && { ...notice, text: safeText(notice.text) })
   const setToast = (next: Toast | undefined) => setShownToast(next && { ...next, text: safeText(next.text) })
   const measured = useRef<number | null | undefined>(memory?.usage?.used)
   /** Set by the read that finds the run stopped, before React re-renders and clears the timers. */
@@ -241,7 +243,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
     if (input === 'G' || key.end) return pick(stageCount - 1)
   }, { isActive: active })
 
-  const hide = [...(onSettings ? [] : ['s']), ...(progress && ['active', 'preparing', 'interrupted'].includes(progress.run.state) ? [] : ['x', 'F'])]
+  const hide = [...(onSettings ? [] : ['s']), ...(progress && ['active', 'preparing', 'interrupted'].includes(progress.run.state) ? [] : ['x', 'F']), ...(progress?.run.drive && source.drive ? [] : ['R'])]
   if (help) return <KeyHelp screen="progress" width={width} height={height} hide={hide} onClose={() => setHelp(false)} />
 
   if (!progress) {

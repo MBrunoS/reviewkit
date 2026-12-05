@@ -87,7 +87,7 @@ What happens during a review: [How it works](how-it-works.md). How to read the r
 
 ### Review a commit or a range
 
-> **Not runnable for now (#158).** Commits, ranges and uncommitted work were reviewed in the plugins' review session, which no longer coordinates a review, and the headless launcher reviews PRs only. They return once ReviewKit runs every target itself from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)). This section and the next describe them as they worked.
+> **Run them from the TUI for now (#161).** Commits, ranges and uncommitted work were reviewed in the plugins' review session, which no longer coordinates a review. Start one in the TUI (`reviewkit`, then `n`), which runs it with your own Claude Code or Codex, or with `reviewkit run start --commit <rev>` (or `--range`, `--uncommitted`) and the `reviewkit run drive <run>` it prints ([The TUI](tui.md#starting-a-review)). The commands below in the agent describe them as they worked.
 
 To review work before it has a PR, name a commit or a range instead of a PR number:
 

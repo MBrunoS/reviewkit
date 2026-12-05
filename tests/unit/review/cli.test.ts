@@ -191,11 +191,11 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run cancel', 'run drive', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
+      'run start', 'run cancel', 'run drive', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
       'guide agent', 'guide run', 'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
-      'run start', 'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',
+      'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',
       'check review', 'check report', 'check trace', 'revert-check', 'work', 'submit', 'next',
       'stage spec', 'stage begin', 'stage fail', 'stage done', 'stage skip', 'evidence add', 'evidence list', 'evidence resolve',
       'budget', 'render', 'closeout', 'prepare', 'headless-guard', 'root',
@@ -213,7 +213,7 @@ describe('the bundled CLI', () => {
 
   it('groups the flags of run start by concept', () => {
     const help = run('run', 'start', '--help').stdout
-    const headings = ['What to review', 'Level', 'Purpose', 'Reviewing again', 'Set by the headless launcher']
+    const headings = ['What to review', 'Level', 'Purpose', 'Reviewing again', 'The agent that runs it']
     const at = headings.map((heading) => help.indexOf(`\n${heading}`))
     for (const [i, heading] of headings.entries()) expect(at[i], heading).toBeGreaterThan(0)
     expect([...at].sort((a, b) => a - b)).toEqual(at)

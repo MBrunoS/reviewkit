@@ -310,7 +310,7 @@ exports[`run progress entry points > opens an active run, and the newest run of 
     │
     │
     │
- BROWSE  ↑/↓ move · enter open · / filter · c copy · ? help · q quit                             1/1"
+ BROWSE  ↑/↓ move · enter open · / filter · R run it · ? help · q quit                           1/1"
 `;
 
 exports[`run progress follows the run profile > names a Lite run's single pass, and its revert check is off > lite 1`] = `

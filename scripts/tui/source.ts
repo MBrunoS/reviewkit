@@ -4,7 +4,8 @@
  * `status` and `finding status` read; filing and dismissing is
  * `finding file|dismiss` (decideFindings). Never report.md.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { closeSync, existsSync, openSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { assess, budgetRowOf, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
@@ -30,6 +31,8 @@ import { selfArgs } from '../review/self'
 import { actionsOf, actionText, originText } from '../review/actions'
 import { recordCheckResult, withRecorded, type CheckResultStatus } from '../review/manual'
 import { agentPrompt } from '../review/agent-guide'
+import { logTail } from '../review/log-tail'
+import type { Host } from '../review/settings'
 import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
 /** One run, as the run picker lists it: a finished review (the rows of `reviewkit status`), or one still going. */
@@ -62,6 +65,12 @@ export interface RunSummary {
   deliveredAt?: string
   /** How a stopped run stopped (cancelled, replaced, stale…). */
   disposition?: string
+  /**
+   * What `R` does to it (#161): run it, for one set up that nothing runs yet;
+   * run it again, for an interrupted one; confirm its estimate and run it, for
+   * one that waits for that. Unset when `reviewkit run drive` has nothing to do.
+   */
+  drive?: DriveKind
   /** The newest thing a person did to it after its report, and where it came from (#158): what history shows. Set by `targets()`. */
   lastAction?: RunActivity
 }
@@ -129,6 +138,12 @@ export interface OpenedTarget {
 /** A run command the review screen runs as a person would type it (`audience: 'user'`). */
 export type RunCommand = 'cancel' | 'finish'
 
+/** Why a run can be driven (RunSummary.drive): nothing runs it yet, it was interrupted, or it waits for its estimate's confirmation. */
+export type DriveKind = 'start' | 'resume' | 'confirm'
+
+/** What `reviewkit run drive` takes from the TUI: the host (else the run's own, as run drive picks it), and whether its estimate is confirmed. */
+export interface DriveOptions { host?: Host; confirm?: boolean }
+
 /** Text the review screen sends to GitHub (#158): the whole report or chosen findings as a PR comment (`post`), or an issue draft (`issue`). */
 export type SendRequest =
   | { kind: 'post'; run: string; findingIds: string[] }
@@ -186,6 +201,13 @@ export interface ReviewSource {
   /** `reviewkit run cancel|finish <id>` in a child process; resolves to what it printed, rejects with its refusal. */
   act(id: string, command: RunCommand): Promise<string[]>
   /**
+   * `reviewkit run drive <id>` (#161), detached: it goes on when the TUI
+   * quits, and its output goes to the run's workspace. Resolves once it is
+   * under way (or done); rejects with its refusal when it stops at once.
+   * Absent where nothing can run a review (a fixture may stub it).
+   */
+  drive?(id: string, options?: DriveOptions): Promise<DriveStarted>
+  /**
    * `reviewkit post|issue … --json` in a child process (#158): the exact text it
    * would send, and its token. Read-only, but an issue's preview asks GitHub
    * for its label. Absent where nothing can be sent (a fixture may stub it).
@@ -239,7 +261,26 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
     ...(state === 'active' && run.waitingFor && run.waitingReason ? { waitingReason: run.waitingReason } : {}),
     ...(deliveredAt ? { deliveredAt } : {}),
     ...(state === 'abandoned' && run.disposition ? { disposition: run.disposition } : {}),
+    ...(db && driveOf(db, run, state) ? { drive: driveOf(db, run, state) } : {}),
   }
+}
+
+/**
+ * What `R` would do to a run, as `run drive`'s claim (claimDrive) takes it,
+ * or undefined. An interactive run only, and not one whose purpose needs
+ * execute (QA), which a driven run skips. Interrupted: run it again. Still
+ * going with no launcher: confirm its estimate when it waits for that, else
+ * run it when nothing has begun a stage. A run partway through in a person's
+ * own agent session is theirs, and one delivered waits for closeout.
+ */
+function driveOf(db: Db, run: Run, state: RunState): DriveKind | undefined {
+  if (run.mode !== 'interactive') return undefined
+  const profile = profileOf(run)
+  if (!profile.followsStageSettings && profile.stages.includes('execute')) return undefined
+  if (state === 'interrupted') return 'resume'
+  if (state !== 'active' || run.headlessLeaseUntil !== undefined) return undefined
+  if (run.waitingFor === 'confirmation') return 'confirm'
+  return unclaimed(run, state, stagesOf(db, run.key)) ? 'start' : undefined
 }
 
 /** When a run was delivered: its hand-off's end when it ran, else its report's. */
@@ -413,6 +454,61 @@ export function cliInChild(root: string, args: string[], { bundle, timeoutMs = A
       throw new Error(why.replace(/^reviewkit (?:run )?\w+ refused: /, '').replace(/^reviewkit: /, ''))
     }
     return stdout
+  })
+}
+
+/** The log `run drive`'s own output goes to when the TUI starts it, in the run's workspace beside the agent's (headless.ts's AGENT_LOG). */
+export const DRIVE_LOG = 'drive.log'
+
+/** How long a detached `run drive` is watched for a refusal before the TUI leaves it to run. */
+export const DRIVE_SETTLE_MS = 3000
+
+/** How a detached `run drive` was left: still running the review, or already done with it. */
+export type DriveStarted = 'running' | 'done'
+
+/** `run drive`'s arguments for `id` with these options. */
+export const driveArgs = (id: string, { host, confirm }: DriveOptions = {}): string[] =>
+  ['run', 'drive', id, ...(host ? ['--host', host] : []), ...(confirm ? ['--confirm'] : [])]
+
+/**
+ * `reviewkit run drive <id>` detached from the TUI (#161): its own process
+ * group and session leader on POSIX, its own console on Windows, stdin
+ * closed, stdout and stderr appended to `log`. Not tracked, so it survives
+ * quitting the TUI, as a review started in a terminal does. It is watched for
+ * `settleMs`: an exit by then resolves 'done' or rejects with what it printed
+ * last (a refusal), and otherwise it is left to run, and the run's progress
+ * says the rest. It runs without a session's variables, with the TUI as origin.
+ */
+export function driveDetached(root: string, id: string, log: string, options: DriveOptions & { bundle?: string; settleMs?: number } = {}): Promise<DriveStarted> {
+  const { bundle, settleMs = DRIVE_SETTLE_MS } = options
+  return new Promise((resolve, reject) => {
+    let out: number
+    let from: number
+    try {
+      out = openSync(log, 'a')
+      from = statSync(log).size
+    } catch (error) {
+      return reject(new Error(`can't write ${log}: ${(error as Error).message}`))
+    }
+    let settled = false
+    const settle = (done: () => void) => { if (!settled) { settled = true; done() } }
+    const child = spawn(process.execPath, selfArgs(driveArgs(id, options), bundle), {
+      cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: 'tui' },
+      detached: true, windowsHide: true, stdio: ['ignore', out, out],
+    })
+    // The child has its own copy of the descriptor.
+    closeSync(out)
+    child.unref()
+    const timer = setTimeout(() => settle(() => resolve('running')), settleMs)
+    timer.unref()
+    child.once('error', (error) => settle(() => { clearTimeout(timer); reject(new Error(`reviewkit run drive didn't start: ${error.message}`)) }))
+    child.once('exit', (code, signal) => settle(() => {
+      clearTimeout(timer)
+      if (code === 0) return resolve('done')
+      const said = logTail(log, from)
+      const why = said?.split(' / ').find((line) => /^reviewkit run drive/.test(line)) ?? said ?? `reviewkit run drive exited with ${signal ?? `status ${code}`}`
+      reject(new Error(why.replace(/^reviewkit run drive(?: refused)?: /, '')))
+    }))
   })
 }
 
@@ -608,6 +704,10 @@ export function openSource(root = repoRoot()): ReviewSource {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
+    drive: async (id, options) => {
+      const run = known(id)
+      return driveDetached(root, run.id, join(run.root, run.workspace, DRIVE_LOG), options)
+    },
     preview: async (request) => previewInChild(root, { ...request, run: known(request.run).id }),
     send: async (request, token) => cliInChild(root, [...sendArgs({ ...request, run: known(request.run).id }), '--confirm', token]).then(said),
     overview: () => repoOverview(db, repo),
@@ -698,6 +798,15 @@ export function safeSource(source: ReviewSource): ReviewSource {
         (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
       )
     },
+    ...(source.drive ? {
+      drive: (id: string, options?: DriveOptions) => {
+        try {
+          return source.drive!(id, options).catch((error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) })
+        } catch (error) {
+          return Promise.reject(new Error(safeText(error instanceof Error ? error.message : String(error))))
+        }
+      },
+    } : {}),
     ...(source.preview ? {
       preview: (request: SendRequest) => source.preview!(request).then(
         (preview) => {

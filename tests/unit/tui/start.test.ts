@@ -1,13 +1,13 @@
 // The start wizard's command (start.ts): every choice is checked as run start's argument array,
 // every typed value is checked first, and nothing typed can become a flag. The CLI's own
 // parser reads each array back, and a shell reads the shown command back to the same array.
-// What the wizard shows is headlessArgv's `reviewkit review <N> --headless`: until #161 the
-// only review ReviewKit runs itself.
+// What the wizard runs is driveStartArgv's `reviewkit run start …`, then `run drive` on the
+// run it set up (#161).
 import { spawnSync } from 'node:child_process'
-import { COMMAND_REGISTRY, COMMANDS, parseCommand, RUN_COMMANDS } from '../../../scripts/review/cli'
+import { COMMAND_REGISTRY, parseCommand, RUN_COMMANDS } from '../../../scripts/review/cli'
 import {
   commandLine, estimateText, excludeGlobProblem, shellQuote, intentProblem, levelProblem, prProblem, qaProblem, rangeProblem, revProblem,
-  headlessArgv, NOT_YET, startArgv, WIZARD_ACTIONS, type StartChoice,
+  driveStartArgv, QA_NOT_YET, startArgv, startedRun, WIZARD_ACTIONS, type StartChoice,
 } from '../../../scripts/tui/start'
 
 const choice = (over: Partial<StartChoice> = {}): StartChoice => ({
@@ -104,22 +104,22 @@ describe('the run start command', () => {
     }
   })
 
-  it('shows a PR code review as the headless review that runs it, and says what ReviewKit can\'t run yet (#161)', () => {
-    const review = (argv: string[]) => {
-      expect(argv.slice(0, 1)).toEqual(['review'])
-      return parseCommand(COMMANDS.review as Parameters<typeof parseCommand>[0], argv.slice(1))
-    }
-    expect(headlessArgv(choice())).toEqual(['review', '7', '--headless'])
-    expect(review(headlessArgv(choice({ level: 'deep', full: true })))).toEqual({ positionals: ['7'], values: { headless: true, deep: true, full: true } })
-    expect(commandLine(headlessArgv(choice({ level: 'lite' })))).toBe('reviewkit review 7 --headless --lite')
+  it('runs any target run start takes, with the host that drives it pinned, and not QA (#161)', () => {
+    expect(driveStartArgv(choice())).toEqual(['run', 'start', '7'])
+    expect(parsed(driveStartArgv(choice({ level: 'deep', full: true }), 'codex'))).toEqual({ positionals: ['7'], values: { deep: true, full: true, host: 'codex' } })
     for (const target of [{ kind: 'commit', rev: 'HEAD' }, { kind: 'range', range: 'HEAD~2..HEAD' }, { kind: 'uncommitted', staged: false }] as const) {
-      expect(() => headlessArgv(choice({ target }))).toThrow(NOT_YET)
+      expect(driveStartArgv(choice({ target }), 'claude')).toEqual([...startArgv(choice({ target })), '--host', 'claude'])
     }
-    expect(() => headlessArgv(choice({ purpose: 'testing', level: 'standard' }))).toThrow(NOT_YET)
-    expect(() => headlessArgv(choice({ exclude: ['vendor/**'] }))).toThrow(/no excludes/)
-    expect(() => headlessArgv(choice({ existing: 'join' }))).toThrow(/never joins or replaces/)
+    expect(() => driveStartArgv(choice({ purpose: 'testing', level: 'standard' }))).toThrow(QA_NOT_YET)
     // run start's own checks come first.
-    expect(() => headlessArgv(choice({ target: { kind: 'pr', pr: 0 } }))).toThrow(/a PR is a number/)
+    expect(() => driveStartArgv(choice({ target: { kind: 'pr', pr: 0 } }))).toThrow(/a PR is a number/)
+  })
+
+  it('reads the run run start set up from what it printed', () => {
+    expect(startedRun('PR #7 → run 7-3, workspace .review/pr-7-run-3\n  Review level: deep (…)\n  To run it: reviewkit run drive 7-3')).toBe('7-3')
+    expect(startedRun('commit 0123456789ab → run commit-0123456789ab-1, workspace .review/x')).toBe('commit-0123456789ab-1')
+    expect(startedRun('PR #7 → joined run 7-2, workspace .review/pr-7-run-2')).toBe('7-2')
+    expect(startedRun('No commits since run 7-2: …')).toBeUndefined()
   })
 
   it('says which levels, and QA, a choice rules out', () => {

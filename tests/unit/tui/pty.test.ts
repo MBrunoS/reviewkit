@@ -181,7 +181,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     for (const tick of updates.split('\u001B[?2026h').slice(1, 3)) expect(tick.length).toBeLessThan(frame / 4)
   })
 
-  it('selects starting a review on Home where there is none yet, says ReviewKit can\'t run it yet (#161), and leaves cleanly', () => {
+  it('selects starting a review on Home where there is none yet, offers to start it (#161), and leaves cleanly without starting it', () => {
     const fresh = seedGit(join(dir, 'fresh'))
     fresh.put('src/task.ts', edit(TASK, [2]))
     const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db') }
@@ -189,10 +189,11 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       { wait: 'No reviews here yet' }, { sleep: 0.2 }, { send: '\r' },
       { wait: '(found)' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: 'j' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Only what is staged' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'What it is for' }, { send: 'Retry saves' }, { sleep: 0.1 }, { send: '\r' },
       { wait: 'Code review, or QA?' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
-      { wait: 'Ready to review' }, { wait: "can't run yet" }, { sleep: 0.2 }, { send: '\r' }, { sleep: 0.2 }, { send: 'q' },
+      // Start the review is there, and q leaves without it: enter would launch the agent on this machine.
+      { wait: 'Ready to review' }, { wait: 'Start the review' }, { sleep: 0.2 }, { send: 'q' },
     ], extra, fresh.root)
     leftCleanly(result)
-    // Nothing started: the wizard runs no command.
+    // Nothing started: only enter on Start runs a command.
     const db = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status'], { cwd: fresh.root, env: { ...env, ...extra }, encoding: 'utf8' })
     expect(db.stdout).not.toContain('uncommitted-')
   })

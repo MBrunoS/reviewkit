@@ -443,15 +443,16 @@ describe('the budget, as checkpoint() checks it', () => {
 })
 
 describe('a run nothing runs', () => {
-  it('says at once that nothing runs it and what runs a review (#161), and stops saying so once a stage begins', async () => {
+  it('says at once that nothing runs it and that R runs it (#161), and stops saying so once a stage begins', async () => {
     const run = seedActive(dbFile, root)
     const view = watch(run, SIZES[0])
     await view.start()
     const idle = await view.tick()
     expect(idle).toContain('Not started: nothing runs this review')
     const text = flat(paneText(idle))
-    expect(text).toContain('Nothing runs this review, so no stage will start')
-    expect(text).toContain(`reviewkit review ${run.pr} --headless`)
+    expect(text).toContain('Nothing runs this review yet, so no stage will start')
+    expect(text).toContain(`R runs it with your own Claude Code or Codex (reviewkit run drive ${run.id})`)
+    expect(idle).toContain('R run it')
     expect(text).not.toContain('resume run')
     // Never the two-hour "may have stopped": no session ever ran it.
     later(3 * 60 * 60)
