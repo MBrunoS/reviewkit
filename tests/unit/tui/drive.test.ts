@@ -1,0 +1,119 @@
+// What R and the start wizard drive with (#161): which runs `run drive` has something to do
+// for, as the TUI reads it (RunSummary.drive), and `run drive` detached from the TUI. The
+// detached process is a stand-in script in place of the CLI bundle (selfArgs' `bundle`), so
+// no agent starts: it says what it was given, refuses, or keeps running.
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openDb } from '../../../scripts/review/db'
+import { driveRefusal } from '../../../scripts/tui/run-commands'
+import { driveArgs, driveDetached, openSource, type RunSummary } from '../../../scripts/tui/source'
+import { makeRepo, seedActive, step } from './seed'
+
+let dir: string
+let root: string
+let dbFile: string
+const saved = { db: process.env.REVIEWKIT_STATE_DB, session: process.env.REVIEWKIT_SESSION }
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'reviewkit-drive-'))
+  root = makeRepo(join(dir, 'repo'))
+  dbFile = join(dir, 'state.db')
+  process.env.REVIEWKIT_STATE_DB = dbFile
+})
+afterEach(() => {
+  for (const [name, value] of [['REVIEWKIT_STATE_DB', saved.db], ['REVIEWKIT_SESSION', saved.session]] as const) {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  rmSync(dir, { recursive: true, force: true })
+})
+
+const sql = (statement: string, ...values: (string | number)[]) => {
+  const db = openDb(dbFile)
+  try { db.prepare(statement).run(...values) } finally { db.close() }
+}
+const listed = (id: string): RunSummary => {
+  const source = openSource(root)
+  try {
+    // Every run of every target: history lists an interrupted one, which active() and recent() leave out.
+    return source.targets().flatMap((target) => target.runs).find((run) => run.id === id)!
+  } finally {
+    source.close()
+  }
+}
+
+describe('which runs R can run (#161)', () => {
+  it('runs one nothing runs yet, runs an interrupted one again, and confirms one waiting for its estimate', () => {
+    const run = seedActive(dbFile, root)
+    expect(listed(run.id).drive).toBe('start')
+    sql("UPDATE runs SET waiting_for = 'confirmation', waiting_reason = 'Ultra: confirm the estimate' WHERE key = ?", run.key)
+    expect(listed(run.id).drive).toBe('confirm')
+    sql("UPDATE runs SET state = 'interrupted', waiting_for = NULL WHERE key = ?", run.key)
+    expect(listed(run.id).drive).toBe('resume')
+  })
+
+  it('leaves alone a run partway through in an agent session, one a launcher holds, a headless draft and QA', () => {
+    const partway = seedActive(dbFile, root, { head: 'h1' })
+    step(dbFile, partway, 'begin', 'plan')
+    expect(listed(partway.id).drive).toBeUndefined()
+    expect(driveRefusal(listed(partway.id))).toMatch(/is being reviewed in an agent session.*run drive .* --take-over/)
+
+    const held = seedActive(dbFile, root, { head: 'h2' })
+    sql('UPDATE runs SET headless_lease_until = ? WHERE key = ?', Date.now() + 60_000, held.key)
+    expect(listed(held.id).drive).toBeUndefined()
+    expect(driveRefusal(listed(held.id))).toMatch(/a launcher already runs run/)
+    // A launcher whose lease ran out stopped: the run reads as interrupted, and R runs it again.
+    sql('UPDATE runs SET headless_lease_until = ? WHERE key = ?', Date.now() - 1, held.key)
+    expect(listed(held.id)).toMatchObject({ state: 'interrupted', drive: 'resume' })
+
+    const headless = seedActive(dbFile, root, { head: 'h3', mode: 'headless' })
+    expect(listed(headless.id).drive).toBeUndefined()
+    expect(driveRefusal(listed(headless.id))).toMatch(/headless draft: resume it with `reviewkit review .* --headless --resume/)
+
+    const qa = seedActive(dbFile, root, { head: 'h4', testing: true })
+    expect(listed(qa.id).drive).toBeUndefined()
+    expect(driveRefusal(listed(qa.id))).toMatch(/QA run: it needs execute/)
+  })
+})
+
+describe('run drive, detached from the TUI (#161)', () => {
+  /** A stand-in for the CLI bundle: `body` runs with the arguments the TUI gives `reviewkit`. */
+  const bundle = (body: string) => {
+    const file = join(dir, `bundle-${Math.random().toString(36).slice(2)}.mjs`)
+    writeFileSync(file, body)
+    return file
+  }
+
+  it('gives run drive the run, the host and the confirmation, outside any agent session, and says when it is done', async () => {
+    process.env.REVIEWKIT_SESSION = 'an-agent-session'
+    const log = join(dir, 'drive.log')
+    const said = bundle(`console.log(JSON.stringify({ args: process.argv.slice(2), origin: process.env.REVIEWKIT_ORIGIN, session: process.env.REVIEWKIT_SESSION ?? null, cwd: process.cwd() }))`)
+    await expect(driveDetached(root, '7-1', log, { host: 'codex', confirm: true, bundle: said })).resolves.toBe('done')
+    const printed = JSON.parse(readFileSync(log, 'utf8'))
+    expect(printed).toMatchObject({ args: ['run', 'drive', '7-1', '--host', 'codex', '--confirm'], origin: 'tui', session: null })
+    expect(driveArgs('7-1')).toEqual(['run', 'drive', '7-1'])
+  })
+
+  it('rejects with run drive\'s refusal when it stops at once, from what this launch wrote', async () => {
+    const log = join(dir, 'drive.log')
+    writeFileSync(log, 'reviewkit run drive refused: an earlier launch\n')
+    const refuses = bundle(`console.error('reviewkit run drive refused: run 7-1 is finished: there is nothing to drive'); process.exit(1)`)
+    await expect(driveDetached(root, '7-1', log, { bundle: refuses })).rejects.toThrow(/^run 7-1 is finished: there is nothing to drive$/)
+    const interrupted = bundle(`console.error('reviewkit run drive: run 7-1 ended without completing the report\\nRun \`reviewkit run drive 7-1\` to pick it up again.'); process.exit(1)`)
+    await expect(driveDetached(root, '7-1', log, { bundle: interrupted })).rejects.toThrow(/^run 7-1 ended without completing the report$/)
+  })
+
+  it('leaves a run drive that keeps going to run, and it outlives the wait', async () => {
+    const log = join(dir, 'drive.log')
+    const marker = join(dir, 'still-ran')
+    const slow = bundle(`import { writeFileSync } from 'node:fs'\nsetTimeout(() => writeFileSync(${JSON.stringify(marker)}, String(process.pid)), 400)`)
+    await expect(driveDetached(root, '7-1', log, { bundle: slow, settleMs: 100 })).resolves.toBe('running')
+    expect(existsSync(marker)).toBe(false)
+    for (let i = 0; i < 50 && !existsSync(marker); i++) await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(existsSync(marker)).toBe(true)
+  })
+
+  it('says so when it can\'t write the log', async () => {
+    await expect(driveDetached(root, '7-1', join(dir, 'missing', 'drive.log'), { bundle: bundle('') })).rejects.toThrow(/can't write/)
+  })
+})

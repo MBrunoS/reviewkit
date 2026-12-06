@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 advanced 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 advanced 1`] = `
 "◆ reviewkit  new review
   New review   step 5 of 5
   ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
@@ -19,11 +19,11 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
   its diff and estimates can differ.
 
   ────────────────────────────────────────────────────────
-  $ reviewkit review 7 --headless --deep
+  $ reviewkit run start 7 --deep --host claude
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 confirm 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 confirm 1`] = `
 "◆ reviewkit  new review
   New review   step 5 of 5
   ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
@@ -35,18 +35,18 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
   Change    2 files, 8 lines
   Level     Deep · ~1.5M tokens · a rough guess
 
-   › Copy the review command
+   › Start the review
 
   As of your last fetch: the PR's head and origin/main as
   this clone has them. run start fetches both first, so
   its diff and estimates can differ.
 
   ────────────────────────────────────────────────────────
-  $ reviewkit review 7 --headless --deep
+  $ reviewkit run start 7 --deep --host claude
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 copied 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 copied 1`] = `
 "◆ reviewkit  new review
   New review   step 5 of 5
   ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
@@ -58,18 +58,18 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
   Change    2 files, 8 lines
   Level     Deep · ~1.5M tokens · a rough guess
 
-   › Copy the review command
+   ›   Full review                            on (--full)
 
   As of your last fetch: the PR's head and origin/main as
   this clone has them. run start fetches both first, so
   its diff and estimates can differ.
 
   ────────────────────────────────────────────────────────
-  $ reviewkit review 7 --headless --deep --full
- START  ✓ copied the review command: run it in a terminal i…"
+  $ reviewkit run start 7 --deep --full --host claude
+ START  ✓ copied the run start command: run it in a termina…"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 deep 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 deep 1`] = `
 "◆ reviewkit  new review
 
 
@@ -92,7 +92,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 full 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 full 1`] = `
 "◆ reviewkit  new review
   New review   step 5 of 5
   ✓ What ── ✓ Which ── ✓ Purpose ── ✓ Level ── ● Confirm
@@ -111,11 +111,11 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
   its diff and estimates can differ.
 
   ────────────────────────────────────────────────────────
-  $ reviewkit review 7 --headless --deep --full
+  $ reviewkit run start 7 --deep --full --host claude
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 level 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 level 1`] = `
 "◆ reviewkit  new review
 
   New review   step 4 of 5
@@ -138,7 +138,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 looking 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 looking 1`] = `
 "◆ reviewkit  new review
 
 
@@ -161,7 +161,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 purpose 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 purpose 1`] = `
 "◆ reviewkit  new review
 
 
@@ -184,7 +184,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 qaUnavailable 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 qaUnavailable 1`] = `
 "◆ reviewkit  new review
 
   New review   step 3 of 5
@@ -207,7 +207,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 target 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 target 1`] = `
 "◆ reviewkit  new review
 
 
@@ -230,7 +230,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the headless review that runs it > 60x20 what 1`] = `
+exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, then copies the run start command > 60x20 what 1`] = `
 "◆ reviewkit  new review
 
 
@@ -253,7 +253,7 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 advanced 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 advanced 1`] = `
 "◆ reviewkit  new review
 
 
@@ -268,7 +268,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               Level     Deep · ~1.5M tokens · a rough guess
 
 
-                 Copy the review command
+                 Start the review
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                › ▾ Advanced
               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
@@ -280,13 +280,13 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               differ.
 
               ────────────────────────────────────────────────────────────────────────
-              $ reviewkit review 7 --headless --deep
+              $ reviewkit run start 7 --deep --host claude
 
 
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 confirm 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 confirm 1`] = `
 "◆ reviewkit  new review
 
 
@@ -301,9 +301,9 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               Level     Deep · ~1.5M tokens · a rough guess
 
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-               › Copy the review command
-                   Copies the command below: run it in a terminal in this repository.
-                   It runs the review to its report, and history follows it here.
+               › Start the review
+                   Sets the run up, then runs it with Claude Code on this machine, to
+                   its report. It goes on if you quit; its Stages follow it here.
               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
                  ▸ Advanced                                               full review
 
@@ -313,13 +313,13 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               differ.
 
               ────────────────────────────────────────────────────────────────────────
-              $ reviewkit review 7 --headless --deep
+              $ reviewkit run start 7 --deep --host claude
 
 
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 copied 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 copied 1`] = `
 "◆ reviewkit  new review
 
               New review   step 5 of 5
@@ -332,27 +332,27 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               Change    2 files, 8 lines
               Level     Deep · ~1.5M tokens · a rough guess
 
-              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-               › Copy the review command
-                   Copies the command below: run it in a terminal in this repository.
-                   It runs the review to its report, and history follows it here.
-              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+                 Start the review
+
                  ▾ Advanced
-
-                   Full review                                            on (--full)
-
+              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+               ›   Full review                                            on (--full)
+                   A reviewed PR gets only the commits since its last finished
+                   review; --full reviews all of it again.
+              ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 
               As of your last fetch: the PR's head and origin/main as this clone has
               them. run start fetches both first, so its diff and estimates can
               differ.
 
               ────────────────────────────────────────────────────────────────────────
-              $ reviewkit review 7 --headless --deep --full
+              $ reviewkit run start 7 --deep --full --host claude
 
- START  ✓ copied the review command: run it in a terminal in this repository"
+ START  ✓ copied the run start command: run it in a terminal, then run drive"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 deep 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 deep 1`] = `
 "◆ reviewkit  new review
 
 
@@ -385,7 +385,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 full 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 full 1`] = `
 "◆ reviewkit  new review
 
               New review   step 5 of 5
@@ -399,7 +399,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               Level     Deep · ~1.5M tokens · a rough guess
 
 
-                 Copy the review command
+                 Start the review
 
                  ▾ Advanced
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
@@ -413,12 +413,12 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               differ.
 
               ────────────────────────────────────────────────────────────────────────
-              $ reviewkit review 7 --headless --deep --full
+              $ reviewkit run start 7 --deep --full --host claude
 
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 level 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 level 1`] = `
 "◆ reviewkit  new review
 
 
@@ -451,7 +451,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 looking 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 looking 1`] = `
 "◆ reviewkit  new review
 
 
@@ -484,7 +484,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 purpose 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 purpose 1`] = `
 "◆ reviewkit  new review
 
 
@@ -517,7 +517,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 qaUnavailable 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 qaUnavailable 1`] = `
 "◆ reviewkit  new review
 
 
@@ -550,7 +550,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
  START  ↑/↓ move · enter choose · esc back · c copy command · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 target 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 target 1`] = `
 "◆ reviewkit  new review
 
 
@@ -583,7 +583,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
  START  ↑/↓ move · enter choose · esc back · / filter · ? help · q quit"
 `;
 
-exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the headless review that runs it > 100x30 what 1`] = `
+exports[`the start wizard at 100×30 > walks target, purpose, level and confirm, then copies the run start command > 100x30 what 1`] = `
 "◆ reviewkit  new review
 
 

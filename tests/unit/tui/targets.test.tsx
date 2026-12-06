@@ -80,7 +80,7 @@ describe('picking what to review', () => {
     expect(await press('/', 'd', 'o', 'c', 's', KEY.enter)).not.toContain('#42')
     await press(KEY.escape)
     // The command shows on v before the confirm step.
-    expect(command(await press(KEY.enter, 'v'))).toContain('$ reviewkit review 42 --headless')
+    expect(command(await press(KEY.enter, 'v'))).toContain('$ reviewkit run start 42')
     app.unmount()
   })
 
@@ -99,15 +99,15 @@ describe('picking what to review', () => {
     await press(KEY.escape, 'k', KEY.enter)
     // A target: c copies the command exactly as it runs, without the prompt.
     expect(frame()).toContain('c copy command')
-    expect(await press('c')).toContain('copied the review command')
-    expect(copied).toEqual(['reviewkit review 42 --headless\n'])
+    expect(await press('c')).toContain('copied the run start command')
+    expect(copied).toEqual(['reviewkit run start 42\n'])
     // v shows it whole; c still copies there, and v goes back.
-    expect(command(await press('v'))).toContain('$ reviewkit review 42 --headless')
+    expect(command(await press('v'))).toContain('$ reviewkit run start 42')
     await press('c')
     expect(copied).toHaveLength(2)
     expect(await press('v')).toContain('Code review, or QA?')
     // The palette's entries run the same code.
-    await press('\u0010', ...'copy the review command'.split(''), KEY.enter)
+    await press('\u0010', ...'copy the run start command'.split(''), KEY.enter)
     expect(copied).toHaveLength(3)
     app.unmount()
   })

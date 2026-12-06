@@ -1,25 +1,28 @@
 /**
  * Start a review (#124): what to review, code review or QA, and how deep, with
- * the level routing picks and the estimate at each level, then the advanced
- * options under a fold. It ends on the exact command that runs the review,
- * `reviewkit review <N> --headless …`, which enter copies to run in a
- * terminal. Until #161, ReviewKit runs only a PR's code review itself: for a
- * commit, a range, uncommitted work or QA the last step says so. The preview
- * runs in a child process (start-preview.ts), so the keys keep answering
- * while git and gh work.
+ * the level routing picks and the estimate at each level, then the agent that
+ * runs it and the advanced options under a fold. Start runs it (#161): `reviewkit
+ * run start …` sets the run up, then `reviewkit run drive <run>` runs it with
+ * the person's own Claude Code or Codex, detached, so it goes on when the TUI
+ * quits, and the review's Stages follow it. `c` copies the run start command
+ * instead, to run in a terminal. QA can't start here yet: it needs execute,
+ * which a run ReviewKit drives skips (#158). The preview runs in a child
+ * process (start-preview.ts), so the keys keep answering while git and gh work.
  */
-import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
+import { DEFAULT_PURPOSE, levelTraits, needsExecute } from '../../review/profiles'
+import type { Host } from '../../review/settings'
 import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
 import { copiedMessage } from '../clipboard'
 import { labelOf, matches, safeText, truncate, wrap } from '../model'
 import {
-  commandLine, commandRows, estimateText, fixedLevel, fullProblem, headlessArgv, intentProblem, levelProblem, levelText, prProblem,
-  purposeFor, purposeOptions, purposeText, rangeProblem, revProblem, targetText,
+  commandLine, commandRows, driveStartArgv, estimateText, fixedLevel, fullProblem, intentProblem, levelProblem, levelText, prProblem,
+  purposeFor, purposeOptions, purposeText, QA_NOT_YET, rangeProblem, revProblem, targetText,
   type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
 import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview'
+import type { DriveOptions, DriveStarted, RunSummary } from '../source'
 import type { Targets } from '../targets'
 import { ACCENT, C, GLYPH, MUTED, PLAIN, TONE, TONE_GLYPH } from '../theme'
 import { HELP, KeyHelp } from '../components/Help'
@@ -67,9 +70,18 @@ const FIELD: Record<Field, { ask: string; check: (text: string) => Problem }> = 
   intent: { ask: 'What it is for, one line (enter alone: Lite only)', check: intentProblem },
 }
 
-export function StartWizard({ starter, width, height, onBack }: {
+/** What the wizard says on the run's Stages once it started it (#161). */
+export interface StartedNote { text: string; tone?: Toast['tone'] }
+
+export function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }: {
   /** Already passed through safeStarter. */
   starter: Starter
+  /** `reviewkit run drive` detached (source.drive). Without it, or without starter.start, Start can't run a review here. */
+  drive?: (id: string, options?: DriveOptions) => Promise<DriveStarted>
+  /** A run as the state database has it, once run start set it up: whether it waits for its estimate's confirmation. */
+  runOf?: (id: string) => RunSummary | undefined
+  /** The run is set up (and driven, unless the note says why not): open its Stages, with the note. Without it, Start can't run a review here. */
+  onStarted?: (id: string, note: StartedNote) => void
   width: number
   height: number
   onBack: () => void
@@ -110,11 +122,19 @@ export function StartWizard({ starter, width, height, onBack }: {
   const lastRow = useRef(0)
   useEffect(() => () => abort.current.abort(), [])
 
-  /** Which bill the review would use, read once in the background (#161). */
-  const [bill, setBill] = useState<Bill>()
+  /** The agents on PATH that can run it, Claude Code first; undefined when the starter can't tell (run drive picks). */
+  const [hosts] = useState(() => starter.hosts?.())
+  const [host, setHost] = useState<Host | undefined>(() => hosts?.[0])
+  /** Whether Start is setting the run up or launching it: keys don't start a second one. */
+  const [starting, setStarting] = useState(false)
+  /** Which bill each host would use, read in the background once per host (#161). */
+  const [bills, setBills] = useState<Partial<Record<Host | 'any', Bill>>>({})
   useEffect(() => {
-    starter.bill?.(abort.current.signal).then((read) => { if (read && !abort.current.signal.aborted) setBill(read) }, () => {})
-  }, [])
+    const key = host ?? 'any'
+    if (bills[key]) return
+    starter.bill?.(host, abort.current.signal).then((read) => { if (read && !abort.current.signal.aborted) setBills((all) => ({ ...all, [key]: read })) }, () => {})
+  }, [host])
+  const bill = bills[host ?? 'any']
 
   const remember = (input: PreviewInput, entry: Previewed) => setPreviews((all) => ({ ...all, [keyOf(input)]: entry }))
 
@@ -156,10 +176,14 @@ export function StartWizard({ starter, width, height, onBack }: {
   let argv: string[] | undefined
   let argvProblem: string | undefined
   try {
-    argv = choice && headlessArgv(choice)
+    argv = choice && driveStartArgv(choice, host)
   } catch (error) {
     argvProblem = (error as Error).message
   }
+  /** Why Start can't run the review here, past the choice itself. */
+  const runProblem = !starter.start || !drive || !onStarted ? 'nothing can run a review from here: c copies the command to run in a terminal'
+    : hosts && !hosts.length ? 'neither Claude Code nor Codex is on PATH: install and sign in to one, or c copies the command'
+      : undefined
 
   const go = (next: Step) => { setStep(next); setCursor(0); setFilter(''); setFiltering(false); if (next !== 'which') setMarks([]) }
   const pickTarget = (picked: TargetChoice) => {
@@ -246,7 +270,8 @@ export function StartWizard({ starter, width, height, onBack }: {
       ]
     }
     if (step === 'purpose') {
-      return purposeOptions(runsApp, target)
+      // QA runs execute, which a run ReviewKit drives skips until #158: it can't start here.
+      return purposeOptions(runsApp, target).map((option) => (needsExecute(option.id) && !option.disabled ? { ...option, disabled: QA_NOT_YET } : option))
     }
     if (step === 'level') {
       const data = current?.data
@@ -281,8 +306,18 @@ export function StartWizard({ starter, width, height, onBack }: {
     }
     if (step === 'confirm') {
       const fullWhy = target && fullProblem(target)
+      const problem = argvProblem ?? runProblem
+      const who = host ? HOST_NAME[host] : 'your Claude Code or Codex'
       return [
-        { id: 'start', label: 'Copy the review command', details: argvProblem ? [argvProblem] : ['Copies the command below: run it in a terminal in this repository. It runs the review to its report, and history follows it here.'], ...(argvProblem ? { disabled: argvProblem } : {}) },
+        {
+          id: 'start', label: starting ? 'Starting…' : 'Start the review',
+          details: problem ? [problem] : [`Sets the run up, then runs it with ${who} on this machine, to its report. It goes on if you quit; its Stages follow it here.`],
+          ...(problem ? { disabled: problem } : starting ? { disabled: 'starting the review' } : {}),
+        },
+        ...(hosts && hosts.length > 1 && host ? [{
+          id: 'host', label: `Run with ${HOST_NAME[host]}`, note: 'enter switches',
+          details: [`Both are on PATH: enter switches to ${HOST_NAME[hosts.find((other) => other !== host)!]}. The bill above follows it.`],
+        }] : []),
         { id: 'advanced', label: `${advanced ? GLYPH.open : GLYPH.closed} Advanced`, note: advanced ? undefined : 'full review' },
         ...(advanced ? [
           { id: 'full', label: '  Full review', note: full ? 'on (--full)' : 'off', details: ['A reviewed PR gets only the commits since its last finished review; --full reviews all of it again.'], ...(fullWhy ? { disabled: fullWhy } : {}) },
@@ -294,12 +329,44 @@ export function StartWizard({ starter, width, height, onBack }: {
   const at = Math.min(cursor, Math.max(0, options.length - 1))
   const selected = options[at]
 
-  /** `c`, and enter on the last step: the command, exactly as it runs (no `$ `), once there is a target. */
+  /** `c`: the command that sets the run up, exactly as it runs (no `$ `), once there is a target. */
   const copyCommand = () => {
     if (!argv) return setToast({ text: argvProblem ? safeText(argvProblem) : 'Nothing to copy yet: pick a target first.', tone: argvProblem ? 'warn' : undefined })
-    setToast({ text: `${copiedMessage('the review command', copy(`${commandLine(argv)}\n`, 'reviewkit-review.txt'))}: run it in a terminal in this repository`, tone: 'good' })
+    setToast({ text: `${copiedMessage('the run start command', copy(`${commandLine(argv)}\n`, 'reviewkit-run-start.txt'))}: run it in a terminal, then run drive`, tone: 'good' })
   }
   const canCopy = Boolean(argv)
+
+  /**
+   * Enter on Start (#161): `run start` sets the run up, then `run drive` runs
+   * it, detached. A run that waits for its estimate's confirmation (Ultra), as
+   * the state database records it, is left waiting: its Stages ask, and R
+   * confirms. run start prints "Confirmation required" for a large estimate at
+   * any level, but only that run waits, so the text decides nothing. A drive
+   * that stops at once is said there too, where R tries again.
+   */
+  const startReview = () => {
+    if (!argv || starting || !starter.start || !drive || !onStarted) return
+    setStarting(true)
+    setToast({ text: `Setting up ${target ? targetText(target) : 'the review'}: run start fetches and captures the change…` })
+    starter.start(argv).then(async ({ run }) => {
+      if (abort.current.signal.aborted) return
+      const recorded = runOf?.(run)
+      if (recorded?.waitingFor === 'confirmation') {
+        return onStarted(run, { text: `Run ${run} waits for you: ${recorded.waitingReason ?? 'confirm its estimate'}. R confirms it and runs it.`, tone: 'warn' })
+      }
+      const who = host ? HOST_NAME[host] : 'your agent'
+      try {
+        const how = await drive(run, host ? { host } : {})
+        onStarted(run, how === 'done' ? { text: `Run ${run} ran to its report.`, tone: 'good' } : { text: `Run ${run} is running with ${who}: it goes on if you quit.`, tone: 'good' })
+      } catch (error) {
+        onStarted(run, { text: `Run ${run} is set up, but run drive stopped: ${(error as Error).message}. R runs it again.`, tone: 'bad' })
+      }
+    }, (error: unknown) => {
+      if (abort.current.signal.aborted) return
+      setStarting(false)
+      setToast({ text: `run start refused: ${(error as Error).message}`, tone: 'bad' })
+    })
+  }
 
   const choose = () => {
     if (!selected || selected.disabled) return
@@ -335,7 +402,8 @@ export function StartWizard({ starter, width, height, onBack }: {
       return go('confirm')
     }
     if (step === 'confirm') {
-      if (selected.id === 'start') return copyCommand()
+      if (selected.id === 'start') return startReview()
+      if (selected.id === 'host' && hosts && host) return setHost(hosts.find((other) => other !== host) ?? host)
       if (selected.id === 'advanced') return setAdvanced((open) => !open)
       if (selected.id === 'full') return setFull((on) => !on)
     }
@@ -354,6 +422,10 @@ export function StartWizard({ starter, width, height, onBack }: {
 
   useInput((input, key) => {
     if (help) return
+    if (starting) {
+      if (input === 'q') return exit()
+      return setToast({ text: 'Starting the review: run start is still setting it up.' })
+    }
     setToast(undefined)
     if (live.current) {
       const now = live.current
@@ -556,7 +628,8 @@ export function StartWizard({ starter, width, height, onBack }: {
       toast={toast}
       typing={Boolean(prompt) || filtering}
       commands={[
-        ...(canCopy ? [{ id: 'copy-command', label: 'Copy the review command', key: 'c', run: copyCommand }] : []),
+        ...(argv && !runProblem && step === 'confirm' ? [{ id: 'start-review', label: 'Start the review', key: 'enter', ...(starting ? { reason: 'starting it' } : {}), run: startReview }] : []),
+        ...(canCopy ? [{ id: 'copy-command', label: 'Copy the run start command', key: 'c', run: copyCommand }] : []),
         ...(argv ? [{ id: 'command', label: 'Show the whole command', key: 'v', run: () => { setCommandTop(0); setShowCommand(true) } }] : []),
       ]}
       bare

@@ -1,9 +1,10 @@
 /**
  * What a review screen can do to a run (#154): cancel it or finish it, with
- * `reviewkit run cancel|finish`, commands a person types, run in a child
- * process (source.act) so the screen never waits and the CLI's own refusals
- * apply; each asks first. One hook, so the review's tabs and history offer
- * the same keys, palette entries and confirmation.
+ * `reviewkit run cancel|finish`, and run it with `reviewkit run drive` (#161),
+ * commands a person types, run in a child process (source.act, source.drive)
+ * so the screen never waits and the CLI's own refusals apply; each asks
+ * first. One hook, so the review's tabs and history offer the same keys,
+ * palette entries and confirmation.
  */
 import { useMemo, useState, type ReactNode } from 'react'
 import { Text, type Key } from 'ink'
@@ -21,7 +22,21 @@ import { useShell, type Toast } from './components/Shell'
 export const RUN_ACTIONS = [
   { key: 'x', command: 'run cancel', does: 'cancel the run, keeping its work (asks first)' },
   { key: 'F', command: 'run finish', does: 'finish a delivered run that needs nothing more from you (asks first)' },
+  { key: 'R', command: 'run drive', does: 'run it with your own Claude Code or Codex: one nothing runs yet, an interrupted one, or one that waits for its estimate, which this confirms (asks first)' },
 ] as const
+
+/** Why `run drive` has nothing to do for this run, as the source read it (RunSummary.drive, driveBlocked), or undefined when R can run it. */
+export function driveRefusal(run: Pick<RunSummary, 'id' | 'state' | 'drive' | 'driveBlocked'>): string | undefined {
+  if (run.drive) return undefined
+  return run.driveBlocked ?? `run ${run.id} is ${run.state}: there is nothing to run`
+}
+
+/** The question R asks, by what it does. */
+const DRIVE_ASK: Record<NonNullable<RunSummary['drive']>, (id: string) => string> = {
+  start: (id) => `Run ${id} with your agent? It goes on if you quit.`,
+  resume: (id) => `Run ${id} again with your agent, from where it stopped?`,
+  confirm: (id) => `Confirm run ${id}'s estimate and run it with your agent?`,
+}
 
 export interface RunCommands {
   /** The palette's entries for the run, each with its reason when it can't run. */
@@ -45,7 +60,7 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   /** What the screen read last (a new object on each reload): finish's refusal is read again when it changes, as another process may have answered it. */
   stamp?: unknown
 }): RunCommands {
-  const [asking, setAsking] = useState<{ id: string; command: RunCommand }>()
+  const [asking, setAsking] = useState<{ id: string; command: RunCommand | 'drive'; drive?: RunSummary['drive'] }>()
   const [busy, setBusy] = useState(false)
 
   const finishWhy = (): string | undefined => {
@@ -60,15 +75,26 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   // opens, and after each reload, which another process's change (a check recorded in a shell) may have caused.
   const { active } = useShell()
   const finishReason = useMemo(finishWhy, [run?.id, run?.state, active, stamp])
-  const why = (command: RunCommand): string | undefined => (!run ? 'no run' : command === 'cancel' ? cancelRefusal(run) : finishReason)
+  const driveWhy = (): string | undefined => (!run ? 'no run' : !source.drive ? 'nothing can run a review from here' : driveRefusal(run))
+  const why = (command: RunCommand | 'drive'): string | undefined => (!run ? 'no run' : command === 'cancel' ? cancelRefusal(run) : command === 'drive' ? driveWhy() : finishReason)
 
-  const ask = (command: RunCommand) => {
+  const ask = (command: RunCommand | 'drive') => {
     if (!run) return
     if (busy) return setToast({ text: 'still running the last command' })
     // Checked again on the key, not only when the palette was drawn: the run may have moved on.
-    const refused = command === 'cancel' ? cancelRefusal(run) : finishWhy()
-    if (refused) return setToast({ text: `can't ${command}: ${refused}`, tone: 'warn' })
-    setAsking({ id: run.id, command })
+    const refused = command === 'cancel' ? cancelRefusal(run) : command === 'drive' ? driveWhy() : finishWhy()
+    if (refused) return setToast({ text: `can't ${command === 'drive' ? 'run it' : command}: ${refused}`, tone: 'warn' })
+    setAsking({ id: run.id, command, ...(command === 'drive' ? { drive: run.drive } : {}) })
+  }
+  /** `run drive` detached: it goes on if the TUI quits, and the run's progress shows it. */
+  const driveIt = (id: string, kind: RunSummary['drive']) => {
+    if (!source.drive) return
+    setBusy(true)
+    setToast({ text: `starting run ${id} with your agent…` })
+    source.drive(id, kind === 'confirm' ? { confirm: true } : {})
+      .then((how) => { setToast({ text: how === 'done' ? `run ${id} ran to its report` : `run ${id} is running: it goes on if you quit`, tone: 'good' }); onChanged() })
+      .catch((error: unknown) => { setToast({ text: `run drive stopped: ${(error as Error).message}`, tone: 'bad' }); onChanged() })
+      .finally(() => setBusy(false))
   }
   const act = (id: string, command: RunCommand) => {
     setBusy(true)
@@ -82,23 +108,27 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
     if (asking) {
       setAsking(undefined)
       // ctrl-y arrives as y with ctrl: only y itself confirms.
-      if ((input === 'y' || input === 'Y') && !key.ctrl && !key.meta) act(asking.id, asking.command)
-      else setToast({ text: `run ${asking.id} left as it is` })
+      if ((input === 'y' || input === 'Y') && !key.ctrl && !key.meta) {
+        if (asking.command === 'drive') driveIt(asking.id, asking.drive)
+        else act(asking.id, asking.command)
+      } else setToast({ text: `run ${asking.id} left as it is` })
       return true
     }
     if (!run || key.ctrl || key.meta) return false
     if (input === 'x') { ask('cancel'); return true }
     if (input === 'F') { ask('finish'); return true }
+    if (input === 'R') { ask('drive'); return true }
     return false
   }
 
   const commands: Command[] = run ? [
     { id: 'run-cancel', label: `Cancel run ${run.id}`, key: 'x', reason: why('cancel'), run: () => ask('cancel') },
     { id: 'run-finish', label: `Finish run ${run.id}`, key: 'F', reason: why('finish'), run: () => ask('finish') },
+    { id: 'run-drive', label: run.drive === 'resume' ? `Run ${run.id} again` : run.drive === 'confirm' ? `Confirm and run ${run.id}` : `Run ${run.id} with your agent`, key: 'R', reason: why('drive'), run: () => ask('drive') },
   ] : []
 
   const prompt = asking
-    ? <Text><Text bold>{asking.command === 'cancel' ? `Cancel run ${asking.id}? Its work is kept.` : `Finish run ${asking.id}?`}</Text> <Text color={ACCENT}>y</Text><Text color={MUTED}> yes · any other key no</Text></Text>
+    ? <Text><Text bold>{asking.command === 'cancel' ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === 'drive' ? DRIVE_ASK[asking.drive ?? 'start'](asking.id) : `Finish run ${asking.id}?`}</Text> <Text color={ACCENT}>y</Text><Text color={MUTED}> yes · any other key no</Text></Text>
     : undefined
 
   return { commands, handle, prompt, asking: Boolean(asking) }

@@ -1,9 +1,10 @@
 /**
  * The start wizard's model (#124): what a person picks (target, purpose,
  * level, and the advanced options), checked as `reviewkit run start` would
- * check them, and turned into the command that runs the review:
- * `reviewkit review <N> --headless` for a PR's code review, the only review
- * ReviewKit runs itself until #161. Pure: no terminal, no git, no database.
+ * check them, and turned into the commands that run the review (#161):
+ * `reviewkit run start …` sets the run up, then `reviewkit run drive <run>`
+ * runs it with the person's own Claude Code or Codex. Pure: no terminal, no
+ * git, no database.
  *
  * The wizard never runs a shell line. `commandLine` only shows the argument
  * array, quoted, so it can be copied into a shell as it is.
@@ -12,8 +13,9 @@ import { LEVELS, levelName, type ReviewLevel } from '../review/depth'
 import { excludeProblem } from '../review/paths'
 import { formatAmount } from '../review/rates'
 import { parseRange } from '../review/start-target'
+import { parseRunIdOf as parseRunId } from '../review/target'
 import { NEEDS_RUNNING_THE_APP, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from '../review/testing'
-import { DEFAULT_PURPOSE, PURPOSES, purposeDefinition, startLevels, type BuiltInPurpose } from '../review/profiles'
+import { DEFAULT_PURPOSE, needsExecute, PURPOSES, purposeDefinition, startLevels, type BuiltInPurpose } from '../review/profiles'
 import { UNSTATED_LEVEL } from '../review/start-routing'
 import { safeText } from './model'
 import type { LevelEstimate } from './start-preview'
@@ -42,7 +44,8 @@ export interface StartChoice {
 
 /** The commands the wizard runs, by COMMAND_REGISTRY name. Only commands a person types (`audience: 'user'`); a test checks it. */
 export const WIZARD_ACTIONS = [
-  { command: 'review', does: 'the review the wizard shows, copied to run in a terminal' },
+  { command: 'run start', does: 'sets up the review the wizard shows; c copies it to run in a terminal' },
+  { command: 'run drive', does: 'runs it to its report with your own Claude Code or Codex, detached, so it goes on when the TUI quits' },
 ] as const
 
 /** A value typed into the wizard that can't go into the command, and why; undefined when it can. */
@@ -206,24 +209,28 @@ export function startArgv(choice: StartChoice): string[] {
   return argv
 }
 
-/** Why ReviewKit can't run reviews other than a PR's code review by itself: until #161, only the headless launcher runs one. */
-export const NOT_YET = 'ReviewKit runs only a PR\'s code review itself until #161 (reviewkit review <N> --headless)'
+/** Why the TUI can't run a QA run: it needs execute, which a run ReviewKit drives skips until #158 settles how it runs. */
+export const QA_NOT_YET = `${TESTING_NAME} needs execute, which a review ReviewKit runs can't do yet (#158): start it from your agent with /reviewkit:review`
 
 /**
- * The command that runs this choice's review, as an array: `['review', N,
- * '--headless', …]`. Throws when a value fails run start's checks, or when
- * the review is one ReviewKit can't run itself yet (a commit, a range,
- * uncommitted work, QA, excludes for this run, joining or replacing a run).
+ * `run start`'s arguments for this choice, with the host that will drive it
+ * pinned (`--host`), for the TUI to run (#161). Throws as startArgv does, and
+ * for a choice a driven run can't do: QA, which needs execute.
  */
-export function headlessArgv(choice: StartChoice): string[] {
-  startArgv(choice)
-  const { target, level, purpose, full, existing, exclude } = choice
-  const fail = (problem: string): never => { throw new Error(`can't start: ${problem}`) }
-  if (target.kind !== 'pr') return fail(`${NOT_YET}: a ${target.kind === 'uncommitted' ? 'review of uncommitted work' : `${target.kind}'s review`} can't run yet`)
-  if (purpose !== DEFAULT_PURPOSE) fail(`${NOT_YET}: a ${purposeText(purpose)} can't run yet`)
-  if (exclude.length) fail('a headless review takes no excludes for one run: put them in the project\'s config')
-  if (existing !== 'refuse') fail('a headless review never joins or replaces a run: cancel the one going first')
-  return ['review', String(target.pr), '--headless', ...(level === 'auto' ? [] : [`--${level}`]), ...(full ? ['--full'] : [])]
+export function driveStartArgv(choice: StartChoice, host?: 'claude' | 'codex'): string[] {
+  const argv = startArgv(choice)
+  if (needsExecute(choice.purpose)) throw new Error(`can't start: ${QA_NOT_YET}`)
+  return host ? [...argv, '--host', host] : argv
+}
+
+/**
+ * The run `run start` printed it set up: its summary's first line, `<target>
+ * → run <id>, workspace <dir>` (run-start.ts's startSummary), or `… → joined
+ * run <id>, …`. Undefined when it printed neither.
+ */
+export function startedRun(stdout: string): string | undefined {
+  const id = /→ (?:joined )?run ([^\s,]+), workspace /.exec(stdout)?.[1]
+  return id && parseRunId(id) ? id : undefined
 }
 
 /** An argument as a POSIX shell reads it: bare when it is plain, else in single quotes. */

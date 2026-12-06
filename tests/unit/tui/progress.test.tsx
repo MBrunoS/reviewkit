@@ -443,15 +443,16 @@ describe('the budget, as checkpoint() checks it', () => {
 })
 
 describe('a run nothing runs', () => {
-  it('says at once that nothing runs it and what runs a review (#161), and stops saying so once a stage begins', async () => {
+  it('says at once that nothing runs it and that R runs it (#161), and stops saying so once a stage begins', async () => {
     const run = seedActive(dbFile, root)
     const view = watch(run, SIZES[0])
     await view.start()
     const idle = await view.tick()
     expect(idle).toContain('Not started: nothing runs this review')
     const text = flat(paneText(idle))
-    expect(text).toContain('Nothing runs this review, so no stage will start')
-    expect(text).toContain(`reviewkit review ${run.pr} --headless`)
+    expect(text).toContain('Nothing runs this review yet, so no stage will start')
+    expect(text).toContain(`R runs it with your own Claude Code or Codex (reviewkit run drive ${run.id})`)
+    expect(idle).toContain('R run it')
     expect(text).not.toContain('resume run')
     // Never the two-hour "may have stopped": no session ever ran it.
     later(3 * 60 * 60)
@@ -460,6 +461,18 @@ describe('a run nothing runs', () => {
     const running = await view.tick()
     expect(running).toContain('▶ Running plan')
     expect(running).not.toContain('Nothing runs this review')
+    view.close()
+  })
+
+  it('says first that a run waiting for its estimate waits for you, and that R confirms it', async () => {
+    const run = seedActive(dbFile, root)
+    const db = openDb(dbFile)
+    try { db.prepare("UPDATE runs SET waiting_for = 'confirmation', waiting_reason = 'Ultra: confirm the estimate' WHERE key = ?").run(run.key) } finally { db.close() }
+    const view = watch(run, SIZES[0])
+    await view.start()
+    const waiting = await view.tick()
+    expect(waiting).toContain('Waiting for you: Ultra: confirm the estimate; R confirms and runs it, x cancels it')
+    expect(waiting).not.toContain('Not started: nothing runs this review')
     view.close()
   })
 
