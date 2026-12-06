@@ -1,26 +1,30 @@
-# Documentation Index
+# Documentation
 
-Every `.md` under `docs/` (other than this index) is linked here exactly once (`tests/unit/review/docs.test.ts` checks it). New to ReviewKit? Read them in the order below.
+New to ReviewKit? Read these in order. (`tests/unit/review/docs.test.ts` checks that every doc is linked here once.)
 
 ## Using ReviewKit
-- [Getting started](getting-started.md) — Prerequisites, installing, your first review, tailoring a repository, updating and uninstalling
-- [Choosing a review](choosing-a-review.md) — Which target, which level (and what routing picks on its own), and when to use QA instead of a code review
-- [How it works](how-it-works.md) — The idea behind the review, the two phases, what each stage does, and the rules that shape the findings
-- [Reading the report](the-report.md) — How to read `report.md`: the verdict line, the four finding categories, and every section
-- [Browsing a review in the terminal](tui.md) — `reviewkit ui`: a home screen to pick what to do; a start wizard with the route and the estimate per level; a run's stages, tokens and revert check while it runs; then one review per PR or target, its runs merged: the verdict, the findings of all its runs with the ones a newer run resolved, the reading guide and QA hand-off, and its runs as a timeline, full screen, with keys to file or dismiss a finding, to copy (`c`, `C`) what a screen shows, and to cancel, finish or hand back a run; the repository's review history, your settings to edit, and `doctor`; a command palette on every screen
-- [Discussing a review in your agent](your-agent.md) — Hand a finished review to Claude or Codex with a short prompt (`reviewkit guide run`, `a` in the TUI); the reviewkit skill and `reviewkit guide agent`; what the agent may do, and why posting needs your yes to the exact text
-- [Compare review runs](review-comparison.md) — Usage, timing, finding differences and cost estimates
-- [Exports: integrating with ReviewKit](stats-export.md) — The way to use reviews and measurements outside ReviewKit: `review.json` and `render`, the adapters, `reviewkit status --json` and `--csv`, and `status <run> --json`; the `--verbose` summary, and the versioned stats JSON and CSV contract, with where each trend across reviews lives in it
-- [Finding lifecycle](finding-lifecycle.md) — What happened to each finding across runs, and filed, dismissed (by kind) and resolved counts per rule and model
-- [Budgets and evidence reuse](budgets.md) — Investigation limits, the soft token budget, and how stages reuse evidence without unblinding the planner
-- [The revert check](revert-check.md) — How the revert check proves a PR's tests depend on its change, its verdicts, and which test runners it supports
-- [The PR template](pr-template.md) — The optional template ReviewKit ships, what each section gives the review, and how to add it to a repository
-- [Configuration](configuration.md) — Your settings (which stages run), a project's `.reviewkit/` files, `reviewkit init` and `reviewkit check config`
-- [QA mode](testing-a-change.md) — Testing a change without a code review: the plan, probes on the running app and a checklist, for people who don't read code
-- [Running the app](running-the-app.md) — Manual checklists without app notes; optional worktree, seeded and running preparation; execute and verified startup instructions
-- [The review contract](review-spec.md) — The versioned `review.json` contract for review consumers: rendering, closeout and export without the database
+
+- [Getting started](getting-started.md): install, first review, headless and CI, setting up a repository
+- [Choosing a review](choosing-a-review.md): target, level, and code review or QA
+- [How it works](how-it-works.md): the idea, the stages, and the rules behind the findings
+- [Reading the report](the-report.md): the verdict, finding categories and sections
+- [The TUI](tui.md): `reviewkit ui`, to start, follow and browse reviews
+- [Discussing a review in your agent](your-agent.md): hand a finished review to Claude or Codex
+- [Finding lifecycle](finding-lifecycle.md): what happens to a finding across runs
+- [The revert check](revert-check.md): how tests are proven to depend on the change
+- [QA mode](testing-a-change.md): testing a change without a code review
+- [Running the app](running-the-app.md): manual checklists and optional app preparation
+- [The PR template](pr-template.md): the optional template and what it gives the review
+- [Configuration](configuration.md): your settings and a repository's `.reviewkit/` files
+
+## Cost and data
+
+- [Budgets and evidence reuse](budgets.md): investigation limits and the token budget
+- [Compare review runs](review-comparison.md): usage, timing and cost estimates
+- [Exports](stats-export.md): `review.json`, adapters, and the stats JSON and CSV
+- [The review contract](review-spec.md): the versioned `review.json` format
 
 ## Working on ReviewKit
-- [Architecture](architecture.md) — The pieces (skills, agents, scripts, installer), the review workspace, isolation and cleanup
-- [Development](development.md) — Tests, changing a skill, reporting a miss, house style for these docs, and what isn't covered yet
 
+- [Architecture](architecture.md): the pieces, the review workspace, isolation and cleanup
+- [Development](development.md): tests, changing a skill, and house style
