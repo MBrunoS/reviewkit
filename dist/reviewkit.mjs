@@ -13081,6 +13081,7 @@ var init_verification = __esm({
 var settings_exports = {};
 __export(settings_exports, {
   DEFAULT_CONTEXT_LIMITS: () => DEFAULT_CONTEXT_LIMITS,
+  DEFAULT_PLAN_REVIEWS: () => DEFAULT_PLAN_REVIEWS,
   DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
   DEFAULT_UNFINISHED_DAYS: () => DEFAULT_UNFINISHED_DAYS,
   HEADLESS_BUDGET_POLICIES: () => HEADLESS_BUDGET_POLICIES,
@@ -13092,6 +13093,7 @@ __export(settings_exports, {
   main: () => main5,
   mergeSettings: () => mergeSettings,
   mutationStage: () => mutationStage,
+  planReviews: () => planReviews,
   runVerificationModels: () => runVerificationModels,
   runVerifyStage: () => runVerifyStage,
   secondExplainStage: () => secondExplainStage,
@@ -13142,6 +13144,8 @@ function mergeSettings(partial, strict = true) {
   else if (strict && partial.subagents !== void 0) throw new Error("subagents must be a boolean");
   if (typeof partial.liteFastApproval === "boolean") settings2.liteFastApproval = partial.liteFastApproval;
   else if (strict && partial.liteFastApproval !== void 0) throw new Error("liteFastApproval must be a boolean");
+  if (typeof partial.planReviews === "number" && Number.isSafeInteger(partial.planReviews) && partial.planReviews >= 1) settings2.planReviews = partial.planReviews;
+  else if (strict && partial.planReviews !== void 0 && partial.planReviews !== null) throw new Error("planReviews must be a whole number, at least 1, or null");
   if (typeof partial.rates === "string" && isAbsolute3(partial.rates)) settings2.rates = partial.rates;
   else if (strict && partial.rates !== void 0 && partial.rates !== null) throw new Error("rates must be an absolute path to a rates file, or null");
   if (isObject2(partial.retention)) {
@@ -13380,7 +13384,7 @@ function settingsInForce(env = process.env, root = currentRoot()) {
 function currentRoot() {
   return tryRepoRoot() ?? null;
 }
-var DEFAULT_UNFINISHED_DAYS, unfinishedDays, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject2, positive, isLevel, limitCount;
+var DEFAULT_UNFINISHED_DAYS, DEFAULT_PLAN_REVIEWS, planReviews, unfinishedDays, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject2, positive, isLevel, limitCount;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
@@ -13394,6 +13398,8 @@ var init_settings = __esm({
     init_verification();
     init_skip_reasons();
     DEFAULT_UNFINISHED_DAYS = 7;
+    DEFAULT_PLAN_REVIEWS = 3;
+    planReviews = (settings2) => settings2.planReviews ?? DEFAULT_PLAN_REVIEWS;
     unfinishedDays = (settings2) => settings2.retention.unfinishedDays ?? DEFAULT_UNFINISHED_DAYS;
     DEFAULT_CONTEXT_LIMITS = {
       intentChars: 12e3,

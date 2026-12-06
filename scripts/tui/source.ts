@@ -6,7 +6,7 @@
  */
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { assess, budgetRowOf, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
@@ -16,10 +16,10 @@ import { profileOf, type RunProfile } from '../review/profiles'
 import { liveJob, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
-import { DEFAULT_SETTINGS, loadSettings } from '../review/settings'
+import { DEFAULT_SETTINGS, loadSettings, planReviews } from '../review/settings'
 import { closeoutLeft, finishRefusal, openTasks, tasksText } from '../review/finish-refusal'
 import { openRepoDb, type Db } from '../review/db'
-import { activeRuns, getRun, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run } from '../review/run-records'
+import { activeRuns, getRun, launchedRuns, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run } from '../review/run-records'
 import { finishedRuns } from '../review/history'
 import { isTargetKey } from '../review/target'
 import { inputOf } from '../review/logs'
@@ -73,6 +73,8 @@ export interface RunSummary {
   drive?: DriveKind
   /** Why `R` can't run it, as `run drive` would refuse it, for a run still going that it can't run. */
   driveBlocked?: string
+  /** The host its run start pinned, which `run drive` runs it on, for a run `R` can run. */
+  host?: Host
   /** The newest thing a person did to it after its report, and where it came from (#158): what history shows. Set by `targets()`. */
   lastAction?: RunActivity
 }
@@ -146,6 +148,13 @@ export type DriveKind = 'start' | 'resume' | 'confirm'
 /** What `reviewkit run drive` takes from the TUI: the host (else the run's own, as run drive picks it), and whether its estimate is confirmed. */
 export interface DriveOptions { host?: Host; confirm?: boolean }
 
+/**
+ * The reviews ReviewKit runs now on one host, in every repository, and how
+ * many may run at once on a plan before the TUI asks first (#161,
+ * `planReviews`). Each by its run id and its checkout's folder name.
+ */
+export interface PlanLoad { limit: number; running: { id: string; where: string }[] }
+
 /** Text the review screen sends to GitHub (#158): the whole report or chosen findings as a PR comment (`post`), or an issue draft (`issue`). */
 export type SendRequest =
   | { kind: 'post'; run: string; findingIds: string[] }
@@ -209,6 +218,8 @@ export interface ReviewSource {
    * Absent where nothing can run a review (a fixture may stub it).
    */
   drive?(id: string, options?: DriveOptions): Promise<DriveStarted>
+  /** What runs on `host` now, and the plan path's limit (#161): the start wizard and R ask first at the limit. Absent: they don't. */
+  planLoad?(host: Host): PlanLoad
   /**
    * `reviewkit post|issue … --json` in a child process (#158): the exact text it
    * would send, and its token. Read-only, but an issue's preview asks GitHub
@@ -265,6 +276,7 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
     ...(deliveredAt ? { deliveredAt } : {}),
     ...(state === 'abandoned' && run.disposition ? { disposition: run.disposition } : {}),
     ...(drive ? ('kind' in drive ? { drive: drive.kind } : { driveBlocked: drive.why }) : {}),
+    ...(drive && 'kind' in drive && run.config?.host ? { host: run.config.host } : {}),
   }
 }
 
@@ -735,6 +747,10 @@ export function openSource(root = repoRoot()): ReviewSource {
       const run = known(id)
       return driveDetached(root, run.id, join(run.root, run.workspace, DRIVE_LOG), options)
     },
+    planLoad: (host) => ({
+      limit: planReviews(loadSettings()),
+      running: launchedRuns(db).filter((run) => run.config?.host === host).map((run) => ({ id: run.id, where: basename(run.root) })),
+    }),
     preview: async (request) => previewInChild(root, { ...request, run: known(request.run).id }),
     send: async (request, token) => cliInChild(root, [...sendArgs({ ...request, run: known(request.run).id }), '--confirm', token]).then(said),
     overview: () => repoOverview(db, repo),
@@ -834,6 +850,7 @@ export function safeSource(source: ReviewSource): ReviewSource {
         }
       },
     } : {}),
+    ...(source.planLoad ? { planLoad: (host: Host) => clean(() => source.planLoad!(host)) } : {}),
     ...(source.preview ? {
       preview: (request: SendRequest) => source.preview!(request).then(
         (preview) => {

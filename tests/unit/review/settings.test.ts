@@ -2,7 +2,7 @@ import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync, mkdirSync } fr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { configDir, DEFAULT_SETTINGS, effectiveStages, limitsFor, loadSettings, mergeSettings, runVerificationModels, runVerifyStage, setupSettings } from '../../../scripts/review/settings'
+import { configDir, DEFAULT_PLAN_REVIEWS, DEFAULT_SETTINGS, effectiveStages, limitsFor, loadSettings, mergeSettings, planReviews, runVerificationModels, runVerifyStage, setupSettings } from '../../../scripts/review/settings'
 import type { RunConfig } from '../../../scripts/review/run-records'
 
 const dirs: string[] = []
@@ -83,6 +83,18 @@ describe('effectiveStages', () => {
     const e = effectiveStages({ ...DEFAULT_SETTINGS, stages: { ...DEFAULT_SETTINGS.stages, revertCheck: false, execute: false } }, true)
     expect(e.revertCheck.reason).toMatch(/your reviewkit settings/)
     expect(e.execute.reason).toMatch(/your reviewkit settings/)
+  })
+})
+
+describe('planReviews (#161)', () => {
+  it('defaults to 3 reviews at once on a plan, takes a whole number from 1, and null resets it', () => {
+    expect(DEFAULT_PLAN_REVIEWS).toBe(3)
+    expect(planReviews(DEFAULT_SETTINGS)).toBe(3)
+    expect(planReviews(mergeSettings({ planReviews: 5 }))).toBe(5)
+    expect(planReviews(mergeSettings({ planReviews: null }))).toBe(3)
+    for (const bad of [0, -1, 2.5, '4']) expect(() => mergeSettings({ planReviews: bad })).toThrow(/planReviews must be a whole number, at least 1/)
+    // A stale file keeps the default.
+    expect(planReviews(mergeSettings({ planReviews: 0 }, false))).toBe(3)
   })
 })
 
