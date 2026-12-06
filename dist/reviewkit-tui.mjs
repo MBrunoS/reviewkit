@@ -25347,6 +25347,10 @@ function reviewStages(level) {
       return { stages: STAGES, absentReason: "none" };
   }
 }
+function needsExecute(purpose) {
+  const { plan } = purposeDefinition(purpose);
+  return Boolean(plan && !plan.followsStageSettings && plan.stages.includes("execute"));
+}
 function levelHasStage(level, stage) {
   return !isStoredLevel(level) || reviewStages(level).stages.includes(stage);
 }
@@ -36723,7 +36727,8 @@ init_budget();
 init_check_review();
 init_findings();
 init_lifecycle();
-import { existsSync as existsSync17, readFileSync as readFileSync19 } from "node:fs";
+import { spawn as spawn2 } from "node:child_process";
+import { closeSync, existsSync as existsSync17, openSync, readFileSync as readFileSync20, statSync as statSync2 } from "node:fs";
 import { join as join22 } from "node:path";
 
 // scripts/review/overview.ts
@@ -37112,6 +37117,21 @@ function launchAgent(host, prompt, cwd2, env3 = process.env) {
   return result.error ? `could not start ${cmd}: ${result.error.message}` : void 0;
 }
 
+// scripts/review/log-tail.ts
+init_safe_text();
+import { readFileSync as readFileSync19 } from "node:fs";
+function logTail(log, from = 0, max = 400) {
+  let text2;
+  try {
+    text2 = readFileSync19(log).subarray(from).toString("utf8");
+  } catch {
+    return void 0;
+  }
+  const lines = safeText(text2).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-3);
+  const tail = lines.join(" / ");
+  return tail ? tail.length > max ? `\u2026${tail.slice(-max)}` : tail : void 0;
+}
+
 // scripts/tui/source.ts
 function labelOf2(run3) {
   const { label, codeFindings } = profileOf(run3);
@@ -37120,6 +37140,7 @@ function labelOf2(run3) {
 function summaryOf(run3, db) {
   const state = run3.state === "active" && leaseExpired(run3) ? "interrupted" : run3.state;
   const deliveredAt2 = db && state === "active" && closeoutLeft(db, run3) ? deliveryOf(db, run3) : void 0;
+  const drive = db ? driveOf(db, run3, state, Boolean(deliveredAt2)) : void 0;
   return {
     id: run3.id,
     head: run3.head,
@@ -37135,8 +37156,28 @@ function summaryOf(run3, db) {
     ...state === "active" && run3.waitingFor ? { waitingFor: run3.waitingFor } : {},
     ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
     ...deliveredAt2 ? { deliveredAt: deliveredAt2 } : {},
-    ...state === "abandoned" && run3.disposition ? { disposition: run3.disposition } : {}
+    ...state === "abandoned" && run3.disposition ? { disposition: run3.disposition } : {},
+    ...drive ? "kind" in drive ? { drive: drive.kind } : { driveBlocked: drive.why } : {}
   };
+}
+function driveOf(db, run3, state, delivered) {
+  if (state === "finished" || state === "abandoned") return void 0;
+  if (run3.mode !== "interactive") {
+    return { why: `run ${run3.id} is a headless draft${run3.pr > 0 ? `: resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`` : ""}` };
+  }
+  const profile = profileOf(run3);
+  if (!profile.followsStageSettings && profile.stages.includes("execute")) {
+    return { why: `run ${run3.id} is a ${profile.label ?? "review"} run: it needs execute, which a review ReviewKit runs can't do yet` };
+  }
+  if (state === "interrupted") return { kind: "resume" };
+  if (state === "preparing") return { why: `run ${run3.id} is preparing its workspace` };
+  if (run3.headlessLeaseUntil !== void 0) return { why: `a launcher already runs run ${run3.id}` };
+  if (delivered) return { why: `run ${run3.id} has its report: only closeout is left (F)` };
+  if (run3.waitingFor === "confirmation") return { kind: "confirm" };
+  const stages = stagesOf(db, run3.key);
+  if (unclaimed(run3, state, stages)) return { kind: "start" };
+  const begun = stages.filter((row) => row.startedAt).map((row) => row.stage);
+  return { why: `run ${run3.id} is being reviewed in an agent session (${begun.join(", ")} begun): continue it there, or take it over in a terminal with \`reviewkit run drive ${run3.id} --take-over\`` };
 }
 function deliveryOf(db, run3) {
   const handoff2 = stagesOf(db, run3.key).find(({ stage }) => stage === "handoff");
@@ -37160,7 +37201,7 @@ function revertOf(run3, stages, settingOn) {
     if (liveJob(ws)) return { state: "running", text: "the PR's tests, with its source reverted" };
     const file = join22(ws, "revert-check.json");
     if (existsSync17(file)) {
-      const saved = JSON.parse(readFileSync19(file, "utf8"));
+      const saved = JSON.parse(readFileSync20(file, "utf8"));
       if (saved.applicable === false) return { state: "done", text: `not applicable: ${saved.reason ?? "no reason given"}` };
       const counts = Object.entries(saved.summary ?? {}).filter(([, n]) => typeof n === "number" && n > 0).map(([verdict, n]) => `${n} ${verdict}`);
       return { state: "done", text: counts.length ? counts.join(" \xB7 ") : "no changed test case ran" };
@@ -37259,7 +37300,7 @@ function reviewOfRun2(db, run3) {
   if (!existsSync17(file)) return void 0;
   let review;
   try {
-    review = JSON.parse(readFileSync19(file, "utf8"));
+    review = JSON.parse(readFileSync20(file, "utf8"));
   } catch (error) {
     throw new Error(`reviewkit ui: run ${run3.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run3.id} --show\` prints its report`);
   }
@@ -37285,6 +37326,63 @@ function cliInChild(root, args, { bundle, timeoutMs = ACT_TIMEOUT_MS } = {}) {
       throw new Error(why.replace(/^reviewkit (?:run )?\w+ refused: /, "").replace(/^reviewkit: /, ""));
     }
     return stdout;
+  });
+}
+var DRIVE_LOG = "drive.log";
+var DRIVE_SETTLE_MS = 3e3;
+var driveArgs = (id, { host, confirm } = {}) => ["run", "drive", id, ...host ? ["--host", host] : [], ...confirm ? ["--confirm"] : []];
+function driveDetached(root, id, log, options = {}) {
+  const { bundle, settleMs = DRIVE_SETTLE_MS } = options;
+  return new Promise((resolve4, reject) => {
+    let args;
+    let out;
+    let from;
+    try {
+      args = selfArgs(driveArgs(id, options), bundle);
+    } catch (error) {
+      return reject(error);
+    }
+    try {
+      out = openSync(log, "a");
+      from = statSync2(log).size;
+    } catch (error) {
+      return reject(new Error(`can't write ${log}: ${error.message}`));
+    }
+    let settled2 = false;
+    const settle = (done) => {
+      if (!settled2) {
+        settled2 = true;
+        done();
+      }
+    };
+    let child;
+    try {
+      child = spawn2(process.execPath, args, {
+        cwd: root,
+        env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: "tui" },
+        detached: true,
+        windowsHide: true,
+        stdio: ["ignore", out, out]
+      });
+    } catch (error) {
+      return reject(new Error(`reviewkit run drive didn't start: ${error.message}`));
+    } finally {
+      closeSync(out);
+    }
+    child.unref();
+    const timer = setTimeout(() => settle(() => resolve4("running")), settleMs);
+    timer.unref();
+    child.once("error", (error) => settle(() => {
+      clearTimeout(timer);
+      reject(new Error(`reviewkit run drive didn't start: ${error.message}`));
+    }));
+    child.once("exit", (code, signal) => settle(() => {
+      clearTimeout(timer);
+      if (code === 0) return resolve4("done");
+      const said2 = logTail(log, from);
+      const why = said2?.split(" / ").find((line) => /^reviewkit run drive/.test(line)) ?? said2 ?? `reviewkit run drive exited with ${signal ?? `status ${code}`}`;
+      reject(new Error(why.replace(/^reviewkit run drive(?: refused)?: /, "")));
+    }));
   });
 }
 function sendArgs(request) {
@@ -37484,6 +37582,10 @@ function openSource(root = repoRoot()) {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
+    drive: async (id, options) => {
+      const run3 = known(id);
+      return driveDetached(root, run3.id, join22(run3.root, run3.workspace, DRIVE_LOG), options);
+    },
     preview: async (request) => previewInChild(root, { ...request, run: known(request.run).id }),
     send: async (request, token) => cliInChild(root, [...sendArgs({ ...request, run: known(request.run).id }), "--confirm", token]).then(said),
     overview: () => repoOverview(db, repo),
@@ -37568,6 +37670,17 @@ function safeSource(source) {
         }
       );
     },
+    ...source.drive ? {
+      drive: (id, options) => {
+        try {
+          return source.drive(id, options).catch((error) => {
+            throw new Error(safeText(error instanceof Error ? error.message : String(error)));
+          });
+        } catch (error) {
+          return Promise.reject(new Error(safeText(error instanceof Error ? error.message : String(error))));
+        }
+      }
+    } : {},
     ...source.preview ? {
       preview: (request) => source.preview(request).then(
         (preview) => {
@@ -37837,9 +37950,9 @@ var HELP = {
   home: ["\u2191/\u2193 move", "enter open", "1-5 jump", "ctrl-p commands", "n new review", "s settings"],
   findings: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "enter details", "c copy", "C copy all", "f file", "d dismiss", "e editor", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
   other: ["\u2191/\u2193 move", "enter details", "\u2190/\u2192 tabs", "e editor", "c copy", "C copy all", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
-  runs: ["\u2191/\u2193 move", "enter stages", "\u2190/\u2192 tabs", "c copy", "x cancel", "F finish", "C copy all", "/ filter", "r history", "esc back"],
-  picker: ["\u2191/\u2193 move", "enter open", "n new review", "s settings", "/ filter", "esc back", "c copy", "C copy all", "x cancel", "F finish"],
-  progress: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "c copy", "x cancel", "F finish", "r history", "s settings", "esc back", "C copy all", "updates every second"],
+  runs: ["\u2191/\u2193 move", "enter stages", "\u2190/\u2192 tabs", "c copy", "R run it", "x cancel", "F finish", "C copy all", "/ filter", "r history", "esc back"],
+  picker: ["\u2191/\u2193 move", "enter open", "n new review", "s settings", "/ filter", "esc back", "R run it", "c copy", "C copy all", "x cancel", "F finish"],
+  progress: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "R run it", "c copy", "x cancel", "F finish", "r history", "s settings", "esc back", "C copy all", "updates every second"],
   progressDone: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "r history", "s settings", "esc back", "c copy", "C copy all"],
   usage: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "c copy", "C copy all", "r history", "s settings", "esc back"],
   settings: ["\u2191/\u2193 scroll", "\u2190/\u2192 switch", "c copy", "R check again", "r history", "esc back"],
@@ -37893,10 +38006,12 @@ var KEYS = [
   { keys: "A", does: "open Claude Code or Codex here with that prompt; the review is back when it exits", on: ["report"] },
   { keys: "x", does: "run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first", on: ["history", "report", "progress"] },
   { keys: "F", does: "run finish: finish a delivered run that needs nothing more from you; asks first, and says why when it can't", on: ["history", "report", "progress"] },
+  { keys: "R", does: "run drive: run the review with your own Claude Code or Codex, when nothing runs it, it was interrupted, or it waits for its estimate (this confirms it); asks first, and it goes on if you quit", on: ["history", "report", "progress"] },
   { keys: "n", does: "start a new review", on: ["home", "history"] },
   { keys: "ctrl-n", does: "start a new review, from any screen", on: ["home", "history", "report", "progress", "settings"] },
   { keys: "u", does: "usage: tokens, runs, findings, yield and more, over every review here", on: ["home", "history", "report", "progress"] },
-  { keys: "c", does: "copy the review command, once there is one: run it in a terminal", on: ["start"] },
+  { keys: "enter", does: "on Start the review: set it up and run it with your agent; it goes on if you quit, and its Stages follow it", on: ["start"] },
+  { keys: "c", does: "copy the run start command, once there is one: run it in a terminal, then the run drive it prints", on: ["start"] },
   { keys: "v", does: "show the whole command; v or esc goes back", on: ["start"] },
   { keys: "x", does: "remove the last exclude", on: ["start"] },
   { keys: "space", does: "in the commits: mark one end of a range; enter on the other takes the range", on: ["start"] },
@@ -37931,9 +38046,9 @@ function helpRows(width, screen, hide = []) {
   const keys = KEYS.filter((key) => key.on.includes(screen) && !hide.includes(key.keys));
   const keyWidth = Math.max(...keys.map(({ keys: k }) => k.length)) + 2;
   const cli = {
-    report: ["  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run cancel|finish <run>", "  Shell: reviewkit finding, post, issue, run cancel|finish"],
+    report: ["  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run drive|cancel|finish <run>", "  Shell: reviewkit finding, post, issue, run drive|cancel|finish"],
     history: ["  The same list from a shell: reviewkit status", "  Shell: reviewkit status"],
-    progress: ["  The same from a shell: reviewkit status <run>, reviewkit run cancel|finish <run>", "  Shell: reviewkit status, run cancel|finish"],
+    progress: ["  The same from a shell: reviewkit status <run>, reviewkit run drive|cancel|finish <run>", "  Shell: reviewkit status, run drive|cancel|finish"],
     settings: ["  The same from a shell: reviewkit settings, reviewkit doctor", "  Shell: reviewkit settings, doctor"],
     usage: ["  More from a shell: reviewkit status --verbose, and every number in --json or --csv", "  Shell: reviewkit status --verbose"]
   };
@@ -38453,6 +38568,15 @@ init_actions();
 // scripts/tui/run-commands.tsx
 var import_react41 = __toESM(require_react(), 1);
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
+function driveRefusal(run3) {
+  if (run3.drive) return void 0;
+  return run3.driveBlocked ?? `run ${run3.id} is ${run3.state}: there is nothing to run`;
+}
+var DRIVE_ASK = {
+  start: (id) => `Run ${id} with your agent? It goes on if you quit.`,
+  resume: (id) => `Run ${id} again with your agent, from where it stopped?`,
+  confirm: (id) => `Confirm run ${id}'s estimate and run it with your agent?`
+};
 function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp }) {
   const [asking, setAsking] = (0, import_react41.useState)();
   const [busy, setBusy] = (0, import_react41.useState)(false);
@@ -38466,13 +38590,26 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
   };
   const { active } = useShell();
   const finishReason = (0, import_react41.useMemo)(finishWhy, [run3?.id, run3?.state, active, stamp]);
-  const why = (command) => !run3 ? "no run" : command === "cancel" ? cancelRefusal(run3) : finishReason;
+  const driveWhy = () => !run3 ? "no run" : !source.drive ? "nothing can run a review from here" : driveRefusal(run3);
+  const why = (command) => !run3 ? "no run" : command === "cancel" ? cancelRefusal(run3) : command === "drive" ? driveWhy() : finishReason;
   const ask = (command) => {
     if (!run3) return;
     if (busy) return setToast({ text: "still running the last command" });
-    const refused = command === "cancel" ? cancelRefusal(run3) : finishWhy();
-    if (refused) return setToast({ text: `can't ${command}: ${refused}`, tone: "warn" });
-    setAsking({ id: run3.id, command });
+    const refused = command === "cancel" ? cancelRefusal(run3) : command === "drive" ? driveWhy() : finishWhy();
+    if (refused) return setToast({ text: `can't ${command === "drive" ? "run it" : command}: ${refused}`, tone: "warn" });
+    setAsking({ id: run3.id, command, ...command === "drive" ? { drive: run3.drive } : {} });
+  };
+  const driveIt = (id, kind) => {
+    if (!source.drive) return;
+    setBusy(true);
+    setToast({ text: `starting run ${id} with your agent\u2026` });
+    source.drive(id, kind === "confirm" ? { confirm: true } : {}).then((how) => {
+      setToast({ text: how === "done" ? `run ${id} ran to its report` : `run ${id} is running: it goes on if you quit`, tone: "good" });
+      onChanged();
+    }).catch((error) => {
+      setToast({ text: `run drive stopped: ${error.message}`, tone: "bad" });
+      onChanged();
+    }).finally(() => setBusy(false));
   };
   const act = (id, command) => {
     setBusy(true);
@@ -38485,8 +38622,10 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
   const handle = (input, key) => {
     if (asking) {
       setAsking(void 0);
-      if ((input === "y" || input === "Y") && !key.ctrl && !key.meta) act(asking.id, asking.command);
-      else setToast({ text: `run ${asking.id} left as it is` });
+      if ((input === "y" || input === "Y") && !key.ctrl && !key.meta) {
+        if (asking.command === "drive") driveIt(asking.id, asking.drive);
+        else act(asking.id, asking.command);
+      } else setToast({ text: `run ${asking.id} left as it is` });
       return true;
     }
     if (!run3 || key.ctrl || key.meta) return false;
@@ -38498,14 +38637,19 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
       ask("finish");
       return true;
     }
+    if (input === "R") {
+      ask("drive");
+      return true;
+    }
     return false;
   };
   const commands2 = run3 ? [
     { id: "run-cancel", label: `Cancel run ${run3.id}`, key: "x", reason: why("cancel"), run: () => ask("cancel") },
-    { id: "run-finish", label: `Finish run ${run3.id}`, key: "F", reason: why("finish"), run: () => ask("finish") }
+    { id: "run-finish", label: `Finish run ${run3.id}`, key: "F", reason: why("finish"), run: () => ask("finish") },
+    { id: "run-drive", label: run3.drive === "resume" ? `Run ${run3.id} again` : run3.drive === "confirm" ? `Confirm and run ${run3.id}` : `Run ${run3.id} with your agent`, key: "R", reason: why("drive"), run: () => ask("drive") }
   ] : [];
   const prompt = asking ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: asking.command === "cancel" ? `Cancel run ${asking.id}? Its work is kept.` : `Finish run ${asking.id}?` }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: asking.command === "cancel" ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === "drive" ? DRIVE_ASK[asking.drive ?? "start"](asking.id) : `Finish run ${asking.id}?` }),
     " ",
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "y" }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " yes \xB7 any other key no" })
@@ -39248,7 +39392,7 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       return startReopen();
     }
   }, { isActive: active });
-  const hide = [...onSettings ? [] : ["s"], ...runOf ? [] : ["x", "F"]];
+  const hide = [...onSettings ? [] : ["s"], ...runOf ? [] : ["x", "F"], ...runOf?.drive && source.drive ? [] : ["R"]];
   if (mode.name === "help") return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(KeyHelp, { screen: "report", width, height, hide, onClose: () => setMode({ name: "browse" }) });
   const listRows = rows.length ? rows : [{ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: emptyText(tabName, target, filter) }) }];
   const focus = !ranges.length ? [0, 0] : ranges[cursor];
@@ -39472,8 +39616,8 @@ function targetCrumb(target) {
 // scripts/tui/screens/RunPicker.tsx
 var import_react43 = __toESM(require_react(), 1);
 var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
-function hidden({ back, start, settings, going }) {
-  return [...back ? [] : ["esc"], ...start ? [] : ["n"], ...settings ? [] : ["s"], ...going ? [] : ["x", "F"]];
+function hidden({ back, start, settings, going, drive = false }) {
+  return [...back ? [] : ["esc"], ...start ? [] : ["n"], ...settings ? [] : ["s"], ...going ? [] : ["x", "F"], ...drive ? [] : ["R"]];
 }
 var GOING = ["active", "preparing", "interrupted"];
 var goingRun = (target) => target.runs.find((run3) => GOING.includes(run3.state));
@@ -39539,7 +39683,7 @@ ${selected.runs.map(runLine).join("\n")}
     if (input === "k" || key.upArrow) return setCursor(Math.max(at3 - 1, 0));
     if ((key.return || input === " ") && selected) return onOpen(selected.pr);
   }, { isActive: active });
-  const hide = hidden({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings), going: Boolean(selected && goingRun(selected)) });
+  const hide = hidden({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings), going: Boolean(selected && goingRun(selected)), drive: Boolean(selected && goingRun(selected)?.drive && source.drive) });
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(KeyHelp, { screen: "history", width, height, hide, onClose: () => setHelp(false) });
   const body = shellBody(width, height, hasNav);
   const inner = body.width - PANE_X;
@@ -39758,13 +39902,13 @@ function stateLine(progress, now2) {
       if (progress.disposition === "stale") return { text: `Expired: ${progress.dispositionDetail ?? "left waiting or idle too long"}`, tone: "warn" };
       return { text: `Stopped after ${elapsed2}: ${progress.disposition ?? "abandoned"}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ""}`, tone: "bad" };
     case "interrupted":
-      return { text: `Interrupted after ${elapsed2}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ""}`, tone: "warn" };
+      return { text: `Interrupted after ${elapsed2}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ""}${progress.run.drive === "resume" ? " \xB7 R runs it again" : ""}`, tone: "warn" };
     case "preparing":
       return { text: `Preparing the workspace \xB7 ${elapsed2}`, tone: "accent" };
     case "active":
+      if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}; ${progress.run.drive === "confirm" ? "R confirms and runs it, " : ""}x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.unclaimed) return { text: `Not started: nothing runs this review \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.activity === "draft") return { text: `Headless draft ready: F finishes it \xB7 ${elapsed2}`, tone: "accent" };
-      if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed2} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}`, tone: "warn" };
       if (progress.activity === "waiting") return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ""}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (running2.length) return { text: `Running ${running2.join(", ")} \xB7 ${elapsed2}`, tone: "accent" };
@@ -39801,8 +39945,8 @@ var REVERT_TONE = {
 function unclaimedLines(progress) {
   if (progress.state !== "active" || !progress.unclaimed) return [];
   return [
-    `Nothing runs this review, so no stage will start: this screen only follows a review. ReviewKit runs a PR's review with reviewkit review ${progress.run.pr > 0 ? progress.run.pr : "<N>"} --headless until #161.`,
-    "x cancels it, keeping its work."
+    "Nothing runs this review yet, so no stage will start: this screen only follows a review.",
+    progress.waitingFor === "confirmation" ? `R confirms its estimate and runs it with your own Claude Code or Codex (reviewkit run drive ${progress.run.id} --confirm); x cancels it, keeping its work.` : `R runs it with your own Claude Code or Codex (reviewkit run drive ${progress.run.id}); x cancels it, keeping its work.`
   ];
 }
 function deliveredLines(progress) {
@@ -39833,10 +39977,10 @@ function read(source, id, measured) {
     return { error: safeText(error.message) };
   }
 }
-function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, onChanged, header, crumb }) {
+function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, onChanged, header, crumb, notice }) {
   const { exit } = useApp();
   const { active, focusNav, hasNav, copy } = useShell();
-  const [toast, setShownToast] = (0, import_react44.useState)();
+  const [toast, setShownToast] = (0, import_react44.useState)(() => notice && { ...notice, text: safeText(notice.text) });
   const setToast = (next) => setShownToast(next && { ...next, text: safeText(next.text) });
   const measured = (0, import_react44.useRef)(memory?.usage?.used);
   const stopped = (0, import_react44.useRef)(false);
@@ -39988,7 +40132,7 @@ ${stageRows(stage, now_, usage?.stages?.[stage.stage], Boolean(usage)).map(([lab
     if (input === "g" || key.home) return pick(0);
     if (input === "G" || key.end) return pick(stageCount - 1);
   }, { isActive: active });
-  const hide = [...onSettings ? [] : ["s"], ...progress && ["active", "preparing", "interrupted"].includes(progress.run.state) ? [] : ["x", "F"]];
+  const hide = [...onSettings ? [] : ["s"], ...progress && ["active", "preparing", "interrupted"].includes(progress.run.state) ? [] : ["x", "F"], ...progress?.run.drive && source.drive ? [] : ["R"]];
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(KeyHelp, { screen: "progress", width, height, hide, onClose: () => setHelp(false) });
   if (!progress) {
     return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Shell, { width, height, crumb: crumb ?? `review  \u203A  run ${id}`, mode: "LIVE", keys: ["\u2190/\u2192 tabs", "r history"], hide: strip && strip.length > 1 ? [] : ["\u2190/\u2192"], statusLeft: state.error ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, children: state.error }) : void 0, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Pane, { ...strip && strip.length > 1 ? { tabs: strip, active: strip.length - 1 } : { title: "Run" }, width: body.width, height: body.height, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: state.error ?? `run ${id} can't be read` }) }) });
@@ -40167,7 +40311,7 @@ init_path_rules();
 // scripts/review/workspaces.ts
 init_proc();
 init_scope();
-import { lstatSync as lstatSync2, readFileSync as readFileSync20 } from "node:fs";
+import { lstatSync as lstatSync2, readFileSync as readFileSync21 } from "node:fs";
 import { join as join23, posix as posix2 } from "node:path";
 var ROOT_UNIT = ".";
 var MANIFEST = "package.json";
@@ -40180,7 +40324,7 @@ function readManifest(root, file, revision) {
   try {
     if (revision) return git(["show", `${revision}:${file}`], { cwd: root, trim: false, maxBuffer: 1024 * 1024 });
     const path = join23(root, file);
-    if (lstatSync2(path).isFile()) return readFileSync20(path, "utf8");
+    if (lstatSync2(path).isFile()) return readFileSync21(path, "utf8");
   } catch {
   }
 }
@@ -41066,7 +41210,7 @@ init_proc();
 init_repo();
 init_settled();
 init_target();
-import { copyFileSync, existsSync as existsSync19, mkdtempSync as mkdtempSync3, rmSync as rmSync4, statSync as statSync2, utimesSync } from "node:fs";
+import { copyFileSync, existsSync as existsSync19, mkdtempSync as mkdtempSync3, rmSync as rmSync4, statSync as statSync3, utimesSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join24 } from "node:path";
 var TargetUnresolved = class extends Error {
@@ -41207,7 +41351,7 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
       const index = run3(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
       const copy = join24(dir, "index");
       if (existsSync19(index)) {
-        const stat = statSync2(index);
+        const stat = statSync3(index);
         copyFileSync(index, copy);
         utimesSync(copy, stat.atime, stat.mtime);
       }
@@ -41237,6 +41381,7 @@ function viewPr(pr, sh) {
 }
 
 // scripts/tui/start.ts
+init_target();
 init_testing();
 init_profiles();
 
@@ -41404,18 +41549,15 @@ function startArgv(choice) {
   }
   return argv;
 }
-var NOT_YET = "ReviewKit runs only a PR's code review itself until #161 (reviewkit review <N> --headless)";
-function headlessArgv(choice) {
-  startArgv(choice);
-  const { target, level, purpose, full, existing, exclude } = choice;
-  const fail = (problem) => {
-    throw new Error(`can't start: ${problem}`);
-  };
-  if (target.kind !== "pr") return fail(`${NOT_YET}: a ${target.kind === "uncommitted" ? "review of uncommitted work" : `${target.kind}'s review`} can't run yet`);
-  if (purpose !== DEFAULT_PURPOSE) fail(`${NOT_YET}: a ${purposeText(purpose)} can't run yet`);
-  if (exclude.length) fail("a headless review takes no excludes for one run: put them in the project's config");
-  if (existing !== "refuse") fail("a headless review never joins or replaces a run: cancel the one going first");
-  return ["review", String(target.pr), "--headless", ...level === "auto" ? [] : [`--${level}`], ...full ? ["--full"] : []];
+var QA_NOT_YET = `${TESTING_NAME} needs execute, which a review ReviewKit runs can't do yet (#158): start it from your agent with /reviewkit:review`;
+function driveStartArgv(choice, host) {
+  const argv = startArgv(choice);
+  if (needsExecute(choice.purpose)) throw new Error(`can't start: ${QA_NOT_YET}`);
+  return host ? [...argv, "--host", host] : argv;
+}
+function startedRun(stdout) {
+  const id = /→ (?:joined )?run ([^\s,]+), workspace /.exec(stdout)?.[1];
+  return id && parseRunIdOf(id) ? id : void 0;
 }
 function shellQuote(arg) {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) && !arg.startsWith("=") ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
@@ -41465,7 +41607,7 @@ var FIELD = {
   range: { ask: "Range <base>..<head>", check: rangeProblem },
   intent: { ask: "What it is for, one line (enter alone: Lite only)", check: intentProblem }
 };
-function StartWizard({ starter, width, height, onBack }) {
+function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }) {
   const { exit } = useApp();
   const { active, copy } = useShell();
   const [toast, setShownToast] = (0, import_react46.useState)();
@@ -41499,13 +41641,19 @@ function StartWizard({ starter, width, height, onBack }) {
   const abort = (0, import_react46.useRef)(new AbortController());
   const lastRow = (0, import_react46.useRef)(0);
   (0, import_react46.useEffect)(() => () => abort.current.abort(), []);
-  const [bill, setBill] = (0, import_react46.useState)();
+  const [hosts] = (0, import_react46.useState)(() => starter.hosts?.());
+  const [host, setHost] = (0, import_react46.useState)(() => hosts?.[0]);
+  const [starting, setStarting] = (0, import_react46.useState)(false);
+  const [bills, setBills] = (0, import_react46.useState)({});
   (0, import_react46.useEffect)(() => {
-    starter.bill?.(abort.current.signal).then((read2) => {
-      if (read2 && !abort.current.signal.aborted) setBill(read2);
+    const key = host ?? "any";
+    if (bills[key]) return;
+    starter.bill?.(host, abort.current.signal).then((read2) => {
+      if (read2 && !abort.current.signal.aborted) setBills((all) => ({ ...all, [key]: read2 }));
     }, () => {
     });
-  }, []);
+  }, [host]);
+  const bill = bills[host ?? "any"];
   const remember = (input, entry) => setPreviews((all) => ({ ...all, [keyOf(input)]: entry }));
   (0, import_react46.useEffect)(() => {
     starter.targets?.(abort.current.signal).then(
@@ -41548,10 +41696,11 @@ function StartWizard({ starter, width, height, onBack }) {
   let argv;
   let argvProblem;
   try {
-    argv = choice && headlessArgv(choice);
+    argv = choice && driveStartArgv(choice, host);
   } catch (error) {
     argvProblem = error.message;
   }
+  const runProblem = !starter.start || !drive || !onStarted ? "nothing can run a review from here: c copies the command to run in a terminal" : hosts && !hosts.length ? "neither Claude Code nor Codex is on PATH: install and sign in to one, or c copies the command" : void 0;
   const go = (next) => {
     setStep(next);
     setCursor(0);
@@ -41645,7 +41794,7 @@ function StartWizard({ starter, width, height, onBack }) {
       ];
     }
     if (step === "purpose") {
-      return purposeOptions(runsApp, target);
+      return purposeOptions(runsApp, target).map((option) => needsExecute(option.id) && !option.disabled ? { ...option, disabled: QA_NOT_YET } : option);
     }
     if (step === "level") {
       const data = current?.data;
@@ -41683,8 +41832,21 @@ function StartWizard({ starter, width, height, onBack }) {
     }
     if (step === "confirm") {
       const fullWhy = target && fullProblem(target);
+      const problem = argvProblem ?? runProblem;
+      const who2 = host ? HOST_NAME[host] : "your Claude Code or Codex";
       return [
-        { id: "start", label: "Copy the review command", details: argvProblem ? [argvProblem] : ["Copies the command below: run it in a terminal in this repository. It runs the review to its report, and history follows it here."], ...argvProblem ? { disabled: argvProblem } : {} },
+        {
+          id: "start",
+          label: starting ? "Starting\u2026" : "Start the review",
+          details: problem ? [problem] : [`Sets the run up, then runs it with ${who2} on this machine, to its report. It goes on if you quit; its Stages follow it here.`],
+          ...problem ? { disabled: problem } : starting ? { disabled: "starting the review" } : {}
+        },
+        ...hosts && hosts.length > 1 && host ? [{
+          id: "host",
+          label: `Run with ${HOST_NAME[host]}`,
+          note: "enter switches",
+          details: [`Both are on PATH: enter switches to ${HOST_NAME[hosts.find((other) => other !== host)]}. The bill above follows it.`]
+        }] : [],
         { id: "advanced", label: `${advanced ? GLYPH.open : GLYPH.closed} Advanced`, note: advanced ? void 0 : "full review" },
         ...advanced ? [
           { id: "full", label: "  Full review", note: full ? "on (--full)" : "off", details: ["A reviewed PR gets only the commits since its last finished review; --full reviews all of it again."], ...fullWhy ? { disabled: fullWhy } : {} }
@@ -41697,10 +41859,33 @@ function StartWizard({ starter, width, height, onBack }) {
   const selected = options[at3];
   const copyCommand = () => {
     if (!argv) return setToast({ text: argvProblem ? safeText(argvProblem) : "Nothing to copy yet: pick a target first.", tone: argvProblem ? "warn" : void 0 });
-    setToast({ text: `${copiedMessage("the review command", copy(`${commandLine(argv)}
-`, "reviewkit-review.txt"))}: run it in a terminal in this repository`, tone: "good" });
+    setToast({ text: `${copiedMessage("the run start command", copy(`${commandLine(argv)}
+`, "reviewkit-run-start.txt"))}: run it in a terminal, then run drive`, tone: "good" });
   };
   const canCopy = Boolean(argv);
+  const startReview = () => {
+    if (!argv || starting || !starter.start || !drive || !onStarted) return;
+    setStarting(true);
+    setToast({ text: `Setting up ${target ? targetText(target) : "the review"}: run start fetches and captures the change\u2026` });
+    starter.start(argv).then(async ({ run: run3 }) => {
+      if (abort.current.signal.aborted) return;
+      const recorded = runOf?.(run3);
+      if (recorded?.waitingFor === "confirmation") {
+        return onStarted(run3, { text: `Run ${run3} waits for you: ${recorded.waitingReason ?? "confirm its estimate"}. R confirms it and runs it.`, tone: "warn" });
+      }
+      const who2 = host ? HOST_NAME[host] : "your agent";
+      try {
+        const how = await drive(run3, host ? { host } : {});
+        onStarted(run3, how === "done" ? { text: `Run ${run3} ran to its report.`, tone: "good" } : { text: `Run ${run3} is running with ${who2}: it goes on if you quit.`, tone: "good" });
+      } catch (error) {
+        onStarted(run3, { text: `Run ${run3} is set up, but run drive stopped: ${error.message}. R runs it again.`, tone: "bad" });
+      }
+    }, (error) => {
+      if (abort.current.signal.aborted) return;
+      setStarting(false);
+      setToast({ text: `run start refused: ${error.message}`, tone: "bad" });
+    });
+  };
   const choose = () => {
     if (!selected || selected.disabled) return;
     if (step === "what") {
@@ -41734,7 +41919,8 @@ function StartWizard({ starter, width, height, onBack }) {
       return go("confirm");
     }
     if (step === "confirm") {
-      if (selected.id === "start") return copyCommand();
+      if (selected.id === "start") return startReview();
+      if (selected.id === "host" && hosts && host) return setHost(hosts.find((other) => other !== host) ?? host);
       if (selected.id === "advanced") return setAdvanced((open) => !open);
       if (selected.id === "full") return setFull((on) => !on);
     }
@@ -41751,6 +41937,10 @@ function StartWizard({ starter, width, height, onBack }) {
   };
   use_input_default((input, key) => {
     if (help) return;
+    if (starting) {
+      if (input === "q") return exit();
+      return setToast({ text: "Starting the review: run start is still setting it up." });
+    }
     setToast(void 0);
     if (live2.current) {
       const now2 = live2.current;
@@ -41936,7 +42126,8 @@ function StartWizard({ starter, width, height, onBack }) {
       toast,
       typing: Boolean(prompt) || filtering,
       commands: [
-        ...canCopy ? [{ id: "copy-command", label: "Copy the review command", key: "c", run: copyCommand }] : [],
+        ...argv && !runProblem && step === "confirm" ? [{ id: "start-review", label: "Start the review", key: "enter", ...starting ? { reason: "starting it" } : {}, run: startReview }] : [],
+        ...canCopy ? [{ id: "copy-command", label: "Copy the run start command", key: "c", run: copyCommand }] : [],
         ...argv ? [{ id: "command", label: "Show the whole command", key: "v", run: () => {
           setCommandTop(0);
           setShowCommand(true);
@@ -42641,7 +42832,7 @@ function chooseBaseline(input) {
 init_package();
 init_config();
 init_depth();
-import { existsSync as existsSync20, readFileSync as readFileSync21 } from "node:fs";
+import { existsSync as existsSync20, readFileSync as readFileSync22 } from "node:fs";
 import { join as join25 } from "node:path";
 
 // scripts/review/estimate.ts
@@ -42792,7 +42983,7 @@ function planReview(request, sides) {
   const readPrevious = (file) => {
     if (!previousDir) return void 0;
     try {
-      return readFileSync21(join25(previousDir, file), "utf8");
+      return readFileSync22(join25(previousDir, file), "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -42842,7 +43033,7 @@ function planReview(request, sides) {
   const changes = changeSignals(mechanical);
   const localFile = (file) => {
     const path = join25(root, file);
-    return existsSync20(path) ? readFileSync21(path, "utf8") : "";
+    return existsSync20(path) ? readFileSync22(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
@@ -43138,8 +43329,18 @@ function previewInChild2(root, input, signal, bundle, timeoutMs = PREVIEW_TIMEOU
     }
   });
 }
-async function readBill(env3 = process.env, signal) {
-  const host = onPath("claude", env3) ? "claude" : onPath("codex", env3) ? "codex" : void 0;
+var START_TIMEOUT_MS = 10 * 6e4;
+async function startInChild(root, argv, options = {}) {
+  if (argv[0] !== "run" || argv[1] !== "start") throw new Error("only run start sets a run up");
+  const stdout = await cliInChild(root, argv, { timeoutMs: START_TIMEOUT_MS, ...options });
+  const lines = stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+  const run3 = startedRun(stdout);
+  if (!run3) throw new Error(lines.at(-1) ?? "run start set no run up");
+  return { run: run3, lines };
+}
+var installedHosts = (env3 = process.env) => ["claude", "codex"].filter((host) => onPath(host, env3));
+async function readBill(env3 = process.env, signal, asked) {
+  const host = asked ? onPath(asked, env3) ? asked : void 0 : installedHosts(env3)[0];
   if (!host) return void 0;
   const path = await readAuthPath(host, env3, signal);
   return { host, kind: path.kind, text: describeAuthPath(path) };
@@ -43149,7 +43350,9 @@ function openStarter(root) {
     runsApp: () => projectRunsApp(root),
     preview: (input, signal) => previewInChild2(root, input, signal),
     targets: (signal) => readTargets(root, signal),
-    bill: (signal) => readBill(process.env, signal)
+    bill: (host, signal) => readBill(process.env, signal, host),
+    hosts: () => installedHosts(),
+    start: (argv) => startInChild(root, argv)
   };
 }
 function safeStarter(starter) {
@@ -43176,7 +43379,17 @@ function safeStarter(starter) {
     } : {},
     ...starter.bill ? {
       // A bill that can't be read is left out, never an error on the screen.
-      bill: (signal) => starter.bill(signal).then((bill) => bill && { ...bill, text: safeText(bill.text) }, () => void 0)
+      bill: (host, signal) => starter.bill(host, signal).then((bill) => bill && { ...bill, text: safeText(bill.text) }, () => void 0)
+    } : {},
+    ...starter.hosts ? { hosts: () => starter.hosts() } : {},
+    ...starter.start ? {
+      start: (argv) => {
+        try {
+          return starter.start(argv).then(sanitize, clean2);
+        } catch (error) {
+          return Promise.reject(new Error(safeText(error.message)));
+        }
+      }
     } : {}
   };
 }
@@ -43253,7 +43466,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   const push = (next) => {
     setNavFocused(false);
     setStack((all) => {
-      const base = all[all.length - 1].name === "settings" && next.name !== "settings" ? all.slice(0, -1) : all;
+      const base = all.at(-1)?.name === "settings" && next.name !== "settings" ? all.slice(0, -1) : all;
       return [...base.filter((s) => s.name !== next.name), next];
     });
   };
@@ -43298,6 +43511,18 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     setError(void 0);
     push({ name: "start" });
   } : void 0;
+  const startedNote = (0, import_react48.useRef)(void 0);
+  const started = (id, note) => {
+    list2();
+    const pr = source.active().find((run3) => run3.id === id)?.pr ?? source.recent().find((run3) => run3.id === id)?.pr;
+    startedNote.current = { id, note };
+    setStack((all) => all.filter((s) => s.name !== "start"));
+    if (pr === void 0) {
+      setError(`${note.text} (run ${id} isn't listed yet: r opens history)`);
+      return push({ name: "picker" });
+    }
+    review(pr, { run: id, tab: STAGES3 });
+  };
   const goHome = () => {
     list2();
     setNavFocused(false);
@@ -43448,10 +43673,17 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
         onFinished: () => {
           if (stagesRun.state !== "finished") reload();
         },
+        notice: takeNote(stagesRun.id),
         onChanged: reload
       },
       `stages:${stagesRun.id}`
     );
+  }
+  function takeNote(id) {
+    const held = startedNote.current;
+    if (held?.id !== id) return void 0;
+    startedNote.current = void 0;
+    return held.note;
   }
   const content = (() => {
     if (width < MIN_SIZE.columns || height < MIN_SIZE.rows) return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(TooSmall, { width });
@@ -43478,6 +43710,9 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
         StartWizard,
         {
           starter,
+          drive: source.drive,
+          runOf: (id) => source.active().find((run3) => run3.id === id),
+          onStarted: started,
           width,
           height,
           onBack: back(() => {

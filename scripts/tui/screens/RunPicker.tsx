@@ -24,8 +24,8 @@ import { Viewport, type Row } from '../components/Viewport'
 import { edited } from '../components/input'
 
 /** The history's keys that don't work now: esc with nowhere to go back to, n where no review can start, s without settings, the run commands without a run still going. */
-function hidden({ back, start, settings, going }: { back: boolean; start: boolean; settings: boolean; going: boolean }): string[] {
-  return [...(back ? [] : ['esc']), ...(start ? [] : ['n']), ...(settings ? [] : ['s']), ...(going ? [] : ['x', 'F'])]
+function hidden({ back, start, settings, going, drive = false }: { back: boolean; start: boolean; settings: boolean; going: boolean; drive?: boolean }): string[] {
+  return [...(back ? [] : ['esc']), ...(start ? [] : ['n']), ...(settings ? [] : ['s']), ...(going ? [] : ['x', 'F']), ...(drive ? [] : ['R'])]
 }
 
 const GOING = ['active', 'preparing', 'interrupted']
@@ -111,7 +111,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
     if ((key.return || input === ' ') && selected) return onOpen(selected.pr)
   }, { isActive: active })
 
-  const hide = hidden({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings), going: Boolean(selected && goingRun(selected)) })
+  const hide = hidden({ back: Boolean(onBack), start: Boolean(onNew), settings: Boolean(onSettings), going: Boolean(selected && goingRun(selected)), drive: Boolean(selected && goingRun(selected)?.drive && source.drive) })
   if (help) return <KeyHelp screen="history" width={width} height={height} hide={hide} onClose={() => setHelp(false)} />
 
   const body = shellBody(width, height, hasNav)

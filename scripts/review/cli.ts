@@ -70,12 +70,15 @@ const levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick:
 
 /** `reviewkit help`'s one row for ending a run: cancel it, or finish a delivered one. */
 const END_ROW: HelpRow = { name: 'run cancel|finish', summary: 'cancel a run and keep its work, or finish a delivered one that needs nothing' }
+/** Its one row for running a review yourself: set it up, then run it with your agent (#161). */
+const RUN_ROW: HelpRow = { name: 'run start|drive', summary: 'set up a review of a PR, commits or your changes, then run it with your agent' }
 
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
     usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…`,
-    summary: 'set up a run of a PR, a commit, a range or uncommitted work; until #161 nothing runs it but the headless launcher',
-    audience: 'agent',
+    summary: 'set up a review of a PR, a commit, a range or uncommitted work; run drive runs it',
+    audience: 'user',
+    row: RUN_ROW,
     details: [
       'Which review fits which change: docs/choosing-a-review.md',
       '',
@@ -102,7 +105,7 @@ export const RUN_COMMANDS: Record<string, Command> = {
       'Once the report is delivered (with none, a run that needs nothing more from you finishes then):',
       '  --post                        you asked to post it on the PR: closeout lists the post until it is sent',
       '',
-      'Set by the headless launcher:',
+      'The agent that runs it (with none, run drive picks: Claude Code when it is on PATH):',
       '  --host claude|codex',
     ],
     options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, post: flag, host: value, exclude: values },
@@ -119,6 +122,7 @@ export const RUN_COMMANDS: Record<string, Command> = {
     usage: 'run drive <run> [--host claude|codex] [--confirm] [--take-over] [--json]',
     summary: 'run a review to its report with your own Claude Code or Codex',
     audience: 'user',
+    row: RUN_ROW,
     options: { host: value, confirm: flag, 'take-over': flag, json: flag },
     load: async () => ({ main: (await import('./headless')).drive }),
   },

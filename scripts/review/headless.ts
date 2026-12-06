@@ -19,7 +19,7 @@ import type { Host } from './settings'
 import { openRepoDb, transaction, type Db } from './db'
 import { getRun, reportDone, stagesOf, type Run } from './run-records'
 import { settleDelivery } from './settle'
-import { safeText } from './safe-text'
+import { logTail } from './log-tail'
 import { claimDrive, enqueueReviews, HEADLESS_HEARTBEAT_MS, publishHeadlessReview, Refused, releaseDrive, releaseHeadlessClaim, renewHeadlessLease, resumeHeadlessRun, stageStep } from './run-lifecycle'
 import type { Stage, StageRow } from './runs'
 import { nextClaim, standing } from './work'
@@ -279,18 +279,7 @@ function launchAgent(db: Db, run: Run, host: Host, database: string, signal: Abo
 /** The agent log, as `run drive` writes it in the run's workspace. */
 export const AGENT_LOG = 'agent.log'
 
-/**
- * What a session printed last, from byte `from` of its log: its last lines,
- * one line of plain text, for a stopped run's reason. A host that hits its
- * plan's limit says so there. The text is the agent's, so it is cleaned.
- */
-export function logTail(log: string, from = 0, max = 400): string | undefined {
-  let text: string
-  try { text = readFileSync(log).subarray(from).toString('utf8') } catch { return undefined }
-  const lines = safeText(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-3)
-  const tail = lines.join(' / ')
-  return tail ? (tail.length > max ? `…${tail.slice(-max)}` : tail) : undefined
-}
+export { logTail }
 
 /** `checkpoint` as the coordinator session runs it. A failure is left to the stage's own `work`, which checks again. */
 function budgetCheckpoint(db: Db, repo: number, id: string, session: string | undefined, measure?: Measure): void {

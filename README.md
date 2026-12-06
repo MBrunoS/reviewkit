@@ -33,7 +33,7 @@ In Claude Code:
 
 Plugin skills are namespaced in Claude Code.
 
-You don't need the commands: ask the agent in your own words ("review PR 123", "I fixed it, check again") and it picks the right one. The agent starts the review (`reviewkit review 123 --headless`) and ReviewKit runs it; the agent doesn't coordinate it. For now that reviews PRs only: commits, ranges and uncommitted work, and QA, can't run until ReviewKit runs them itself from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)).
+You don't need the commands: ask the agent in your own words ("review PR 123", "I fixed it, check again") and it picks the right one. The agent starts the review (`reviewkit review 123 --headless`) and ReviewKit runs it; the agent doesn't coordinate it. From the agent that reviews PRs only. In the TUI (`reviewkit`, then `n`), ReviewKit runs a review of a PR, commits, a range or uncommitted work itself, with your own Claude Code or Codex, and it goes on if you quit ([#161](https://github.com/MBrunoS/reviewkit/issues/161)). QA can't run that way yet.
 
 In Codex, add this repository as a marketplace (`codex plugin marketplace add MBrunoS/reviewkit`) and install ReviewKit from the desktop app's Plugins directory. Use `$review 123` in a repository. See [Getting started](docs/getting-started.md) for local marketplace setup and the manual installation.
 

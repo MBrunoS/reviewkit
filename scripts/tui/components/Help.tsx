@@ -27,9 +27,9 @@ export const HELP = {
   home: ['↑/↓ move', 'enter open', '1-5 jump', 'ctrl-p commands', 'n new review', 's settings'],
   findings: ['↑/↓ move', '←/→ tabs', 'enter details', 'c copy', 'C copy all', 'f file', 'd dismiss', 'e editor', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
   other: ['↑/↓ move', 'enter details', '←/→ tabs', 'e editor', 'c copy', 'C copy all', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
-  runs: ['↑/↓ move', 'enter stages', '←/→ tabs', 'c copy', 'x cancel', 'F finish', 'C copy all', '/ filter', 'r history', 'esc back'],
-  picker: ['↑/↓ move', 'enter open', 'n new review', 's settings', '/ filter', 'esc back', 'c copy', 'C copy all', 'x cancel', 'F finish'],
-  progress: ['↑/↓ move', '←/→ tabs', 'c copy', 'x cancel', 'F finish', 'r history', 's settings', 'esc back', 'C copy all', 'updates every second'],
+  runs: ['↑/↓ move', 'enter stages', '←/→ tabs', 'c copy', 'R run it', 'x cancel', 'F finish', 'C copy all', '/ filter', 'r history', 'esc back'],
+  picker: ['↑/↓ move', 'enter open', 'n new review', 's settings', '/ filter', 'esc back', 'R run it', 'c copy', 'C copy all', 'x cancel', 'F finish'],
+  progress: ['↑/↓ move', '←/→ tabs', 'R run it', 'c copy', 'x cancel', 'F finish', 'r history', 's settings', 'esc back', 'C copy all', 'updates every second'],
   progressDone: ['↑/↓ move', '←/→ tabs', 'r history', 's settings', 'esc back', 'c copy', 'C copy all'],
   usage: ['↑/↓ move', '←/→ tabs', 'c copy', 'C copy all', 'r history', 's settings', 'esc back'],
   settings: ['↑/↓ scroll', '←/→ switch', 'c copy', 'R check again', 'r history', 'esc back'],
@@ -103,10 +103,12 @@ export const KEYS: readonly Key[] = [
   { keys: 'A', does: 'open Claude Code or Codex here with that prompt; the review is back when it exits', on: ['report'] },
   { keys: 'x', does: 'run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first', on: ['history', 'report', 'progress'] },
   { keys: 'F', does: 'run finish: finish a delivered run that needs nothing more from you; asks first, and says why when it can\'t', on: ['history', 'report', 'progress'] },
+  { keys: 'R', does: 'run drive: run the review with your own Claude Code or Codex, when nothing runs it, it was interrupted, or it waits for its estimate (this confirms it); asks first, and it goes on if you quit', on: ['history', 'report', 'progress'] },
   { keys: 'n', does: 'start a new review', on: ['home', 'history'] },
   { keys: 'ctrl-n', does: 'start a new review, from any screen', on: ['home', 'history', 'report', 'progress', 'settings'] },
   { keys: 'u', does: 'usage: tokens, runs, findings, yield and more, over every review here', on: ['home', 'history', 'report', 'progress'] },
-  { keys: 'c', does: 'copy the review command, once there is one: run it in a terminal', on: ['start'] },
+  { keys: 'enter', does: 'on Start the review: set it up and run it with your agent; it goes on if you quit, and its Stages follow it', on: ['start'] },
+  { keys: 'c', does: 'copy the run start command, once there is one: run it in a terminal, then the run drive it prints', on: ['start'] },
   { keys: 'v', does: 'show the whole command; v or esc goes back', on: ['start'] },
   { keys: 'x', does: 'remove the last exclude', on: ['start'] },
   { keys: 'space', does: 'in the commits: mark one end of a range; enter on the other takes the range', on: ['start'] },
@@ -143,9 +145,9 @@ export function helpRows(width: number, screen: HelpScreen, hide: readonly strin
   const keys = KEYS.filter((key) => key.on.includes(screen) && !hide.includes(key.keys))
   const keyWidth = Math.max(...keys.map(({ keys: k }) => k.length)) + 2
   const cli: Partial<Record<HelpScreen, [string, string]>> = {
-    report: ['  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run cancel|finish <run>', '  Shell: reviewkit finding, post, issue, run cancel|finish'],
+    report: ['  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run drive|cancel|finish <run>', '  Shell: reviewkit finding, post, issue, run drive|cancel|finish'],
     history: ['  The same list from a shell: reviewkit status', '  Shell: reviewkit status'],
-    progress: ['  The same from a shell: reviewkit status <run>, reviewkit run cancel|finish <run>', '  Shell: reviewkit status, run cancel|finish'],
+    progress: ['  The same from a shell: reviewkit status <run>, reviewkit run drive|cancel|finish <run>', '  Shell: reviewkit status, run drive|cancel|finish'],
     settings: ['  The same from a shell: reviewkit settings, reviewkit doctor', '  Shell: reviewkit settings, doctor'],
     usage: ['  More from a shell: reviewkit status --verbose, and every number in --json or --csv', '  Shell: reviewkit status --verbose'],
   }

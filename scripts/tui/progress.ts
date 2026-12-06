@@ -225,13 +225,14 @@ function stateLine(progress: RunProgress, now: number): { text: string; tone: To
       if (progress.disposition === 'stale') return { text: `Expired: ${progress.dispositionDetail ?? 'left waiting or idle too long'}`, tone: 'warn' }
       return { text: `Stopped after ${elapsed}: ${progress.disposition ?? 'abandoned'}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ''}`, tone: 'bad' }
     case 'interrupted':
-      return { text: `Interrupted after ${elapsed}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ''}`, tone: 'warn' }
+      return { text: `Interrupted after ${elapsed}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ''}${progress.run.drive === 'resume' ? ' · R runs it again' : ''}`, tone: 'warn' }
     case 'preparing':
       return { text: `Preparing the workspace · ${elapsed}`, tone: 'accent' }
     case 'active':
+      // Its estimate's confirmation first: such a run is also one nothing runs yet, and R confirms it (#161).
+      if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}; ${progress.run.drive === 'confirm' ? 'R confirms and runs it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
       if (progress.unclaimed) return { text: `Not started: nothing runs this review · ${elapsed}`, tone: 'warn' }
       if (progress.activity === 'draft') return { text: `Headless draft ready: F finishes it · ${elapsed}`, tone: 'accent' }
-      if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}; x cancels it · ${elapsed}`, tone: 'warn' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}`, tone: 'warn' }
       if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}; x cancels it · ${elapsed}`, tone: 'warn' }
@@ -275,15 +276,17 @@ export const REVERT_TONE: Record<RevertState, Tone | 'muted' | 'accent'> = {
 }
 
 /**
- * What to do about a run nothing runs: the TUI only follows a review, so say
- * at once that nothing will start rather than look busy. Until #161, only
- * the headless launcher runs a review, and only a PR's.
+ * What to do about a run nothing runs (#161): the TUI only follows a review,
+ * so say at once that nothing will start rather than look busy, and that R
+ * runs it with the person's own agent.
  */
 export function unclaimedLines(progress: RunProgress): string[] {
   if (progress.state !== 'active' || !progress.unclaimed) return []
   return [
-    `Nothing runs this review, so no stage will start: this screen only follows a review. ReviewKit runs a PR's review with reviewkit review ${progress.run.pr > 0 ? progress.run.pr : '<N>'} --headless until #161.`,
-    'x cancels it, keeping its work.',
+    'Nothing runs this review yet, so no stage will start: this screen only follows a review.',
+    progress.waitingFor === 'confirmation'
+      ? `R confirms its estimate and runs it with your own Claude Code or Codex (reviewkit run drive ${progress.run.id} --confirm); x cancels it, keeping its work.`
+      : `R runs it with your own Claude Code or Codex (reviewkit run drive ${progress.run.id}); x cancels it, keeping its work.`,
   ]
 }
 

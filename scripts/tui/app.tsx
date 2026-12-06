@@ -9,7 +9,7 @@ import { RunPicker } from './screens/RunPicker'
 import { POLL_MS, RunProgress, type StagesMemory } from './screens/RunProgress'
 import { Settings } from './screens/Settings'
 import { safeSetup, type SetupSource } from './setup'
-import { StartWizard } from './screens/StartWizard'
+import { StartWizard, type StartedNote } from './screens/StartWizard'
 import { Usage } from './screens/Usage'
 import { safeStarter, type Starter } from './start-preview'
 import { ShellContext, type NavEntry, type NavId, type ShellState } from './components/Shell'
@@ -151,7 +151,8 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   const push = (next: Screen) => {
     setNavFocused(false)
     setStack((all) => {
-      const base = all[all.length - 1].name === 'settings' && next.name !== 'settings' ? all.slice(0, -1) : all
+      // Empty when the start wizard was the first screen and its run replaces it (started).
+      const base = all.at(-1)?.name === 'settings' && next.name !== 'settings' ? all.slice(0, -1) : all
       return [...base.filter((s) => s.name !== next.name), next]
     })
   }
@@ -189,6 +190,17 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   const report = (id: string) => { const pr = prOf(id); if (pr !== undefined) review(pr, { report: true }) }
   const follow = (id: string) => { const pr = prOf(id); if (pr !== undefined) review(pr, { run: id, tab: STAGES }) }
   const newReview = starter ? () => { setError(undefined); push({ name: 'start' }) } : undefined
+  /** What the wizard said about the run it started, for that run's Stages to show once (#161). */
+  const startedNote = useRef<{ id: string; note: StartedNote }>(undefined)
+  /** The wizard set a run up: its Stages replace the wizard, with what it said. */
+  const started = (id: string, note: StartedNote) => {
+    list()
+    const pr = source.active().find((run) => run.id === id)?.pr ?? source.recent().find((run) => run.id === id)?.pr
+    startedNote.current = { id, note }
+    setStack((all) => all.filter((s) => s.name !== 'start'))
+    if (pr === undefined) { setError(`${note.text} (run ${id} isn't listed yet: r opens history)`); return push({ name: 'picker' }) }
+    review(pr, { run: id, tab: STAGES })
+  }
   const goHome = () => {
     list()
     setNavFocused(false)
@@ -333,9 +345,19 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
         crumb={targetCrumb(target)}
         // Found finished (now, or when it opened) before the review knew: read the target again, so its findings and report join.
         onFinished={() => { if (stagesRun.state !== 'finished') reload() }}
+        notice={takeNote(stagesRun.id)}
         onChanged={reload}
       />
     )
+  }
+
+  /** The wizard's note for this run's Stages, once: the next draw has none. */
+  function takeNote(id: string): StartedNote | undefined {
+    const held = startedNote.current
+    if (held?.id !== id) return undefined
+    // RunProgress takes it as its first toast, when it mounts: a later visit to the tab doesn't say it again.
+    startedNote.current = undefined
+    return held.note
   }
 
   const content = (() => {
@@ -363,6 +385,9 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
       return (
         <StartWizard
           starter={starter}
+          drive={source.drive}
+          runOf={(id) => source.active().find((run) => run.id === id)}
+          onStarted={started}
           width={width}
           height={height}
           onBack={back(() => { list(); setStack([{ name: 'picker' }]) })}
