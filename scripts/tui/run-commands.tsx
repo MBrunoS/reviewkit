@@ -12,6 +12,7 @@ import type { Copied } from './clipboard'
 import { cancelRefusal, type ReviewSource, type RunCommand, type RunSummary } from './source'
 import { ACCENT, MUTED } from './theme'
 import type { Command } from './components/Palette'
+import { planCrowded } from './plan-load'
 import { useShell, type Toast } from './components/Shell'
 
 /**
@@ -60,7 +61,7 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   /** What the screen read last (a new object on each reload): finish's refusal is read again when it changes, as another process may have answered it. */
   stamp?: unknown
 }): RunCommands {
-  const [asking, setAsking] = useState<{ id: string; command: RunCommand | 'drive'; drive?: RunSummary['drive'] }>()
+  const [asking, setAsking] = useState<{ id: string; command: RunCommand | 'drive'; drive?: RunSummary['drive']; crowded?: string }>()
   const [busy, setBusy] = useState(false)
 
   const finishWhy = (): string | undefined => {
@@ -84,7 +85,9 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
     // Checked again on the key, not only when the palette was drawn: the run may have moved on.
     const refused = command === 'cancel' ? cancelRefusal(run) : command === 'drive' ? driveWhy() : finishWhy()
     if (refused) return setToast({ text: `can't ${command === 'drive' ? 'run it' : command}: ${refused}`, tone: 'warn' })
-    setAsking({ id: run.id, command, ...(command === 'drive' ? { drive: run.drive } : {}) })
+    // At the plan path's limit on the run's host (#161), the question says so: R asks anyway, so it asks once.
+    const crowded = command === 'drive' && run.host ? planCrowded(source.planLoad?.(run.host), run.host)?.short : undefined
+    setAsking({ id: run.id, command, ...(command === 'drive' ? { drive: run.drive } : {}), ...(crowded ? { crowded } : {}) })
   }
   /** `run drive` detached: it goes on if the TUI quits, and the run's progress shows it. */
   const driveIt = (id: string, kind: RunSummary['drive']) => {
@@ -128,7 +131,7 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   ] : []
 
   const prompt = asking
-    ? <Text><Text bold>{asking.command === 'cancel' ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === 'drive' ? DRIVE_ASK[asking.drive ?? 'start'](asking.id) : `Finish run ${asking.id}?`}</Text> <Text color={ACCENT}>y</Text><Text color={MUTED}> yes · any other key no</Text></Text>
+    ? <Text><Text bold>{asking.command === 'cancel' ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === 'drive' ? `${asking.crowded ? `${asking.crowded}. ` : ''}${DRIVE_ASK[asking.drive ?? 'start'](asking.id)}` : `Finish run ${asking.id}?`}</Text> <Text color={ACCENT}>y</Text><Text color={MUTED}> yes · any other key no</Text></Text>
     : undefined
 
   return { commands, handle, prompt, asking: Boolean(asking) }

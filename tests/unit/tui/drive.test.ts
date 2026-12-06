@@ -2,10 +2,11 @@
 // for, as the TUI reads it (RunSummary.drive), and `run drive` detached from the TUI. The
 // detached process is a stand-in script in place of the CLI bundle (selfArgs' `bundle`), so
 // no agent starts: it says what it was given, refuses, or keeps running.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDb } from '../../../scripts/review/db'
+import { planCrowded } from '../../../scripts/tui/plan-load'
 import { driveRefusal } from '../../../scripts/tui/run-commands'
 import { driveArgs, driveDetached, openSource, type RunSummary } from '../../../scripts/tui/source'
 import { makeRepo, seedActive, step } from './seed'
@@ -73,6 +74,49 @@ describe('which runs R can run (#161)', () => {
     const qa = seedActive(dbFile, root, { head: 'h4', testing: true })
     expect(listed(qa.id).drive).toBeUndefined()
     expect(driveRefusal(listed(qa.id))).toMatch(/QA run: it needs execute/)
+  })
+})
+
+describe('the plan path\'s limit (#161)', () => {
+  it('counts the runs a launcher holds now on each host, in every repository, and the limit planReviews sets', () => {
+    const other = makeRepo(join(dir, 'other'))
+    const here = seedActive(dbFile, root, { head: 'h1' })
+    const there = seedActive(dbFile, other, { head: 'h2' })
+    const own = seedActive(dbFile, root, { head: 'h3' })
+    const expired = seedActive(dbFile, root, { head: 'h4' })
+    for (const run of [here, there]) sql('UPDATE runs SET headless_lease_until = ? WHERE key = ?', Date.now() + 60_000, run.key)
+    sql('UPDATE runs SET headless_lease_until = ? WHERE key = ?', Date.now() - 1, expired.key)
+    // Settings from a folder of the test's own, never the developer's.
+    const config = join(dir, 'config')
+    mkdirSync(config)
+    const savedConfig = process.env.REVIEWKIT_CONFIG_DIR
+    process.env.REVIEWKIT_CONFIG_DIR = config
+    const source = openSource(root)
+    try {
+      const load = source.planLoad!('claude')
+      // A run in a person's own agent session (no lease) isn't counted, nor one whose launcher stopped.
+      expect(load).toEqual({ limit: 3, running: [{ id: here.id, where: 'repo' }, { id: there.id, where: 'other' }] })
+      expect(load.running.map((run) => run.id)).not.toContain(own.id)
+      expect(source.planLoad!('codex').running).toEqual([])
+      writeFileSync(join(config, 'settings.json'), '{"planReviews":2}')
+      expect(source.planLoad!('claude').limit).toBe(2)
+    } finally {
+      source.close()
+      if (savedConfig === undefined) delete process.env.REVIEWKIT_CONFIG_DIR
+      else process.env.REVIEWKIT_CONFIG_DIR = savedConfig
+    }
+  })
+
+  it('asks at the limit only on a plan, or a bill it can\'t tell, and names what runs', () => {
+    const running = [{ id: '7-1', where: 'api' }, { id: '8-2', where: 'web' }, { id: '9-1', where: 'api' }, { id: '3-4', where: 'cli' }]
+    expect(planCrowded({ limit: 3, running: running.slice(0, 2) }, 'claude', 'plan')).toBeUndefined()
+    const crowded = planCrowded({ limit: 3, running }, 'claude', 'plan')!
+    expect(crowded.text).toBe('4 reviews already run on Claude Code (7-1 in api, 8-2 in web, 9-1 in api, and 1 more), and your limit on your plan is 3 (planReviews): another one draws on the same usage limits')
+    expect(crowded.short).toBe('4 reviews already run on Claude Code, your limit on a plan is 3')
+    expect(planCrowded({ limit: 1, running: running.slice(0, 1) }, 'codex')?.short).toBe('1 review already runs on Codex, your limit on a plan is 1')
+    for (const kind of ['api-key', 'cloud'] as const) expect(planCrowded({ limit: 1, running }, 'claude', kind)).toBeUndefined()
+    expect(planCrowded(undefined, 'claude', 'plan')).toBeUndefined()
+    expect(planCrowded({ limit: 1, running }, undefined, 'plan')).toBeUndefined()
   })
 })
 

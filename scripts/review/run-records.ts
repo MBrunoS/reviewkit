@@ -359,5 +359,15 @@ export function activeRuns(db: Db, repo: number): Run[] {
   return allRows<RunRow>(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun)
 }
 
+/**
+ * The runs a launcher is running now, in every repository: active, with a
+ * lease that hasn't run out (`run drive`, `review --headless`). What the
+ * plan path's limit counts (#161): a run in a person's own agent session
+ * holds no lease, and isn't ReviewKit's to count.
+ */
+export function launchedRuns(db: Db, now = Date.now()): Run[] {
+  return allRows<RunRow>(db.prepare("SELECT * FROM runs WHERE state = 'active' AND headless_lease_until > ? ORDER BY created_at, key"), now).map(toRun)
+}
+
 /** Where a run's files are, as the current worktree should name them: relative when it's this worktree, else absolute. */
 export const workspaceFrom = (run: Run, root: string) => (run.root === root ? run.workspace : join(run.root, run.workspace))

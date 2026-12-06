@@ -47,6 +47,12 @@ export interface Retention {
 /** How long an unfinished interactive run may wait or sit idle before a sweep settles it, unless `retention.unfinishedDays` says otherwise (#153). */
 export const DEFAULT_UNFINISHED_DAYS = 7
 
+/** How many reviews ReviewKit may run at once on one host on a plan before the TUI asks first, unless `planReviews` says otherwise (#161). */
+export const DEFAULT_PLAN_REVIEWS = 3
+
+/** The plan path's limit per host (`planReviews`). */
+export const planReviews = (settings: Pick<UserSettings, 'planReviews'>): number => settings.planReviews ?? DEFAULT_PLAN_REVIEWS
+
 /** The cutoff for unfinished runs, in days (Retention `unfinishedDays`). */
 export const unfinishedDays = (settings: Pick<UserSettings, 'retention'>): number => settings.retention.unfinishedDays ?? DEFAULT_UNFINISHED_DAYS
 
@@ -105,6 +111,12 @@ export interface UserSettings {
   subagents: boolean
   /** Show the opt-in verdict on automatically routed Lite PRs. */
   liteFastApproval: boolean
+  /**
+   * How many reviews ReviewKit may run at once on one host while it bills
+   * your plan, before the TUI asks you first (#161). It never refuses, and an
+   * API key has no limit. Unset: DEFAULT_PLAN_REVIEWS.
+   */
+  planReviews?: number
   /**
    * Absolute path of a rates file (the `compare --rates` format). Set, `run start`
    * adds a labelled API-equivalent amount to its estimate. Unset: tokens only.
@@ -202,7 +214,7 @@ export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(confi
 export type SettingsPatch = {
   retention?: { [Key in keyof Retention]: number | null }
   budget?: { tokens?: Partial<Record<BudgetLevel | 'quick', number | null>>; limits?: Partial<Budget['limits']> & { quick?: LevelLimits }; headless?: Budget['headless'] }
-  subagents?: boolean; liteFastApproval?: boolean; rates?: string | null; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
+  subagents?: boolean; liteFastApproval?: boolean; planReviews?: number | null; rates?: string | null; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -216,6 +228,9 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
 
   if (typeof partial.liteFastApproval === 'boolean') settings.liteFastApproval = partial.liteFastApproval
   else if (strict && partial.liteFastApproval !== undefined) throw new Error('liteFastApproval must be a boolean')
+
+  if (typeof partial.planReviews === 'number' && Number.isSafeInteger(partial.planReviews) && partial.planReviews >= 1) settings.planReviews = partial.planReviews
+  else if (strict && partial.planReviews !== undefined && partial.planReviews !== null) throw new Error('planReviews must be a whole number, at least 1, or null')
 
   if (typeof partial.rates === 'string' && isAbsolute(partial.rates)) settings.rates = partial.rates
   else if (strict && partial.rates !== undefined && partial.rates !== null) throw new Error('rates must be an absolute path to a rates file, or null')

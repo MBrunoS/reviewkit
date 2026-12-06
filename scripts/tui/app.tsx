@@ -387,6 +387,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
           starter={starter}
           drive={source.drive}
           runOf={(id) => source.active().find((run) => run.id === id)}
+          planLoad={source.planLoad}
           onStarted={started}
           width={width}
           height={height}
