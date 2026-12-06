@@ -10,11 +10,11 @@ import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { App, type Size } from '../../../scripts/tui/app'
-import { openSource, type DriveOptions, type DriveStarted } from '../../../scripts/tui/source'
+import { openSource, type DriveOptions, type DriveStarted, type PlanLoad } from '../../../scripts/tui/source'
 import { commandLine, QA_NOT_YET } from '../../../scripts/tui/start'
 import { openStarter, type Starter } from '../../../scripts/tui/start-preview'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
-import { codeReview, INJECTED, paneLines, paneText, PAYLOADS } from './fixtures'
+import { codeReview, flat, INJECTED, paneLines, paneText, PAYLOADS } from './fixtures'
 import { openDb } from '../../../scripts/review/db'
 import { seedActive, seedRun } from './seed'
 
@@ -57,8 +57,10 @@ function prWork() {
 /** What the stubbed `run drive` was asked, and what it answers. */
 interface Drives { calls: { id: string; options?: DriveOptions }[]; answer: () => Promise<DriveStarted> }
 
-function open(size: Size, { start = true, starter, copied = [], drives = { calls: [], answer: async () => 'running' } }: { start?: boolean; starter?: Starter; copied?: string[]; drives?: Drives } = {}) {
+function open(size: Size, { start = true, starter, copied = [], drives = { calls: [], answer: async () => 'running' }, load }: { start?: boolean; starter?: Starter; copied?: string[]; drives?: Drives; load?: PlanLoad } = {}) {
   const source = openSource(repo.root)
+  // What runs on the host now: none unless a test says, whatever this machine's state database holds.
+  source.planLoad = () => load ?? { limit: 3, running: [] }
   // run drive would launch the agent: here it records what it was asked.
   source.drive = (id, options) => { drives.calls.push({ id, options }); return drives.answer() }
   // No bill unless a test gives one: what `claude auth status` says on this machine is not the wizard's to pin.
@@ -193,6 +195,51 @@ describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
 
 describe('the start wizard', () => {
   const size = SIZES[0]
+
+  it('asks before starting a review past the limit on a plan, lists what runs, and starts it only on y (#161)', async () => {
+    prWork()
+    const load: PlanLoad = { limit: 3, running: [{ id: '4-1', where: 'api' }, { id: '5-2', where: 'web' }, { id: '6-1', where: 'api' }] }
+    const reach = async (view: ReturnType<typeof open>) => {
+      await view.until('A pull request (found)')
+      await view.press(KEY.enter)
+      await view.until('Which pull request?')
+      await view.press(KEY.enter)
+      await view.until('Code review, or QA?')
+      await view.press(KEY.enter)
+      await view.until((now) => now.includes('Automatic →') && !now.includes('Working out'))
+      await view.press(KEY.enter)
+      return view.until('Bill')
+    }
+    for (const kind of ['plan', 'api-key'] as const) {
+      const started: string[][] = []
+      const bill = { host: 'claude' as const, kind, text: kind === 'plan' ? 'your Claude plan (signed in, pro)' : 'API key (ANTHROPIC_API_KEY is set): billed per token' }
+      const starter: Starter = {
+        ...openStarter(repo.root), bill: async () => bill, hosts: () => ['claude'],
+        // run start, stubbed: the question comes before anything is set up.
+        start: async (argv) => { started.push(argv); throw new Error('stubbed') },
+      }
+      const view = open(size, { starter, load })
+      await reach(view)
+      const asked = await view.press(KEY.enter)
+      if (kind === 'api-key') {
+        // An API key has no limit: Start goes straight to run start.
+        await view.until(() => started.length === 1)
+        view.close()
+        continue
+      }
+      expect(paneText(asked)).toContain('Start another? y yes · any other key no')
+      expect(flat(paneText(asked))).toContain('3 reviews already run on Claude Code (4-1 in api, 5-2 in web, 6-1 in api), and your limit on your plan is 3 (planReviews)')
+      expect(started).toEqual([])
+      const left = await view.press('n')
+      expect(left).toContain('Not started: nothing was set up.')
+      expect(paneText(left)).toContain('Start the review')
+      expect(started).toEqual([])
+      await view.press(KEY.enter)
+      await view.press('y')
+      await view.until(() => started.length === 1)
+      view.close()
+    }
+  }, 60_000)
 
   it('runs a run that does not wait even when run start printed "Confirmation required", and leaves one that waits for R (#161)', async () => {
     prWork()

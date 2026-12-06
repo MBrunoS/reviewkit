@@ -476,6 +476,24 @@ describe('a run nothing runs', () => {
     view.close()
   })
 
+  it("R's question says when ReviewKit already runs as many reviews on the run's host as a plan allows (#161)", async () => {
+    mkdirSync(join(dir, 'config'), { recursive: true })
+    writeFileSync(join(dir, 'config', 'settings.json'), '{"planReviews":1}')
+    const launched = seedActive(dbFile, root, { head: 'h-launched' })
+    const db = openDb(dbFile)
+    try { db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() + 60 * 60_000, launched.key) } finally { db.close() }
+    const run = seedActive(dbFile, root)
+    const view = watch(run, SIZES[0])
+    await view.start()
+    await view.tick()
+    view.app.stdin.write('R')
+    await settle()
+    expect(flat(view.frame())).toContain('1 review already runs on Claude Code, your limit on a plan is 1. Run')
+    view.app.stdin.write('n')
+    await settle()
+    view.close()
+  })
+
   it('is not said of a headless run', async () => {
     const run = seedActive(dbFile, root, { mode: 'headless' })
     const view = watch(run, SIZES[0])

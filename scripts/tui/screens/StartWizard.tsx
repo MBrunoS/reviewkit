@@ -22,7 +22,8 @@ import {
   type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
 import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview'
-import type { DriveOptions, DriveStarted, RunSummary } from '../source'
+import type { DriveOptions, DriveStarted, PlanLoad, RunSummary } from '../source'
+import { HOST_NAME, planCrowded } from '../plan-load'
 import type { Targets } from '../targets'
 import { ACCENT, C, GLYPH, MUTED, PLAIN, TONE, TONE_GLYPH } from '../theme'
 import { HELP, KeyHelp } from '../components/Help'
@@ -73,13 +74,15 @@ const FIELD: Record<Field, { ask: string; check: (text: string) => Problem }> = 
 /** What the wizard says on the run's Stages once it started it (#161). */
 export interface StartedNote { text: string; tone?: Toast['tone'] }
 
-export function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }: {
+export function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height, onBack }: {
   /** Already passed through safeStarter. */
   starter: Starter
   /** `reviewkit run drive` detached (source.drive). Without it, or without starter.start, Start can't run a review here. */
   drive?: (id: string, options?: DriveOptions) => Promise<DriveStarted>
   /** A run as the state database has it, once run start set it up: whether it waits for its estimate's confirmation. */
   runOf?: (id: string) => RunSummary | undefined
+  /** What runs on a host now, and the plan path's limit (source.planLoad): at the limit, Start asks first. */
+  planLoad?: (host: Host) => PlanLoad
   /** The run is set up (and driven, unless the note says why not): open its Stages, with the note. Without it, Start can't run a review here. */
   onStarted?: (id: string, note: StartedNote) => void
   width: number
@@ -127,6 +130,8 @@ export function StartWizard({ starter, drive, runOf, onStarted, width, height, o
   const [host, setHost] = useState<Host | undefined>(() => hosts?.[0])
   /** Whether Start is setting the run up or launching it: keys don't start a second one. */
   const [starting, setStarting] = useState(false)
+  /** At the plan path's limit, why Start asks before starting another (#161): y starts it, any other key leaves it. */
+  const [crowded, setCrowded] = useState<string>()
   /** Which bill each host would use, read in the background once per host (#161). */
   const [bills, setBills] = useState<Partial<Record<Host | 'any', Bill>>>({})
   useEffect(() => {
@@ -309,7 +314,10 @@ export function StartWizard({ starter, drive, runOf, onStarted, width, height, o
       const problem = argvProblem ?? runProblem
       const who = host ? HOST_NAME[host] : 'your Claude Code or Codex'
       return [
-        {
+        crowded && !problem ? {
+          id: 'start', label: 'Start another? y yes · any other key no',
+          details: [`${crowded}.`, 'y starts it anyway; any other key leaves it unstarted.'],
+        } : {
           id: 'start', label: starting ? 'Starting…' : 'Start the review',
           details: problem ? [problem] : [`Sets the run up, then runs it with ${who} on this machine, to its report. It goes on if you quit; its Stages follow it here.`],
           ...(problem ? { disabled: problem } : starting ? { disabled: 'starting the review' } : {}),
@@ -344,8 +352,11 @@ export function StartWizard({ starter, drive, runOf, onStarted, width, height, o
    * any level, but only that run waits, so the text decides nothing. A drive
    * that stops at once is said there too, where R tries again.
    */
-  const startReview = () => {
+  const startReview = (anyway = false) => {
     if (!argv || starting || !starter.start || !drive || !onStarted) return
+    // On a plan, at the limit of reviews running on this host: ask first, before run start sets anything up.
+    const crowd = anyway ? undefined : planCrowded(host && planLoad?.(host), host, bill?.kind)
+    if (crowd) return setCrowded(crowd.text)
     setStarting(true)
     setToast({ text: `Setting up ${target ? targetText(target) : 'the review'}: run start fetches and captures the change…` })
     starter.start(argv).then(async ({ run }) => {
@@ -427,6 +438,11 @@ export function StartWizard({ starter, drive, runOf, onStarted, width, height, o
       return setToast({ text: 'Starting the review: run start is still setting it up.' })
     }
     setToast(undefined)
+    if (crowded) {
+      setCrowded(undefined)
+      if ((input === 'y' || input === 'Y') && !key.ctrl && !key.meta) return startReview(true)
+      return setToast({ text: 'Not started: nothing was set up.' })
+    }
     if (live.current) {
       const now = live.current
       if (key.escape) return setPrompt(undefined)
@@ -628,7 +644,7 @@ export function StartWizard({ starter, drive, runOf, onStarted, width, height, o
       toast={toast}
       typing={Boolean(prompt) || filtering}
       commands={[
-        ...(argv && !runProblem && step === 'confirm' ? [{ id: 'start-review', label: 'Start the review', key: 'enter', ...(starting ? { reason: 'starting it' } : {}), run: startReview }] : []),
+        ...(argv && !runProblem && step === 'confirm' ? [{ id: 'start-review', label: 'Start the review', key: 'enter', ...(starting ? { reason: 'starting it' } : {}), run: () => startReview() }] : []),
         ...(canCopy ? [{ id: 'copy-command', label: 'Copy the run start command', key: 'c', run: copyCommand }] : []),
         ...(argv ? [{ id: 'command', label: 'Show the whole command', key: 'v', run: () => { setCommandTop(0); setShowCommand(true) } }] : []),
       ]}
@@ -681,7 +697,6 @@ export function StartWizard({ starter, drive, runOf, onStarted, width, height, o
 /** A count with thousands separated: 11,603. */
 const count = (n: number) => n.toLocaleString('en-US')
 
-const HOST_NAME = { claude: 'Claude Code', codex: 'Codex' } as const
 
 /** The width of a label on the confirm step's card. */
 const CARD = 10

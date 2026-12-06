@@ -20003,6 +20003,9 @@ function runDetails(db, run3, stages) {
 function activeRuns(db, repo) {
   return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun);
 }
+function launchedRuns(db, now2 = Date.now()) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE state = 'active' AND headless_lease_until > ? ORDER BY created_at, key"), now2).map(toRun);
+}
 var toRun, launched, leaseExpired, sha256;
 var init_run_records = __esm({
   "scripts/review/run-records.ts"() {
@@ -20168,6 +20171,8 @@ function mergeSettings(partial, strict = true) {
   else if (strict && partial.subagents !== void 0) throw new Error("subagents must be a boolean");
   if (typeof partial.liteFastApproval === "boolean") settings.liteFastApproval = partial.liteFastApproval;
   else if (strict && partial.liteFastApproval !== void 0) throw new Error("liteFastApproval must be a boolean");
+  if (typeof partial.planReviews === "number" && Number.isSafeInteger(partial.planReviews) && partial.planReviews >= 1) settings.planReviews = partial.planReviews;
+  else if (strict && partial.planReviews !== void 0 && partial.planReviews !== null) throw new Error("planReviews must be a whole number, at least 1, or null");
   if (typeof partial.rates === "string" && isAbsolute2(partial.rates)) settings.rates = partial.rates;
   else if (strict && partial.rates !== void 0 && partial.rates !== null) throw new Error("rates must be an absolute path to a rates file, or null");
   if (isObject(partial.retention)) {
@@ -20389,7 +20394,7 @@ function settingsInForce(env3 = process.env, root = currentRoot()) {
 function currentRoot() {
   return tryRepoRoot() ?? null;
 }
-var DEFAULT_UNFINISHED_DAYS, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount;
+var DEFAULT_UNFINISHED_DAYS, DEFAULT_PLAN_REVIEWS, planReviews, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
@@ -20403,6 +20408,8 @@ var init_settings = __esm({
     init_verification();
     init_skip_reasons();
     DEFAULT_UNFINISHED_DAYS = 7;
+    DEFAULT_PLAN_REVIEWS = 3;
+    planReviews = (settings) => settings.planReviews ?? DEFAULT_PLAN_REVIEWS;
     DEFAULT_CONTEXT_LIMITS = {
       intentChars: 12e3,
       signalsChars: 16e3,
@@ -26414,7 +26421,7 @@ function reportProblems(report, draftExists = () => true, opts = {}) {
   const withoutCitations = report.replace(GITHUB_LINK, (link2, label, href) => isGithubLocation(label, href, opts.origin ?? GITHUB_ORIGIN) ? "" : link2).replace(opts.localHead ? LOCAL_LOCATION : /(?!)/g, (span, _fence, label) => isLocalLocation(label) ? "" : span);
   const deleted = [.../* @__PURE__ */ new Set([
     ...withoutCitations.match(DELETED_FILES) ?? [],
-    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename5]) => basename5)
+    ...Array.from(withoutCitations.matchAll(VERIFICATION_WORKSPACE_REFERENCES), ([, basename6]) => basename6)
   ])];
   if (deleted.length) {
     problems.push(`points at files the trim deletes: ${deleted.join(", ")}. Put what matters in the report itself`);
@@ -26656,7 +26663,7 @@ var require_jsx_runtime = __commonJS({
 });
 
 // scripts/tui/index.tsx
-import { basename as basename4 } from "node:path";
+import { basename as basename5 } from "node:path";
 
 // node_modules/.pnpm/ink@8.0.0_@types+react@19.3.3_react@19.3.1/node_modules/ink/build/render.js
 import { Stream } from "node:stream";
@@ -36729,7 +36736,7 @@ init_findings();
 init_lifecycle();
 import { spawn as spawn2 } from "node:child_process";
 import { closeSync, existsSync as existsSync17, openSync, readFileSync as readFileSync20, statSync as statSync2 } from "node:fs";
-import { join as join22 } from "node:path";
+import { basename as basename3, join as join22 } from "node:path";
 
 // scripts/review/overview.ts
 init_lifecycle();
@@ -37157,7 +37164,8 @@ function summaryOf(run3, db) {
     ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
     ...deliveredAt2 ? { deliveredAt: deliveredAt2 } : {},
     ...state === "abandoned" && run3.disposition ? { disposition: run3.disposition } : {},
-    ...drive ? "kind" in drive ? { drive: drive.kind } : { driveBlocked: drive.why } : {}
+    ...drive ? "kind" in drive ? { drive: drive.kind } : { driveBlocked: drive.why } : {},
+    ...drive && "kind" in drive && run3.config?.host ? { host: run3.config.host } : {}
   };
 }
 function driveOf(db, run3, state, delivered) {
@@ -37586,6 +37594,10 @@ function openSource(root = repoRoot()) {
       const run3 = known(id);
       return driveDetached(root, run3.id, join22(run3.root, run3.workspace, DRIVE_LOG), options);
     },
+    planLoad: (host) => ({
+      limit: planReviews(loadSettings()),
+      running: launchedRuns(db).filter((run3) => run3.config?.host === host).map((run3) => ({ id: run3.id, where: basename3(run3.root) }))
+    }),
     preview: async (request) => previewInChild(root, { ...request, run: known(request.run).id }),
     send: async (request, token) => cliInChild(root, [...sendArgs({ ...request, run: known(request.run).id }), "--confirm", token]).then(said),
     overview: () => repoOverview(db, repo),
@@ -37681,6 +37693,7 @@ function safeSource(source) {
         }
       }
     } : {},
+    ...source.planLoad ? { planLoad: (host) => clean2(() => source.planLoad(host)) } : {},
     ...source.preview ? {
       preview: (request) => source.preview(request).then(
         (preview) => {
@@ -38533,11 +38546,11 @@ var import_react42 = __toESM(require_react(), 1);
 // scripts/tui/editor.ts
 import { spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync18, realpathSync as realpathSync3 } from "node:fs";
-import { basename as basename3, isAbsolute as isAbsolute3, relative as relative3, resolve as resolve3 } from "node:path";
+import { basename as basename4, isAbsolute as isAbsolute3, relative as relative3, resolve as resolve3 } from "node:path";
 function editorCommand(env3, file, at3) {
   const line = typeof at3 === "number" && Number.isInteger(at3) && at3 > 0 ? at3 : 1;
   const [command, ...own] = (env3.VISUAL || env3.EDITOR || "vi").trim().split(/\s+/);
-  const name = basename3(command).replace(/\.exe$/i, "");
+  const name = basename4(command).replace(/\.exe$/i, "");
   if (/^(code|code-insiders|codium|cursor|windsurf)$/.test(name)) return { command, args: [...own, "--goto", `${file}:${line}`] };
   if (/^(subl|zed|hx|helix)$/.test(name)) return { command, args: [...own, `${file}:${line}`] };
   return { command, args: [...own, `+${line}`, file] };
@@ -38567,6 +38580,24 @@ init_actions();
 
 // scripts/tui/run-commands.tsx
 var import_react41 = __toESM(require_react(), 1);
+
+// scripts/tui/plan-load.ts
+var HOST_NAME = { claude: "Claude Code", codex: "Codex" };
+var NO_PLAN = ["api-key", "cloud"];
+function planCrowded(load, host, kind) {
+  if (!load || !host || kind && NO_PLAN.includes(kind)) return void 0;
+  const n = load.running.length;
+  if (n < load.limit) return void 0;
+  const shown3 = load.running.slice(0, 3).map((run3) => `${run3.id} in ${run3.where}`).join(", ") + (n > 3 ? `, and ${n - 3} more` : "");
+  const plan = kind === "plan" ? "your plan" : "a plan";
+  const running2 = `${n} review${n === 1 ? "" : "s"} already run${n === 1 ? "s" : ""} on ${HOST_NAME[host]}`;
+  return {
+    text: `${running2} (${shown3}), and your limit on ${plan} is ${load.limit} (planReviews): another one draws on the same usage limits`,
+    short: `${running2}, your limit on a plan is ${load.limit}`
+  };
+}
+
+// scripts/tui/run-commands.tsx
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
 function driveRefusal(run3) {
   if (run3.drive) return void 0;
@@ -38597,7 +38628,8 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
     if (busy) return setToast({ text: "still running the last command" });
     const refused = command === "cancel" ? cancelRefusal(run3) : command === "drive" ? driveWhy() : finishWhy();
     if (refused) return setToast({ text: `can't ${command === "drive" ? "run it" : command}: ${refused}`, tone: "warn" });
-    setAsking({ id: run3.id, command, ...command === "drive" ? { drive: run3.drive } : {} });
+    const crowded = command === "drive" && run3.host ? planCrowded(source.planLoad?.(run3.host), run3.host)?.short : void 0;
+    setAsking({ id: run3.id, command, ...command === "drive" ? { drive: run3.drive } : {}, ...crowded ? { crowded } : {} });
   };
   const driveIt = (id, kind) => {
     if (!source.drive) return;
@@ -38649,7 +38681,7 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
     { id: "run-drive", label: run3.drive === "resume" ? `Run ${run3.id} again` : run3.drive === "confirm" ? `Confirm and run ${run3.id}` : `Run ${run3.id} with your agent`, key: "R", reason: why("drive"), run: () => ask("drive") }
   ] : [];
   const prompt = asking ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: asking.command === "cancel" ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === "drive" ? DRIVE_ASK[asking.drive ?? "start"](asking.id) : `Finish run ${asking.id}?` }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: asking.command === "cancel" ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === "drive" ? `${asking.crowded ? `${asking.crowded}. ` : ""}${DRIVE_ASK[asking.drive ?? "start"](asking.id)}` : `Finish run ${asking.id}?` }),
     " ",
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "y" }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " yes \xB7 any other key no" })
@@ -40631,6 +40663,7 @@ function fields() {
     ...models,
     { path: "subagents", section: "General", label: "Subagents", kind: "bool", help: "Lets explain, nearby and verification run in subagents on their own models." },
     { path: "liteFastApproval", section: "General", label: "Lite fast approval", kind: "bool", help: "Shows the opt-in verdict on a PR routed to Lite automatically." },
+    { path: "planReviews", section: "General", label: "Reviews at once on a plan", kind: "number", nullable: true, help: `How many reviews ReviewKit may run at once on one host while it bills your plan, before the TUI asks first. Empty: ${DEFAULT_PLAN_REVIEWS}.` },
     { path: "retention.perPr", section: "General", label: "Keep runs per PR", kind: "number", nullable: true, help: "How many finished runs of a PR are kept. Empty: all of them." },
     { path: "retention.days", section: "General", label: "Keep runs for days", kind: "number", nullable: true, help: "How many days a finished run is kept. Empty: no limit." },
     { path: "retention.unfinishedDays", section: "General", label: "Settle idle runs after days", kind: "number", nullable: true, help: `How many days an unfinished run may wait for you or sit idle before it is settled: finished if its report was delivered, else abandoned as stale. Empty: ${DEFAULT_UNFINISHED_DAYS}.` }
@@ -41607,7 +41640,7 @@ var FIELD = {
   range: { ask: "Range <base>..<head>", check: rangeProblem },
   intent: { ask: "What it is for, one line (enter alone: Lite only)", check: intentProblem }
 };
-function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }) {
+function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height, onBack }) {
   const { exit } = useApp();
   const { active, copy } = useShell();
   const [toast, setShownToast] = (0, import_react46.useState)();
@@ -41644,6 +41677,7 @@ function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }
   const [hosts] = (0, import_react46.useState)(() => starter.hosts?.());
   const [host, setHost] = (0, import_react46.useState)(() => hosts?.[0]);
   const [starting, setStarting] = (0, import_react46.useState)(false);
+  const [crowded, setCrowded] = (0, import_react46.useState)();
   const [bills, setBills] = (0, import_react46.useState)({});
   (0, import_react46.useEffect)(() => {
     const key = host ?? "any";
@@ -41835,7 +41869,11 @@ function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }
       const problem = argvProblem ?? runProblem;
       const who2 = host ? HOST_NAME[host] : "your Claude Code or Codex";
       return [
-        {
+        crowded && !problem ? {
+          id: "start",
+          label: "Start another? y yes \xB7 any other key no",
+          details: [`${crowded}.`, "y starts it anyway; any other key leaves it unstarted."]
+        } : {
           id: "start",
           label: starting ? "Starting\u2026" : "Start the review",
           details: problem ? [problem] : [`Sets the run up, then runs it with ${who2} on this machine, to its report. It goes on if you quit; its Stages follow it here.`],
@@ -41863,8 +41901,10 @@ function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }
 `, "reviewkit-run-start.txt"))}: run it in a terminal, then run drive`, tone: "good" });
   };
   const canCopy = Boolean(argv);
-  const startReview = () => {
+  const startReview = (anyway = false) => {
     if (!argv || starting || !starter.start || !drive || !onStarted) return;
+    const crowd = anyway ? void 0 : planCrowded(host && planLoad?.(host), host, bill?.kind);
+    if (crowd) return setCrowded(crowd.text);
     setStarting(true);
     setToast({ text: `Setting up ${target ? targetText(target) : "the review"}: run start fetches and captures the change\u2026` });
     starter.start(argv).then(async ({ run: run3 }) => {
@@ -41942,6 +41982,11 @@ function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }
       return setToast({ text: "Starting the review: run start is still setting it up." });
     }
     setToast(void 0);
+    if (crowded) {
+      setCrowded(void 0);
+      if ((input === "y" || input === "Y") && !key.ctrl && !key.meta) return startReview(true);
+      return setToast({ text: "Not started: nothing was set up." });
+    }
     if (live2.current) {
       const now2 = live2.current;
       if (key.escape) return setPrompt(void 0);
@@ -42126,7 +42171,7 @@ function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }
       toast,
       typing: Boolean(prompt) || filtering,
       commands: [
-        ...argv && !runProblem && step === "confirm" ? [{ id: "start-review", label: "Start the review", key: "enter", ...starting ? { reason: "starting it" } : {}, run: startReview }] : [],
+        ...argv && !runProblem && step === "confirm" ? [{ id: "start-review", label: "Start the review", key: "enter", ...starting ? { reason: "starting it" } : {}, run: () => startReview() }] : [],
         ...canCopy ? [{ id: "copy-command", label: "Copy the run start command", key: "c", run: copyCommand }] : [],
         ...argv ? [{ id: "command", label: "Show the whole command", key: "v", run: () => {
           setCommandTop(0);
@@ -42180,7 +42225,6 @@ function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }
   );
 }
 var count = (n) => n.toLocaleString("en-US");
-var HOST_NAME = { claude: "Claude Code", codex: "Codex" };
 var CARD = 10;
 var COLUMN = 72;
 var QUESTION = {
@@ -43712,6 +43756,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           starter,
           drive: source.drive,
           runOf: (id) => source.active().find((run3) => run3.id === id),
+          planLoad: source.planLoad,
           onStarted: started,
           width,
           height,
@@ -43762,7 +43807,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
 init_runs();
 var import_jsx_runtime17 = __toESM(require_jsx_runtime(), 1);
 function repoName(root) {
-  const name = basename4(root);
+  const name = basename5(root);
   let head = "";
   try {
     head = git(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: root, stderr: "ignore", timeout: 2e3 });

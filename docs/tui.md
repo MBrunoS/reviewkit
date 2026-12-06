@@ -89,7 +89,7 @@ The wizard asks the questions of [Choosing a review](choosing-a-review.md), one 
 
 The preview writes nothing: no refs, no database rows, no workspace. A PR isn't fetched, so its estimate is as of your last fetch; `run start` fetches first.
 
-**Start the review** runs the shown `reviewkit run start …`, then `reviewkit run drive <run>` with your own Claude Code or Codex ([Who pays for a review](../README.md#who-pays-for-a-review)). `run drive` runs outside the TUI, so quitting doesn't stop it; its output is in `drive.log` and the agent's in `agent.log`, in the run's workspace. The review's Stages tab opens and follows it. A run that needs its estimate confirmed (Ultra) is set up but waits: `R` confirms and runs it.
+**Start the review** runs the shown `reviewkit run start …`, then `reviewkit run drive <run>` with your own Claude Code or Codex ([Who pays for a review](../README.md#who-pays-for-a-review)). `run drive` runs outside the TUI, so quitting doesn't stop it; its output is in `drive.log` and the agent's in `agent.log`, in the run's workspace. The review's Stages tab opens and follows it. A run that needs its estimate confirmed (Ultra) is set up but waits: `R` confirms and runs it. On a plan, when ReviewKit already runs as many reviews on that host as `planReviews` allows (3 unless you change it), Start lists them and asks before setting another up, and `R`'s question says so too. Reviews in your own agent sessions don't count, and an API key has no limit.
 
 ## A review
 
