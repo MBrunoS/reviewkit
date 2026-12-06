@@ -71,6 +71,8 @@ export interface RunSummary {
    * one that waits for that. Unset when `reviewkit run drive` has nothing to do.
    */
   drive?: DriveKind
+  /** Why `R` can't run it, as `run drive` would refuse it, for a run still going that it can't run. */
+  driveBlocked?: string
   /** The newest thing a person did to it after its report, and where it came from (#158): what history shows. Set by `targets()`. */
   lastAction?: RunActivity
 }
@@ -253,6 +255,7 @@ function labelOf(run: Run): Pick<RunSummary, 'label' | 'codeFindings'> {
 function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
   const state = run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state
   const deliveredAt = db && state === 'active' && closeoutLeft(db, run) ? deliveryOf(db, run) : undefined
+  const drive = db ? driveOf(db, run, state, Boolean(deliveredAt)) : undefined
   return {
     id: run.id, head: run.head, state, pr: run.pr, target: run.target,
     subject: run.pr > 0 ? `PR #${run.pr}` : run.target, level: run.level,
@@ -261,26 +264,37 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
     ...(state === 'active' && run.waitingFor && run.waitingReason ? { waitingReason: run.waitingReason } : {}),
     ...(deliveredAt ? { deliveredAt } : {}),
     ...(state === 'abandoned' && run.disposition ? { disposition: run.disposition } : {}),
-    ...(db && driveOf(db, run, state) ? { drive: driveOf(db, run, state) } : {}),
+    ...(drive ? ('kind' in drive ? { drive: drive.kind } : { driveBlocked: drive.why }) : {}),
   }
 }
 
 /**
  * What `R` would do to a run, as `run drive`'s claim (claimDrive) takes it,
- * or undefined. An interactive run only, and not one whose purpose needs
- * execute (QA), which a driven run skips. Interrupted: run it again. Still
- * going with no launcher: confirm its estimate when it waits for that, else
- * run it when nothing has begun a stage. A run partway through in a person's
- * own agent session is theirs, and one delivered waits for closeout.
+ * or why it can't, in claimDrive's words; undefined for a run that has
+ * stopped. An interactive run only, and not one whose purpose needs execute
+ * (QA), which a driven run skips. Interrupted: run it again. Still going with
+ * no launcher: confirm its estimate when it waits for that, else run it when
+ * nothing has begun a stage. A run partway through in a person's own agent
+ * session is theirs, and one delivered waits for closeout.
  */
-function driveOf(db: Db, run: Run, state: RunState): DriveKind | undefined {
-  if (run.mode !== 'interactive') return undefined
+function driveOf(db: Db, run: Run, state: RunState, delivered: boolean): { kind: DriveKind } | { why: string } | undefined {
+  if (state === 'finished' || state === 'abandoned') return undefined
+  if (run.mode !== 'interactive') {
+    return { why: `run ${run.id} is a headless draft${run.pr > 0 ? `: resume it with \`reviewkit review ${run.pr} --headless --resume ${run.id}\`` : ''}` }
+  }
   const profile = profileOf(run)
-  if (!profile.followsStageSettings && profile.stages.includes('execute')) return undefined
-  if (state === 'interrupted') return 'resume'
-  if (state !== 'active' || run.headlessLeaseUntil !== undefined) return undefined
-  if (run.waitingFor === 'confirmation') return 'confirm'
-  return unclaimed(run, state, stagesOf(db, run.key)) ? 'start' : undefined
+  if (!profile.followsStageSettings && profile.stages.includes('execute')) {
+    return { why: `run ${run.id} is a ${profile.label ?? 'review'} run: it needs execute, which a review ReviewKit runs can't do yet` }
+  }
+  if (state === 'interrupted') return { kind: 'resume' }
+  if (state === 'preparing') return { why: `run ${run.id} is preparing its workspace` }
+  if (run.headlessLeaseUntil !== undefined) return { why: `a launcher already runs run ${run.id}` }
+  if (delivered) return { why: `run ${run.id} has its report: only closeout is left (F)` }
+  if (run.waitingFor === 'confirmation') return { kind: 'confirm' }
+  const stages = stagesOf(db, run.key)
+  if (unclaimed(run, state, stages)) return { kind: 'start' }
+  const begun = stages.filter((row) => row.startedAt).map((row) => row.stage)
+  return { why: `run ${run.id} is being reviewed in an agent session (${begun.join(', ')} begun): continue it there, or take it over in a terminal with \`reviewkit run drive ${run.id} --take-over\`` }
 }
 
 /** When a run was delivered: its hand-off's end when it ran, else its report's. */
@@ -482,8 +496,15 @@ export const driveArgs = (id: string, { host, confirm }: DriveOptions = {}): str
 export function driveDetached(root: string, id: string, log: string, options: DriveOptions & { bundle?: string; settleMs?: number } = {}): Promise<DriveStarted> {
   const { bundle, settleMs = DRIVE_SETTLE_MS } = options
   return new Promise((resolve, reject) => {
+    let args: string[]
     let out: number
     let from: number
+    try {
+      // Before the log opens: finding the CLI bundle can fail, and would leave it open.
+      args = selfArgs(driveArgs(id, options), bundle)
+    } catch (error) {
+      return reject(error)
+    }
     try {
       out = openSync(log, 'a')
       from = statSync(log).size
@@ -492,12 +513,18 @@ export function driveDetached(root: string, id: string, log: string, options: Dr
     }
     let settled = false
     const settle = (done: () => void) => { if (!settled) { settled = true; done() } }
-    const child = spawn(process.execPath, selfArgs(driveArgs(id, options), bundle), {
-      cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: 'tui' },
-      detached: true, windowsHide: true, stdio: ['ignore', out, out],
-    })
-    // The child has its own copy of the descriptor.
-    closeSync(out)
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(process.execPath, args, {
+        cwd: root, env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: 'tui' },
+        detached: true, windowsHide: true, stdio: ['ignore', out, out],
+      })
+    } catch (error) {
+      return reject(new Error(`reviewkit run drive didn't start: ${(error as Error).message}`))
+    } finally {
+      // The child has its own copy of the descriptor, if it started.
+      closeSync(out)
+    }
     child.unref()
     const timer = setTimeout(() => settle(() => resolve('running')), settleMs)
     timer.unref()

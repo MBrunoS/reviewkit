@@ -25,13 +25,10 @@ export const RUN_ACTIONS = [
   { key: 'R', command: 'run drive', does: 'run it with your own Claude Code or Codex: one nothing runs yet, an interrupted one, or one that waits for its estimate, which this confirms (asks first)' },
 ] as const
 
-/** Why `run drive` has nothing to do for this run, as the TUI reads it (RunSummary.drive), or undefined when R can run it. */
-export function driveRefusal(run: Pick<RunSummary, 'id' | 'state' | 'drive' | 'label' | 'deliveredAt'>): string | undefined {
+/** Why `run drive` has nothing to do for this run, as the source read it (RunSummary.drive, driveBlocked), or undefined when R can run it. */
+export function driveRefusal(run: Pick<RunSummary, 'id' | 'state' | 'drive' | 'driveBlocked'>): string | undefined {
   if (run.drive) return undefined
-  if (run.state === 'finished' || run.state === 'abandoned') return `run ${run.id} is ${run.state}`
-  if (run.deliveredAt) return `run ${run.id} has its report: only closeout is left (F)`
-  if (run.label) return `run ${run.id} is a ${run.label} run: it needs execute, which a review ReviewKit runs can't do yet`
-  return `run ${run.id} is already running, here or in an agent session`
+  return run.driveBlocked ?? `run ${run.id} is ${run.state}: there is nothing to run`
 }
 
 /** The question R asks, by what it does. */

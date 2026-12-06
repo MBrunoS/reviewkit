@@ -229,9 +229,10 @@ function stateLine(progress: RunProgress, now: number): { text: string; tone: To
     case 'preparing':
       return { text: `Preparing the workspace · ${elapsed}`, tone: 'accent' }
     case 'active':
+      // Its estimate's confirmation first: such a run is also one nothing runs yet, and R confirms it (#161).
+      if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}; ${progress.run.drive === 'confirm' ? 'R confirms and runs it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
       if (progress.unclaimed) return { text: `Not started: nothing runs this review · ${elapsed}`, tone: 'warn' }
       if (progress.activity === 'draft') return { text: `Headless draft ready: F finishes it · ${elapsed}`, tone: 'accent' }
-      if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}; ${progress.run.drive === 'confirm' ? 'R confirms and runs it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}`, tone: 'warn' }
       if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}; x cancels it · ${elapsed}`, tone: 'warn' }

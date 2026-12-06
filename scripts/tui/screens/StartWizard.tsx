@@ -22,7 +22,7 @@ import {
   type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
 import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview'
-import type { DriveOptions, DriveStarted } from '../source'
+import type { DriveOptions, DriveStarted, RunSummary } from '../source'
 import type { Targets } from '../targets'
 import { ACCENT, C, GLYPH, MUTED, PLAIN, TONE, TONE_GLYPH } from '../theme'
 import { HELP, KeyHelp } from '../components/Help'
@@ -73,12 +73,14 @@ const FIELD: Record<Field, { ask: string; check: (text: string) => Problem }> = 
 /** What the wizard says on the run's Stages once it started it (#161). */
 export interface StartedNote { text: string; tone?: Toast['tone'] }
 
-export function StartWizard({ starter, drive, onStarted, width, height, onBack }: {
+export function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }: {
   /** Already passed through safeStarter. */
   starter: Starter
   /** `reviewkit run drive` detached (source.drive). Without it, or without starter.start, Start can't run a review here. */
   drive?: (id: string, options?: DriveOptions) => Promise<DriveStarted>
-  /** The run is set up (and driven, unless the note says why not): open its Stages, with the note. */
+  /** A run as the state database has it, once run start set it up: whether it waits for its estimate's confirmation. */
+  runOf?: (id: string) => RunSummary | undefined
+  /** The run is set up (and driven, unless the note says why not): open its Stages, with the note. Without it, Start can't run a review here. */
   onStarted?: (id: string, note: StartedNote) => void
   width: number
   height: number
@@ -179,7 +181,7 @@ export function StartWizard({ starter, drive, onStarted, width, height, onBack }
     argvProblem = (error as Error).message
   }
   /** Why Start can't run the review here, past the choice itself. */
-  const runProblem = !starter.start || !drive ? 'nothing can run a review from here: c copies the command to run in a terminal'
+  const runProblem = !starter.start || !drive || !onStarted ? 'nothing can run a review from here: c copies the command to run in a terminal'
     : hosts && !hosts.length ? 'neither Claude Code nor Codex is on PATH: install and sign in to one, or c copies the command'
       : undefined
 
@@ -336,24 +338,28 @@ export function StartWizard({ starter, drive, onStarted, width, height, onBack }
 
   /**
    * Enter on Start (#161): `run start` sets the run up, then `run drive` runs
-   * it, detached. A run that waits for its estimate's confirmation (Ultra) is
-   * left waiting: its Stages ask, and R confirms. A drive that stops at once is
-   * said there too, where R tries again.
+   * it, detached. A run that waits for its estimate's confirmation (Ultra), as
+   * the state database records it, is left waiting: its Stages ask, and R
+   * confirms. run start prints "Confirmation required" for a large estimate at
+   * any level, but only that run waits, so the text decides nothing. A drive
+   * that stops at once is said there too, where R tries again.
    */
   const startReview = () => {
-    if (!argv || starting || !starter.start || !drive) return
+    if (!argv || starting || !starter.start || !drive || !onStarted) return
     setStarting(true)
     setToast({ text: `Setting up ${target ? targetText(target) : 'the review'}: run start fetches and captures the change…` })
-    starter.start(argv).then(async ({ run, lines }) => {
+    starter.start(argv).then(async ({ run }) => {
       if (abort.current.signal.aborted) return
-      const confirm = lines.find((line) => /^Confirmation required/.test(line))
-      if (confirm) return onStarted?.(run, { text: `Run ${run} waits for you: ${confirm.replace(/\.$/, '')}. R confirms it and runs it.`, tone: 'warn' })
+      const recorded = runOf?.(run)
+      if (recorded?.waitingFor === 'confirmation') {
+        return onStarted(run, { text: `Run ${run} waits for you: ${recorded.waitingReason ?? 'confirm its estimate'}. R confirms it and runs it.`, tone: 'warn' })
+      }
       const who = host ? HOST_NAME[host] : 'your agent'
       try {
         const how = await drive(run, host ? { host } : {})
-        onStarted?.(run, how === 'done' ? { text: `Run ${run} ran to its report.`, tone: 'good' } : { text: `Run ${run} is running with ${who}: it goes on if you quit.`, tone: 'good' })
+        onStarted(run, how === 'done' ? { text: `Run ${run} ran to its report.`, tone: 'good' } : { text: `Run ${run} is running with ${who}: it goes on if you quit.`, tone: 'good' })
       } catch (error) {
-        onStarted?.(run, { text: `Run ${run} is set up, but run drive stopped: ${(error as Error).message}. R runs it again.`, tone: 'bad' })
+        onStarted(run, { text: `Run ${run} is set up, but run drive stopped: ${(error as Error).message}. R runs it again.`, tone: 'bad' })
       }
     }, (error: unknown) => {
       if (abort.current.signal.aborted) return

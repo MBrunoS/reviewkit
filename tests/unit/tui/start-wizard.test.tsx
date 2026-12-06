@@ -15,7 +15,8 @@ import { commandLine, QA_NOT_YET } from '../../../scripts/tui/start'
 import { openStarter, type Starter } from '../../../scripts/tui/start-preview'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
 import { codeReview, INJECTED, paneLines, paneText, PAYLOADS } from './fixtures'
-import { seedRun } from './seed'
+import { openDb } from '../../../scripts/review/db'
+import { seedActive, seedRun } from './seed'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
 const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', escape: '\u001B', backspace: '\u007F' }
@@ -192,6 +193,42 @@ describe.each(SIZES)('the start wizard at $columns×$rows', (size) => {
 
 describe('the start wizard', () => {
   const size = SIZES[0]
+
+  it('runs a run that does not wait even when run start printed "Confirmation required", and leaves one that waits for R (#161)', async () => {
+    prWork()
+    const dbFile = join(dir, 'state.db')
+    // run start, stubbed: it sets the run up as `run start` records it, and prints the line a large estimate prints at any level.
+    const starting = (waits: boolean) => async () => {
+      const run = seedActive(dbFile, repo.root, { head: waits ? 'h-waits' : 'h-runs' })
+      if (waits) {
+        const db = openDb(dbFile)
+        try { db.prepare("UPDATE runs SET waiting_for = 'confirmation', waiting_reason = 'Ultra: confirm the estimate' WHERE key = ?").run(run.key) } finally { db.close() }
+      }
+      return { run: run.id, lines: [`→ run ${run.id}, workspace somewhere`, 'Confirmation required: the estimate is large.'] }
+    }
+    for (const waits of [false, true]) {
+      const drives: Drives = { calls: [], answer: async () => 'running' }
+      const view = open(size, { drives, starter: { ...openStarter(repo.root), bill: undefined, hosts: () => ['claude'], start: starting(waits) } })
+      await view.until('A pull request (found)')
+      await view.press(KEY.enter)
+      await view.until('Which pull request?')
+      await view.press(KEY.enter)
+      await view.until('Code review, or QA?')
+      await view.press(KEY.enter)
+      await view.until((now) => now.includes('Automatic →') && !now.includes('Working out'))
+      await view.press(KEY.enter)
+      await view.until('Start the review')
+      await view.press(KEY.enter)
+      if (waits) {
+        await view.until(/waits for you/)
+        expect(drives.calls).toEqual([])
+      } else {
+        await view.until(/is running/)
+        expect(drives.calls).toHaveLength(1)
+      }
+      view.close()
+    }
+  }, 60_000)
 
   it('asks for a PR, a commit or a range and refuses what can\'t go in the command', async () => {
     branchWork()

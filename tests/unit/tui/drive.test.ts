@@ -56,17 +56,19 @@ describe('which runs R can run (#161)', () => {
     const partway = seedActive(dbFile, root, { head: 'h1' })
     step(dbFile, partway, 'begin', 'plan')
     expect(listed(partway.id).drive).toBeUndefined()
-    expect(driveRefusal(listed(partway.id))).toMatch(/already running, here or in an agent session/)
+    expect(driveRefusal(listed(partway.id))).toMatch(/is being reviewed in an agent session.*run drive .* --take-over/)
 
     const held = seedActive(dbFile, root, { head: 'h2' })
     sql('UPDATE runs SET headless_lease_until = ? WHERE key = ?', Date.now() + 60_000, held.key)
     expect(listed(held.id).drive).toBeUndefined()
+    expect(driveRefusal(listed(held.id))).toMatch(/a launcher already runs run/)
     // A launcher whose lease ran out stopped: the run reads as interrupted, and R runs it again.
     sql('UPDATE runs SET headless_lease_until = ? WHERE key = ?', Date.now() - 1, held.key)
     expect(listed(held.id)).toMatchObject({ state: 'interrupted', drive: 'resume' })
 
     const headless = seedActive(dbFile, root, { head: 'h3', mode: 'headless' })
     expect(listed(headless.id).drive).toBeUndefined()
+    expect(driveRefusal(listed(headless.id))).toMatch(/headless draft: resume it with `reviewkit review .* --headless --resume/)
 
     const qa = seedActive(dbFile, root, { head: 'h4', testing: true })
     expect(listed(qa.id).drive).toBeUndefined()

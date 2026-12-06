@@ -37140,6 +37140,7 @@ function labelOf2(run3) {
 function summaryOf(run3, db) {
   const state = run3.state === "active" && leaseExpired(run3) ? "interrupted" : run3.state;
   const deliveredAt2 = db && state === "active" && closeoutLeft(db, run3) ? deliveryOf(db, run3) : void 0;
+  const drive = db ? driveOf(db, run3, state, Boolean(deliveredAt2)) : void 0;
   return {
     id: run3.id,
     head: run3.head,
@@ -37156,17 +37157,27 @@ function summaryOf(run3, db) {
     ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
     ...deliveredAt2 ? { deliveredAt: deliveredAt2 } : {},
     ...state === "abandoned" && run3.disposition ? { disposition: run3.disposition } : {},
-    ...db && driveOf(db, run3, state) ? { drive: driveOf(db, run3, state) } : {}
+    ...drive ? "kind" in drive ? { drive: drive.kind } : { driveBlocked: drive.why } : {}
   };
 }
-function driveOf(db, run3, state) {
-  if (run3.mode !== "interactive") return void 0;
+function driveOf(db, run3, state, delivered) {
+  if (state === "finished" || state === "abandoned") return void 0;
+  if (run3.mode !== "interactive") {
+    return { why: `run ${run3.id} is a headless draft${run3.pr > 0 ? `: resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`` : ""}` };
+  }
   const profile = profileOf(run3);
-  if (!profile.followsStageSettings && profile.stages.includes("execute")) return void 0;
-  if (state === "interrupted") return "resume";
-  if (state !== "active" || run3.headlessLeaseUntil !== void 0) return void 0;
-  if (run3.waitingFor === "confirmation") return "confirm";
-  return unclaimed(run3, state, stagesOf(db, run3.key)) ? "start" : void 0;
+  if (!profile.followsStageSettings && profile.stages.includes("execute")) {
+    return { why: `run ${run3.id} is a ${profile.label ?? "review"} run: it needs execute, which a review ReviewKit runs can't do yet` };
+  }
+  if (state === "interrupted") return { kind: "resume" };
+  if (state === "preparing") return { why: `run ${run3.id} is preparing its workspace` };
+  if (run3.headlessLeaseUntil !== void 0) return { why: `a launcher already runs run ${run3.id}` };
+  if (delivered) return { why: `run ${run3.id} has its report: only closeout is left (F)` };
+  if (run3.waitingFor === "confirmation") return { kind: "confirm" };
+  const stages = stagesOf(db, run3.key);
+  if (unclaimed(run3, state, stages)) return { kind: "start" };
+  const begun = stages.filter((row) => row.startedAt).map((row) => row.stage);
+  return { why: `run ${run3.id} is being reviewed in an agent session (${begun.join(", ")} begun): continue it there, or take it over in a terminal with \`reviewkit run drive ${run3.id} --take-over\`` };
 }
 function deliveryOf(db, run3) {
   const handoff2 = stagesOf(db, run3.key).find(({ stage }) => stage === "handoff");
@@ -37323,8 +37334,14 @@ var driveArgs = (id, { host, confirm } = {}) => ["run", "drive", id, ...host ? [
 function driveDetached(root, id, log, options = {}) {
   const { bundle, settleMs = DRIVE_SETTLE_MS } = options;
   return new Promise((resolve4, reject) => {
+    let args;
     let out;
     let from;
+    try {
+      args = selfArgs(driveArgs(id, options), bundle);
+    } catch (error) {
+      return reject(error);
+    }
     try {
       out = openSync(log, "a");
       from = statSync2(log).size;
@@ -37338,14 +37355,20 @@ function driveDetached(root, id, log, options = {}) {
         done();
       }
     };
-    const child = spawn2(process.execPath, selfArgs(driveArgs(id, options), bundle), {
-      cwd: root,
-      env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: "tui" },
-      detached: true,
-      windowsHide: true,
-      stdio: ["ignore", out, out]
-    });
-    closeSync(out);
+    let child;
+    try {
+      child = spawn2(process.execPath, args, {
+        cwd: root,
+        env: { ...withoutSession(process.env), REVIEWKIT_ORIGIN: "tui" },
+        detached: true,
+        windowsHide: true,
+        stdio: ["ignore", out, out]
+      });
+    } catch (error) {
+      return reject(new Error(`reviewkit run drive didn't start: ${error.message}`));
+    } finally {
+      closeSync(out);
+    }
     child.unref();
     const timer = setTimeout(() => settle(() => resolve4("running")), settleMs);
     timer.unref();
@@ -38547,10 +38570,7 @@ var import_react41 = __toESM(require_react(), 1);
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
 function driveRefusal(run3) {
   if (run3.drive) return void 0;
-  if (run3.state === "finished" || run3.state === "abandoned") return `run ${run3.id} is ${run3.state}`;
-  if (run3.deliveredAt) return `run ${run3.id} has its report: only closeout is left (F)`;
-  if (run3.label) return `run ${run3.id} is a ${run3.label} run: it needs execute, which a review ReviewKit runs can't do yet`;
-  return `run ${run3.id} is already running, here or in an agent session`;
+  return run3.driveBlocked ?? `run ${run3.id} is ${run3.state}: there is nothing to run`;
 }
 var DRIVE_ASK = {
   start: (id) => `Run ${id} with your agent? It goes on if you quit.`,
@@ -39886,9 +39906,9 @@ function stateLine(progress, now2) {
     case "preparing":
       return { text: `Preparing the workspace \xB7 ${elapsed2}`, tone: "accent" };
     case "active":
+      if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}; ${progress.run.drive === "confirm" ? "R confirms and runs it, " : ""}x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.unclaimed) return { text: `Not started: nothing runs this review \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.activity === "draft") return { text: `Headless draft ready: F finishes it \xB7 ${elapsed2}`, tone: "accent" };
-      if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}; ${progress.run.drive === "confirm" ? "R confirms and runs it, " : ""}x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed2} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}`, tone: "warn" };
       if (progress.activity === "waiting") return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ""}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (running2.length) return { text: `Running ${running2.join(", ")} \xB7 ${elapsed2}`, tone: "accent" };
@@ -41587,7 +41607,7 @@ var FIELD = {
   range: { ask: "Range <base>..<head>", check: rangeProblem },
   intent: { ask: "What it is for, one line (enter alone: Lite only)", check: intentProblem }
 };
-function StartWizard({ starter, drive, onStarted, width, height, onBack }) {
+function StartWizard({ starter, drive, runOf, onStarted, width, height, onBack }) {
   const { exit } = useApp();
   const { active, copy } = useShell();
   const [toast, setShownToast] = (0, import_react46.useState)();
@@ -41680,7 +41700,7 @@ function StartWizard({ starter, drive, onStarted, width, height, onBack }) {
   } catch (error) {
     argvProblem = error.message;
   }
-  const runProblem = !starter.start || !drive ? "nothing can run a review from here: c copies the command to run in a terminal" : hosts && !hosts.length ? "neither Claude Code nor Codex is on PATH: install and sign in to one, or c copies the command" : void 0;
+  const runProblem = !starter.start || !drive || !onStarted ? "nothing can run a review from here: c copies the command to run in a terminal" : hosts && !hosts.length ? "neither Claude Code nor Codex is on PATH: install and sign in to one, or c copies the command" : void 0;
   const go = (next) => {
     setStep(next);
     setCursor(0);
@@ -41844,19 +41864,21 @@ function StartWizard({ starter, drive, onStarted, width, height, onBack }) {
   };
   const canCopy = Boolean(argv);
   const startReview = () => {
-    if (!argv || starting || !starter.start || !drive) return;
+    if (!argv || starting || !starter.start || !drive || !onStarted) return;
     setStarting(true);
     setToast({ text: `Setting up ${target ? targetText(target) : "the review"}: run start fetches and captures the change\u2026` });
-    starter.start(argv).then(async ({ run: run3, lines }) => {
+    starter.start(argv).then(async ({ run: run3 }) => {
       if (abort.current.signal.aborted) return;
-      const confirm = lines.find((line) => /^Confirmation required/.test(line));
-      if (confirm) return onStarted?.(run3, { text: `Run ${run3} waits for you: ${confirm.replace(/\.$/, "")}. R confirms it and runs it.`, tone: "warn" });
+      const recorded = runOf?.(run3);
+      if (recorded?.waitingFor === "confirmation") {
+        return onStarted(run3, { text: `Run ${run3} waits for you: ${recorded.waitingReason ?? "confirm its estimate"}. R confirms it and runs it.`, tone: "warn" });
+      }
       const who2 = host ? HOST_NAME[host] : "your agent";
       try {
         const how = await drive(run3, host ? { host } : {});
-        onStarted?.(run3, how === "done" ? { text: `Run ${run3} ran to its report.`, tone: "good" } : { text: `Run ${run3} is running with ${who2}: it goes on if you quit.`, tone: "good" });
+        onStarted(run3, how === "done" ? { text: `Run ${run3} ran to its report.`, tone: "good" } : { text: `Run ${run3} is running with ${who2}: it goes on if you quit.`, tone: "good" });
       } catch (error) {
-        onStarted?.(run3, { text: `Run ${run3} is set up, but run drive stopped: ${error.message}. R runs it again.`, tone: "bad" });
+        onStarted(run3, { text: `Run ${run3} is set up, but run drive stopped: ${error.message}. R runs it again.`, tone: "bad" });
       }
     }, (error) => {
       if (abort.current.signal.aborted) return;
@@ -43689,6 +43711,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
         {
           starter,
           drive: source.drive,
+          runOf: (id) => source.active().find((run3) => run3.id === id),
           onStarted: started,
           width,
           height,

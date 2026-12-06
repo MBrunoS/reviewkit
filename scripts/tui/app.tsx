@@ -386,6 +386,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
         <StartWizard
           starter={starter}
           drive={source.drive}
+          runOf={(id) => source.active().find((run) => run.id === id)}
           onStarted={started}
           width={width}
           height={height}

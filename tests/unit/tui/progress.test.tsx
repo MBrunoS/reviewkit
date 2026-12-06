@@ -464,6 +464,18 @@ describe('a run nothing runs', () => {
     view.close()
   })
 
+  it('says first that a run waiting for its estimate waits for you, and that R confirms it', async () => {
+    const run = seedActive(dbFile, root)
+    const db = openDb(dbFile)
+    try { db.prepare("UPDATE runs SET waiting_for = 'confirmation', waiting_reason = 'Ultra: confirm the estimate' WHERE key = ?").run(run.key) } finally { db.close() }
+    const view = watch(run, SIZES[0])
+    await view.start()
+    const waiting = await view.tick()
+    expect(waiting).toContain('Waiting for you: Ultra: confirm the estimate; R confirms and runs it, x cancels it')
+    expect(waiting).not.toContain('Not started: nothing runs this review')
+    view.close()
+  })
+
   it('is not said of a headless run', async () => {
     const run = seedActive(dbFile, root, { mode: 'headless' })
     const view = watch(run, SIZES[0])
