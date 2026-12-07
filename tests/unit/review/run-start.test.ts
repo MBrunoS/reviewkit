@@ -244,13 +244,11 @@ describe('run start on a PR, by level', () => {
     await pinned('pr-overrides')
   })
 
-  it('waits for confirmation on Ultra, which nothing gives until #161: only cancelling or replacing it', async () => {
+  it('refuses --ultra, a level ReviewKit no longer has', () => {
     setPr(commit('Save one task', { 'src/task.ts': edit(BASE_FILES['src/task.ts'], [3]) }))
-    start('7', '--ultra', '--host', 'claude')
-    record('7-1')
-    start('7', '--ultra', '--replace')
-    record('7-2')
-    await pinned('pr-ultra')
+    const result = invoke(['run', 'start', '7', '--ultra', '--host', 'claude'])
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('--ultra')
   })
 
   it('takes PR text, linked and referenced issues, review threads and the trivial box into the workspace', async () => {

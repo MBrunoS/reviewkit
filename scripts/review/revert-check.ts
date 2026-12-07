@@ -6,7 +6,6 @@
  *   reviewkit revert-check --base <rev> --head <rev>
  *   options: --rerun           with <run>: run again even when a saved result matches
  *            --keep            leave the temp worktree for inspection
- *            --mutation        run the mutation check in standalone mode
  *            --database-url U  run DB-gated tests (describe.skipIf(!hasDb)) against
  *                              U. Use a local throwaway DB, never your dev/staging copy.
  *
@@ -52,9 +51,9 @@
  */
 import { isPrTarget, kindOf, UNCOMMITTED_REVERT } from './target'
 import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { REVERT_WORKTREE_PREFIX } from './cleanup'
 import type { Args } from './args'
 import { loadConfig } from './config'
@@ -62,12 +61,9 @@ import { gitOk, git as runGit } from './proc'
 import { detectPackageManager, LOCKFILES, lockedInstall } from './package-manager'
 import { parseRunId } from './runs'
 import { openRun, repoRoot } from './run-context'
-import { classifyPath, isExcluded } from './paths'
-import { mutationStage } from './settings'
-import { profileOf } from './profiles'
-import { MUTATION_LIMITS, mutationsOf, mutationVerdict, runTimedTest, selectMutations, writeMutationReport, type MutationOutcome } from './mutation-check'
+import { classifyPath } from './paths'
 import { launched, projectConfigOf } from './run-records'
-import { isRevertCrash, revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
+import { revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
 import { recordSpans, SpanLog, type Span } from './timings'
 import { openDb } from './db'
@@ -143,8 +139,6 @@ export function main({ positionals, values }: Args): void {
   let base: string
   let head: string
   let outDir: string
-  let mutation = values.mutation === true
-  let excludedFiles = new Set<string>()
   const id = positionals[0]
   if (positionals.length > 1 || (id !== undefined && !parseRunId(id))) {
     console.error('usage: reviewkit revert-check <run> | --base <rev> --head <rev>')
@@ -156,14 +150,10 @@ export function main({ positionals, values }: Args): void {
   }
   let runIdentity: RunIdentity | undefined
   if (id) {
-    if (mutation) throw new Error('--mutation is only for standalone checks; Ultra uses stages.mutation')
     const { db, run } = openRun(id)
     db.close()
     runIdentity = { key: run.key, id: run.id, createdAt: run.createdAt }
     cfg = projectConfigOf(run)
-    mutation = mutationStage(run).run
-    if (profileOf(run).alwaysConfirms && run.waitingFor === 'confirmation') throw new Error(`run ${id} is awaiting Ultra confirmation`)
-    excludedFiles = new Set(run.config?.exclude?.files)
     if (launched(run)) {
       console.error(`reviewkit revert-check: ${run.mode === 'headless' ? 'headless Phase A' : 'a review ReviewKit runs'} does not execute PR code`)
       process.exit(1)
@@ -199,7 +189,7 @@ export function main({ positionals, values }: Args): void {
       console.log(`waiting for the revert check already running for run ${id} (pid ${lock.pid})`)
       waitForExit(lock.pid)
     }
-    if (values.rerun !== true && savedResult(outDir, pinned, mutation)) {
+    if (values.rerun !== true && savedResult(outDir, pinned)) {
       printSaved(outDir)
       return
     }
@@ -215,13 +205,6 @@ export function main({ positionals, values }: Args): void {
       { name: 'revert-check', startedAt: began, endedAt: new Date().toISOString(), outcome }, ...timing.spans,
     ]))
   }
-  if (mutation) {
-    for (const name of ['mutation-check.json', 'mutation-check.md']) rmSync(join(outDir, name), { force: true })
-  }
-  const noMutation = (reason: string, failed?: true) => writeMutationReport(outDir, {
-    base, head, applicable: false, reason, failed, testFiles: [],
-    generated: 0, skippedByCap: 0, skippedByTime: 0, ran: 0, verdicts: [],
-  })
 
   // ── what changed ────────────────────────────────────────────────────────────
   const changed = gitRaw(['diff', '--no-renames', '--name-only', '-z', base, head]).split('\0').filter(Boolean)
@@ -313,7 +296,6 @@ export function main({ positionals, values }: Args): void {
     const report = { base, head, applicable: false, reason: why, e2eTests, notChecked, cases: [] }
     writeFileSync(join(outDir, 'revert-check.json'), JSON.stringify(report, null, 2) + '\n')
     writeFileSync(join(outDir, 'revert-check.md'), `# Revert check\n\nNot applicable: ${why}.\n` + notRunSection())
-    if (mutation) noMutation(why)
     console.log(`revert check not applicable: ${why}`)
     outcome = 'not applicable'
     process.exit(0)
@@ -362,7 +344,6 @@ export function main({ positionals, values }: Args): void {
   }
 
   const wt = mkdtempSync(join(tmpdir(), `${REVERT_WORKTREE_PREFIX}${head.slice(0, 10)}-`))
-  const wtRoot = realpathSync(wt)
   function removeWorktree() {
     if (!gitOk(['worktree', 'remove', '--force', wt], { cwd: root })) rmSync(wt, { recursive: true, force: true })
   }
@@ -437,7 +418,6 @@ export function main({ positionals, values }: Args): void {
 
   let passExit = 0
   let runs = 0
-  let timedOut = false
   /** Run every group once for a pass. */
   function runTests(label: 'head' | 'reverted'): FileResult[] {
     passExit = 0
@@ -449,24 +429,14 @@ export function main({ positionals, values }: Args): void {
    * does when one file fails to load, gets each file on its own, so one
    * broken file doesn't hide the others.
    */
-  function runGroup(g: Group, label: string, deadline?: number): FileResult[] {
-    if (deadline !== undefined && performance.now() >= deadline) {
-      timedOut = true
-      return []
-    }
+  function runGroup(g: Group, label: string): FileResult[] {
     const inv = invocation(g, { wt, exec, slug: `${label}-${++runs}` })
     for (const [path, text] of Object.entries(inv.setup)) writeFileSync(path, text)
     rmSync(inv.report, { force: true })
     const what = g.config ?? (g.runner === 'command' ? g.command : `${RUNNER_LABEL[g.runner]} defaults`)
     console.log(`→ ${RUNNER_LABEL[g.runner]} (${label}): ${g.files.length} file(s), ${what}`)
     const runEnv = inv.nodeOptions ? { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, ...inv.nodeOptions].filter(Boolean).join(' ') } : env
-    const ran = deadline === undefined
-      ? spawnSync(inv.cmd, inv.args, { cwd: inv.cwd, env: runEnv, shell: inv.shell, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
-      : runTimedTest(inv.cmd, inv.args, inv.shell, Math.max(1, Math.floor(deadline - performance.now())), inv.cwd, runEnv)
-    if (deadline !== undefined && (ran.status === 124 || (ran.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')) {
-      timedOut = true
-      return []
-    }
+    const ran = spawnSync(inv.cmd, inv.args, { cwd: inv.cwd, env: runEnv, shell: inv.shell, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
     if (ran.status !== 0 && passExit === 0) passExit = ran.status ?? 1
     const output = `${ran.stderr ?? ''}\n${ran.stdout ?? ''}`.trim() || String(ran.error ?? '')
     let results: FileResult[] | undefined
@@ -480,7 +450,7 @@ export function main({ positionals, values }: Args): void {
       }
     }
     if (!results) {
-      if (g.files.length > 1 && deadline === undefined) return g.files.flatMap((f) => runGroup({ ...g, files: [f] }, label))
+      if (g.files.length > 1) return g.files.flatMap((f) => runGroup({ ...g, files: [f] }, label))
       const tail = output.split('\n').filter((l) => l.trim()).slice(-8).join('\n')
       return [{ file: g.files[0], cases: [], loadError: `${RUNNER_LABEL[g.runner]} wrote no report (exit ${ran.status ?? 'signal'}): ${tail}`.slice(0, 600) }]
     }
@@ -498,123 +468,6 @@ export function main({ positionals, values }: Args): void {
 
   const rows: RevertVerdictRow[] = []
   const headLoadErrors: { file: string; error: string }[] = []
-
-  /** Run bounded groups on one source snapshot. */
-  function mutationPass(selected: Group[], label: string, deadline: number) {
-    passExit = 0
-    timedOut = false
-    const results: FileResult[] = []
-    for (const group of selected) {
-      results.push(...runGroup(group, label, deadline))
-      if (timedOut) break
-    }
-    return { results, timedOut, exit: passExit }
-  }
-
-  /** A pure rename changes the file's path without adding any source lines. */
-  function renamedSourcePaths(): Map<string, string> {
-    const records = gitRaw(['diff', '--find-renames', '--name-status', '-z', base, head]).split('\0')
-    const renames = new Map<string, string>()
-    for (let i = 0; i < records.length - 1;) {
-      const status = records[i++]
-      const original = records[i++]
-      if (status.startsWith('R')) renames.set(records[i++], original)
-      else if (status.startsWith('C')) i++
-    }
-    return renames
-  }
-
-  function runMutation(): void {
-    const end = performance.now() + MUTATION_LIMITS.totalMs
-    const eligible = rows.filter((row) => row.verdict === 'detects-change' && !excludedFiles.has(row.file) && !isExcluded(row.file, cfg.exclude, cfg))
-    const testFiles = [...new Set(eligible.map((r) => r.file))]
-    if (testFiles.length === 0) return noMutation('no changed test file detected the revert')
-    const overrides = cfg.mutation?.runners ?? []
-    const mutationConfig = { ...cfg, revert: { ...cfg.revert, runners: [...overrides, ...cfg.revert.runners] } }
-    const selectedGroups = groupFiles(testFiles.flatMap((file): [string, Assignment][] => {
-      const assignment = detectRunner(file, repo, mutationConfig)
-      return assignment.runner === null ? [] : [[file, assignment]]
-    }))
-    if (selectedGroups.length === 0) return noMutation('no mutation runner can run the selected tests')
-
-    if (!lstatSync(wt).isDirectory() || realpathSync(wt) !== wtRoot) throw new Error('the isolated worktree was replaced')
-    git(['reset', '--hard', head], wt)
-    const renames = renamedSourcePaths()
-    const contents = new Map<string, { source: string; mode: number }>()
-    const regularFile = (p: string) => {
-      try {
-        const stat = lstatSync(p)
-        if (stat.isFile() && realpathSync(p) === p) return stat
-      } catch {}
-    }
-    const candidates = sourcePaths.flatMap((file) => {
-      if (performance.now() >= end) return []
-      if (excludedFiles.has(file) || isExcluded(file, cfg.exclude, cfg) || !/\.[cm]?[jt]sx?$/.test(file)) return []
-      const path = join(wtRoot, file)
-      const stat = regularFile(path)
-      if (!stat) return []
-      const source = readFileSync(path, 'utf8')
-      const found = mutationsOf(file, source, addedLines(file, renames.get(file)))
-      if (found.length > 0) contents.set(file, { source, mode: stat.mode & 0o777 })
-      return found
-    })
-    if (performance.now() >= end) return noMutation('the time budget expired while collecting mutation candidates', true)
-    if (candidates.length === 0) return noMutation('no supported mutation on a changed source line')
-
-    // The selected subset (and any runner override) can behave differently
-    // from the full revert check. Compare to a clean pass with these same groups.
-    const clean = mutationPass(selectedGroups, 'mutation baseline', Math.min(end, performance.now() + MUTATION_LIMITS.perMutantMs))
-    const baseline = clean.results
-    const baselineValid = !clean.timedOut && eligible.every((row) =>
-      baseline.some((file) => file.file === row.file && !file.loadError
-        && file.cases.some((c) => c.name === row.name && c.status === 'passed')))
-    const selected = selectMutations(candidates, MUTATION_LIMITS.mutants)
-    let ran = 0
-    let skippedByTime = 0
-
-    const verdicts = selected.map(({ file, line, original, replacement, start, end: offsetEnd }) => {
-      const row = { file, line, original, replacement }
-      const path = join(wtRoot, file)
-      const { source, mode } = contents.get(file)!
-      if (performance.now() >= end) {
-        skippedByTime++
-        return { ...row, verdict: 'not-run' as const, reason: 'time cap reached' }
-      }
-      if (!baselineValid) return { ...row, verdict: 'not-run' as const, reason: 'the mutation baseline did not run the revert-detecting cases' }
-      if (!regularFile(path) || readFileSync(path, 'utf8') !== source) {
-        return { ...row, verdict: 'not-run' as const, reason: 'the worktree file changed since the mutation baseline' }
-      }
-
-      // Replace atomically without following a hard-linked destination. Restore
-      // only within the checked worktree, even if a test rewrites this file.
-      const parent = dirname(path)
-      const writeSource = (text: string) => {
-        if (realpathSync(parent) !== parent) throw new Error('a mutation path no longer belongs to the isolated worktree')
-        const temp = mkdtempSync(join(parent, '.reviewkit-mutation-'))
-        try {
-          const pending = join(temp, 'source')
-          writeFileSync(pending, text, { mode })
-          renameSync(pending, path)
-        } finally {
-          rmSync(temp, { recursive: true, force: true })
-        }
-      }
-      let outcome: MutationOutcome
-      try {
-        writeSource(source.slice(0, start) + replacement + source.slice(offsetEnd))
-        ran++
-        const pass = mutationPass(selectedGroups, `mutant ${ran}`, Math.min(end, performance.now() + MUTATION_LIMITS.perMutantMs))
-        outcome = mutationVerdict(baseline, pass, isRevertCrash)
-      } finally {
-        writeSource(source)
-      }
-      return { ...row, ...outcome }
-    })
-    writeMutationReport(outDir, {
-      base, head, applicable: true, testFiles, generated: candidates.length,
-      skippedByCap: candidates.length - selected.length, skippedByTime, ran, verdicts,
-    })
-  }
 
   let headRun: FileResult[] = []
   let revertedRun: FileResult[] = []
@@ -652,14 +505,6 @@ export function main({ positionals, values }: Args): void {
       const reverted = revertedRun.find(({ file }) => file === result.file)
       const runner = RUNNER_LABEL[assigned.get(result.file)?.runner ?? 'command']
       for (const verdict of revertVerdicts(result.cases, reverted, added, baseSource, runner)) rows.push(verdict)
-    }
-    if (mutation) {
-      try {
-        timing.time('mutation', runMutation)
-      } catch (error) {
-        console.warn(`reviewkit mutation check: ${(error as Error).message}`)
-        noMutation('the mutation probe could not finish', true)
-      }
     }
   } finally {
     if (!keep) removeWorktree()

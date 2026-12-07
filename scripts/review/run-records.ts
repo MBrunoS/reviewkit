@@ -16,7 +16,7 @@ import type { Scope } from './scope'
 import type { Host, UserSettings } from './settings'
 import type { FastApprovalInput } from './fast-approval'
 import { prKey } from './target'
-import { isOptInStage, STAGES, workspaceOf, type RunState, type Stage, type StageRow, type StageState } from './runs'
+import { STAGES, workspaceOf, type RunState, type Stage, type StageRow, type StageState } from './runs'
 import { allRows, type Db } from './db'
 
 /** Stored run settings. Use {@link publicRunConfig} when serializing settings for output. */
@@ -31,7 +31,7 @@ export interface RunConfig {
   /** Whether explain ran inline by the level's layout. Absent for runs started before #86's layouts. */
   explainInline?: boolean
   stages: Pick<UserSettings['stages'], 'nearby' | 'execute' | 'handoff' | 'revertCheck' | 'verifyFindings'> & Partial<UserSettings['stages']>
-  models: Record<Host, Omit<UserSettings['models'][Host], 'verifyUltra'> & { verifyUltra?: string }>
+  models: Record<Host, UserSettings['models'][Host]>
   /** Absent for runs started before budgets. */
   budget?: RunBudget
   /**
@@ -260,7 +260,7 @@ export function stagesOf(db: Db, run: number): (StageRow & { startedAt: string |
     attempt_bound: number | null
     inline_reason: string | null
   }>(db.prepare('SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?'), run)
-  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
+  return STAGES.map((stage) => {
     const r = rows.find((row) => row.stage === stage)
     return {
       stage, state: r?.state ?? 'pending', reason: r?.reason ?? null,

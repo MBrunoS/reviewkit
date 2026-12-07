@@ -28,7 +28,6 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import versionInfo from '../../package.json'
 import { loadConfig, PROJECT_NOTES_PATH, projectRunsApp, type ReviewConfig } from './config'
 import { riskPathRules, type ReviewLevel } from './depth'
 import { estimateReview, type ReviewEstimate } from './estimate'
@@ -40,17 +39,15 @@ import { DEFAULT_PURPOSE, resolveProfile, type Layout, type Purpose, type RunPro
 import { ratesFrom, type Rates } from './rates'
 import { renderRecord } from './report'
 import { changeSignals } from './routing-signals'
-import { effectiveStages, loadSettings, secondExplainStage, type EffectiveStage, type Host, type UserSettings } from './settings'
+import { effectiveStages, loadSettings, type Host, type UserSettings } from './settings'
 import { sharedPathRules, type SharedPath, type SharedPathRules } from './shared-paths'
 import { captureDiff, chooseBaseline, gitDiff, type DiffCapture, type GitDiff } from './start-diff'
 import { routeRun, startSkips, unitsTouched, workspacesTouched, type Depth } from './start-routing'
 import { resolveLocal, snapshot as repositorySnapshot, type LocalRequest, type LocalTarget, type PrView, type Sh } from './start-target'
 import type { Db } from './db'
 import { reviewRecordOf, type ReviewRecord, type Run } from './run-records'
-import type { StartRun } from './run-lifecycle'
 import { lastFinished, stageHistory, usageHistory } from './history'
 import { describeTarget, prKey, short } from './target'
-import { enabledLenses } from './ultra-lenses'
 
 /** Whether `ancestor` is in `head`'s history, asked from the top of the repository. */
 export const isAncestor = (root: string) => (ancestor: string, head: string) =>
@@ -106,10 +103,8 @@ export interface PlanSides<E> {
 export interface LevelPlan {
   profile: RunProfile
   layout: Layout
-  /** The stages skipped from the start, Ultra's second explainer settled. */
+  /** The stages skipped from the start. */
   skip: Partial<Record<string, string>>
-  second: EffectiveStage
-  lenses: string[]
   estimate: ReviewEstimate
 }
 
@@ -158,7 +153,7 @@ export interface ReviewPlan {
   rates: Rates | undefined
   effective: ReturnType<typeof effectiveStages>
   /** The estimate for `level` with these skips, as run start makes it. */
-  estimateFor: (level: ReviewLevel, skip: Partial<Record<string, string>>, ultra?: { secondExplain: boolean; lenses: boolean }) => ReviewEstimate
+  estimateFor: (level: ReviewLevel, skip: Partial<Record<string, string>>) => ReviewEstimate
   /** The run at `level` for `purpose`: its profile, layout, skips and estimate. */
   atLevel: (level: ReviewLevel, purpose: Purpose) => LevelPlan
 }
@@ -301,26 +296,16 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
   }
   const effective = effectiveStages(settings, projectRunsApp(root))
   const layoutOf = (profile: RunProfile) => profile.layout({ subagents: settings.subagents, host: request.host, headless })
-  const estimateFor: ReviewPlan['estimateFor'] = (level, skip, ultra = { secondExplain: false, lenses: false }) => estimateReview({
+  const estimateFor: ReviewPlan['estimateFor'] = (level, skip) => estimateReview({
     level, incremental, diffBytes, skip, history, stageHistory: stageSamples, rates,
-    explainInline: layoutOf(resolveProfile(DEFAULT_PURPOSE, level)).inline, secondExplain: ultra.secondExplain, lenses: ultra.lenses,
+    explainInline: layoutOf(resolveProfile(DEFAULT_PURPOSE, level)).inline,
   })
   const atLevel = (level: ReviewLevel, purpose: Purpose): LevelPlan => {
     // The stages the run has are its profile's (profiles.ts); a QA run's execute and hand-off run whatever the settings say.
     const profile = resolveProfile(purpose, level)
     const layout = layoutOf(profile)
     const skip = startSkips({ plan: profile, effective, headless })
-    // What Ultra's additions read of the run's config.
-    const config = {
-      schema: 1, version: versionInfo.version, host: request.host ?? null, diffBytes, project: cfg, subagents: settings.subagents,
-      explainInline: layout.inline, stages: settings.stages, models: settings.models,
-      ...(purpose === DEFAULT_PURPOSE ? {} : { purpose }),
-    } satisfies NonNullable<StartRun['config']>
-    const second = secondExplainStage({ level, mode: headless ? 'headless' : 'interactive', config })
-    const lenses = enabledLenses({ level, config })
-    if (second.reason) skip['second-explain'] = second.reason
-    const estimate = estimateFor(level, skip, { secondExplain: profile.additions && second.run, lenses: profile.additions && lenses.length > 0 })
-    return { profile, layout, skip, second, lenses, estimate }
+    return { profile, layout, skip, estimate: estimateFor(level, skip) }
   }
 
   return {

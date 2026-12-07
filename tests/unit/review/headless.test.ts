@@ -378,8 +378,8 @@ describe('the launch line names any target (#161)', () => {
     const commit = headlessPromptLine({ id: 'commit-0123456789ab-2', pr: -3, target: 'commit-0123456789ab', createdAt: '2026-11-30T10:00:00.000Z' })
     expect(commit).toBe('Run ReviewKit headless Phase A for existing run commit-0123456789ab-2 of commit-0123456789ab (created 2026-11-30T10:00:00.000Z).')
     expect(headlessLaunch(commit)).toEqual({ run: 'commit-0123456789ab-2', created: '2026-11-30T10:00:00.000Z' })
-    const range = headlessPromptLine({ id: 'range-0123456789ab-ba9876543210-1', pr: -4, target: 'range-0123456789ab-ba9876543210', createdAt: undefined } as never, 'second-explain')
-    expect(headlessLaunch(range)).toEqual({ run: 'range-0123456789ab-ba9876543210-1', stage: 'second-explain' })
+    const range = headlessPromptLine({ id: 'range-0123456789ab-ba9876543210-1', pr: -4, target: 'range-0123456789ab-ba9876543210', createdAt: undefined } as never, 'nearby')
+    expect(headlessLaunch(range)).toEqual({ run: 'range-0123456789ab-ba9876543210-1', stage: 'nearby' })
   })
 
   it('reads lines older launchers wrote, and refuses a run that belongs to another PR or target', () => {

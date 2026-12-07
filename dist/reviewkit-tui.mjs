@@ -10721,12 +10721,12 @@ function skipKind(reason) {
   if (reason === EXECUTE_NOT_NEEDED) return "on-demand";
   if (reason === NEARBY_NO_LEADS) return "no-leads";
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
-  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === SECOND_EXPLAIN_MODELS || reason.startsWith("subagents are off")) return "settings";
-  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === HEADLESS_CODEX_SECOND_EXPLAIN || reason === DRIVEN_NO_PR_CODE) return "headless";
+  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason.startsWith("subagents are off")) return "settings";
+  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === DRIVEN_NO_PR_CODE) return "headless";
   if (reason === TRIVIAL) return "trivial";
   return "other";
 }
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, SECOND_EXPLAIN_MODELS, HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
@@ -10735,8 +10735,6 @@ var init_skip_reasons = __esm({
     SETTINGS_OFF = "turned off in your reviewkit settings";
     NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
     TURNED_OFF = "turned off";
-    SECOND_EXPLAIN_MODELS = "the configured explain and explainDeep models must be known and distinct";
-    HEADLESS_CODEX_SECOND_EXPLAIN = "headless Codex cannot dispatch a distinct explainer model";
     HEADLESS_NO_PR_CODE = "headless review does not run PR code";
     HEADLESS_PHASE_A = "headless Phase A";
     DRIVEN_NO_PR_CODE = "a review ReviewKit runs does not run PR code yet";
@@ -10753,7 +10751,7 @@ function refusal(run3, stages, action, stage) {
   if (run3 === "abandoned") return "this run was abandoned";
   if (run3 === "preparing") return "this run is still preparing its workspace";
   if (run3 === "interrupted") return "this run was interrupted; resume it before continuing";
-  const state = (s) => stages.find((row) => row.stage === s)?.state ?? defaultState(s);
+  const state = (s) => stages.find((row) => row.stage === s)?.state ?? "pending";
   const current = state(stage);
   switch (action) {
     case "begin": {
@@ -10772,7 +10770,7 @@ function refusal(run3, stages, action, stage) {
   }
 }
 function nextStages(run3, stages) {
-  const state = (s) => stages.find((row) => row.stage === s)?.state ?? defaultState(s);
+  const state = (s) => stages.find((row) => row.stage === s)?.state ?? "pending";
   const done = STAGES.every((s) => satisfied(state(s)));
   if (run3 !== "active") return { ready: [], running: [], done };
   return {
@@ -10785,45 +10783,38 @@ function plannedSkips(plan, settings) {
   const skips = {};
   const order = plan.followsStageSettings ? [.../* @__PURE__ */ new Set([...SETTING_STAGES, ...STAGES])] : STAGES;
   for (const stage of order) {
-    if (isOptInStage(stage)) continue;
     const setting = plan.followsStageSettings && SETTING_STAGES.includes(stage) ? settings[stage] : void 0;
     if (setting && !setting.run) skips[stage] = setting.reason ?? TURNED_OFF;
     else if (!plan.stages.includes(stage)) skips[stage] = plan.absentReason;
   }
   return skips;
 }
-var STAGES, PREREQUISITES, OUTPUT, REQUIRED, isOptInStage, defaultState, satisfied, parseRunId, workspaceOf, SETTING_STAGES;
+var STAGES, PREREQUISITES, OUTPUT, REQUIRED, satisfied, parseRunId, workspaceOf, SETTING_STAGES;
 var init_runs = __esm({
   "scripts/review/runs.ts"() {
     "use strict";
     init_target();
     init_skip_reasons();
-    STAGES = ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses", "report", "handoff", "finish"];
+    STAGES = ["plan", "explain", "audit", "execute", "nearby", "report", "handoff", "finish"];
     PREREQUISITES = {
       plan: [],
       explain: [],
-      "second-explain": ["explain"],
       audit: ["plan"],
       execute: ["plan", "audit"],
       nearby: ["explain", "audit", "execute"],
-      lenses: ["explain", "audit"],
-      report: ["plan", "explain", "second-explain", "audit", "execute", "nearby", "lenses"],
+      report: ["plan", "explain", "audit", "execute", "nearby"],
       handoff: ["report"],
       finish: ["report", "handoff"]
     };
     OUTPUT = {
       plan: "plan.md",
       explain: "explain.md",
-      "second-explain": "second-explain.md",
       audit: "audit.md",
       execute: "execute.md",
       nearby: "nearby.md",
-      lenses: "lenses.md",
       report: "report.md"
     };
     REQUIRED = ["plan", "report", "finish"];
-    isOptInStage = (stage) => stage === "second-explain" || stage === "lenses";
-    defaultState = (stage) => isOptInStage(stage) ? "skipped" : "pending";
     satisfied = (s) => s === "done" || s === "skipped";
     parseRunId = parseRunIdOf;
     workspaceOf = (target, seq) => `.review/${target}/runs/${seq}`;
@@ -18030,7 +18021,7 @@ var init_review_schema = __esm({
           ]
         },
         level: {
-          description: "v0.5. The review level the run used. quick appears only on runs from before Lite.",
+          description: "v0.5. The review level the run used. quick appears only on runs from before Lite, and ultra only on runs from before it was removed.",
           enum: [
             "lite",
             "standard",
@@ -19381,7 +19372,7 @@ var init_depth = __esm({
     "use strict";
     init_path_rules();
     init_routing_signals();
-    LEVELS = ["lite", "standard", "deep", "ultra"];
+    LEVELS = ["lite", "standard", "deep"];
     STORED_LEVELS = [...LEVELS, "quick"];
     isStoredLevel = (level) => STORED_LEVELS.includes(level);
     DEFAULT_RISK_PATHS = [
@@ -19503,7 +19494,7 @@ function covers(coverage, path, start, end) {
 }
 function liteSuggestion(line) {
   const text2 = line?.trim();
-  return text2 && /--(?:standard|deep|ultra)\b/.test(text2) ? text2 : null;
+  return text2 && /--(?:standard|deep)\b/.test(text2) ? text2 : null;
 }
 function liteStats(runs) {
   const routed2 = { total: 0, ...byLevel() };
@@ -19909,152 +19900,10 @@ var init_config = __esm({
   }
 });
 
-// scripts/review/run-records.ts
+// scripts/review/verification.ts
 import { createHash } from "node:crypto";
 import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
 import { join as join5 } from "node:path";
-function projectConfigOf(run3) {
-  return run3.config?.project ? mergeConfig(run3.config.project) : loadConfig(run3.root);
-}
-function publicRunConfig(config) {
-  if (!config) return null;
-  const { project: _project, ...settings } = config;
-  return settings;
-}
-function reviewRecordOf(db, key) {
-  const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
-  return row && JSON.parse(row.record);
-}
-function saveReviewRecord(db, key, record3) {
-  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
-}
-function getRun(db, repo, id) {
-  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
-  return row && toRun(row);
-}
-function runsOf(db, repo, pr) {
-  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC"), repo, pr).map(toRun);
-}
-function stagesOf(db, run3) {
-  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run3);
-  return STAGES.filter((stage) => !isOptInStage(stage) || rows.some((row) => row.stage === stage)).map((stage) => {
-    const r = rows.find((row) => row.stage === stage);
-    return {
-      stage,
-      state: r?.state ?? "pending",
-      reason: r?.reason ?? null,
-      startedAt: r?.started_at ?? null,
-      endedAt: r?.ended_at ?? null,
-      model: r?.model ?? null,
-      attempt: r?.attempt ?? null,
-      claimedBy: r?.claimed_by ?? null,
-      attemptBound: r?.attempt_bound === 1,
-      inlineReason: r?.inline_reason ?? null
-    };
-  });
-}
-function reportDone(db, key) {
-  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
-}
-function reportDoneAt(db, key) {
-  return db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key)?.ended_at ?? void 0;
-}
-function recordArtifacts(db, run3, files) {
-  recordArtifactHashes(db, run3, hashArtifacts(join5(run3.root, run3.workspace), files));
-}
-function hashArtifacts(directory, files) {
-  return files.flatMap((path) => {
-    const file = join5(directory, path);
-    return existsSync2(file) ? [{ path, sha256: sha256(file) }] : [];
-  });
-}
-function recordArtifactHashes(db, run3, artifacts) {
-  const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
-  for (const artifact of artifacts) save2.run(run3.key, artifact.path, artifact.sha256);
-}
-function artifactsOf(db, run3) {
-  return allRows(db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path"), run3);
-}
-function runOutcome(run3) {
-  const expired = run3.state === "active" && leaseExpired(run3);
-  const state = expired ? "interrupted" : run3.state;
-  const stopped = state === "abandoned" || state === "interrupted";
-  return { state, expired, disposition: expired ? "interrupted" : stopped ? run3.disposition : void 0 };
-}
-function runDetails(db, run3, stages) {
-  const { state, expired, disposition } = runOutcome(run3);
-  const draft = run3.mode === "headless" && run3.headlessLeaseUntil === void 0 && !run3.coordinatorSession && reportDone(db, run3.key);
-  const stopped = state === "abandoned" || state === "interrupted";
-  const activity = state !== "active" ? void 0 : draft ? "draft" : run3.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
-  return {
-    state,
-    activity,
-    coordinatorSession: run3.coordinatorSession,
-    waitingFor: state === "active" ? run3.waitingFor : void 0,
-    ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
-    ...state === "active" && run3.waitingFor && run3.waitingSince ? { waitingSince: run3.waitingSince } : {},
-    disposition,
-    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run3.dispositionDetail : void 0,
-    dispositionAt: expired ? new Date(run3.headlessLeaseUntil).toISOString() : stopped ? run3.dispositionAt : void 0,
-    replacedBy: run3.replacedBy,
-    finishedAt: run3.finishedAt
-  };
-}
-function activeRuns(db, repo) {
-  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun);
-}
-function launchedRuns(db, now2 = Date.now()) {
-  return allRows(db.prepare("SELECT * FROM runs WHERE state = 'active' AND headless_lease_until > ? ORDER BY created_at, key"), now2).map(toRun);
-}
-var toRun, launched, leaseExpired, sha256;
-var init_run_records = __esm({
-  "scripts/review/run-records.ts"() {
-    "use strict";
-    init_config();
-    init_target();
-    init_runs();
-    init_db();
-    toRun = (r) => ({
-      key: r.key,
-      repo: r.repo,
-      id: r.id,
-      pr: r.pr,
-      target: r.target ?? prKey(r.pr),
-      seq: r.seq,
-      root: r.root,
-      base: r.base,
-      mergeBase: r.merge_base,
-      head: r.head,
-      level: r.level,
-      incremental: r.incremental === 1,
-      mode: r.mode,
-      ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
-      coordinatorSession: r.coordinator_session ?? void 0,
-      waitingFor: r.waiting_for ?? void 0,
-      ...r.waiting_for && r.waiting_reason ? { waitingReason: r.waiting_reason } : {},
-      ...r.waiting_for && r.waiting_since ? { waitingSince: r.waiting_since } : {},
-      disposition: r.disposition ?? void 0,
-      dispositionAt: r.disposition_at ?? void 0,
-      dispositionDetail: r.disposition_detail ?? void 0,
-      replacedBy: r.replaced_by ?? void 0,
-      previous: r.previous,
-      ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
-      ...r.config_json ? { config: JSON.parse(r.config_json) } : {},
-      state: r.state,
-      createdAt: r.created_at,
-      finishedAt: r.finished_at,
-      workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
-    });
-    launched = (run3) => run3.mode === "headless" || run3.config?.driver !== void 0;
-    leaseExpired = (run3) => run3.headlessLeaseUntil !== void 0 && run3.headlessLeaseUntil <= Date.now();
-    sha256 = (path) => createHash("sha256").update(readFileSync3(path)).digest("hex");
-  }
-});
-
-// scripts/review/verification.ts
-import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
-import { join as join6 } from "node:path";
 function modelName(model) {
   const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
   const family = /(?:^|[^a-z0-9])(haiku|sonnet|opus)(?=[^a-z]|$)/.exec(name)?.[1];
@@ -20063,12 +19912,11 @@ function modelName(model) {
 function knownSourceModels(models) {
   return Array.isArray(models) && models.length > 0 && models.every(knownModel);
 }
-function verificationCandidate(run3, finding, details, allFindings = false) {
-  const { sourceModels, what, evidenceKind } = details ?? {};
-  if (!allFindings && finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
-  const kind = evidenceKind ?? (finding.category === "Blocker" ? "proof" : "claim");
-  const fingerprint2 = createHash2("sha256").update(JSON.stringify([run3.id, run3.base, run3.head, finding, what, sourceModels, ...allFindings ? [kind] : []])).digest("hex");
-  return { ...finding, what, sourceModels, fingerprint: fingerprint2, ...allFindings ? { evidenceKind: kind } : {} };
+function verificationCandidate(run3, finding, details) {
+  const { sourceModels, what } = details ?? {};
+  if (finding.category !== "Should fix" || !knownSourceModels(sourceModels)) return;
+  const fingerprint2 = createHash("sha256").update(JSON.stringify([run3.id, run3.base, run3.head, finding, what, sourceModels])).digest("hex");
+  return { ...finding, what, sourceModels, fingerprint: fingerprint2 };
 }
 function independent(model, candidate) {
   return candidate.sourceModels.every((source) => modelName(source) !== modelName(model));
@@ -20090,14 +19938,14 @@ function verificationExclusions(claims, candidates, model) {
     }
   };
 }
-function readVerification(ws, candidates, expectedModels) {
-  const file = join6(ws, "verification.json");
+function readVerification(ws, candidates) {
+  const file = join5(ws, "verification.json");
   const decisions = /* @__PURE__ */ new Map();
   let stale = 0;
-  if (!existsSync3(file)) return { model: void 0, decisions, stale };
+  if (!existsSync2(file)) return { model: void 0, decisions, stale };
   let input;
   try {
-    input = JSON.parse(readFileSync4(file, "utf8"));
+    input = JSON.parse(readFileSync3(file, "utf8"));
   } catch (error) {
     throw new Error(`verification.json: ${error.message}`);
   }
@@ -20106,9 +19954,6 @@ function readVerification(ws, candidates, expectedModels) {
     throw new Error("verification.json needs a model name and a decisions array, or a null model with no decisions");
   }
   const model = input.model.trim();
-  if (expectedModels && !expectedModels.some((expected) => modelName(expected) === modelName(model))) {
-    throw new Error("verification.json needs the pinned stronger verifier model");
-  }
   const pending = new Map(candidates.map((finding) => [finding.findingId, finding]));
   const seen = /* @__PURE__ */ new Set();
   for (const decision of input.decisions) {
@@ -20142,9 +19987,9 @@ var init_verification = __esm({
 });
 
 // scripts/review/settings.ts
-import { chmodSync, existsSync as existsSync4, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync5, realpathSync, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { chmodSync, existsSync as existsSync3, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync4, realpathSync, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
-import { dirname, isAbsolute as isAbsolute2, join as join7 } from "node:path";
+import { dirname, isAbsolute as isAbsolute2, join as join6 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 function verificationModels(settings, host) {
   const { verify, nearby, explain, explainDeep } = settings.models[host];
@@ -20162,7 +20007,7 @@ function verifySetting(on, subagents) {
 }
 function configDir(env3 = process.env) {
   if (env3.REVIEWKIT_CONFIG_DIR) return env3.REVIEWKIT_CONFIG_DIR;
-  return join7(env3.XDG_CONFIG_HOME || join7(env3.HOME || homedir2(), ".config"), "reviewkit");
+  return join6(env3.XDG_CONFIG_HOME || join6(env3.HOME || homedir2(), ".config"), "reviewkit");
 }
 function mergeSettings(partial, strict = true) {
   if (!isObject(partial)) throw new Error("settings must be an object");
@@ -20203,7 +20048,7 @@ function mergeSettings(partial, strict = true) {
         continue;
       }
       for (const [role, model] of Object.entries(roles)) {
-        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim() && (role !== "verify" && role !== "verifyUltra" || knownModel(model))) {
+        if (Object.hasOwn(settings.models[host], role) && typeof model === "string" && model.trim() && (role !== "verify" || knownModel(model))) {
           settings.models[host][role] = model;
         } else if (strict) throw new Error(`invalid model: ${host}.${role}`);
       }
@@ -20263,8 +20108,8 @@ function mergeBudget(budget, partial, strict) {
 }
 function loadSettings(env3 = process.env) {
   const file = settingsPath(env3);
-  if (!existsSync4(file)) return DEFAULT_SETTINGS;
-  const contents = readFileSync5(file, "utf8");
+  if (!existsSync3(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync4(file, "utf8");
   let parsed;
   try {
     parsed = JSON.parse(contents);
@@ -20278,8 +20123,8 @@ function saveSettings(file, settings, replace) {
   const target = replace ? realpathSync(file) : file;
   const mode = replace ? statSync(target).mode & 511 : 384;
   mkdirSync2(dirname(target), { recursive: true });
-  const temp = mkdtempSync2(join7(dirname(target), ".settings-"));
-  const draft = join7(temp, "settings.json");
+  const temp = mkdtempSync2(join6(dirname(target), ".settings-"));
+  const draft = join6(temp, "settings.json");
   try {
     writeFileSync2(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
     chmodSync(draft, mode);
@@ -20287,7 +20132,7 @@ function saveSettings(file, settings, replace) {
     else linkSync(draft, target);
     return true;
   } catch (error) {
-    if (!replace && error.code === "EEXIST" && existsSync4(file)) return false;
+    if (!replace && error.code === "EEXIST" && existsSync3(file)) return false;
     throw error;
   } finally {
     rmSync(temp, { recursive: true, force: true });
@@ -20295,43 +20140,13 @@ function saveSettings(file, settings, replace) {
 }
 function setupSettings(env3 = process.env, { settings, dryRun = false } = {}) {
   const file = settingsPath(env3);
-  if (!existsSync4(file)) {
+  if (!existsSync3(file)) {
     if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
   }
   const current = loadSettings(env3);
   if (!settings || isDeepStrictEqual(current, settings)) return "unchanged";
   if (!dryRun) saveSettings(file, settings, true);
   return "updated";
-}
-function mutationSetting(stages) {
-  if (!stages?.mutation) return { run: false, reason: SETTINGS_OFF };
-  if (!stages.revertCheck) return { run: false, reason: "requires the revert check" };
-  return { run: true };
-}
-function mutationStage(run3) {
-  if (!profileOf(run3).additions) return { run: false, reason: "only Ultra runs mutation checks" };
-  if (run3.mode === "headless") return { run: false, reason: HEADLESS_NO_PR_CODE };
-  if (kindOf(run3.target) === "uncommitted") return { run: false, reason: "uncommitted work has no commit of its own to revert" };
-  return mutationSetting(run3.config?.stages);
-}
-function secondExplainStage(run3, host = run3.config?.host) {
-  const config = run3.config;
-  if (!profileOf(run3).additions || !config?.stages.secondExplain) return { run: false };
-  if (!config.subagents) return { run: false, reason: "subagents are off in settings" };
-  if (launched(run3) && host === "codex") return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN };
-  if (host) {
-    const { explain, explainDeep } = config.models[host];
-    if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
-      return { run: false, reason: SECOND_EXPLAIN_MODELS };
-    }
-  }
-  return { run: true };
-}
-function ultraVerification(run3, host) {
-  const config = run3.config;
-  if (!profileOf(run3).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents || config.host && config.host !== host || launched(run3) && host === "codex") return void 0;
-  const model = config.models[host]?.verifyUltra;
-  return knownModel(model) ? { model } : void 0;
 }
 function effectiveStages(settings, projectRunsApp2) {
   const off = SETTINGS_OFF;
@@ -20341,15 +20156,6 @@ function effectiveStages(settings, projectRunsApp2) {
     nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
     verifyFindings: verifySetting(settings.stages.verifyFindings, settings.subagents),
     revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
-    mutation: mutationSetting(settings.stages),
-    secondExplain: !settings.stages.secondExplain ? { run: false, reason: off } : settings.subagents ? { run: true } : { run: false, reason: "subagents are off" },
-    higherLimits: settings.stages.higherLimits ? { run: true } : { run: false, reason: off },
-    fullCallChains: settings.stages.fullCallChains ? { run: true } : { run: false, reason: off },
-    mediumRiskVariants: settings.stages.mediumRiskVariants ? { run: true } : { run: false, reason: off },
-    strongVerifier: settings.stages.strongVerifier ? { run: true } : { run: false, reason: off },
-    securityLens: settings.stages.securityLens ? { run: true } : { run: false, reason: off },
-    dataLens: settings.stages.dataLens ? { run: true } : { run: false, reason: off },
-    migrationsLens: settings.stages.migrationsLens ? { run: true } : { run: false, reason: off },
     execute: appOnly(settings.stages.execute),
     handoff: settings.stages.handoff ? { run: true } : { run: false, reason: off }
   };
@@ -20401,10 +20207,7 @@ var init_settings = __esm({
     init_args();
     init_config();
     init_depth();
-    init_profiles();
     init_run_context();
-    init_run_records();
-    init_target();
     init_verification();
     init_skip_reasons();
     DEFAULT_UNFINISHED_DAYS = 7;
@@ -20429,12 +20232,12 @@ var init_settings = __esm({
       subagents: true,
       liteFastApproval: false,
       models: {
-        claude: { explain: "sonnet", explainDeep: "opus", nearby: "haiku", verify: "haiku", verifyUltra: "sonnet" },
-        codex: { explain: "gpt-6-luna", explainDeep: "gpt-6.1-sol", nearby: "gpt-6-luna", verify: "gpt-6-luna", verifyUltra: "gpt-6.2-sol" }
+        claude: { explain: "sonnet", explainDeep: "opus", nearby: "haiku", verify: "haiku" },
+        codex: { explain: "gpt-6-luna", explainDeep: "gpt-6.1-sol", nearby: "gpt-6-luna", verify: "gpt-6-luna" }
       },
-      stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true }
+      stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true }
     };
-    settingsPath = (env3 = process.env) => join7(configDir(env3), "settings.json");
+    settingsPath = (env3 = process.env) => join6(configDir(env3), "settings.json");
     isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
     positive = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
     isLevel = (key) => LEVELS.includes(key);
@@ -20477,8 +20280,8 @@ __export(settled_exports, {
   renderComments: () => renderComments,
   settledProblems: () => settledProblems
 });
-import { existsSync as existsSync5, readFileSync as readFileSync6 } from "node:fs";
-import { join as join8 } from "node:path";
+import { existsSync as existsSync4, readFileSync as readFileSync5 } from "node:fs";
+import { join as join7 } from "node:path";
 function nonFindingEntries(text2) {
   const lines = text2.split(/\r?\n/);
   const headings = markdownHeadings(lines).filter(({ level }) => level <= 2);
@@ -20495,8 +20298,8 @@ function nonFindingEntries(text2) {
   return { entries, errors };
 }
 function nonFindingHeadings(root) {
-  const file = join8(root, ORG_NON_FINDINGS_PATH);
-  return existsSync5(file) ? nonFindingEntries(readFileSync6(file, "utf8")).entries.map(({ heading: heading2 }) => heading2) : [];
+  const file = join7(root, ORG_NON_FINDINGS_PATH);
+  return existsSync4(file) ? nonFindingEntries(readFileSync5(file, "utf8")).entries.map(({ heading: heading2 }) => heading2) : [];
 }
 function commentsQueryArgs(prUrl) {
   const url = new URL(prUrl);
@@ -20666,10 +20469,10 @@ var init_settled = __esm({
 });
 
 // scripts/review/fingerprint.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 function fingerprint(finding) {
   const key = finding.path ? [finding.rule, finding.path, normalizeText2(finding.quote)] : [finding.rule, normalizeText2(evidenceText(finding.evidence))];
-  return createHash3("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
+  return createHash2("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 32);
 }
 function matchFindings(before, after) {
   const prints = new Map([...before, ...after].map((f) => [f, fingerprint(f)]));
@@ -20714,9 +20517,9 @@ var init_fingerprint = __esm({
 });
 
 // scripts/review/rates.ts
-import { readFileSync as readFileSync7 } from "node:fs";
+import { readFileSync as readFileSync6 } from "node:fs";
 function ratesFrom(path) {
-  const data = JSON.parse(readFileSync7(path, "utf8"));
+  const data = JSON.parse(readFileSync6(path, "utf8"));
   const date = data?.asOf && Date.parse(data.asOf);
   if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
     throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
@@ -20991,7 +20794,7 @@ var init_shell = __esm({
 });
 
 // scripts/review/log-reduce.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 import { basename as basename2 } from "node:path";
 function keptOutput(text2) {
   if (text2.length <= OUTPUT_HEAD) return text2;
@@ -21134,7 +20937,7 @@ var init_log_reduce = __esm({
     CLI_CALL = new RegExp(String.raw`reviewkit(?:\\?["'])?\s|\$\{?[A-Za-z_]\w*\}?(?:\\?["'])?\s+(?:run|context|stage|work|submit|check(?:-report)?)\b|review/context\.ts\s`);
     HEADLESS_LAUNCH = /^Run ReviewKit headless Phase A (?:stage ([a-z-]+) )?for existing run ([a-z0-9-]+?-\d+) of (?:PR #(\d+)|([a-z]+(?:-[0-9a-f]+)+))(?: \(created ([^)\s]+)\))?\./;
     FINISH_WINDOW = 160;
-    CONTENT_READ = /* @__PURE__ */ new Set([OUTPUT.explain, OUTPUT["second-explain"]]);
+    CONTENT_READ = /* @__PURE__ */ new Set([OUTPUT.explain]);
     readByRule = (path) => CONTENT_READ.has(basename2(path.trim()));
     WRITERS = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
     WRITTEN = ["content", "old_string", "new_string", "edits", "new_source"];
@@ -21142,7 +20945,7 @@ var init_log_reduce = __esm({
     SPAWNED = ["prompt", "message"];
     MARKER = new RegExp(String.raw`${CLI}\s|\.review/|skills/review-|review/context\.ts|check(?:-|\s+)report|cleanup`);
     NESTING = 8;
-    callHash = (text2) => createHash4("sha256").update(text2).digest("base64url").slice(0, 22);
+    callHash = (text2) => createHash3("sha256").update(text2).digest("base64url").slice(0, 22);
   }
 });
 
@@ -21787,6 +21590,148 @@ var init_logs = __esm({
   }
 });
 
+// scripts/review/run-records.ts
+import { createHash as createHash4 } from "node:crypto";
+import { existsSync as existsSync5, readFileSync as readFileSync7 } from "node:fs";
+import { join as join8 } from "node:path";
+function projectConfigOf(run3) {
+  return run3.config?.project ? mergeConfig(run3.config.project) : loadConfig(run3.root);
+}
+function publicRunConfig(config) {
+  if (!config) return null;
+  const { project: _project, ...settings } = config;
+  return settings;
+}
+function reviewRecordOf(db, key) {
+  const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
+  return row && JSON.parse(row.record);
+}
+function saveReviewRecord(db, key, record3) {
+  db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
+}
+function getRun(db, repo, id) {
+  const row = db.prepare("SELECT * FROM runs WHERE repo = ? AND id = ?").get(repo, id);
+  return row && toRun(row);
+}
+function runsOf(db, repo, pr) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? ORDER BY seq DESC"), repo, pr).map(toRun);
+}
+function stagesOf(db, run3) {
+  const rows = allRows(db.prepare("SELECT stage, state, reason, started_at, ended_at, model, attempt, claimed_by, attempt_bound, inline_reason FROM stages WHERE run = ?"), run3);
+  return STAGES.map((stage) => {
+    const r = rows.find((row) => row.stage === stage);
+    return {
+      stage,
+      state: r?.state ?? "pending",
+      reason: r?.reason ?? null,
+      startedAt: r?.started_at ?? null,
+      endedAt: r?.ended_at ?? null,
+      model: r?.model ?? null,
+      attempt: r?.attempt ?? null,
+      claimedBy: r?.claimed_by ?? null,
+      attemptBound: r?.attempt_bound === 1,
+      inlineReason: r?.inline_reason ?? null
+    };
+  });
+}
+function reportDone(db, key) {
+  return db.prepare("SELECT 1 FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key) !== void 0;
+}
+function reportDoneAt(db, key) {
+  return db.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report' AND state = 'done'").get(key)?.ended_at ?? void 0;
+}
+function recordArtifacts(db, run3, files) {
+  recordArtifactHashes(db, run3, hashArtifacts(join8(run3.root, run3.workspace), files));
+}
+function hashArtifacts(directory, files) {
+  return files.flatMap((path) => {
+    const file = join8(directory, path);
+    return existsSync5(file) ? [{ path, sha256: sha256(file) }] : [];
+  });
+}
+function recordArtifactHashes(db, run3, artifacts) {
+  const save2 = db.prepare("INSERT INTO artifacts (run, path, sha256) VALUES (?, ?, ?) ON CONFLICT (run, path) DO UPDATE SET sha256 = excluded.sha256");
+  for (const artifact of artifacts) save2.run(run3.key, artifact.path, artifact.sha256);
+}
+function artifactsOf(db, run3) {
+  return allRows(db.prepare("SELECT path, sha256 FROM artifacts WHERE run = ? ORDER BY path"), run3);
+}
+function runOutcome(run3) {
+  const expired = run3.state === "active" && leaseExpired(run3);
+  const state = expired ? "interrupted" : run3.state;
+  const stopped = state === "abandoned" || state === "interrupted";
+  return { state, expired, disposition: expired ? "interrupted" : stopped ? run3.disposition : void 0 };
+}
+function runDetails(db, run3, stages) {
+  const { state, expired, disposition } = runOutcome(run3);
+  const draft = run3.mode === "headless" && run3.headlessLeaseUntil === void 0 && !run3.coordinatorSession && reportDone(db, run3.key);
+  const stopped = state === "abandoned" || state === "interrupted";
+  const activity = state !== "active" ? void 0 : draft ? "draft" : run3.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
+  return {
+    state,
+    activity,
+    coordinatorSession: run3.coordinatorSession,
+    waitingFor: state === "active" ? run3.waitingFor : void 0,
+    ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
+    ...state === "active" && run3.waitingFor && run3.waitingSince ? { waitingSince: run3.waitingSince } : {},
+    disposition,
+    dispositionDetail: expired ? "Headless coordinator lease expired" : stopped ? run3.dispositionDetail : void 0,
+    dispositionAt: expired ? new Date(run3.headlessLeaseUntil).toISOString() : stopped ? run3.dispositionAt : void 0,
+    replacedBy: run3.replacedBy,
+    finishedAt: run3.finishedAt
+  };
+}
+function activeRuns(db, repo) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND state IN ('active', 'preparing') ORDER BY created_at DESC, key DESC"), repo).map(toRun);
+}
+function launchedRuns(db, now2 = Date.now()) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE state = 'active' AND headless_lease_until > ? ORDER BY created_at, key"), now2).map(toRun);
+}
+var toRun, launched, leaseExpired, sha256;
+var init_run_records = __esm({
+  "scripts/review/run-records.ts"() {
+    "use strict";
+    init_config();
+    init_target();
+    init_runs();
+    init_db();
+    toRun = (r) => ({
+      key: r.key,
+      repo: r.repo,
+      id: r.id,
+      pr: r.pr,
+      target: r.target ?? prKey(r.pr),
+      seq: r.seq,
+      root: r.root,
+      base: r.base,
+      mergeBase: r.merge_base,
+      head: r.head,
+      level: r.level,
+      incremental: r.incremental === 1,
+      mode: r.mode,
+      ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
+      coordinatorSession: r.coordinator_session ?? void 0,
+      waitingFor: r.waiting_for ?? void 0,
+      ...r.waiting_for && r.waiting_reason ? { waitingReason: r.waiting_reason } : {},
+      ...r.waiting_for && r.waiting_since ? { waitingSince: r.waiting_since } : {},
+      disposition: r.disposition ?? void 0,
+      dispositionAt: r.disposition_at ?? void 0,
+      dispositionDetail: r.disposition_detail ?? void 0,
+      replacedBy: r.replaced_by ?? void 0,
+      previous: r.previous,
+      ...r.scope_json === null ? {} : { scope: JSON.parse(r.scope_json) },
+      ...r.config_json ? { config: JSON.parse(r.config_json) } : {},
+      state: r.state,
+      createdAt: r.created_at,
+      finishedAt: r.finished_at,
+      workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
+    });
+    launched = (run3) => run3.mode === "headless" || run3.config?.driver !== void 0;
+    leaseExpired = (run3) => run3.headlessLeaseUntil !== void 0 && run3.headlessLeaseUntil <= Date.now();
+    sha256 = (path) => createHash4("sha256").update(readFileSync7(path)).digest("hex");
+  }
+});
+
 // scripts/review/attribution.ts
 function perPr(make) {
   const made = /* @__PURE__ */ new Map();
@@ -21806,7 +21751,7 @@ var init_attribution = __esm({
     init_target();
     init_logs();
     init_log_reduce();
-    STAGES2 = ["setup", "plan", "explain", "second-explain", "nearby", "audit", "execute", "lenses", "report", "handoff", "finish", "other"];
+    STAGES2 = ["setup", "plan", "explain", "nearby", "audit", "execute", "report", "handoff", "finish", "other"];
     RANK = Object.fromEntries(STAGES2.map((s, i) => [s, i]));
     folderOf = (pr) => typeof pr === "number" ? `pr-${pr}` : pr;
     stageBegun = perPr((pr) => new RegExp(`${CLI}\\s+stage\\s+(?:begin\\s+${pr}-\\d+|${pr})\\s+(${STAGE_NAMES})(?=\\s|["'\`;&|)]|$)`));
@@ -22429,24 +22374,6 @@ var init_scope = __esm({
   }
 });
 
-// scripts/review/ultra-lenses.ts
-function enabledLenses(run3) {
-  const settings = run3.config?.stages;
-  return profileOf(run3).additions ? ULTRA_LENSES.filter(({ key }) => settings?.[key] === true).map(({ name }) => name) : [];
-}
-var ULTRA_LENSES;
-var init_ultra_lenses = __esm({
-  "scripts/review/ultra-lenses.ts"() {
-    "use strict";
-    init_profiles();
-    ULTRA_LENSES = [
-      { key: "securityLens", name: "Security" },
-      { key: "dataLens", name: "Data" },
-      { key: "migrationsLens", name: "Migrations" }
-    ];
-  }
-});
-
 // scripts/review/stage-outputs.ts
 function stageOutputsOf(db, key) {
   const rows = db.prepare("SELECT stage, outputs_json FROM stage_outputs WHERE run = ?").all(key);
@@ -22472,7 +22399,6 @@ var init_run_lifecycle = __esm({
   "scripts/review/run-lifecycle.ts"() {
     "use strict";
     init_profiles();
-    init_ultra_lenses();
     init_target();
     init_runs();
     init_db();
@@ -23709,7 +23635,7 @@ var init_budget = __esm({
     init_skip_reasons();
     init_usage();
     init_timings();
-    OPTIONAL_WORK = ["nearby", "execute", "second-explain", "lenses"];
+    OPTIONAL_WORK = ["nearby", "execute"];
     ENFORCEMENT = "Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.";
     tokensOf = (db, run3) => {
       const row = budgetRowOf(db, run3.key);
@@ -23877,7 +23803,6 @@ var REVERT_LOCK, live;
 var init_revert_job = __esm({
   "scripts/review/revert-job.ts"() {
     "use strict";
-    init_settings();
     init_target();
     init_run_records();
     init_profiles();
@@ -23907,8 +23832,6 @@ var init_stage_spec = __esm({
     init_run_lifecycle();
     init_settled();
     init_fast_approval();
-    init_verification();
-    init_ultra_lenses();
     init_revert_job();
     init_profiles();
     init_skip_reasons();
@@ -23943,8 +23866,6 @@ var init_stage = __esm({
     init_run_lifecycle();
     init_history();
     init_verification();
-    init_settings();
-    init_ultra_lenses();
   }
 });
 
@@ -24496,25 +24417,6 @@ function inlineNote(stages) {
   const inline = stages.filter((row) => row.inlineReason);
   return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain2(row.inlineReason)})`).join(", ")}` : "";
 }
-function mutationNote(run3, ws, profile) {
-  if (!profile.ultraNotes) return "";
-  const stage = mutationStage(run3);
-  if (!stage.run) return `Mutation check: skipped (${stage.reason ?? "disabled"})`;
-  try {
-    const result = JSON.parse(readFileSync13(join16(ws, "mutation-check.json"), "utf8"));
-    if (result.base === run3.base && result.head === run3.head && !result.failed) {
-      if (result.applicable === false) return "Mutation check: no eligible test or mutation ran";
-      const { ran, skippedByCap, skippedByTime, verdicts } = result;
-      const isCount = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-      if ([ran, skippedByCap, skippedByTime].every(isCount) && Array.isArray(verdicts)) {
-        const survived = verdicts.filter((item) => item?.verdict === "survived").length;
-        return `Mutation check: ${ran} ran, ${survived} survived, ${skippedByCap} skipped by count limit, ${skippedByTime} skipped by time limit`;
-      }
-    }
-  } catch {
-  }
-  return "Mutation check: results unavailable";
-}
 function checkCitations(root, head, findings) {
   const files = /* @__PURE__ */ new Map();
   const citations = /* @__PURE__ */ new Map();
@@ -24755,33 +24657,27 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
   }
   const settledIssues = settledProblems(prose, findings.map((f) => f.findingId), settledSources(ws, run3.target, subject));
   if (settledIssues.length) throw new Error(settledIssues.join("\n"));
-  const selectedHost = run3.config?.host ?? host;
-  const hosts = selectedHost ? [selectedHost] : ["claude", "codex"];
-  const strongModels = hosts.flatMap((selectedHost2) => ultraVerification(run3, selectedHost2)?.model ?? []);
-  const allFindings = strongModels.length > 0;
-  const claims = allFindings ? findings : findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(profile.verificationScope, prose.details?.[finding.findingId]));
-  const candidates = claims.flatMap((finding) => verificationCandidate(run3, finding, prose.details?.[finding.findingId], allFindings) ?? []);
-  const verifyStage = prose.trivial ? void 0 : profile.verifierOff !== void 0 ? { run: false, reason: profile.verifierOff } : allFindings ? { run: true } : runVerifyStage(run3);
+  const claims = findings.filter((finding) => isVerificationClaim(finding.category, prose.details?.[finding.findingId]?.evidenceKind) && inVerificationScope(profile.verificationScope, prose.details?.[finding.findingId]));
+  const candidates = claims.flatMap((finding) => verificationCandidate(run3, finding, prose.details?.[finding.findingId]) ?? []);
+  const verifyStage = prose.trivial ? void 0 : profile.verifierOff !== void 0 ? { run: false, reason: profile.verifierOff } : runVerifyStage(run3);
   if (values["verification-input"]) {
-    if (!verifyStage?.run || allFindings && selectedHost !== host) return JSON.stringify({ model: null, candidates: [] });
-    const batch = selectVerificationBatch(allFindings ? strongModels : runVerificationModels(run3, host), candidates);
+    if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] });
+    const batch = selectVerificationBatch(runVerificationModels(run3, host), candidates);
     const citations2 = checkCitations(run3.root, run3.head, batch.candidates);
     const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join16(ws, file)).filter((file) => existsSync12(file));
     return JSON.stringify({
       model: batch.model,
-      ...allFindings ? { scope: "all" } : {},
       candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations2.get(candidate.findingId) })),
       excluded: verificationExclusions(claims.length, candidates, batch.model),
       // What's already settled, for the verifier to weigh against each claim (#74, #71).
       ...context.length ? { context } : {}
     });
   }
-  const recorded = prose.trivial ? void 0 : readVerification(ws, candidates, allFindings ? strongModels : void 0);
+  const recorded = prose.trivial ? void 0 : readVerification(ws, candidates);
   const decisions = recorded?.decisions;
   const checked = decisions?.size ?? 0;
   const refuted = [...decisions?.values() ?? []].filter((decision) => decision.outcome === "disputed").length;
-  const noStrongBatch = allFindings && !prose.trivial && claims.length > 0 && selectVerificationBatch(strongModels, candidates).model === null;
-  const verifierModel = recorded?.model === void 0 && noStrongBatch ? null : recorded?.model;
+  const verifierModel = recorded?.model;
   const hasModelResult = verifierModel !== void 0;
   const notRun = hasModelResult || !claims.length ? void 0 : verifyStage && !verifyStage.run ? verifyStage.reason ?? "off" : "no verifier result was recorded";
   const excluded = hasModelResult || notRun && verifyStage?.run ? verificationExclusions(claims.length, candidates, verifierModel) : void 0;
@@ -24808,10 +24704,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
   const unchecked = uncheckedOf(db, run3.key);
   const fastApproval = fastApprovalForRun(run3, prose, exportedFindings, unchecked.length > 0);
   const stages = stagesOf(db, run3.key);
-  const secondExplain = stages.find((row) => row.stage === "second-explain" && row.state === "done");
-  if (prose.explainerDisagreements !== void 0 !== Boolean(secondExplain)) {
-    throw new Error("report-prose.json: supply explainerDisagreements (an empty array if the explanations agree) only when the second explainer completed");
-  }
+  if (prose.explainerDisagreements !== void 0) throw new Error("report-prose.json: explainerDisagreements is only for a second explainer, which ReviewKit no longer runs");
   const skippedStages = stages.filter((row) => row.state === "skipped");
   const budgetRow = budgetRowOf(db, run3.key);
   const budgetTokens = tokensOf(db, run3);
@@ -24838,7 +24731,6 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
       refuted,
       ...hasModelResult ? { model: verifierModel } : {},
       ...notRun ? { notRun } : {},
-      ...allFindings && !prose.trivial ? { scope: "all" } : {},
       ...hasExclusions ? { excluded } : {}
     },
     provenance: prose.provenance ?? {},
@@ -24856,12 +24748,6 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
   const stageNotes = [
     local.localHead ? localHeadNote(SUBJECT_KINDS[kindOf(run3.target)], run3.head) : "",
     run3.scope === null ? SCOPE_UNKNOWN : run3.scope && !drift ? "Scope: all changed paths are within the expected paths." : "",
-    mutationNote(run3, ws, profile),
-    profile.ultraNotes && run3.config?.stages.higherLimits && stages.some((row) => row.stage === "plan" && row.state === "done") ? "Ultra: higher investigation limits enabled" : "",
-    profile.ultraNotes && run3.config?.stages.fullCallChains && stages.some((row) => row.stage === "explain" && row.state === "done") ? "Ultra: full call-chain analysis" : "",
-    profile.ultraNotes && run3.config?.stages.mediumRiskVariants && stages.some((row) => row.stage === "audit" && row.state === "done") ? "Ultra: medium-risk condition variants considered" : "",
-    secondExplain ? `Second explainer: ran on ${plain2(secondExplain.model ?? "unknown model")}` : "",
-    stages.some(({ stage, state }) => stage === "lenses" && state === "done") ? `Ultra lenses: ${enabledLenses(run3).join(", ")}` : "",
     removals.length ? `Removed behaviour: ${gaps.length} not fully replaced` : "",
     profile.leftOut ? profile.leftOut : skipped.length ? `Skipped: ${skipped.map((s) => `${s.stage} (${plain2(s.reason ?? "")})`).join(", ")}` : "",
     profile.scopeNote && !prose.trivial ? profile.scopeNote : "",
@@ -24874,7 +24760,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
     budgetNote(db, run3),
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain2(item.what)).join("; ")})` : "",
     unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain2(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
-    allFindings && verifierModel === null ? "Stronger verification: skipped (no finding had an independent stronger model)" : allFindings && verifierModel ? `Stronger verification: ${checked}/${claims.length} findings checked on ${plain2(verifierModel)}, ${refuted} refuted` : hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `${allFindings ? "Stronger" : "Independent"} verification: not run (${plain2(notRun)})` : "",
+    hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `Independent verification: not run (${plain2(notRun)})` : "",
     hasExclusions ? `Excluded from verification: ${[
       `${excluded.unknownAttribution} with unknown producer attribution`,
       ...excluded.modelOverlap === void 0 ? [] : [`${excluded.modelOverlap} with model overlap`]
@@ -24968,7 +24854,6 @@ var init_report = __esm({
     init_settings();
     init_budget();
     init_evidence();
-    init_ultra_lenses();
     init_reading_guide();
     init_manual_checklist();
     init_manual();
@@ -25345,12 +25230,10 @@ function reviewStages(level) {
       return { stages: ["report", "finish"], absentReason: "Lite" };
     // Quick runs started before Lite existed keep their old skips.
     case "quick":
-      return { stages: without(coreStages(), ["nearby", "execute"]), absentReason: "Quick" };
+      return { stages: without(STAGES, ["nearby", "execute"]), absentReason: "Quick" };
     case "standard":
-      return { stages: without(coreStages(), ["nearby"]), absentReason: STANDARD_NEARBY };
+      return { stages: without(STAGES, ["nearby"]), absentReason: STANDARD_NEARBY };
     case "deep":
-      return { stages: coreStages(), absentReason: "none" };
-    case "ultra":
       return { stages: STAGES, absentReason: "none" };
   }
 }
@@ -25375,9 +25258,7 @@ function buildReport(purpose, level) {
     ...level === "lite" ? { leftOut: LITE_NOTE, verifierOff: "Lite" } : {},
     ...standard ? { scopeNote: STANDARD_NOTE } : {},
     suggestsDeep: standard,
-    ultraNotes: level === "ultra",
     verificationScope: standard ? "demoted-blockers" : "claims",
-    verifiesEveryFinding: level === "ultra",
     fastApproval: level === "lite",
     ...standard && codeFindings ? { lengthTarget: STANDARD_OUTPUT.reportLines } : {}
   };
@@ -25432,7 +25313,7 @@ function reviewHistorySql(alias = "") {
   if (!excluded.length) return "1";
   return excluded.length === 1 ? `COALESCE(${column}, '') <> '${excluded[0]}'` : `COALESCE(${column}, '') NOT IN (${excluded.map((p) => `'${p}'`).join(", ")})`;
 }
-var SKILLS, inputs, STAGE_LIMITS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_PASS, LITE_SKILL, liteInputs, LITE_INSTRUCTION, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, CODE_REVIEW_SECTIONS, LITE_NOTE, STANDARD_NOTE, STANDARD_NEARBY, NO_LEVEL, onePass, DEEP, LEVEL_TRAITS, levelTraits, coreStages, without, DEFAULT_PURPOSE, BUILT_IN_PURPOSES, PURPOSES, purposes, definition, startLevels, purposeDefinition, levelPlan, profileCache, cached, purposeNamed, purposeOf, profileOf, countsAsReview, reportProfile, runReportProfile, reviewReportProfile;
+var SKILLS, inputs, STAGE_LIMITS, TESTING_INPUTS, TESTING_INSTRUCTION, LITE_PASS, LITE_SKILL, liteInputs, LITE_INSTRUCTION, STANDARD_LIMITS, OUTPUT_STAGES, NEEDS_DEEP_FILES, STANDARD_FREE_SEARCHES, CODE_REVIEW_SECTIONS, LITE_NOTE, STANDARD_NOTE, STANDARD_NEARBY, NO_LEVEL, onePass, DEEP, LEVEL_TRAITS, levelTraits, without, DEFAULT_PURPOSE, BUILT_IN_PURPOSES, PURPOSES, purposes, definition, startLevels, purposeDefinition, levelPlan, profileCache, cached, purposeNamed, purposeOf, profileOf, countsAsReview, reportProfile, runReportProfile, reviewReportProfile;
 var init_profiles = __esm({
   "scripts/review/profiles.ts"() {
     "use strict";
@@ -25446,11 +25327,9 @@ var init_profiles = __esm({
     SKILLS = {
       plan: "review-plan",
       explain: "review-explain",
-      "second-explain": "review-second-explain",
       audit: "review-audit",
       execute: "review-execute",
       nearby: "review-nearby",
-      lenses: "review-lenses",
       report: "review-report",
       handoff: "review-handoff",
       finish: ""
@@ -25458,11 +25337,9 @@ var init_profiles = __esm({
     inputs = () => ({
       plan: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", "callers.md", "project.md", "org-misses.md"],
       explain: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md", "org-misses.md"],
-      "second-explain": ["source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "intent.md", "files.md", "project.md"],
       audit: ["meta.json", "intent.md", "plan.md", "tests.diff", "source.diff", "signals.md", MECHANICAL_FILE, "project.md"],
       execute: ["meta.json", "plan.md", "audit.md", "project.md"],
       nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
-      lenses: ["meta.json", "intent.md", "files.md", "source.diff", "signals.md", MECHANICAL_FILE, "callers.md", "project.md"],
       report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
       handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "explain.md", "audit.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"],
       // report.md stays an input for drafts made before v0.7, which have no complete review.json.
@@ -25471,9 +25348,7 @@ var init_profiles = __esm({
     STAGE_LIMITS = {
       plan: ["additionalFiles"],
       explain: ["additionalFiles"],
-      "second-explain": ["additionalFiles"],
       nearby: ["leads"],
-      lenses: ["additionalFiles"],
       execute: ["probes"],
       handoff: ["checks"]
     };
@@ -25504,13 +25379,11 @@ var init_profiles = __esm({
     ];
     LITE_NOTE = "Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.";
     STANDARD_NOTE = "Standard review: the explanation covers removed behaviour, the stated claims and the diff signals, not every hunk, and verification checks only Blockers demoted for want of proof.";
-    STANDARD_NEARBY = "Standard: runs at Deep and Ultra";
+    STANDARD_NEARBY = "Standard: runs at Deep";
     NO_LEVEL = {
       layout: subagentLayout,
       inlineExplainBefore86: () => false,
       explainer: { role: "explain", codexEffort: "high" },
-      additions: false,
-      alwaysConfirms: false,
       typicalInput: 0,
       perStageSessions: false,
       sharedSession: [],
@@ -25539,18 +25412,9 @@ var init_profiles = __esm({
         sharedSession: ["explain", "plan"],
         headlessEffort: "medium"
       },
-      deep: { ...NO_LEVEL, ...DEEP, typicalInput: 15e5 },
-      ultra: {
-        ...NO_LEVEL,
-        ...DEEP,
-        typicalInput: 18e5,
-        additions: true,
-        alwaysConfirms: true,
-        about: "Never picked automatically: Deep with its own budget, and optional extras such as the mutation check."
-      }
+      deep: { ...NO_LEVEL, ...DEEP, typicalInput: 15e5 }
     };
     levelTraits = (level) => isStoredLevel(level) ? LEVEL_TRAITS[level] : NO_LEVEL;
-    coreStages = () => STAGES.filter((stage) => !isOptInStage(stage));
     without = (stages, left) => stages.filter((stage) => !left.includes(stage));
     DEFAULT_PURPOSE = "review";
     BUILT_IN_PURPOSES = {
@@ -25648,7 +25512,7 @@ var init_findings = __esm({
     init_actions();
     CATEGORIES = ["Blocker", "Should fix", "Test improvement", "Follow-up"];
     RISKS = ["H", "M", "L"];
-    FINDING_STAGES = ["plan", "audit", "explain", "nearby", "execute", "lenses", "report"];
+    FINDING_STAGES = ["plan", "audit", "explain", "nearby", "execute", "report"];
     DECIDE = { file: "filed", dismiss: "dismissed", reopen: "reopened" };
   }
 });
@@ -25709,7 +25573,7 @@ function reviewProblems(input) {
   if (currentSpec(input.specVersion) && input.verification) {
     const { model, notRun, excluded } = input.verification;
     const allFindings = input.verification.scope === "all";
-    if (allFindings && !profile.verifiesEveryFinding) problems.push("verification scope all requires Ultra");
+    if (allFindings) problems.push("verification scope all is no longer supported");
     const checked = findings.filter((f) => "path" in f && f.verification);
     const refuted = checked.filter((f) => "path" in f && f.verification?.outcome === "disputed");
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
@@ -25752,10 +25616,8 @@ function reviewProblems(input) {
     if (f.category === "Blocker" && f.evidence.kind === "claim") problems.push(`${f.findingId}: a Blocker needs proof`);
     const verification = f.verification;
     if (currentSpec(input.specVersion) && verification) {
-      if (!profile.verifiesEveryFinding || input.verification?.scope !== "all") {
-        if (f.category !== "Should fix") problems.push(`${f.findingId}: only Should fix findings can have verification`);
-        if (f.evidence.kind !== "claim") problems.push(`${f.findingId}: only claim evidence can have verification`);
-      }
+      if (f.category !== "Should fix") problems.push(`${f.findingId}: only Should fix findings can have verification`);
+      if (f.evidence.kind !== "claim") problems.push(`${f.findingId}: only claim evidence can have verification`);
       if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`);
       else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
         problems.push(`${f.findingId}: the verifier model must differ from the source models`);
@@ -37234,7 +37096,7 @@ function progressOf(db, run3, measured, settingOn) {
   const details = runDetails(db, run3, stages);
   const next = nextStages(details.state, stages);
   const going = details.state === "active" || details.state === "preparing";
-  const satisfied2 = (stage) => ["done", "skipped"].includes(stages.find((s) => s.stage === stage)?.state ?? (stage === "second-explain" || stage === "lenses" ? "skipped" : "pending"));
+  const satisfied2 = (stage) => ["done", "skipped"].includes(stages.find((s) => s.stage === stage)?.state ?? "pending");
   const profile = profileOf(run3);
   const timings = timingsOf(db, run3.key);
   const attemptsOf = (stage) => {
@@ -40614,24 +40476,14 @@ var STAGE_HELP = {
   nearby: "Reads the code around the change for problems the diff itself does not show.",
   verifyFindings: "Checks each finding again before it reaches the report, and drops the ones that do not hold.",
   revertCheck: "Reverts each change the tests should catch and runs them, to see whether they do.",
-  mutation: "Ultra only: mutates the changed lines and runs the tests. Needs the revert check.",
-  secondExplain: "A second, independent explanation of the change, at the levels that offer it.",
-  higherLimits: "Raises the reading limits (files, leads, probes) at the levels that offer it.",
-  fullCallChains: "Follows call chains to their end instead of a few steps.",
-  mediumRiskVariants: "Also looks for variants of medium-risk findings, not only high-risk ones.",
-  strongVerifier: "Verifies findings with the stronger model.",
-  securityLens: "A pass that looks only for security problems.",
-  dataLens: "A pass for data handling: migrations of rows, privacy, consistency.",
-  migrationsLens: "A pass for schema and data migrations.",
   execute: "Runs the app to try the riskiest cases. Only where the project notes say how to run it.",
   handoff: "Leaves a checklist of what only a person can check."
 };
 var ROLE_HELP = {
   explain: "Explains the change.",
-  explainDeep: "Explains the change at Deep and Ultra.",
+  explainDeep: "Explains the change at Deep.",
   nearby: "Reads the code around the change.",
-  verify: "Verifies findings.",
-  verifyUltra: "Verifies findings at Ultra."
+  verify: "Verifies findings."
 };
 function fields() {
   const stages = Object.keys(STAGE_HELP).map((key) => ({
@@ -40720,15 +40572,6 @@ var STAGE_KEYS = [
   "nearby",
   "verifyFindings",
   "revertCheck",
-  "mutation",
-  "secondExplain",
-  "higherLimits",
-  "fullCallChains",
-  "mediumRiskVariants",
-  "strongVerifier",
-  "securityLens",
-  "dataLens",
-  "migrationsLens",
   "execute",
   "handoff"
 ];
@@ -42873,7 +42716,6 @@ function chooseBaseline(input) {
 }
 
 // scripts/review/start-plan.ts
-init_package();
 init_config();
 init_depth();
 import { existsSync as existsSync20, readFileSync as readFileSync22 } from "node:fs";
@@ -42894,7 +42736,6 @@ function scaleFactor(level, sampleInput, sampleDiffBytes, diffBytes) {
 function confirmation(inputTokens, level, diffBytes, history) {
   const usual = compareToUsual(inputTokens, level, history);
   const size = sizeNote(diffBytes, history);
-  if (levelTraits(level).alwaysConfirms) return { usual: usual?.text ?? null, size, confirm: true, why: `${levelName(level)} always requires confirmation` };
   const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES;
   const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ""}` : `${size}, with no past ${levelName(level)} review here to compare`;
   return { usual: usual?.text ?? null, size, confirm, why };
@@ -42914,15 +42755,15 @@ var sum = (rows) => {
 var scaled = (tokens3, by) => Object.fromEntries(tokenKinds.map((kind) => [kind, Math.round(tokens3[kind] * by)]));
 var runStage = (stage) => STAGES.includes(stage);
 var routed = (stage) => stage === "explain" || stage === "nearby";
-function stagesToEstimate(skip, secondExplain = false, lenses = false) {
+function stagesToEstimate(skip) {
   const skipped = new Set(Array.isArray(skip) ? skip : Object.keys(skip));
-  return STAGES2.filter((stage) => !skipped.has(stage) && (stage !== "second-explain" || secondExplain) && (stage !== "lenses" || lenses));
+  return STAGES2.filter((stage) => !skipped.has(stage));
 }
 function estimateReview(input) {
   const { level, incremental, diffBytes, explainInline, history, stageHistory: stageHistory2, rates } = input;
   const skipped = (Array.isArray(input.skip) ? input.skip : Object.keys(input.skip)).filter((stage) => runStage(stage));
   const comparable = stageHistory2.filter((sample) => sample.level === level && sample.incremental === incremental);
-  const stages = stagesToEstimate(skipped, input.secondExplain, input.lenses).map((stage) => {
+  const stages = stagesToEstimate(skipped).map((stage) => {
     const candidates = comparable.filter((sample) => !runStage(stage) || sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)).filter((sample) => !routed(stage) || sample.explainInline === explainInline).map((sample) => {
       const by = scaleFactor(level, inputOf(sum(sample.rows)), sample.diffBytes, diffBytes);
       const rows = sample.rows.filter((row) => row.stage === stage).map(({ agent, model, tokens: tokens4 }) => ({ agent, model, tokens: scaled(tokens4, by) }));
@@ -42983,7 +42824,6 @@ init_settings();
 init_run_records();
 init_history();
 init_target();
-init_ultra_lenses();
 var isAncestor = (root) => (ancestor, head) => gitOk(["merge-base", "--is-ancestor", ancestor, head], { cwd: root });
 function planReview(request, sides) {
   const { subject, headless } = request;
@@ -43113,7 +42953,7 @@ function planReview(request, sides) {
   }
   const effective = effectiveStages(settings, projectRunsApp(root));
   const layoutOf2 = (profile) => profile.layout({ subagents: settings.subagents, host: request.host, headless });
-  const estimateFor = (level, skip, ultra = { secondExplain: false, lenses: false }) => estimateReview({
+  const estimateFor = (level, skip) => estimateReview({
     level,
     incremental,
     diffBytes,
@@ -43121,31 +42961,13 @@ function planReview(request, sides) {
     history,
     stageHistory: stageSamples,
     rates,
-    explainInline: layoutOf2(resolveProfile(DEFAULT_PURPOSE, level)).inline,
-    secondExplain: ultra.secondExplain,
-    lenses: ultra.lenses
+    explainInline: layoutOf2(resolveProfile(DEFAULT_PURPOSE, level)).inline
   });
   const atLevel = (level, purpose) => {
     const profile = resolveProfile(purpose, level);
     const layout2 = layoutOf2(profile);
     const skip = startSkips({ plan: profile, effective, headless });
-    const config = {
-      schema: 1,
-      version: package_default.version,
-      host: request.host ?? null,
-      diffBytes,
-      project: cfg,
-      subagents: settings.subagents,
-      explainInline: layout2.inline,
-      stages: settings.stages,
-      models: settings.models,
-      ...purpose === DEFAULT_PURPOSE ? {} : { purpose }
-    };
-    const second = secondExplainStage({ level, mode: headless ? "headless" : "interactive", config });
-    const lenses = enabledLenses({ level, config });
-    if (second.reason) skip["second-explain"] = second.reason;
-    const estimate = estimateFor(level, skip, { secondExplain: profile.additions && second.run, lenses: profile.additions && lenses.length > 0 });
-    return { profile, layout: layout2, skip, second, lenses, estimate };
+    return { profile, layout: layout2, skip, estimate: estimateFor(level, skip) };
   };
   return {
     root,

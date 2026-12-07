@@ -95,19 +95,10 @@ const STAGE_LABELS: Record<keyof Choices['settings']['stages'], string> = {
   nearby: 'Nearby bugs',
   verifyFindings: 'Verify findings',
   revertCheck: 'Revert check',
-  mutation: 'Mutation check',
-  secondExplain: 'Second explainer',
-  higherLimits: 'Higher investigation limits',
-  fullCallChains: 'Full call chains',
-  mediumRiskVariants: 'Medium-risk variants',
-  strongVerifier: 'Stronger verifier',
-  securityLens: 'Security lens',
-  dataLens: 'Data lens',
-  migrationsLens: 'Migrations lens',
   execute: 'Execute',
   handoff: 'Hand-off',
 }
-const ROLE_LABELS = { explain: 'explain', explainDeep: 'deep explain', nearby: 'nearby', verify: 'verify', verifyUltra: 'Ultra verify' } as const
+const ROLE_LABELS = { explain: 'explain', explainDeep: 'deep explain', nearby: 'nearby', verify: 'verify' } as const
 
 async function ask(start: Choices): Promise<Choices> {
   const targets = bail(await p.multiselect({
@@ -126,15 +117,6 @@ async function ask(start: Choices): Promise<Choices> {
       { value: 'nearby', label: STAGE_LABELS.nearby, hint: 'finds pre-existing bugs near the change and drafts issues' },
       { value: 'verifyFindings', label: STAGE_LABELS.verifyFindings, hint: 'a second model checks unproven claims' },
       { value: 'revertCheck', label: STAGE_LABELS.revertCheck, hint: 'do the PR’s tests fail without its change? 1–3 min' },
-      { value: 'mutation', label: STAGE_LABELS.mutation, hint: 'tests small changes to added code in Ultra, after the revert check' },
-      { value: 'secondExplain', label: STAGE_LABELS.secondExplain, hint: 'compares two independent model explanations in Ultra' },
-      { value: 'higherLimits', label: STAGE_LABELS.higherLimits, hint: 'optional at Ultra' },
-      { value: 'fullCallChains', label: STAGE_LABELS.fullCallChains, hint: 'optional at Ultra' },
-      { value: 'mediumRiskVariants', label: STAGE_LABELS.mediumRiskVariants, hint: 'optional at Ultra' },
-      { value: 'strongVerifier', label: STAGE_LABELS.strongVerifier, hint: 'optional at Ultra' },
-      { value: 'securityLens', label: STAGE_LABELS.securityLens, hint: 'optional at Ultra' },
-      { value: 'dataLens', label: STAGE_LABELS.dataLens, hint: 'optional at Ultra' },
-      { value: 'migrationsLens', label: STAGE_LABELS.migrationsLens, hint: 'optional at Ultra' },
       { value: 'execute', label: STAGE_LABELS.execute, hint: 'probes untested cases on the PR running locally*' },
       { value: 'handoff', label: STAGE_LABELS.handoff, hint: 'leaves the app running with a checklist for you*' },
     ],
@@ -153,7 +135,7 @@ async function ask(start: Choices): Promise<Choices> {
   const models = structuredClone(start.settings.models)
   const hosts = targets as ('claude' | 'codex')[]
   if (subagents) {
-    p.note(hosts.map((host) => `${host === 'claude' ? 'Claude Code' : 'Codex'}: ${(['explain', 'explainDeep', 'nearby', 'verify', 'verifyUltra'] as const).map((role) => `${ROLE_LABELS[role]} ${models[host][role]}`).join(', ')}`).join('\n'), 'Models')
+    p.note(hosts.map((host) => `${host === 'claude' ? 'Claude Code' : 'Codex'}: ${(['explain', 'explainDeep', 'nearby', 'verify'] as const).map((role) => `${ROLE_LABELS[role]} ${models[host][role]}`).join(', ')}`).join('\n'), 'Models')
   }
   const changeModels = subagents && bail(await p.confirm({
     message: 'Change these models? You can also change them later with /review settings.',
@@ -161,8 +143,8 @@ async function ask(start: Choices): Promise<Choices> {
   }))
   if (changeModels) {
     for (const host of targets as ('claude' | 'codex')[]) {
-      for (const role of ['explain', 'explainDeep', 'nearby', 'verify', 'verifyUltra'] as const) {
-        const verifier = role === 'verify' || role === 'verifyUltra'
+      for (const role of ['explain', 'explainDeep', 'nearby', 'verify'] as const) {
+        const verifier = role === 'verify'
         const model = bail(await p.text({
           message: `${host === 'claude' ? 'Claude Code' : 'Codex'} model for ${ROLE_LABELS[role]}`, initialValue: models[host][role],
           validate: (v) => v?.trim() && (!verifier || knownModel(v))
@@ -195,15 +177,6 @@ async function ask(start: Choices): Promise<Choices> {
         nearby: stages.includes('nearby'),
         verifyFindings: stages.includes('verifyFindings'),
         revertCheck: stages.includes('revertCheck'),
-        mutation: stages.includes('mutation'),
-        secondExplain: stages.includes('secondExplain'),
-        higherLimits: stages.includes('higherLimits'),
-        fullCallChains: stages.includes('fullCallChains'),
-        mediumRiskVariants: stages.includes('mediumRiskVariants'),
-        strongVerifier: stages.includes('strongVerifier'),
-        securityLens: stages.includes('securityLens'),
-        dataLens: stages.includes('dataLens'),
-        migrationsLens: stages.includes('migrationsLens'),
         execute: stages.includes('execute'),
         handoff: stages.includes('handoff'),
       },

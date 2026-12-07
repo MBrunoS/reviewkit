@@ -54,15 +54,6 @@ warning: fetched head f7897821af76a87d4b55dd972e46eafd7b5c7619 differs from GitH
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -71,15 +62,13 @@ warning: fetched head f7897821af76a87d4b55dd972e46eafd7b5c7619 differs from GitH
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {
@@ -395,7 +384,7 @@ $ reviewkit run start 7 --standard --replace
 exit 0
 --- stdout
 PR #7 → run 7-2, workspace .review/pr-7/runs/2
-  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep)
   Review level: standard (--standard override (automatic: lite, 1 change region in 1 file, 2 non-trivial lines))
   Explanation: inline (Standard runs explain inline, before plan)
   Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.
@@ -449,15 +438,6 @@ warning: base branch gone is gone; diffing against base
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -466,15 +446,13 @@ warning: base branch gone is gone; diffing against base
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {
@@ -510,7 +488,7 @@ plan: pending
 explain: pending
 audit: pending
 execute: skipped (no "Running the app" section in .reviewkit/project.md)
-nearby: skipped (Standard: runs at Deep and Ultra)
+nearby: skipped (Standard: runs at Deep)
 report: pending
 handoff: pending
 finish: pending

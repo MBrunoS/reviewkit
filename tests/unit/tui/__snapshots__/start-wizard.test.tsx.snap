@@ -83,11 +83,11 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
      Lite                     ~59k tokens · a rough guess
      Standard                ~659k tokens · a rough guess
    › Deep                    ~1.5M tokens · a rough guess
-     Ultra      ~1.8M tokens · a rough guess · asks first
 
   As of your last fetch: the PR's head and origin/main as
   this clone has them. run start fetches both first, so
   its diff and estimates can differ.
+
 
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
@@ -130,11 +130,11 @@ exports[`the start wizard at 60×20 > walks target, purpose, level and confirm, 
      Lite                     ~59k tokens · a rough guess
      Standard                ~659k tokens · a rough guess
      Deep                    ~1.5M tokens · a rough guess
-     Ultra      ~1.8M tokens · a rough guess · asks first
 
   As of your last fetch: the PR's head and origin/main as
   this clone has them. run start fetches both first, so
   its diff and estimates can differ.
+
  START  ↑/↓ move · enter choose · esc back · ? help · q quit"
 `;
 
@@ -358,6 +358,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
+
               New review   step 4 of 5
               ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
 
@@ -373,12 +374,11 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
               ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                › Deep                                    ~1.5M tokens · a rough guess
               ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-                 Ultra                      ~1.8M tokens · a rough guess · asks first
-
 
               As of your last fetch: the PR's head and origin/main as this clone has
               them. run start fetches both first, so its diff and estimates can
               differ.
+
 
 
 
@@ -423,6 +423,7 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
 
 
+
               New review   step 4 of 5
               ✓ What ── ✓ Which ── ✓ Purpose ── ● Level ── ○ Confirm
 
@@ -439,12 +440,11 @@ exports[`the start wizard at 100×30 > walks target, purpose, level and confirm,
 
                  Deep                                    ~1.5M tokens · a rough guess
 
-                 Ultra                      ~1.8M tokens · a rough guess · asks first
-
 
               As of your last fetch: the PR's head and origin/main as this clone has
               them. run start fetches both first, so its diff and estimates can
               differ.
+
 
 
 

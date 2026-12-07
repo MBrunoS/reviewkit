@@ -59,7 +59,6 @@ ReviewKit picks a level from the size and risk of the change; you can override i
 | **Lite** | Small, low-risk changes | One pass over the diff |
 | **Standard** | Most changes | Blind test plan, audit with revert check, claims check |
 | **Deep** | Risk paths (auth, migrations, payments…) or broad changes | Standard plus per-hunk explanation, nearby-bug search, verification of every unproven claim |
-| **Ultra** | Never picked for you | Deep with its own budget and optional extra checks |
 
 Run it again after new commits and it reviews only those (`--full` reviews everything). See [Choosing a review](docs/choosing-a-review.md).
 

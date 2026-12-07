@@ -33,7 +33,7 @@ import { timed } from './timings'
 import type { UserSettings } from './settings'
 
 /** Optional investigation that a spent budget stops. */
-export const OPTIONAL_WORK: readonly Stage[] = ['nearby', 'execute', 'second-explain', 'lenses']
+export const OPTIONAL_WORK: readonly Stage[] = ['nearby', 'execute']
 
 export const ENFORCEMENT = 'Investigation limits are instructions each stage follows. The token budget is soft: the CLI checks it between stages, and a running stage can overshoot it. There is no hard token or money cap.'
 
@@ -123,8 +123,6 @@ function stopOptional(db: Db, run: Run, stages: Stage[], reason: string): void {
 }
 
 const STAGE_WORK: Partial<Record<Stage, string>> = {
-  'second-explain': 'no independent second explanation was compared',
-  lenses: 'the focused Ultra lenses were skipped',
   nearby: 'nearby leads were not investigated',
   execute: 'no high-risk case was probed on the running app',
 }

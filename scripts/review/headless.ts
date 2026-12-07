@@ -103,7 +103,7 @@ function optionsOf(values: Args['values']): Options {
  * and plan share one (`sessionStages`).
  *
  * The level decides (`perStageSessions` in profiles.ts): Standard and Lite,
- * every stage of theirs runs inline (Lite has one). Deep and Ultra stay one session. Their layout dispatches explain and nearby
+ * every stage of theirs runs inline (Lite has one). Deep stays one session. Its layout dispatches explain and nearby
  * to background subagents that run beside the coordinator's inline stages;
  * a `--print` session per stage would serialize them, or exit before a
  * subagent finished.

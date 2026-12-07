@@ -342,7 +342,7 @@ export function blindPlan(trace: Trace, isTest = testPath()): Violation[] {
   })
 }
 
-const SUBAGENT_STAGES = ['explain', 'nearby', 'second-explain'] as const
+const SUBAGENT_STAGES = ['explain', 'nearby'] as const
 
 const EXPLAIN_SKILL = 'skills/review-explain/SKILL.md'
 
@@ -473,8 +473,7 @@ export function subagentStages(trace: Trace): Violation[] {
       out.push(violation('subagents', spec, `${stage}'s spec said subagent, but it ran inline; the coordinator said why: "${reason}"`))
       continue
     }
-    const skipped = stage === 'second-explain' && trace.calls.some((c) => !c.worker && /: second-explain skipped \(run /.test(printed(c.result)))
-    if (!workers.size && !skipped) out.push(violation('subagents', spec, `${stage}'s spec said subagent, but no subagent ran it`))
+    if (!workers.size) out.push(violation('subagents', spec, `${stage}'s spec said subagent, but no subagent ran it`))
     for (const c of trace.calls) if (!c.worker && does(c)) out.push(violation('subagents', c, `the coordinator did ${stage}'s work itself`))
     const output = (p: string) => basename(p) === file || (stage === 'nearby' && /(^|\/)issues\/[^/]+\.md$/.test(p))
     for (const log of trace.logs.filter(({ id }) => workers.has(id))) {
@@ -485,14 +484,6 @@ export function subagentStages(trace: Trace): Violation[] {
     }
   }
   return out
-}
-
-/** The second explainer writes its own paraphrase before opening intent. */
-function secondParaphrase(trace: Trace): Violation[] {
-  const file = OUTPUT['second-explain']!
-  const workers = new Set(trace.calls.filter((c) => c.worker && (c.reads.some((p) => p.endsWith('skills/review-second-explain/SKILL.md')) || c.writes.some((p) => basename(p) === file))).map((c) => c.log))
-  return [...workers].flatMap((log) => intentReadsBefore(trace.calls.filter((c) => c.log === log), file).map(({ call, path }) =>
-    violation('blind-paraphrase', call, `the second explainer read ${path} before writing "What the diff does" to ${file}`)))
 }
 
 /** The same call this many times in a row is polling. */
@@ -552,7 +543,7 @@ export function outsideWorkspace(trace: Trace, workspace: string): Violation[] {
 /** Every rule, violations in time order. `workspace`: a headless run's, whose writes must stay in it. */
 export function checkTrace(trace: Trace, isTest = testPath(), { planRan = true, workspace }: { planRan?: boolean; workspace?: string } = {}): Violation[] {
   // A run that never planned (Lite) has no blind plan to protect.
-  return [...(planRan ? blindPlan(trace, isTest) : []), ...blindParaphrase(trace), ...secondParaphrase(trace), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace),
+  return [...(planRan ? blindPlan(trace, isTest) : []), ...blindParaphrase(trace), ...subagentStages(trace), ...noPolling(trace), ...workerLifecycle(trace),
     ...(workspace ? outsideWorkspace(trace, workspace) : [])]
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
 }

@@ -59,15 +59,6 @@ reviewkit: run 7-1 ended without completing the report: the report session ended
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -76,15 +67,13 @@ reviewkit: run 7-1 ended without completing the report: the report session ended
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {
@@ -457,15 +446,6 @@ reviewkit: run 7-2 ended without completing the report
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -474,15 +454,13 @@ reviewkit: run 7-2 ended without completing the report
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {

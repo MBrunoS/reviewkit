@@ -42,8 +42,7 @@ const DOCTOR_COLOUR: Record<CheckStatus, string> = { ok: TONE.good, warn: TONE.w
 
 /** The optional stages, in `reviewkit settings` order, as the keys a settings patch takes. */
 const STAGE_KEYS = [
-  'nearby', 'verifyFindings', 'revertCheck', 'mutation', 'secondExplain', 'higherLimits', 'fullCallChains', 'mediumRiskVariants',
-  'strongVerifier', 'securityLens', 'dataLens', 'migrationsLens', 'execute', 'handoff',
+  'nearby', 'verifyFindings', 'revertCheck', 'execute', 'handoff',
 ] as const
 
 const number = (n: number) => n.toLocaleString('en-US')

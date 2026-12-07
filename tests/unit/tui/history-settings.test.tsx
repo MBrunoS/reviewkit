@@ -143,7 +143,6 @@ describe.each(SIZES)('settings and doctor at $columns×$rows', (size) => {
     // A path has no spaces to wrap at: it is cut across rows.
     expect(paneText(frames.settings).replace(/ /g, '')).toContain('/home/reviewer/.config/reviewkit/settings.json')
     expect(frames.settings).toMatch(/✓ Nearby\s+runs/)
-    expect(frames.settings).toMatch(/· Mutation\s+off: turned off/)
     expect(paneText(frames.settingsEnd)).toContain('reviewkit settings set --json')
     expect(frames.doctorRunning).toContain('Running reviewkit doctor')
     expect(frames.doctor).toMatch(/✗ gh\s+gh 2\.60\.0, not logged in/)
@@ -273,7 +272,7 @@ describe('copying with c and C', () => {
     expect(copied[0]).toMatch(/^stages\.\w+ = (true|false)  \(not saved\)\n$/)
     expect(await press('C')).toContain('copied the stages settings')
     expect(copied[1].split('\n')[0]).toBe(copied[0].trimEnd())
-    expect(copied[1].trimEnd().split('\n').length).toBeGreaterThan(5)
+    expect(copied[1].trimEnd().split('\n').length).toBeGreaterThan(4)
     // In force: c and C both copy what reviewkit settings prints.
     await press('5', 'c')
     expect(JSON.parse(copied[2])).toEqual(JSON.parse(JSON.stringify(user)))

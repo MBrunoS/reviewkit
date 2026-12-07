@@ -17,7 +17,7 @@
  *                     closeout (stage finish)
  *   revert-check      the revert check, holding its lock; steps install, head
  *                     and reverted (its passes)
- *   mutation          Ultra's mutation check, inside the revert check
+ *   mutation          the mutation check, inside the revert check (removed with Ultra; older runs only)
  *   prepare           `prepare`; step install
  *   session           a headless stage session, launch to exit; step launch
  *                     is the launcher's own part, up to the agent's spawn

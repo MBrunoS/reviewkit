@@ -55,15 +55,6 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-1, 
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -72,15 +63,13 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-1, 
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {
@@ -409,7 +398,7 @@ $ reviewkit run start --uncommitted --staged --intent Save the task twice --stan
 exit 0
 --- stdout
 uncommitted changes (snapshot 9eb47ec941c9) → run uncommitted-9eb47ec941c9-1, workspace .review/uncommitted-9eb47ec941c9/runs/1
-  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep)
   Review level: standard (--standard override (automatic: lite, 1 change region in 1 file, 2 non-trivial lines))
   Snapshot of staged changes on 79ed5031b4a1: 9eb47ec941c9c24b34b47760437433d1b76a84eb. Later edits don't change this review. No revert check.
   Explanation: inline (Standard runs explain inline, before plan)
@@ -463,15 +452,6 @@ uncommitted changes (snapshot 9eb47ec941c9) → run uncommitted-9eb47ec941c9-1, 
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -480,15 +460,13 @@ uncommitted changes (snapshot 9eb47ec941c9) → run uncommitted-9eb47ec941c9-1, 
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {
@@ -524,7 +502,7 @@ plan: pending
 explain: pending
 audit: pending
 execute: skipped (no "Running the app" section in .reviewkit/project.md)
-nearby: skipped (Standard: runs at Deep and Ultra)
+nearby: skipped (Standard: runs at Deep)
 report: pending
 handoff: pending
 finish: pending
@@ -885,15 +863,6 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-2, 
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -902,15 +871,13 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-2, 
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {

@@ -11,7 +11,6 @@ import { isDeepStrictEqual } from 'node:util'
 import { readFileSync, readlinkSync } from 'node:fs'
 import { countsAsReview, profileOf, reviewHistorySql } from './profiles'
 import type { Scope } from './scope'
-import { enabledLenses } from './ultra-lenses'
 import { describeTarget, isPrTarget, prKey } from './target'
 import { AFTER, refusal, runId, type Stage, type StageAction } from './runs'
 import { allRows, now, transaction, type Db } from './db'
@@ -330,12 +329,6 @@ export function startRun(
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
       start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null,
       start.waitingFor ? WAIT_REASONS[start.waitingFor] ?? null : null, start.waitingFor ? createdAt : null, process.pid, localPidScope()) as { key: number }
-    if (profileOf(start).additions && start.config?.stages.secondExplain && !start.skip['second-explain']) {
-      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'second-explain', 'pending')").run(key)
-    }
-    if (enabledLenses(start).length && !start.skip.lenses) {
-      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'lenses', 'pending')").run(key)
-    }
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now())
     }
@@ -408,9 +401,9 @@ const WAIT_REASONS: Partial<Record<WaitingFor, string>> = { confirmation: 'confi
 export const HEADLESS_DRAFT_WAIT = 'the headless draft is ready to finish'
 
 
-/** Published headless drafts can show finish as ready after the coordinator is released. A level that always confirms waits for that confirmation too. */
+/** Published headless drafts can show finish as ready after the coordinator is released. */
 export function coordinatorWait(run: Run): Run['waitingFor'] {
-  if (run.coordinatorSession || (profileOf(run).alwaysConfirms && run.waitingFor === 'confirmation')) return run.waitingFor
+  if (run.coordinatorSession) return run.waitingFor
 }
 
 export function assertCoordinator(run: Run, session?: string): void {

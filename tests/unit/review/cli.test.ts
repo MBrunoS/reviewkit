@@ -217,7 +217,7 @@ describe('the bundled CLI', () => {
     const at = headings.map((heading) => help.indexOf(`\n${heading}`))
     for (const [i, heading] of headings.entries()) expect(at[i], heading).toBeGreaterThan(0)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
-    for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--ultra', '--qa', '--full', '--join', '--replace', '--replace-run', '--host']) {
+    for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--qa', '--full', '--join', '--replace', '--replace-run', '--host']) {
       expect(help.split('\n').slice(2).join('\n'), option).toContain(option)
     }
     expect(help).toContain('docs/choosing-a-review.md')
@@ -3011,54 +3011,6 @@ esac`)
     expect(broken.stderr).toContain('The report copies these as written, so they can cause it: plan.md\'s "## Needs Deep" line "Retry timing behind P3"')
   })
 
-  it('verifies all independently attributable Ultra finding categories on the stronger pinned model', () => {
-    const head = taskCommit(12)
-    const { id } = seed({
-      base: head, head, level: 'ultra',
-      config: {
-        schema: 1, version: '0.2.0', host: 'codex', diffBytes: 1, subagents: true,
-        stages: { ...DEFAULT_SETTINGS.stages, strongVerifier: true }, models: DEFAULT_SETTINGS.models,
-      },
-    })
-    intent(id)
-    const categories = ['Blocker', 'Test improvement', 'Follow-up', 'Should fix']
-    const saved = categories.map((category, index) =>
-      JSON.parse(addFinding(id, { ...finding, category, rule: `Ultra verification marker ${index}` }).stdout))
-    const prose = (allOverlap = false) => JSON.stringify({
-      summary: summary(sourceLink(head, 12), 12),
-      details: Object.fromEntries(saved.map((f, index) => [
-        f.findingId, { ...details, sourceModels: allOverlap || index === 3 ? ['gpt-6.2-sol'] : ['gpt-6.1-sol'] },
-      ])),
-    })
-    write(id, 'report-prose.json', prose())
-    expect(invoke(['settings', 'set', '--json'], '{"subagents":false,"stages":{"strongVerifier":false}}').status).toBe(0)
-    const input = run('report', id, '--verification-input', '--host', 'codex')
-    expect(input.status, input.stderr).toBe(0)
-    const batch = JSON.parse(input.stdout)
-    expect(batch).toMatchObject({
-      model: 'gpt-6.2-sol', scope: 'all', excluded: { unknownAttribution: 0, modelOverlap: 1 },
-    })
-    expect(batch.candidates.map((candidate: { category: string }) => candidate.category)).toEqual(categories.slice(0, 3))
-    expect(batch.candidates[0]).toMatchObject({ evidenceKind: 'proof', code: '  return  save(task)' })
-    const decisions = batch.candidates.map(({ findingId, fingerprint }: { findingId: string; fingerprint: string }) =>
-      ({ findingId, fingerprint, outcome: 'confirmed', reason: 'The pinned source supports the finding.' }))
-    write(id, 'verification.json', JSON.stringify({ model: 'gpt-6-luna', decisions }))
-    expect(run('report', id).stderr).toContain('pinned stronger verifier model')
-    write(id, 'verification.json', JSON.stringify({ model: batch.model, decisions }))
-    step('report', id)
-    step('check', 'review', id)
-    const review = JSON.parse(artifact(id, 'review.json'))
-    expect(review.verification).toMatchObject({ checked: 3, model: batch.model, scope: 'all' })
-    expect(review.verdict.counts.Blocker).toBe(1)
-    expect(artifact(id, 'report.md')).toContain('Stronger verification: 3/4 findings checked on gpt-6.2-sol')
-    rmSync(join(repo, '.review', 'pr-7', 'runs', id.split('-')[1], 'verification.json'))
-    write(id, 'report-prose.json', prose(true))
-    step('report', id)
-    expect(JSON.parse(artifact(id, 'review.json')).verification).toMatchObject({
-      model: null, checked: 0, excluded: { unknownAttribution: 0, modelOverlap: 4 },
-    })
-    expect(artifact(id, 'report.md')).toContain('Stronger verification: skipped (no finding had an independent stronger model)')
-  })
 
   it('verifies with the settings the run saved at start, and an older run with the current settings', () => {
     const head = taskCommit(12)
@@ -3501,7 +3453,8 @@ esac`)
       ...review, findings: review.findings.map((f: object) => ({ ...f, sourceStages: ['handoff'] })),
     }))
     expect(run('check', 'review', 'bad-stage.json').status).not.toBe(0)
-    expect(reviewSchema.$defs.finding.properties.sourceStages.items.enum).toEqual([...FINDING_STAGES])
+    // The schema also takes lenses, a stage of the removed Ultra level, so older reviews still check.
+    expect(reviewSchema.$defs.finding.properties.sourceStages.items.enum.filter((s: string) => s !== 'lenses')).toEqual([...FINDING_STAGES])
   })
 
   it('says when verification never ran and still counts unattributed claims', () => {
@@ -4700,7 +4653,7 @@ describe('a Lite review, through the bundle', () => {
     expect(json(run('finding', 'status', '7-2', '--json'))).toMatchObject({ findings: [{ findingId: earlier.findingId, status: 'still there' }], resolved: [] })
   })
 
-  it('takes --quick as Lite with a note, and names Ultra when a risk path selects Deep', () => {
+  it('takes --quick as Lite with a note, and picks Deep for a risk path', () => {
     taskCommit(10)
     const setPr = mockPr()
     const head = taskCommit(12)
@@ -4709,7 +4662,7 @@ describe('a Lite review, through the bundle', () => {
     expect(quick.status, quick.stderr).toBe(0)
     expect(quick.stderr).toContain('--quick is deprecated and now runs a Lite review; use --lite.')
     expect(quick.stdout).toContain('Review level: lite (--lite override')
-    expect(run('run', 'start', '7', '--lite', '--deep', '--replace').stderr).toContain('choose one of --lite, --standard, --deep, --ultra')
+    expect(run('run', 'start', '7', '--lite', '--deep', '--replace').stderr).toContain('choose one of --lite, --standard, --deep')
 
     mkdirSync(join(repo, 'src', 'auth'), { recursive: true })
     writeFileSync(join(repo, 'src', 'auth', 'session.ts'), 'export const session = 1\n')
@@ -4719,35 +4672,7 @@ describe('a Lite review, through the bundle', () => {
     const deep = run('run', 'start', '7', '--replace')
     expect(deep.status, deep.stderr).toBe(0)
     expect(deep.stdout).toContain('Review level: deep (risk path src/auth/session.ts; 2 change regions in 2 files, 1 non-trivial line)')
-    expect(deep.stdout).toContain('Ultra is available with --ultra')
-    const settings = (mutation: boolean) => invoke(['settings', 'set', '--json'], JSON.stringify({ stages: { mutation, secondExplain: mutation } }))
-    expect(settings(true).status).toBe(0)
-    const ultra = run('run', 'start', '7', '--ultra', '--replace')
-    expect(ultra.status, ultra.stderr).toBe(0)
-    expect(ultra.stdout).toContain('Review level: ultra (--ultra override (automatic: deep, risk path src/auth/session.ts; 2 change regions in 2 files, 1 non-trivial line))')
-    expect(ultra.stdout).not.toContain('Ultra is available')
-    expect(ultra.stdout).toMatch(/Confirmation required: Ultra always requires confirmation\. Lite estimate: ~/)
-    expect(ultra.stdout).toContain('Mutation check: enabled.')
-    expect(ultra.stdout).toContain('Second explainer: enabled with a distinct model.')
-    expect(settings(false).status).toBe(0)
-
-    const id = '7-3'
-    expect(JSON.parse(run('status', id, '--json').stdout).runs[0]).toMatchObject({
-      activity: 'waiting', waitingFor: 'confirmation', next: { ready: [] }, mutationCheck: { run: true },
-      stages: expect.arrayContaining([expect.objectContaining({ stage: 'second-explain', state: 'pending' })]),
-    })
-    expect(JSON.parse(run('next', id, '--json').stdout)).toMatchObject({ waitingFor: 'confirmation', ready: [] })
-    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'waiting', waitingFor: 'confirmation', ready: [] })
-    const premature = run('stage', 'begin', id, 'explain')
-    expect(premature.status).toBe(1)
-    expect(premature.stderr).toContain('waiting for confirmation')
-    const prematureCheck = run('revert-check', id)
-    expect(prematureCheck.status).toBe(1)
-    expect(prematureCheck.stderr).toContain('awaiting Ultra confirmation')
-
-    // Nothing gives the confirmation until #161 (#158): it can only be cancelled.
-    step('run', 'cancel', id)
-    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'abandoned', disposition: 'cancelled' })
+    expect(deep.stdout).not.toContain('--ultra')
   })
 })
 
@@ -4765,110 +4690,8 @@ describe('work and submit, through the bundle', () => {
   const stageOf = (id: string, stage: string) =>
     JSON.parse(run('status', id, '--json').stdout).runs[0].stages.find((s: { stage: string }) => s.stage === stage)
 
-  it('refuses a submit for a second explainer the run did not schedule', () => {
-    const r = seed({ level: 'standard' })
-    meta(r)
-    const result = submit(r.id, 'second-explain', 'unused', '--no-claim')
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('reviewkit submit refused: second-explain is skipped')
-    expect(result.stderr).not.toContain('TypeError')
-  })
 
-  it('runs only the pinned Ultra lenses and reports them once completed', () => {
-    const head = taskCommit(1)
-    const r = seed({
-      head, base: head, level: 'ultra', skip: { explain: 'fixture', audit: 'fixture', execute: 'fixture', nearby: 'fixture', handoff: 'fixture' },
-      config: {
-        schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true,
-        stages: { ...DEFAULT_SETTINGS.stages, securityLens: true, migrationsLens: true }, models: DEFAULT_SETTINGS.models,
-      },
-    })
-    meta(r)
-    intent(r.id)
-    expect(invoke(['settings', 'set', '--json'], JSON.stringify({
-      stages: { securityLens: false, dataLens: true, migrationsLens: false },
-    })).status).toBe(0)
-    expect(work(r.id, '--stage', 'report').stderr).toContain('needs plan, lenses done or skipped first')
-    const plan = json(work(r.id))
-    expect(plan.began).toBe('plan')
-    write(r.id, 'plan.md', 'Plan')
-    const lenses = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
-    expect(lenses).toMatchObject({ began: 'lenses', spec: { lenses: ['Security', 'Migrations'], output: { files: ['lenses.md'] } } })
 
-    write(r.id, 'lenses.md', '## Data\nOut of scope.\n')
-    expect(submit(r.id, 'lenses', lenses.attempt, '--no-claim').stderr).toContain('Security, Migrations')
-    write(r.id, 'lenses.md', '## Security\nNo concern.\n\n## Migrations\n\n')
-    expect(submit(r.id, 'lenses', lenses.attempt, '--no-claim').stderr).toContain('scope note under "## Migrations"')
-    expect(stageOf(r.id, 'lenses').state).toBe('running')
-    write(r.id, 'lenses.md', '## Security\nNo changed access boundary.\n\n## Migrations\nNo migration change.\n')
-    const report = json(submit(r.id, 'lenses', lenses.attempt, '--model', 'opus', '--host', 'claude'))
-    expect(report.began).toBe('report')
-    expect(report.spec.inputs.some((file: string) => file.endsWith('/lenses.md'))).toBe(true)
-    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 1), 1) }))
-    step('report', r.id)
-    expect(artifact(r.id, 'report.md')).toContain('Ultra lenses: Security, Migrations')
-  })
-
-  it('runs an independent second explainer on Ultra and renders its questions outside the verdict', () => {
-    const head = taskCommit(1)
-    const r = seed({
-      head, base: head, level: 'ultra', skip: { execute: 'fixture', nearby: 'fixture', handoff: 'fixture' },
-      config: {
-        schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true,
-        stages: { ...DEFAULT_SETTINGS.stages, secondExplain: true }, models: DEFAULT_SETTINGS.models,
-      },
-    })
-    meta(r)
-    intent(r.id)
-    expect(invoke(['settings', 'set', '--json'], JSON.stringify({
-      subagents: false, stages: { secondExplain: false }, models: { claude: { explain: 'opus', explainDeep: 'sonnet' } },
-    })).status).toBe(0)
-    const primary = json(work(r.id))
-    expect(primary).toMatchObject({ began: 'explain', spec: { execution: { mode: 'subagent', model: 'opus' } } })
-    expect(primary.ready).not.toContain('second-explain')
-    write(r.id, 'explain.md', '## What the diff does\nSaves a task.\n')
-    const second = json(submit(r.id, 'explain', primary.attempt, '--model', 'claude-opus-4-5', '--host', 'claude'))
-    expect(second).toMatchObject({ began: 'second-explain', spec: {
-      execution: { mode: 'subagent', model: 'sonnet' }, previousRun: null, previousWorkspace: null,
-      output: { files: ['second-explain.md'] },
-    } })
-    expect(second.spec).not.toHaveProperty('evidence')
-    expect(second.spec).not.toHaveProperty('baselineFindings')
-    expect(second.spec.inputs.map((input: string) => input.split('/').at(-1))).not.toContain('explain.md')
-    expect(stageOf(r.id, 'second-explain').state).toBe('running')
-    write(r.id, 'second-explain.md', '## What the diff does\nSaves a task after a retry.\n')
-    expect(submit(r.id, 'second-explain', second.attempt, '--model', 'opus', '--no-claim').stderr).toContain('pinned alternate model')
-    expect(submit(r.id, 'second-explain', second.attempt, '--no-claim').stderr).toContain('pinned alternate model')
-    expect(stageOf(r.id, 'second-explain').state).toBe('running')
-    expect(json(submit(r.id, 'second-explain', second.attempt, '--model', 'claude-sonnet-4-5', '--no-claim')).submitted).toBe('second-explain')
-    expect(artifact(r.id, 'explain.md')).toBe('## What the diff does\nSaves a task.\n')
-
-    const prose = { summary: summary(sourceLink(head, 1), 1) }
-    write(r.id, 'report-prose.json', JSON.stringify(prose))
-    expect(run('report', r.id).stderr).toContain('supply explainerDisagreements')
-    const question = 'Does saving retry after a timeout or return immediately?'
-    write(r.id, 'report-prose.json', JSON.stringify({ ...prose, explainerDisagreements: [question] }))
-    step('report', r.id)
-    expect(artifact(r.id, 'report.md')).toContain('Second explainer: ran on claude-sonnet-4-5')
-    expect(artifact(r.id, 'report.md')).toContain(`## Explainer disagreements\n- ${question}`)
-    expect(JSON.parse(artifact(r.id, 'review.json'))).toMatchObject({ verdict: { blocking: false }, findings: [] })
-  })
-
-  it.each([undefined, 'claude-sonnet-4-5'])('skips the second explainer after an unproven or overlapping primary model (%s)', (model) => {
-    const r = seed({
-      level: 'ultra', config: {
-        schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true,
-        stages: { ...DEFAULT_SETTINGS.stages, secondExplain: true }, models: DEFAULT_SETTINGS.models,
-      },
-    })
-    meta(r)
-    const primary = json(work(r.id))
-    write(r.id, 'explain.md', '## What the diff does\nSaves a task.\n')
-    expect(json(submit(r.id, 'explain', primary.attempt, '--host', 'claude', ...(model ? ['--model', model] : []))).began).toBe('plan')
-    expect(stageOf(r.id, 'second-explain')).toMatchObject({
-      state: 'skipped', reason: model ? 'the primary actually used the alternate model' : 'the primary explanation has no recorded model',
-    })
-  })
 
   it("skips a Standard run's execute when the audit lists no untested high-risk case, and runs it otherwise", () => {
     const go = (level: string, audit: string) => {
@@ -5465,29 +5288,6 @@ describe('work and submit: races, stale workers and setup', () => {
   })
 })
 
-it('summarizes only a pinned mutation result in the Ultra report header', () => {
-  const head = taskCommit(1)
-  const base = 'b'.repeat(40)
-  const { id } = seed({
-    head, base, level: 'ultra',
-    config: {
-      schema: 1, version: '0.2.0', host: 'codex', diffBytes: 1, subagents: true,
-      stages: { ...DEFAULT_SETTINGS.stages, mutation: true }, models: DEFAULT_SETTINGS.models,
-    },
-  })
-  intent(id)
-  write(id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 1), 1) }))
-  const result = {
-    base, head, applicable: true, ran: 2, skippedByCap: 3, skippedByTime: 1,
-    verdicts: [{ verdict: 'survived' }, { verdict: 'timed-out' }],
-  }
-  write(id, 'mutation-check.json', JSON.stringify(result))
-  step('report', id)
-  expect(artifact(id, 'report.md')).toContain('Mutation check: 2 ran, 1 survived, 3 skipped by count limit, 1 skipped by time limit')
-  write(id, 'mutation-check.json', JSON.stringify({ ...result, head: base }))
-  step('report', id)
-  expect(artifact(id, 'report.md')).toContain('Mutation check: results unavailable')
-})
 
 describe('reviewer focus and manual testing (#114)', () => {
   const manualCheck = {

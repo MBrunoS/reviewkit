@@ -66,7 +66,7 @@ const flag = { type: 'boolean' } as const
 const value = { type: 'string' } as const
 const values = { type: 'string', multiple: true } as const
 /** Level overrides. `--quick` stays one release as a deprecated alias for `--lite`, and no help mentions it. */
-const levelFlags = { lite: flag, standard: flag, deep: flag, ultra: flag, quick: flag } as const
+const levelFlags = { lite: flag, standard: flag, deep: flag, quick: flag } as const
 
 /** `reviewkit help`'s one row for ending a run: cancel it, or finish a delivered one. */
 const END_ROW: HelpRow = { name: 'run cancel|finish', summary: 'cancel a run and keep its work, or finish a delivered one that needs nothing' }
@@ -75,7 +75,7 @@ const RUN_ROW: HelpRow = { name: 'run start|drive', summary: 'set up a review of
 
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
-    usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep|--ultra] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…`,
+    usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…`,
     summary: 'set up a review of a PR, a commit, a range or uncommitted work; run drive runs it',
     audience: 'user',
     row: RUN_ROW,
@@ -91,7 +91,7 @@ export const RUN_COMMANDS: Record<string, Command> = {
       '  --exclude <glob>…             leave matching files out of the review',
       '',
       'Level (at most one; with none, the change\'s size and risk pick it, never Ultra):',
-      '  --lite | --standard | --deep | --ultra',
+      '  --lite | --standard | --deep',
       '',
       'Purpose (with none, a code review):',
       `  ${`--${TESTING_FLAG}`.padEnd(30)}test the change (QA mode) instead of reviewing its code`,
@@ -184,14 +184,14 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     subcommands: RUN_COMMANDS,
   },
   review: {
-    usage: 'review <pr> --headless [--host claude|codex] [--lite|--standard|--deep|--ultra] [--full] [--head <sha> | --resume <run>] [--json]',
+    usage: 'review <pr> --headless [--host claude|codex] [--lite|--standard|--deep] [--full] [--head <sha> | --resume <run>] [--json]',
     summary: 'review a PR without a session (scripts, cron, CI); saves an advisory draft',
     audience: 'user',
     options: { headless: flag, host: value, ...levelFlags, full: flag, head: value, resume: value, json: flag },
     load: () => import('./headless'),
   },
   watch: {
-    usage: 'watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep|--ultra] [--full]',
+    usage: 'watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep] [--full]',
     summary: 'review new heads of open PRs that match a label or author',
     audience: 'user',
     options: { label: value, author: value, host: value, ...levelFlags, full: flag },
@@ -295,12 +295,12 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
       audience: 'agent',
     },
     'revert-check --base': {
-      usage: 'revert-check [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]',
+      usage: 'revert-check [--base <rev>] [--head <rev>] [--keep] [--database-url <url>]',
       summary: 'do the tests fail with the source between two commits reverted?',
       audience: 'user',
     },
   }, {
-    options: { base: value, head: value, mutation: flag, keep: flag, rerun: flag, 'database-url': value },
+    options: { base: value, head: value, keep: flag, rerun: flag, 'database-url': value },
     load: () => import('./revert-check'),
   }),
   export: {
@@ -552,8 +552,6 @@ function commandHelp(command: Command | CommandGroup | Form): string {
 const INTERNAL: Record<string, (json: string) => void | Promise<void>> = {
   /** The start wizard's preview (start-preview.ts), from the TUI bundle, which exports it. */
   'preview-start': async (json) => (await loadTui()).previewChild(json),
-  /** One mutation check test run, under its deadline (mutation-check.ts). */
-  'timed-run': async (json) => (await import('./mutation-check')).timedRun(json),
 }
 
 async function run(argv: string[]): Promise<void> {

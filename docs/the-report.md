@@ -27,7 +27,6 @@ Independent verification: 2 checked, 1 refuted
 - **Plan, Tests, Executed, Not run here**: what was planned, what the PR's tests prove, what was probed on a running app, and what nothing here could run.
 - **Removed behaviour**: removed behaviour nothing fully replaces. Each is also a finding.
 - **Independent verification**: claims the verifier confirmed or refuted. A refuted claim moves to **Also noted** as disputed and leaves the verdict. `not run` says why (verification or subagents off, or no result recorded).
-- **Stronger verification**, **Second explainer**, **Ultra lenses**: Ultra's optional stages. A second explainer's disagreements become reviewer questions; they don't change counts or the verdict.
 - **Excluded from verification**: claims skipped because the producer was unknown or the selected verifier also produced it.
 - **Skipped**: stages that didn't run, and why (including the review budget). At Standard, nearby is always skipped and execute is skipped when no untested high-risk case is left.
 - **Standard review** / **Deep suggested**: Standard covers removed behaviour, stated claims and diff signals, not every hunk. Deep is suggested, with `--deep`, after a Blocker, unreplaced removed behaviour, or a risk a stage listed under `## Needs Deep`.

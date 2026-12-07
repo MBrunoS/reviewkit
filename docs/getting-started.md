@@ -98,7 +98,7 @@ reviewkit watch --label agent-review --author 'my-agent[bot]' --host codex
 
 - `review --headless` reviews one PR and saves a draft `report.md` and `review.json`. It runs no tests, no app and no hand-off. A person still finishes it.
 - `watch` makes one pass over open PRs whose label **or** author matches, reviews each new head once, and exits, so you can run it from cron.
-- `--host claude|codex` picks the agent (default: Claude Code if it's on PATH). Both take `--lite`, `--standard`, `--deep`, `--ultra` and `--full`; `review` also takes `--head <sha>` to require a given PR head and `--json`.
+- `--host claude|codex` picks the agent (default: Claude Code if it's on PATH). Both take `--lite`, `--standard`, `--deep` and `--full`; `review` also takes `--head <sha>` to require a given PR head and `--json`.
 - A new head of a PR a person has already finished reviewing gets an incremental review. Unconfirmed headless drafts are never the baseline.
 - In CI and with `watch`, an API key is required ([Who pays](../README.md#who-pays-for-a-review)).
 

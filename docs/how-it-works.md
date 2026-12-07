@@ -39,11 +39,10 @@ Routing then picks a level:
 - **Deep:** a risk path, or breadth: at least 16 changes in more than one file or workspace unit.
 - **Lite:** up to 3 changes and at most 60 non-trivial changed lines, in at most one workspace unit, with no risk or shared path.
 - **Standard:** everything else, including a rewrite of one file or one large new file.
-- **Ultra:** never selected automatically.
 
 The routing reason names the signals, for example ``2 change regions in 1 file, 14 non-trivial lines``. Workspace units ignore tests, docs, generated and excluded files; edits outside a workspace's packages count as a separate root unit.
 
-Override with `--lite`, `--standard`, `--deep` or `--ultra` (at most one); the run records the override.
+Override with `--lite`, `--standard` or `--deep` (at most one); the run records the override.
 
 **Built-in risk paths** (a path segment or file-name part):
 
@@ -63,11 +62,10 @@ Override with `--lite`, `--standard`, `--deep` or `--ultra` (at most one); the r
 | **Lite** | One pass in the host agent (`review-lite`) over the scripted context. No plan, explain, audit, revert check, verification, nearby, execute or hand-off. Same categories and proof rule; the header says what was left out and suggests `--standard` when signals look risky |
 | **Standard** | Blind plan (at most 10 cases, High first), audit with the revert check, the claims check, and the report. Explain is **targeted** and inline: what the diff does, then removed behaviour, claims, flagged signals and dependent packages. No nearby. Execute only for an untested high-risk case when the app can run. The verifier checks only demoted Blockers. Stages write wider risks under `## Needs Deep` instead of chasing them ([Budgets](budgets.md)) |
 | **Deep** | The full workflow: per-hunk explain with the stronger explainer, nearby search, execute for every untested high-risk case the settings allow, and verification of every code-backed Should fix. Explain and nearby run in subagents |
-| **Ultra** | Deep's workflow with its own budget and history, an estimate and confirmation first, and switchable [Ultra additions](configuration.md#your-settings). When a risk path selects Deep, `run start` mentions Ultra |
 
 Every level writes `report.md` and a valid `review.json` (`level`, and `coverage.skipped` for stages not run), and finishes the same way.
 
-**Estimate.** Before starting, the coordinator shows the estimated input tokens against your usual review at that level. It always asks for confirmation at Ultra; at other levels only when the review looks unusual (twice your usual, or a diff of 200 KB or more before any history exists). How the estimate is built: [Compare review runs](review-comparison.md#estimate-against-actual).
+**Estimate.** Before starting, the coordinator shows the estimated input tokens against your usual review at that level. It asks for confirmation only when the review looks unusual (twice your usual, or a diff of 200 KB or more before any history exists). How the estimate is built: [Compare review runs](review-comparison.md#estimate-against-actual).
 
 **Incremental reviews.** Reviewing a PR again after new commits is incremental: it reviews from the last completed head and updates the saved findings, carrying forward those the new commits don't touch. It routes on the new commits alone. It falls back to a full review when the previous head isn't an ancestor or the merge base changed. With no new commits nothing starts, and the CLI says where the fixes are (local commits to review with `--range`, or uncommitted changes for `--uncommitted`). `--full`, or a level flag at an already-reviewed head, reviews the whole PR again. Headless reviews and `watch` build only on reviews a person finished.
 
@@ -75,7 +73,7 @@ To measure a routing or model change, save `reviewkit status <run> --verbose --j
 
 ## The flow
 
-Deep and Ultra:
+Deep:
 
 ```
 context ─┬─ revert check (background) ──────────────┐
@@ -91,9 +89,9 @@ context ─┬─ revert check (background) ────────────
 ```
 
 - **Main session:** context, plan, audit, execute, the report and the hand-off share the coordinator's session, so the diff and code are read once. Standard runs explain there too, before plan.
-- **Background subagents (Deep and Ultra):** explain and nearby, each on its own model. The coordinator waits for them only before the report, without polling.
+- **Background subagents (Deep):** explain and nearby, each on its own model. The coordinator waits for them only before the report, without polling.
 - **Inline fallback:** with `subagents: false`, on headless Codex, or on a host that can't spawn one, explain and nearby run inline. The stage records why (`--inline-reason`), and status, the report header and `reviewkit check trace` show it.
-- **Headless Standard and Lite** start a fresh agent session per stage, in the order `work` claims them; explain and plan share one. Deep and Ultra stay one session. On Claude a `PreToolUse` hook (`reviewkit headless-guard`) refuses any Bash call that could write a file or run a second command; on Codex the `workspace-write` sandbox and `REVIEWKIT_HEADLESS_STAGE` limit what each session can do.
+- **Headless Standard and Lite** start a fresh agent session per stage, in the order `work` claims them; explain and plan share one. Deep stays one session. On Claude a `PreToolUse` hook (`reviewkit headless-guard`) refuses any Bash call that could write a file or run a second command; on Codex the `workspace-write` sandbox and `REVIEWKIT_HEADLESS_STAGE` limit what each session can do.
 - **The plan stays blind by ordering:** the PR's tests are first opened by the audit.
 
 `reviewkit work` skips execute at Standard unless the audit lists an untested high-risk case, and nearby at Deep when no stage reported a lead. Settings also turn optional stages and subagents on or off ([Configuration](configuration.md)). The report header lists every skipped stage and why.
@@ -105,11 +103,9 @@ context ─┬─ revert check (background) ────────────
 | Start the run (`reviewkit run start`) | What changed, and what does the PR claim? | the PR, linked issues, review comments, the diff | `intent.md`, `files.md`, `source.diff`, `tests.diff`, `signals.md`, `callers.md`, `comments.md`, `meta.json` |
 | Plan (`review-plan`) | What should be tested? | intent, source diff, signals, non-test source | `plan.md` |
 | Explain (`review-explain`) | What does the diff do, from the code alone? Then: what did it remove, and do the PR's claims hold? | source diff, signals, callers, source at head and base; then intent | `explain.md` |
-| Second explain (optional, Ultra) | What does a separate model see in the same change? | pinned source context | `second-explain.md` |
 | Nearby (`review-nearby`) | Which bugs near the change predate it, and are they filed? | leads from plan and explain, source at the merge base, GitHub issues | `nearby.md`, `issues/*.md` |
 | Audit (`review-audit`) | Do the PR's tests cover the plan, and fail without the change? | plan, `tests.diff`, the revert check | `audit.md` |
 | Execute (`review-execute`) | For high-risk cases no test proves, what does the real API answer? | audit | `execute.md`, `probes/` |
-| Lenses (optional, Ultra) | Do the enabled security, data or migration checks find a gap? | pinned source and review context | `lenses.md` |
 | Report (`review-report`) | Which findings should the reviewer act on? | stage results, cited code, review threads, the project's non-findings | `report.md`, `review.json` |
 | Hand-off (`review-handoff`) | What can only a person check, and how? | draft report, audit, execute | `checklist.md` |
 
@@ -137,7 +133,7 @@ Start a review with `/reviewkit:review <N>` (Claude Code plugin), `/review <N>` 
 | --- | --- | --- | --- |
 | Coordinator: context, plan, audit, execute, report, hand-off | your session's model | your session's model | one context, read once |
 | Explain | your session's model, inline (Standard); Opus (Deep) | your session's model, inline (Standard); `gpt-6.1-sol`, medium effort (Deep) | the slowest and subtlest stage |
-| Nearby (Deep and Ultra) | Haiku | `gpt-6-luna`, low effort | lookups at the merge base and `gh` searches |
+| Nearby (Deep) | Haiku | `gpt-6-luna`, low effort | lookups at the merge base and `gh` searches |
 | Finding verification | Haiku by default | `gpt-6-luna` by default, low effort | one batch of unproven claims and their cited code |
 
 The installer lets you pick other models or turn off subagents.

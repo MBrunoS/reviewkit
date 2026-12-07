@@ -4,7 +4,7 @@ import { pathRules } from './path-rules'
 import { REGION_CAP, type ChangeSignals } from './routing-signals'
 
 /** The levels a new review runs at. Each does different work, not only with a different model. */
-export const LEVELS = ['lite', 'standard', 'deep', 'ultra'] as const
+export const LEVELS = ['lite', 'standard', 'deep'] as const
 export type ReviewLevel = (typeof LEVELS)[number]
 /** Levels a recorded run may carry: Quick runs from before Lite stay as history. */
 export const STORED_LEVELS = [...LEVELS, 'quick'] as const
@@ -12,7 +12,7 @@ export type StoredLevel = (typeof STORED_LEVELS)[number]
 export const isStoredLevel = (level: string): level is StoredLevel => (STORED_LEVELS as readonly string[]).includes(level)
 
 /** The level flags `run start`, `review --headless` and `watch` accept. `--quick` is a deprecated alias for `--lite`. */
-export const LEVEL_FLAGS = ['lite', 'standard', 'deep', 'ultra', 'quick'] as const
+export const LEVEL_FLAGS = ['lite', 'standard', 'deep', 'quick'] as const
 export const QUICK_DEPRECATION = 'warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.'
 
 /**
@@ -26,9 +26,6 @@ export function levelOverride(values: Record<string, unknown>, warn: (message: s
   if (set[0] === 'quick') warn(QUICK_DEPRECATION)
   return { level: set[0] === 'quick' ? 'lite' : set[0] }
 }
-
-/** Said when routing picks Deep for a risk path. #62 owns what Ultra adds; keep this line in step with it. */
-export const ULTRA_HINT = 'Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.'
 
 /**
  * Built-in risk paths. The word `schema` inside a longer file name isn't one
@@ -102,7 +99,7 @@ export function signalsReason(signals: ChangeSignals, renames: RenameGroup[] = [
  *   A high count in one file alone isn't breadth, and REGION_CAP keeps it low.
  * - Lite: up to 3 changes and 60 non-trivial lines, in at most one
  *   workspace unit and no shared path.
- * - Standard: everything else. Ultra is never automatic.
+ * - Standard: everything else.
  *
  * `risk` is true when the automatic choice was Deep because of a risk path.
  * `paths` come from mechanicalChanges' riskPaths, so a file only a rename

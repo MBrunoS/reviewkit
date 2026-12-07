@@ -38,7 +38,7 @@ import { parseRunIdOf } from './target'
 import { addTokens, CLI, noTokens, RUN_ID, RUN_STEM, STAGE_NAMES, type LogEvent, type LogStream, type Tokens } from './logs'
 import { finishPrompt, HEADLESS_LAUNCH } from './log-reduce'
 
-export const STAGES = ['setup', 'plan', 'explain', 'second-explain', 'nearby', 'audit', 'execute', 'lenses', 'report', 'handoff', 'finish', 'other'] as const
+export const STAGES = ['setup', 'plan', 'explain', 'nearby', 'audit', 'execute', 'report', 'handoff', 'finish', 'other'] as const
 export type Stage = (typeof STAGES)[number]
 
 export interface UsageRow {

@@ -3,8 +3,7 @@
  * the TUI's doctor (scripts/tui/setup.ts), the start preview and the wizard's
  * run start (start-preview.ts), and run progress's token measurement
  * (source.ts). It lives in scripts/review/, not scripts/tui/, so CLI code can
- * import it without pulling Ink into dist/reviewkit.mjs (#148), as the
- * mutation check's timed test runs do (mutation-check.ts, timedRun). Each child
+ * import it without pulling Ink into dist/reviewkit.mjs (#148). Each child
  * waits on gh or git (proc.ts), and killing only the child would leave
  * that program running, reparented to init. So the child runs in its own
  * process group, and a stop signals the whole group: SIGTERM, then SIGKILL
@@ -177,7 +176,7 @@ export function runGroup(command: string, args: readonly string[], { cwd, env, s
 /**
  * Environment variables that tie a CLI command to a session or a headless
  * launcher. The wizard's run start, and the review screen's run cancel and finish, must not inherit them: with
- * REVIEWKIT_SESSION set (run start tells Ultra users to set it), the run would
+ * REVIEWKIT_SESSION set, the run would
  * belong to that session, and the agent asked to resume it would be refused.
  */
 export const SESSION_ENV = ['REVIEWKIT_SESSION', 'REVIEWKIT_HEADLESS_RUN', 'REVIEWKIT_HEADLESS_STAGE'] as const

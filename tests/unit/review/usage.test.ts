@@ -510,18 +510,6 @@ describe('summarize', () => {
     expect(s.sessions).toEqual({ claude: 2, codex: 0 })
   })
 
-  it('attributes the alternate worker independently of the primary explanation', () => {
-    const main = mainSession()
-    const primary = explainer()
-    const second = parseClaudeLog(jsonl([
-      prompt('PR number 7'),
-      reply(read('skills/review-second-explain/SKILL.md'), { in: 25 }),
-      reply('cat .review/pr-7/source.diff', { in: 26 }),
-    ]), 'main/subagents/agent-2.jsonl')
-    const summary = summarize([...main, ...primary, ...second], 7)!
-    expect(inputByStage(summary.rows)).toMatchObject({ explain: 63, 'second-explain': 51 })
-  })
-
   it('uses explicit stages even if the reviewer opens other stage skills early', () => {
     const streams = parseClaudeLog(jsonl([
       prompt('/review-pr 7'),

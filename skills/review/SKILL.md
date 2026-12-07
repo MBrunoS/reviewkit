@@ -1,7 +1,7 @@
 ---
 name: review
 description: Use when the user asks, in any words, to review or re-review a pull request with ReviewKit ("review PR 12", "I fixed it, review again"), or asks about ReviewKit's settings, a review's cost, or cleaning up reviews. Not for reviewing code the user hasn't asked to have reviewed, nor for a pasted ReviewKit run prompt ("ReviewKit run 42-3 …") or a review that already finished - the reviewkit skill discusses and acts on those.
-argument-hint: [<pr-number>] [--lite|--standard|--deep|--ultra] [--full] | settings | cost <pr> | cancel <run> | clean
+argument-hint: [<pr-number>] [--lite|--standard|--deep] [--full] | settings | cost <pr> | cancel <run> | clean
 ---
 
 # ReviewKit: $ARGUMENTS
@@ -18,7 +18,7 @@ People ask in their own words, and need not know any command or flag. Arguments,
 
 | The user says, for example | Do |
 | --- | --- |
-| "review PR 12", "I fixed it, review again", "go deeper", "just a quick look" | Run `reviewkit review 12 --headless`, adding `--lite`, `--standard`, `--deep` or `--ultra` when they asked for a depth, and `--full` for a review from scratch. It runs for minutes: run it in the background or with a timeout of 30 minutes or more, and ask for network and state access when the host sandboxes commands. When it ends, show what it printed, including the report path, and offer to discuss it with the reviewkit skill (`reviewkit guide agent`) |
+| "review PR 12", "I fixed it, review again", "go deeper", "just a quick look" | Run `reviewkit review 12 --headless`, adding `--lite`, `--standard` or `--deep` when they asked for a depth, and `--full` for a review from scratch. It runs for minutes: run it in the background or with a timeout of 30 minutes or more, and ask for network and state access when the host sandboxes commands. When it ends, show what it printed, including the report path, and offer to discuss it with the reviewkit skill (`reviewkit guide agent`) |
 | "review this branch", "review my changes", "review commit abc", "QA this PR" | A session can't run reviews of a commit, a range or uncommitted work, and nothing runs QA yet. Say so in one line: in a terminal, the person runs `reviewkit run start --commit <rev>` (or `--range`, `--uncommitted`), then the `reviewkit run drive <run>` it prints, which runs the review with their own Claude Code or Codex. Offer a review of the branch's PR if it has one |
 | A finished or delivered review: "why is this a problem?", "post it", "I did the checks", "finish the review" | The reviewkit skill's: run `reviewkit guide agent` and follow it |
 | "how much did that cost", "tokens", "settings", "stop the review", "clean up the reviews" | Read `references/utilities.md` and follow it |

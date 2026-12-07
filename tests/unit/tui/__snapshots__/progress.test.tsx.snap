@@ -14,7 +14,7 @@ exports[`run progress at 60×20 > adds the report's tabs once the run finishes, 
     ✓ Explain     30s
     ✓ Audit       30s
     - Execute          off
-    - Nearby           Standard: runs at Deep and Ultra
+    - Nearby           Standard: runs at Deep
     ✓ Report      30s
     - Handoff          off
     ✓ Finish       5s
@@ -37,7 +37,7 @@ exports[`run progress at 60×20 > draws each stage state: pending, running, done
     ✓ Explain  1m 41s
     ▶ Audit        3s
     · Execute          after audit · only for an untested…
-    - Nearby           Standard: runs at Deep and Ultra
+    - Nearby           Standard: runs at Deep
     · Report           after audit, execute
     · Handoff          after report
     · Finish           after report, handoff
@@ -60,7 +60,7 @@ exports[`run progress at 60×20 > draws each stage state: pending, running, done
     ✓ Explain  1m 41s
     ✗ Audit       33s  audit.md was not written: the work…
     · Execute          after audit · only for an untested…
-    - Nearby           Standard: runs at Deep and Ultra
+    - Nearby           Standard: runs at Deep
     · Report           after audit, execute
     · Handoff          after report
     · Finish           after report, handoff
@@ -83,7 +83,7 @@ exports[`run progress at 60×20 > draws each stage state: pending, running, done
     ▶ Explain  1m 01s
     · Audit            after plan
     · Execute          after plan, audit · only for an un…
-    - Nearby           Standard: runs at Deep and Ultra
+    - Nearby           Standard: runs at Deep
     · Report           after plan, explain, audit, execute
     · Handoff          after report
     · Finish           after report, handoff
@@ -129,7 +129,7 @@ exports[`run progress at 100×30 > adds the report's tabs once the run finishes,
     │    ✓ Explain done        30s
     │    ✓ Audit   done        30s
     │    - Execute skipped                   off
-    │    - Nearby  skipped                   Standard: runs at Deep and Ultra
+    │    - Nearby  skipped                   Standard: runs at Deep
     │    ✓ Report  done        30s
     │    - Handoff skipped                   off
     │    ✓ Finish  done         5s
@@ -162,7 +162,7 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
     │    ✓ Explain done     1m 41s
     │    ▶ Audit   running      3s
     │    · Execute pending                   after audit · only for an untested high-risk case
-    │    - Nearby  skipped                   Standard: runs at Deep and Ultra
+    │    - Nearby  skipped                   Standard: runs at Deep
     │    · Report  pending                   after audit, execute
     │    · Handoff pending                   after report
     │    · Finish  pending                   after report, handoff
@@ -195,7 +195,7 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
     │    ✓ Explain done     1m 41s
     │    ✗ Audit   failed      33s           audit.md was not written: the worker stopped
     │    · Execute pending                   after audit · only for an untested high-risk case
-    │    - Nearby  skipped                   Standard: runs at Deep and Ultra
+    │    - Nearby  skipped                   Standard: runs at Deep
     │    · Report  pending                   after audit, execute
     │    · Handoff pending                   after report
     │    · Finish  pending                   after report, handoff
@@ -228,7 +228,7 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
     │    ▶ Explain running  1m 01s
     │    · Audit   pending                   after plan
     │    · Execute pending                   after plan, audit · only for an untested high-risk c…
-    │    - Nearby  skipped                   Standard: runs at Deep and Ultra
+    │    - Nearby  skipped                   Standard: runs at Deep
     │    · Report  pending                   after plan, explain, audit, execute
     │    · Handoff pending                   after report
     │    · Finish  pending                   after report, handoff

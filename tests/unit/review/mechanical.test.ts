@@ -245,7 +245,7 @@ describe('mechanical renames (#76)', () => {
   it('lets level overrides win, with the rename in the automatic reason', () => {
     const diff = diffOf(rename(files(20)))
     const result = mechanicalChanges(diff, pathsOf(diff))
-    for (const level of ['lite', 'standard', 'deep', 'ultra'] as const) {
+    for (const level of ['lite', 'standard', 'deep'] as const) {
       expect(chooseDepth(changeSignals(result), result.riskPaths, [], level, result.groups)).toEqual({
         level, reason: `--${level} override (automatic: lite, mechanical rename \`fooBar → fooBaz\` in 20 places; no other changes)`, risk: false,
       })

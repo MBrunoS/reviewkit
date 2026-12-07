@@ -15,7 +15,7 @@ It is not a service, a CI check or a bot. It runs in your own Claude Code or Cod
 | Path | What it is |
 | --- | --- |
 | `skills/review/SKILL.md` | The plugin entry point: starts a review with `reviewkit review <N> --headless`, hands a finished review to the `reviewkit` skill, runs the utilities |
-| `skills/review/references/headless.md` | What the headless launcher's sessions follow: the `work`/`submit` loop (Deep, Ultra) or one stage per session (Lite, Standard) |
+| `skills/review/references/headless.md` | What the headless launcher's sessions follow: the `work`/`submit` loop (Deep) or one stage per session (Lite, Standard) |
 | `skills/review-report/` | Report consolidation. Closeout has no skill: `run finish` and delivery do it |
 | `skills/review-pr/categories.md` | Finding categories, the evidence bar, comment format. Read by every stage that writes findings |
 | `skills/review-pr/finding-examples.md` | Worked examples and caps, read only by the report and Lite |
@@ -43,7 +43,7 @@ Skills call `reviewkit` by name, not by path: the coordinator puts its installat
 
 | Command | Script | What it does |
 | --- | --- | --- |
-| `reviewkit run start [<N> \| --commit <rev> \| --range <base>..<head> \| --uncommitted [--staged] [--intent <line>]] [--lite\|--standard\|--deep\|--ultra] [--qa] [--full] [--join\|--replace\|--replace-run <run>] [--post] [--host claude\|codex] [--exclude <glob>]…` | `run-start.ts` | Sets up a run for a PR, commit, range or uncommitted work: fetches or pins the target under `refs/review/`, records the run and writes its inputs. With no target: the branch's open PR, else uncommitted work, else the branch's commits. A PR with a finished review gets an incremental review unless `--full`. Also settles unfinished runs ([Delivered runs](#delivered-runs-finish-wait-or-expire)), cleans closed PRs' workspaces and applies retention. `--post` adds posting as a task for later |
+| `reviewkit run start [<N> \| --commit <rev> \| --range <base>..<head> \| --uncommitted [--staged] [--intent <line>]] [--lite\|--standard\|--deep] [--qa] [--full] [--join\|--replace\|--replace-run <run>] [--post] [--host claude\|codex] [--exclude <glob>]…` | `run-start.ts` | Sets up a run for a PR, commit, range or uncommitted work: fetches or pins the target under `refs/review/`, records the run and writes its inputs. With no target: the branch's open PR, else uncommitted work, else the branch's commits. A PR with a finished review gets an incremental review unless `--full`. Also settles unfinished runs ([Delivered runs](#delivered-runs-finish-wait-or-expire)), cleans closed PRs' workspaces and applies retention. `--post` adds posting as a task for later |
 | `reviewkit run cancel <run>` | `run-start.ts` | Cancels a run, keeping its work |
 | `reviewkit run drive <run> [--host claude\|codex] [--confirm] [--take-over] [--json]` | `headless.ts`, `run-lifecycle.ts` | Runs a set-up review to its report with the person's own Claude Code or Codex, through the headless launcher's sessions. The run stays interactive. Skips execute and hand-off. Agent output goes to `agent.log`. `--confirm` confirms a waiting estimate; `--take-over` takes a run someone is partway through. Refused in CI without an API key |
 | `reviewkit run finish <run>` | `run-finish.ts`, `finish-refusal.ts` | Finishes a delivered review or headless draft that's ready, with what it left undone. Renders `report --final`, records usage and finding statuses. Never posts or files |
@@ -73,7 +73,7 @@ Skills call `reviewkit` by name, not by path: the coordinator puts its installat
 | `reviewkit status [<N>\|<run>] [--json]` | `stage.ts` | With no argument, the finished reviews kept for this repository; with one, that PR's runs |
 | `reviewkit cleanup --purge [--history] [--dry-run]` | `purge.ts` | Removes everything ReviewKit created for this repository, and the log cache. `--history` also removes finished runs |
 | `reviewkit root` | `cli.ts` | Prints where ReviewKit is installed |
-| `reviewkit review <N> --headless [--host claude\|codex] [--lite\|--standard\|--deep\|--ultra] [--full] [--head <sha> \| --resume <run>] [--json]`, `watch [--label <name>] [--author <login>] [--host claude\|codex] [--lite\|--standard\|--deep\|--ultra] [--full]` | `headless.ts` | Reviews a PR without a session and saves an advisory draft; `watch` reviews new heads of open PRs matching a label or author ([getting-started.md](getting-started.md#run-a-review-without-a-session)) |
+| `reviewkit review <N> --headless [--host claude\|codex] [--lite\|--standard\|--deep] [--full] [--head <sha> \| --resume <run>] [--json]`, `watch [--label <name>] [--author <login>] [--host claude\|codex] [--lite\|--standard\|--deep] [--full]` | `headless.ts` | Reviews a PR without a session and saves an advisory draft; `watch` reviews new heads of open PRs matching a label or author ([getting-started.md](getting-started.md#run-a-review-without-a-session)) |
 | `reviewkit headless-guard` | `bash-guard.ts` | Headless Claude's `PreToolUse` hook: refuses Bash calls that could write files or chain commands |
 | `reviewkit ui [<run\|pr>]` | `scripts/tui/` | The terminal UI ([tui.md](tui.md)). Plain `reviewkit` in a terminal opens it too |
 | `reviewkit init [--update] [--host claude\|codex]` | `init.ts` | Sets a repository up with an agent ([configuration.md](configuration.md#reviewkit-init)). Needs a terminal |
@@ -88,7 +88,7 @@ Skills call `reviewkit` by name, not by path: the coordinator puts its installat
 | `reviewkit stage spec <run> <stage> --host claude\|codex [--json]` | `stage-spec.ts` | A stage's spec: what to read and write, and with which model |
 | `reviewkit finding update <run> <id> --json`, `finding remove <run> <id>` | `findings.ts` | Revises or removes one finding |
 | `reviewkit finding resolved <run> [--json]` | `findings.ts`, `lifecycle.ts` | The PR's earlier findings this run no longer raises |
-| `reviewkit revert-check [--base <rev>] [--head <rev>] [--mutation] [--keep] [--database-url <url>]` | `revert-check.ts`, `mutation-check.ts` | The revert check between two commits, outside a run. `--mutation` adds mutation testing |
+| `reviewkit revert-check [--base <rev>] [--head <rev>] [--keep] [--database-url <url>]` | `revert-check.ts` | The revert check between two commits, outside a run |
 | `reviewkit settings init`, `settings set --json` | `settings.ts` | Creates personal settings if absent; applies a patch from stdin ([configuration.md](configuration.md#your-settings)) |
 | `reviewkit help [agent \| --all] [<command>]` | `cli.ts` | Lists the commands a person types; `agent` lists the plumbing, `--all` both |
 
@@ -97,7 +97,7 @@ Skills call `reviewkit` by name, not by path: the coordinator puts its installat
 Library modules, without a command:
 - **Diffs and routing:** `paths.ts` (path kinds), `signals.ts` (facts from a diff), `routing-signals.ts` (change regions and lines), `mechanical.ts` (mechanical renames), `depth.ts` (the level), `path-rules.ts` (`project.md`'s path sections), `shared-paths.ts` and `workspaces.ts` (shared code and units), `scope.ts` (expected paths).
 - **Review inputs:** `config.ts` (`.reviewkit/config.json`), `review-rules.ts` (rules that apply), `settled.ts` (what isn't raised again), `context-limits.ts` (payload caps, caller ranking), `estimate.ts` (token estimates), `rates.ts` (rates files).
-- **Report content:** `review-content.ts` (what `review.json` carries), `reading-guide.ts`, `manual-checklist.ts`, `fast-approval.ts`, `verification.ts` (which models may verify), `testing.ts` (QA mode), `ultra-lenses.ts`, `finding-text.ts`, `safe-text.ts` (strips escape and invisible characters from anything shown or sent).
+- **Report content:** `review-content.ts` (what `review.json` carries), `reading-guide.ts`, `manual-checklist.ts`, `fast-approval.ts`, `verification.ts` (which models may verify), `testing.ts` (QA mode), `finding-text.ts`, `safe-text.ts` (strips escape and invisible characters from anything shown or sent).
 - **Runs:** `runs.ts` (the stage model, pure), `target.ts` (a run's target and key), `fingerprint.ts` (a finding's identity across runs), `settle.ts` ([Delivered runs](#delivered-runs-finish-wait-or-expire)), `actions.ts` (the action log), `skip-reasons.ts`, `stage-outputs.ts`, `timings.ts`.
 - **Run start**, split by step: `start-target.ts` (target and PR text), `start-diff.ts` (diffs and baseline), `start-routing.ts` (level and up-front skips), `start-workspace.ts` (the stage inputs). `start-plan.ts` (`planReview`) runs the first three; the TUI's start preview calls it too, writing nothing.
 - **Records** (SQLite): `db.ts` (schema, migrations, `transaction`), `run-records.ts` (the `Run` record), `run-lifecycle.ts` (every run and stage transition), `history.ts` (usage, estimates, finished runs, retention, purge).
@@ -121,18 +121,16 @@ Each review is a **run**, recorded in a database. Its id is `<N>-<seq>`, such as
 - **Targets** (`target.ts`): a PR (`pr-<N>`), a commit (`commit-<sha12>`), a range (`range-<base12>-<head12>`) or uncommitted work. The key names the folder `.review/<key>/` and the ref `refs/review/<key>`.
 - **One active run per target, base and head**, enforced by a unique index. `--replace` replaces the run for the same comparison; `--replace-run R` names one. `reviewkit run cancel R` abandons a run but keeps its findings and usage.
 - **Ownership.** Only the headless launcher owns a run. It holds a lease and passes its id to its agents as `REVIEWKIT_SESSION`; every lifecycle step checks it, so a stale worker can't settle a resumed run. `reviewkit review N --headless --resume R` resumes an interrupted one. Interactive runs belong to no session.
-- **Stages.** Each run has ten stages (`STAGES` in `runs.ts`), each `pending`, `running`, `done`, `failed` or `skipped`. Second-explain and lenses are opt-in Ultra additions. What each needs first (`PREREQUISITES`):
+- **Stages.** Each run has eight stages (`STAGES` in `runs.ts`), each `pending`, `running`, `done`, `failed` or `skipped`. What each needs first (`PREREQUISITES`):
 
   | Stage | Needs done or skipped first |
   | --- | --- |
   | plan | nothing |
   | explain | nothing: a background explainer starts beside the plan |
-  | second-explain | explain |
   | audit | plan: it is written before anyone reads the PR's tests |
   | execute | plan, audit: a run without an audit (QA) executes from the plan |
   | nearby | explain, audit, execute |
-  | lenses | explain, audit |
-  | report | plan, explain, second-explain, audit, execute, nearby, lenses |
+  | report | plan, explain, audit, execute, nearby |
   | handoff | report |
   | finish | report, handoff |
 

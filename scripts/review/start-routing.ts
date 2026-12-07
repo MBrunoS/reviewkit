@@ -92,8 +92,7 @@ export function routeRun(input: {
 }
 
 /**
- * The stages skipped from the start, before Ultra's second explainer is
- * settled: the stages the run's profile doesn't have, and those the settings
+ * The stages skipped from the start: the stages the run's profile doesn't have, and those the settings
  * turn off when the profile follows them. A headless run never executes PR
  * code and stops before hand-off.
  */
