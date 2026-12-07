@@ -150,7 +150,7 @@ On Runs these act on the selected run; elsewhere on the review's run still going
 |---|---|---|
 | `x` | Cancel a run that is going, preparing or interrupted. Its work is kept | `reviewkit run cancel <run>` |
 | `F` | Finish a delivered run or headless draft whose report is done. Open manual checks, issue drafts and a requested post stay as tasks | `reviewkit run finish <run>` |
-| `R` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, or one awaiting estimate confirmation. Not for headless drafts (use `reviewkit review --headless --resume`) or QA runs | `reviewkit run drive <run> [--confirm]` |
+| `R` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, or one awaiting estimate confirmation. Not for headless drafts from an older ReviewKit (cancel those) or QA runs | `reviewkit run drive <run> [--confirm]` |
 
 `R` runs outside the TUI, like the wizard, so it goes on if you quit. A refusal shows in the status bar.
 

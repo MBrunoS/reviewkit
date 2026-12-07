@@ -44,7 +44,3 @@ QA plans test cases, probes the riskiest on a private copy of the app, and write
 ## Reviewing again
 
 Reviewing a PR that already has a finished review covers only the new commits and rechecks earlier open findings. `--full` reviews the whole PR again. If there are no new commits, nothing starts, and ReviewKit tells you where your fixes are: push them, or review them with `--range` or `--uncommitted`. Commits, ranges and uncommitted work are always reviewed whole.
-
-## Without a session
-
-`reviewkit review <N> --headless` reviews one PR from a script or CI; `reviewkit watch` reviews new heads of PRs matching a label or author. Both take the level flags and leave a draft for a person to finish. See [Getting started](getting-started.md#run-a-review-without-a-session).

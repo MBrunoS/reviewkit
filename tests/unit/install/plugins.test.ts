@@ -17,7 +17,7 @@ it('ships matching plugin versions, a skill entry point and marketplaces rooted 
   expect(json('.agents/plugins/marketplace.json').plugins[0].source).toEqual({ source: 'local', path: './' })
   expect(json('.claude-plugin/marketplace.json').plugins[0].source).toBe('./')
   expect(readFileSync(join(root, 'skills/review/references/headless.md'), 'utf8')).toContain('reviewkit work R --host <host>')
-  expect(readFileSync(join(root, 'skills/review/SKILL.md'), 'utf8')).toContain('reviewkit review 12 --headless')
+  expect(readFileSync(join(root, 'skills/review/SKILL.md'), 'utf8')).toContain('reviewkit run start 12')
 })
 
 it("gives every skill a name and description that parse as YAML plain scalars, as hosts read them", () => {

@@ -55,7 +55,7 @@ From inside the repository:
 
 Or just ask: "review PR 12", "review this branch". With no number, it reviews the branch's open PR.
 
-The agent starts `reviewkit review <N> --headless` and waits. A review takes a few minutes, runs no PR code, and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md`. `.review/` is added to `.git/info/exclude`, so `git status` stays clean.
+The agent starts `reviewkit run start <N>`, then `reviewkit run drive <run>`, and waits. A review takes a few minutes, runs no PR code, and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md`. `.review/` is added to `.git/info/exclude`, so `git status` stays clean.
 
 Then:
 
@@ -86,66 +86,8 @@ How these differ from a PR review:
 
 - **Intent** comes from the commit messages, or for uncommitted work from `--intent` alone. Without `--intent`, uncommitted work only gets Lite.
 - **Uncommitted work** is pinned in a snapshot commit (`refs/review/uncommitted-<sha12>`); your checkout and index aren't touched. `--staged` reviews only what is staged. There's no revert check, and report links point at the snapshot, so read the cited lines locally. `--replace-run <run>` reruns at another level on the same snapshot.
-- **No** incremental reviews, `--full`, `--post`, headless reviews or `watch`.
+- **No** incremental reviews, `--full` or `--post`.
 - **Folders** are named by target (`.review/commit-<sha12>/`, `.review/range-<base12>-<head12>/`), and cleanup leaves them alone unless you run `reviewkit cleanup <key>` or `--all`.
-
-## Run a review without a session
-
-```bash
-reviewkit review 123 --headless --host codex
-reviewkit watch --label agent-review --author 'my-agent[bot]' --host codex
-```
-
-- `review --headless` reviews one PR and saves a draft `report.md` and `review.json`. It runs no tests, no app and no hand-off. A person still finishes it.
-- `watch` makes one pass over open PRs whose label **or** author matches, reviews each new head once, and exits, so you can run it from cron.
-- `--host claude|codex` picks the agent (default: Claude Code if it's on PATH). Both take `--lite`, `--standard`, `--deep` and `--full`; `review` also takes `--head <sha>` to require a given PR head and `--json`.
-- A new head of a PR a person has already finished reviewing gets an incremental review. Unconfirmed headless drafts are never the baseline.
-- In CI and with `watch`, an API key is required ([Who pays](../README.md#who-pays-for-a-review)).
-
-### GitHub Actions
-
-The composite action runs a headless review on a trusted checkout, uploads `report.md` and `review.json`, and shows the report on the run's summary page (`summary: 'false'` turns that off). Use a read-only token, a dedicated API key, a pinned action revision, and keep the PR head out of the runner's checkout.
-
-```yaml
-name: Advisory PR review
-on:
-  workflow_dispatch:
-    inputs:
-      pr:
-        description: Trusted pull request number
-        required: true
-        type: string
-permissions:
-  contents: read
-  pull-requests: read
-  issues: read
-jobs:
-  review:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-          persist-credentials: false
-      - run: npm install --global @openai/codex
-      - uses: MBrunoS/reviewkit/.github/actions/headless-review@<pinned-revision>
-        with:
-          pr: ${{ inputs.pr }}
-          host: codex
-        env:
-          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
-```
-
-For Claude Code, install its CLI, set `host: claude` and pass `ANTHROPIC_API_KEY`. Pass the action's `head` input when the event knows the PR head.
-
-Optional outputs, both off by default:
-
-- `sarif: 'true'` uploads findings to code scanning (needs `security-events: write`). Findings are attached to the PR head, not the workflow's commit.
-- `github-check: 'true'` adds an advisory check whose conclusion is always neutral (needs `checks: write`).
-
-Fork PRs usually get read-only tokens: publish only from a trusted workflow, and never run untrusted PR code with write credentials. See [the adapter contract](review-spec.md#delivery-adapters).
 
 ## Declare a PR's expected paths
 

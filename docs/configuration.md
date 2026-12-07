@@ -33,7 +33,7 @@ These are the defaults (`DEFAULT_SETTINGS` in `scripts/review/settings.ts`). `mo
 | `stages.execute`, `stages.handoff` | No running-app probes, or no hand-off. Manual checks are still written |
 | `liteFastApproval` | No quick-approval line on auto-routed Lite reviews (default off) ([the header](the-report.md#the-header)) |
 
-- **Reviews at once on a plan:** `planReviews` (default 3, at least 1) is how many reviews ReviewKit may run at once on one host while that host bills your plan. At the limit, the TUI lists them and asks before starting another; it never refuses. Only reviews ReviewKit runs (`run drive`, `review --headless`) count, in every repository; an API key or a cloud provider has no limit ([Who pays for a review](../README.md#who-pays-for-a-review)).
+- **Reviews at once on a plan:** `planReviews` (default 3, at least 1) is how many reviews ReviewKit may run at once on one host while that host bills your plan. At the limit, the TUI lists them and asks before starting another; it never refuses. Only reviews ReviewKit runs (`run drive`) count, in every repository; an API key or a cloud provider has no limit ([Who pays for a review](../README.md#who-pays-for-a-review)).
 
 Plan, explain, audit and the report always run.
 
@@ -91,7 +91,7 @@ reviewkit cleanup --retention --dry-run
 | `budget.limits.callersChars` | 8000 | Characters of caller entries |
 | `budget.limits.callerCandidates` | 40 | Symbol/caller pairs, changed callers first |
 | `budget.limits.commentsChars` | 12000 | Characters of PR comments in `comments.md` |
-| `budget.headless` | `skip-optional` | When a headless review's budget runs out: `skip-optional` skips nearby and execute; `continue` records the overrun |
+| `budget.headless` | `skip-optional` | When a review ReviewKit runs (`run drive`) runs out of budget: `skip-optional` skips nearby and execute; `continue` records the overrun |
 
 A limit of `0` means no optional work or context of that kind. Only Lite has a token budget by default: measure with `reviewkit compare` before setting one for another level.
 

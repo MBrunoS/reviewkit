@@ -292,7 +292,7 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
 function driveOf(db: Db, run: Run, state: RunState, delivered: boolean): { kind: DriveKind } | { why: string } | undefined {
   if (state === 'finished' || state === 'abandoned') return undefined
   if (run.mode !== 'interactive') {
-    return { why: `run ${run.id} is a headless draft${run.pr > 0 ? `: resume it with \`reviewkit review ${run.pr} --headless --resume ${run.id}\`` : ''}` }
+    return { why: `run ${run.id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${run.id}\`` }
   }
   const profile = profileOf(run)
   if (!profile.followsStageSettings && profile.stages.includes('execute')) {

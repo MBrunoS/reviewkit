@@ -131,13 +131,6 @@ function start(...args: string[]) {
   return result
 }
 
-/** Run any other command and record what it printed. */
-function command(...args: string[]) {
-  const result = invoke(args)
-  transcript.push(`$ reviewkit ${args.join(' ')}`, `exit ${result.status}`, '--- stdout', result.stdout.trimEnd(), '--- stderr', result.stderr.trimEnd(), '')
-  return result
-}
-
 /** The run a successful start printed. */
 const startedId = (result: ReturnType<typeof invoke>) => /→ run (\S+), workspace/.exec(result.stdout)![1]
 
@@ -581,24 +574,6 @@ describe('run start from a subdirectory', () => {
     })
     const captured = sameFromSubdirectory('--commit', head)
     expect(captured.head).toBe(head)
-  })
-})
-
-describe('run start for a headless review', () => {
-  it('starts a headless run with its own skips and session, writes the workspace and hands it to the agent', async () => {
-    commit('Base', BASE_FILES)
-    const setPr = mockGh()
-    // An agent that does nothing: the launcher's run start is what this pins.
-    writeFileSync(join(repo, 'tools', 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-    // In CI, a headless review needs an API key (#161); this fixture's agent takes any.
-    env.ANTHROPIC_API_KEY = 'fixture-key'
-    setPr(commit('Save one task', { 'src/task.ts': edit(BASE_FILES['src/task.ts'], [3]) }))
-    command('review', '7', '--headless', '--host', 'claude', '--json')
-    record('7-1')
-    setPr(commit('Change the session', { 'src/auth/session.ts': edit(BASE_FILES['src/auth/session.ts'], [1]) }))
-    command('review', '7', '--headless', '--host', 'claude', '--json', '--deep')
-    record('7-2')
-    await pinned('headless')
   })
 })
 

@@ -322,7 +322,7 @@ export function listRuns({ positionals }: Args): void {
   try {
     const runs = finishedRuns(db, repo)
     if (!runs.length) {
-      console.log('no finished review runs in this repository yet.\nStart one with `reviewkit review <N> --headless`; `reviewkit doctor` checks the setup first.')
+      console.log('no finished review runs in this repository yet.\nStart one with `reviewkit run start <N>`, or in `reviewkit`; `reviewkit doctor` checks the setup first.')
       return
     }
     console.log('RUN\tPR\tHEAD\tLEVEL\tFINISHED\tFINDINGS')

@@ -40,8 +40,7 @@ export function finishRefusal(db: Db, run: Run): string | undefined {
  * done report, or with a stage still running. Undefined once it is. Read-only.
  */
 export function deliveryBlocker(db: Db, run: Run): string | undefined {
-  const resume = run.mode === 'headless' && run.pr > 0 ? `resume it with \`reviewkit review ${run.pr} --headless --resume ${run.id}\`, or cancel it`
-    : run.mode === 'interactive' && launched(run) ? `resume it with \`reviewkit run drive ${run.id}\`, or cancel it`
+  const resume = run.mode === 'interactive' && launched(run) ? `resume it with \`reviewkit run drive ${run.id}\`, or cancel it`
     : `cancel it with \`reviewkit run cancel ${run.id}\``
   if (run.state === 'finished') return `run ${run.id} is already finished`
   if (run.state !== 'active') return `run ${run.id} is ${run.disposition ? `${run.state} (${run.disposition})` : run.state}; only an active run can be finished`

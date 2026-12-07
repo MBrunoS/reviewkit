@@ -11,7 +11,7 @@ export const STORED_LEVELS = [...LEVELS, 'quick'] as const
 export type StoredLevel = (typeof STORED_LEVELS)[number]
 export const isStoredLevel = (level: string): level is StoredLevel => (STORED_LEVELS as readonly string[]).includes(level)
 
-/** The level flags `run start`, `review --headless` and `watch` accept. `--quick` is a deprecated alias for `--lite`. */
+/** The level flags `run start` accepts. `--quick` is a deprecated alias for `--lite`. */
 export const LEVEL_FLAGS = ['lite', 'standard', 'deep', 'quick'] as const
 export const QUICK_DEPRECATION = 'warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.'
 

@@ -14,7 +14,7 @@ It is not a service, a CI check or a bot. It runs in your own Claude Code or Cod
 
 | Path | What it is |
 | --- | --- |
-| `skills/review/SKILL.md` | The plugin entry point: starts a review with `reviewkit review <N> --headless`, hands a finished review to the `reviewkit` skill, runs the utilities |
+| `skills/review/SKILL.md` | The plugin entry point: starts a review with `reviewkit run start <N>` and `reviewkit run drive <run>`, hands a finished review to the `reviewkit` skill, runs the utilities |
 | `skills/review/references/headless.md` | What the headless launcher's sessions follow: the `work`/`submit` loop (Deep) or one stage per session (Lite, Standard) |
 | `skills/review-report/` | Report consolidation. Closeout has no skill: `run finish` and delivery do it |
 | `skills/review-pr/categories.md` | Finding categories, the evidence bar, comment format. Read by every stage that writes findings |
@@ -73,7 +73,6 @@ Skills call `reviewkit` by name, not by path: the coordinator puts its installat
 | `reviewkit status [<N>\|<run>] [--json]` | `stage.ts` | With no argument, the finished reviews kept for this repository; with one, that PR's runs |
 | `reviewkit cleanup --purge [--history] [--dry-run]` | `purge.ts` | Removes everything ReviewKit created for this repository, and the log cache. `--history` also removes finished runs |
 | `reviewkit root` | `cli.ts` | Prints where ReviewKit is installed |
-| `reviewkit review <N> --headless [--host claude\|codex] [--lite\|--standard\|--deep] [--full] [--head <sha> \| --resume <run>] [--json]`, `watch [--label <name>] [--author <login>] [--host claude\|codex] [--lite\|--standard\|--deep] [--full]` | `headless.ts` | Reviews a PR without a session and saves an advisory draft; `watch` reviews new heads of open PRs matching a label or author ([getting-started.md](getting-started.md#run-a-review-without-a-session)) |
 | `reviewkit headless-guard` | `bash-guard.ts` | Headless Claude's `PreToolUse` hook: refuses Bash calls that could write files or chain commands |
 | `reviewkit ui [<run\|pr>]` | `scripts/tui/` | The terminal UI ([tui.md](tui.md)). Plain `reviewkit` in a terminal opens it too |
 | `reviewkit init [--update] [--host claude\|codex]` | `init.ts` | Sets a repository up with an agent ([configuration.md](configuration.md#reviewkit-init)). Needs a terminal |
@@ -120,7 +119,7 @@ Each review is a **run**, recorded in a database. Its id is `<N>-<seq>`, such as
 
 - **Targets** (`target.ts`): a PR (`pr-<N>`), a commit (`commit-<sha12>`), a range (`range-<base12>-<head12>`) or uncommitted work. The key names the folder `.review/<key>/` and the ref `refs/review/<key>`.
 - **One active run per target, base and head**, enforced by a unique index. `--replace` replaces the run for the same comparison; `--replace-run R` names one. `reviewkit run cancel R` abandons a run but keeps its findings and usage.
-- **Ownership.** Only the headless launcher owns a run. It holds a lease and passes its id to its agents as `REVIEWKIT_SESSION`; every lifecycle step checks it, so a stale worker can't settle a resumed run. `reviewkit review N --headless --resume R` resumes an interrupted one. Interactive runs belong to no session.
+- **Ownership.** Only the launcher (`run drive`) owns a run. It holds a lease and passes its id to its agents as `REVIEWKIT_SESSION`; every lifecycle step checks it, so a stale worker can't settle a resumed run. `reviewkit run drive R` resumes an interrupted one. Interactive runs belong to no session.
 - **Stages.** Each run has eight stages (`STAGES` in `runs.ts`), each `pending`, `running`, `done`, `failed` or `skipped`. What each needs first (`PREREQUISITES`):
 
   | Stage | Needs done or skipped first |

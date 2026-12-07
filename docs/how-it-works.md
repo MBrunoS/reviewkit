@@ -16,7 +16,7 @@ Other stages describe what the diff does from the code alone and check the PR's 
 
 ## The draft and the finish
 
-- **Phase A** (`reviewkit review <N> --headless`, which the review skill starts for you) runs the stages and writes a draft `report.md` and `review.json`. It runs no PR code: no tests, no app, no hand-off. See [Getting Started](getting-started.md#run-a-review-without-a-session).
+- **Phase A** (`reviewkit run start <N>` then `reviewkit run drive <run>`, which the review skill and the TUI start for you) runs the stages and writes a draft `report.md` and `review.json`. It runs no PR code yet: no tests, no app, no hand-off.
 - **Finishing** writes the final report, records finding statuses and usage, and ends the run. Read the draft, then run `reviewkit run finish <run>` or press F in `reviewkit`. An unfinished draft is finished after `retention.unfinishedDays` by the next start or `reviewkit cleanup`. Manual checks, issue drafts and posting stay available on the finished run (`reviewkit manual`, `issue`, `post`).
 
 A run keeps everything in `.review/pr-<N>/runs/<seq>/`.
@@ -67,7 +67,7 @@ Every level writes `report.md` and a valid `review.json` (`level`, and `coverage
 
 **Estimate.** Before starting, the coordinator shows the estimated input tokens against your usual review at that level. It asks for confirmation only when the review looks unusual (twice your usual, or a diff of 200 KB or more before any history exists). How the estimate is built: [Compare review runs](review-comparison.md#estimate-against-actual).
 
-**Incremental reviews.** Reviewing a PR again after new commits is incremental: it reviews from the last completed head and updates the saved findings, carrying forward those the new commits don't touch. It routes on the new commits alone. It falls back to a full review when the previous head isn't an ancestor or the merge base changed. With no new commits nothing starts, and the CLI says where the fixes are (local commits to review with `--range`, or uncommitted changes for `--uncommitted`). `--full`, or a level flag at an already-reviewed head, reviews the whole PR again. Headless reviews and `watch` build only on reviews a person finished.
+**Incremental reviews.** Reviewing a PR again after new commits is incremental: it reviews from the last completed head and updates the saved findings, carrying forward those the new commits don't touch. It routes on the new commits alone. It falls back to a full review when the previous head isn't an ancestor or the merge base changed. With no new commits nothing starts, and the CLI says where the fixes are (local commits to review with `--range`, or uncommitted changes for `--uncommitted`). `--full`, or a level flag at an already-reviewed head, reviews the whole PR again.
 
 To measure a routing or model change, save `reviewkit status <run> --verbose --json` per run and [compare](review-comparison.md).
 
@@ -113,7 +113,7 @@ context ─┬─ revert check (background) ────────────
 - **`signals.md`** lists new and removed env vars, removed exports and routes, removed behaviour, and hits from the project's rules. **`callers.md`** lists caller candidates for changed symbols.
 - **Execute** needs a `## Running the app` section in the project's notes ([Running the app](running-the-app.md)).
 
-Start a review with `/reviewkit:review <N>` (Claude Code plugin), `/review <N>` (manual Claude Code install), `$review <N>` (Codex), or `reviewkit review <N> --headless` in a terminal.
+Start a review with `/reviewkit:review <N>` (Claude Code plugin), `/review <N>` (manual Claude Code install), `$review <N>` (Codex), `reviewkit` (the TUI), or `reviewkit run start <N>` then `reviewkit run drive <run>` in a terminal.
 
 ## Rules that shape the findings
 

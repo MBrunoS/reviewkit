@@ -67,14 +67,14 @@ Run it again after new commits and it reviews only those (`--full` reviews every
 - **Terminal UI.** `reviewkit` (or `reviewkit ui`) starts, follows and browses reviews, including commits, ranges and uncommitted work. See [the TUI](docs/tui.md).
 - **Set up a repository** (optional). `reviewkit init` drafts `.reviewkit/` notes and config so reviews know your conventions and how to run your app. See [Configuration](docs/configuration.md).
 - **Check your setup.** `reviewkit doctor` says what would stop a review and how to fix it.
-- **Without a session.** `reviewkit review 123 --headless` and `reviewkit watch` run reviews from scripts or CI. See [Getting started](docs/getting-started.md#run-a-review-without-a-session).
+- **From a terminal.** `reviewkit run start 123` sets a review up and `reviewkit run drive <run>` runs it with your own Claude Code or Codex. See [Getting started](docs/getting-started.md).
 - **Discuss it with your agent.** `reviewkit guide run <run>` prints a prompt that hands a finished review to Claude or Codex. See [Discussing a review](docs/your-agent.md).
 
 `reviewkit help` lists every command.
 
 ### Who pays for a review
 
-A review ReviewKit runs itself starts your installed `claude` or `codex` CLI, which bills your signed-in plan or, if one is set, your API key (`ANTHROPIC_API_KEY`, `CODEX_API_KEY` or `OPENAI_API_KEY`). `reviewkit doctor` says which. Unattended runs (CI, `watch`) require an API key; check your provider's terms before using a plan with third-party tools. On a plan, the TUI asks before starting a fourth review at once on the same host (`planReviews` in [your settings](docs/configuration.md#your-settings)).
+A review ReviewKit runs itself starts your installed `claude` or `codex` CLI, which bills your signed-in plan or, if one is set, your API key (`ANTHROPIC_API_KEY`, `CODEX_API_KEY` or `OPENAI_API_KEY`). `reviewkit doctor` says which. Runs in CI require an API key; check your provider's terms before using a plan with third-party tools. On a plan, the TUI asks before starting a fourth review at once on the same host (`planReviews` in [your settings](docs/configuration.md#your-settings)).
 
 ### Limits
 

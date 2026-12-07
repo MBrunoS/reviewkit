@@ -21,7 +21,7 @@ import type { Command } from '../components/Palette'
  * types (`audience: 'user'` in cli.ts) may appear; a test checks it.
  */
 export const HOME_ACTIONS = [
-  { key: 'enter', command: 'review', does: 'start a review in the start wizard: it copies the command that runs it' },
+  { key: 'enter', command: 'run start', does: 'start a review in the start wizard: it copies the command that runs it' },
   { key: 'enter', command: 'status', does: 'follow a run, open a report, or history' },
   { key: 's', command: 'settings', does: 'settings and doctor' },
 ] as const

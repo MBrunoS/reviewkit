@@ -361,7 +361,7 @@ export function activeRuns(db: Db, repo: number): Run[] {
 
 /**
  * The runs a launcher is running now, in every repository: active, with a
- * lease that hasn't run out (`run drive`, `review --headless`). What the
+ * lease that hasn't run out (`run drive`). What the
  * plan path's limit counts (#161): a run in a person's own agent session
  * holds no lease, and isn't ReviewKit's to count.
  */

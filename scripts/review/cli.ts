@@ -183,20 +183,6 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     summary: 'start or manage a review run',
     subcommands: RUN_COMMANDS,
   },
-  review: {
-    usage: 'review <pr> --headless [--host claude|codex] [--lite|--standard|--deep] [--full] [--head <sha> | --resume <run>] [--json]',
-    summary: 'review a PR without a session (scripts, cron, CI); saves an advisory draft',
-    audience: 'user',
-    options: { headless: flag, host: value, ...levelFlags, full: flag, head: value, resume: value, json: flag },
-    load: () => import('./headless'),
-  },
-  watch: {
-    usage: 'watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep] [--full]',
-    summary: 'review new heads of open PRs that match a label or author',
-    audience: 'user',
-    options: { label: value, author: value, host: value, ...levelFlags, full: flag },
-    load: async () => ({ main: (await import('./headless')).watch }),
-  },
   status: withForms({
     status: {
       usage: 'status [<pr|run>] [--verbose] [--json | --line] | status [--verbose | --json | --csv runs|stages|findings] [--since <date>] [--pr <n>] [--all-repos]',
@@ -500,7 +486,7 @@ export function helpText({ audience = 'user', all = false }: { audience?: Audien
     'usage: reviewkit <command> [args]',
     ...(audience === 'agent' && !all ? ['', ...plumbing] : [
       // One line, right above the list, so every command a person types still fits one 24-line screen.
-      'Review a PR: reviewkit review <N> --headless. Which fits: docs/choosing-a-review.md',
+      'Review a PR: reviewkit, or reviewkit run start <N>. Which fits: docs/choosing-a-review.md',
       ...user,
       ...(all ? ['', ...plumbing] : []),
     ]),

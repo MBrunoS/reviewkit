@@ -26,7 +26,7 @@ reviewkit run start: --qa needs a "## Running the app" section in .reviewkit/pro
 
 Ask a developer to add it, or run `reviewkit init`, which drafts it when the repository shows every step.
 
-QA mode runs only in an interactive session. Headless reviews, `watch` and the GitHub Action never start the app.
+QA mode runs only in an interactive session. A review `run drive` runs never starts the app yet.
 
 ## What runs
 

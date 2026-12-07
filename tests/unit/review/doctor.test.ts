@@ -126,7 +126,7 @@ describe('render', () => {
     expect(text).toContain('✗ gh')
     expect(text).toContain('→ run `gh auth login`')
     expect(text.split('\n').at(-1)).toBe('1 problem to fix before a review')
-    expect(render(diagnose(probe())).split('\n').at(-1)).toMatch(/^Ready\. Review a PR with reviewkit review <N> --headless/)
+    expect(render(diagnose(probe())).split('\n').at(-1)).toMatch(/^Ready\. Review a PR with reviewkit run start <N>/)
   })
 })
 

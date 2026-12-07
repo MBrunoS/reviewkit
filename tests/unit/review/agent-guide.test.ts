@@ -146,11 +146,11 @@ describe('the guide (guide agent)', () => {
     expect(guide).toContain('Never edit anything under `.review/`')
     expect(guide).toContain("If `reviewkit` isn't on your PATH")
     expect(guide).toContain(join(toolRoot, 'bin', 'reviewkit'))
-    expect(guide).toContain('`reviewkit review <N> --headless`')
+    expect(guide).toContain('`reviewkit run start <N>`')
     // Commands find the run through the current repository, and a re-review outlives a short shell timeout.
     expect(guide).toContain('Run every `reviewkit` and `git` command from the checkout the prompt names')
-    expect(guide).toContain('run it in the background, or with\na timeout of 30 minutes or more')
-    expect(guide).toContain('`reviewkit review <N> --headless --resume <run>`')
+    expect(guide).toContain('run it in the background, or with a timeout of 30 minutes or more')
+    expect(guide).toContain('If it was stopped, `reviewkit run drive <run>` goes on')
     // The preview's end is the line with its own token; the sandbox note comes before anything is done.
     expect(guide).toContain('`----- end <token> -----`')
     expect(guide.indexOf('In a sandbox, ask for that\naccess')).toBeLessThan(guide.indexOf('- Explain a finding'))

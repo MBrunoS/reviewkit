@@ -10726,18 +10726,6 @@ function renewHeadlessLease(db, run3, session) {
     "UPDATE runs SET headless_lease_until = ? WHERE key = ? AND state = 'active' AND headless_lease_until > ? AND coordinator_session IS ?"
   ).run(at3 + HEADLESS_LEASE_MS, run3, at3, session ?? null).changes === 1;
 }
-function publishHeadlessReview(db, key, validate2, session) {
-  return transaction(db, () => {
-    const run3 = runByKey(db, key);
-    if (run3?.state !== "active" || run3.headlessLeaseUntil === void 0 || run3.headlessLeaseUntil <= Date.now() || run3.coordinatorSession !== session) {
-      throw new Refused(`run ${run3?.id ?? key} lost its headless claim`);
-    }
-    const output = validate2(run3);
-    completeReview(db, run3);
-    db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL, waiting_for = 'reviewer', waiting_reason = ?, waiting_since = ? WHERE key = ?").run(HEADLESS_DRAFT_WAIT, now(), key);
-    return output;
-  });
-}
 function releaseHeadlessClaim(db, key, session, reason, detail, invalidReport = false) {
   transaction(db, () => {
     const run3 = runByKey(db, key);
@@ -10754,7 +10742,7 @@ function claimDrive(db, repo, id, host, session, { confirm: confirm2 = false, ta
     const run3 = getRun(db, repo, id);
     if (!run3) throw new Refused(`no run ${id}`);
     if (run3.mode !== "interactive") {
-      throw new Refused(`run ${id} is a headless draft${run3.pr > 0 ? `: resume it with \`reviewkit review ${run3.pr} --headless --resume ${id}\`` : ""}`);
+      throw new Refused(`run ${id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${id}\``);
     }
     const profile = profileOf(run3);
     if (!profile.followsStageSettings && profile.stages.includes("execute")) {
@@ -10800,37 +10788,6 @@ function releaseDrive(db, key, session) {
     if (!stagesOf(db, key).some((row) => row.stage === "report" && row.state === "done")) throw new Refused(`run ${run3.id} ended without completing the report`);
     db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL WHERE key = ?").run(key);
     return runByKey(db, key);
-  });
-}
-function resumeHeadlessRun(db, repo, id, session) {
-  return transaction(db, () => {
-    const run3 = getRun(db, repo, id);
-    if (!run3 || run3.mode !== "headless" || run3.state !== "interrupted" && !(run3.state === "active" && leaseExpired(run3))) {
-      throw new Refused(`run ${id} has no interrupted headless attempt to resume`);
-    }
-    if (prCleanupInProgress(db, repo, run3.pr)) throw new Refused(`PR #${run3.pr} is being cleaned up; retry after cleanup`);
-    const preparing = preparingRun(db, repo, run3.pr, run3);
-    if (preparing) throw new Refused(`run ${preparing.id} is preparing a workspace for this head; retry after setup`);
-    if (reviewOfHead(db, repo, run3.pr, run3.head)) throw new Refused(`PR #${run3.pr} already has an active or completed review of this head`);
-    if (run3.state === "active") interruptRun(db, run3.key, "interrupted", "Headless coordinator lease expired");
-    db.prepare(`UPDATE runs SET state = 'active', headless_lease_until = ?, coordinator_session = ?,
-      disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`).run(Date.now() + HEADLESS_LEASE_MS, session, run3.key);
-    return runByKey(db, run3.key);
-  });
-}
-function enqueueReviews(db, repo, open, selected) {
-  return transaction(db, () => {
-    const openHeads = new Map(open.map(({ pr, head }) => [pr, head]));
-    const selectedPrs = new Set(selected.map(({ pr }) => pr));
-    const enqueue = db.prepare("INSERT OR IGNORE INTO review_queue (repo, pr, head) VALUES (?, ?, ?)");
-    const remove = db.prepare("DELETE FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 0");
-    for (const { pr, head } of selected) enqueue.run(repo, pr, head);
-    const pending = allRows(db.prepare("SELECT pr, head FROM review_queue WHERE repo = ? AND completed = 0 ORDER BY rowid"), repo);
-    return pending.filter(({ pr, head }) => {
-      if (openHeads.get(pr) === head) return selectedPrs.has(pr);
-      remove.run(repo, pr, head);
-      return false;
-    });
   });
 }
 function processAlive(pid) {
@@ -11030,7 +10987,7 @@ function checkStep(db, key, action, stage, { session, attempt } = {}) {
     throw new Refused(`${stage} was claimed with work as attempt ${current.attempt}; pass --attempt to ${action === "done" ? "submit" : "fail"} it, so a stale worker can't settle a later attempt`);
   }
   if (attempt !== void 0 && (action === "done" || action === "fail") && current.attempt !== attempt) {
-    throw new Refused(current.attempt === null ? `${stage} is running without a recorded attempt (begun before attempts were recorded): cancel the run with \`reviewkit run cancel ${run3.id}\`${run3.mode === "headless" && isPrTarget(run3.target) ? `, or resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`` : ""}` : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`);
+    throw new Refused(current.attempt === null ? `${stage} is running without a recorded attempt (begun before attempts were recorded): cancel the run with \`reviewkit run cancel ${run3.id}\`` : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`);
   }
   return { run: run3, stages };
 }
@@ -11100,7 +11057,7 @@ function claimPrCleanup(db, repo, pr, protectActive) {
 function releasePrCleanup(db, repo, pr, pid = process.pid) {
   db.prepare("DELETE FROM pr_cleanup WHERE repo = ? AND pr = ? AND pid = ?").run(repo, pr, pid);
 }
-var HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, WAIT_REASONS, HEADLESS_DRAFT_WAIT;
+var HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, WAIT_REASONS;
 var init_run_lifecycle = __esm({
   "scripts/review/run-lifecycle.ts"() {
     "use strict";
@@ -11119,7 +11076,6 @@ var init_run_lifecycle = __esm({
     Refused = class extends Error {
     };
     WAIT_REASONS = { confirmation: "confirm the estimate" };
-    HEADLESS_DRAFT_WAIT = "the headless draft is ready to finish";
   }
 });
 
@@ -12449,7 +12405,7 @@ function finishRefusal(db, run3) {
   return deliveryBlocker(db, run3);
 }
 function deliveryBlocker(db, run3) {
-  const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
+  const resume = run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
   if (run3.state === "finished") return `run ${run3.id} is already finished`;
   if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
   const output = run3.mode === "headless" ? "published its draft" : "released its report";
@@ -15007,8 +14963,8 @@ function attribute(streams, pr, startedBy, run3) {
   };
   const timelines = /* @__PURE__ */ new Map();
   for (const slice of review.slices) {
-    const { stream: s, events, main: main27 } = slice;
-    const first = slice.stage ?? (main27 ? "setup" : null);
+    const { stream: s, events, main: main26 } = slice;
+    const first = slice.stage ?? (main26 ? "setup" : null);
     const timeline = first && events.length ? [[events[0].ts, first]] : [];
     timelines.set(slice, timeline);
     let stage = first;
@@ -20708,7 +20664,7 @@ function listRuns({ positionals }) {
   try {
     const runs = finishedRuns(db, repo);
     if (!runs.length) {
-      console.log("no finished review runs in this repository yet.\nStart one with `reviewkit review <N> --headless`; `reviewkit doctor` checks the setup first.");
+      console.log("no finished review runs in this repository yet.\nStart one with `reviewkit run start <N>`, or in `reviewkit`; `reviewkit doctor` checks the setup first.");
       return;
     }
     console.log("RUN	PR	HEAD	LEVEL	FINISHED	FINDINGS");
@@ -24046,13 +24002,11 @@ __export(headless_exports, {
   driveRun: () => driveRun,
   headlessPromptLine: () => headlessPromptLine,
   logTail: () => logTail,
-  main: () => main19,
   perStageSessions: () => perStageSessions,
   runStages: () => runStages,
   sessionStages: () => sessionStages,
   stageSection: () => stageSection,
-  unattendedProblem: () => unattendedProblem,
-  watch: () => watch
+  unattendedProblem: () => unattendedProblem
 });
 import { randomUUID as randomUUID9 } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -24062,23 +24016,14 @@ function ciVariable(env) {
   if (isSet(env.CI) && !/^(?:false|0)$/i.test(env.CI.trim())) return "CI";
   return CI_VARIABLES.find((name) => isSet(env[name]));
 }
-function unattendedProblem(host, env, command) {
+function unattendedProblem(host, env, command = "run drive") {
   const ci = ciVariable(env);
-  if (command !== "watch" && !ci) return void 0;
+  if (!ci) return void 0;
   if (API_AUTH[host].some((name) => isSet(env[name]))) return void 0;
-  const where = ci ? `in CI (${ci} is set)` : "unattended";
-  return `reviewkit ${command} runs ${host} ${where}, which needs an API key: set ${API_AUTH[host][0]}. A plan login (Claude Pro or Max, a ChatGPT plan) is only for reviews a person starts.`;
+  return `reviewkit ${command} runs ${host} in CI (${ci} is set), which needs an API key: set ${API_AUTH[host][0]}. A plan login (Claude Pro or Max, a ChatGPT plan) is only for reviews a person starts.`;
 }
 function requireHost(host) {
   if (!installed(host)) throw new Error(`could not find ${host} on PATH; install and authenticate the agent first`);
-}
-function optionsOf(values2) {
-  const { host } = values2;
-  if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
-  const override = levelOverride(values2);
-  if (override.error) usageError(override.error);
-  const selected = host ?? (installed("claude") ? "claude" : "codex");
-  return { host: selected, level: override.level, full: values2.full === true };
 }
 function headlessPromptLine(run3, stage) {
   const subject = run3.pr > 0 ? `PR #${run3.pr}` : run3.target;
@@ -24297,84 +24242,6 @@ async function runStages(db, repo, run3, host, launch2, signal, measure) {
     return unfinished.state === "failed" ? `${unfinished.stage} failed: ${unfinished.reason ?? "no reason recorded"}` : why;
   }
 }
-async function reviewHead(db, repo, root, database, pr, options, signal, selection) {
-  if (selection.resume) requireHost(options.host);
-  const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID9()) } : startReview(db, repo, root, pr, {
-    ...options,
-    headless: true,
-    expectedHead: selection.expectedHead,
-    // Like run start: a head after a finished review gets the new commits only. A headless
-    // draft, or a headless run finished without a person's confirmation, is never a baseline (lastFinished).
-    sinceLast: !options.full,
-    beforeNewRun: selection.watch ? void 0 : () => requireHost(options.host)
-  });
-  if ("skipped" in result) return { status: "reviewed", head: result.head };
-  if ("unchanged" in result) return { status: "reviewed", run: result.unchanged.id, head: result.unchanged.head };
-  if ("reviewed" in result) {
-    const run3 = result.reviewed;
-    const existing = { status: "reviewed", run: run3.id, head: run3.head };
-    if (selection.watch) return existing;
-    try {
-      return { ...existing, ...transaction(db, () => validateReviewArtifacts(db, run3)) };
-    } catch (error) {
-      console.error(`PR #${pr}: existing review artifacts unavailable in run ${run3.id}: ${error.message}`);
-      return existing;
-    }
-  }
-  if ("active" in result) {
-    const { id, state } = result.active;
-    const message = state === "preparing" ? `PR #${pr}: run ${id} is preparing a workspace for this head` : `PR #${pr}: review already in progress in run ${id}`;
-    if (!selection.watch) throw new Error(message);
-    console.error(message);
-    return;
-  }
-  const { started } = result;
-  const lostClaim = new AbortController();
-  const heartbeat = setInterval(() => {
-    try {
-      if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) lostClaim.abort();
-    } catch (error) {
-      console.error(`run ${started.id}: could not renew the headless claim: ${error.message}`);
-      lostClaim.abort();
-    }
-  }, HEADLESS_HEARTBEAT_MS);
-  let failure = "Headless launcher stopped before validating Phase A";
-  let invalidReport = false;
-  try {
-    if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) throw new Error(`run ${started.id} lost its headless claim`);
-    const stop = AbortSignal.any([signal, lostClaim.signal]);
-    const error = reportDone(db, started.key) ? void 0 : await runStages(db, repo, started, options.host, (stages) => launchAgent(db, started, options.host, database, stop, stages), stop);
-    const artifacts = publishHeadlessReview(db, started.key, (run3) => {
-      if (!reportDone(db, run3.key)) {
-        throw new Error(`run ${run3.id} ended without completing the report${error ? `: ${error}` : ""}`);
-      }
-      try {
-        const output = validateReviewArtifacts(db, run3);
-        if (output.mode !== "headless" || output.phase !== "draft") throw new Error("expected a headless Phase A draft");
-        return { status: "created", run: run3.id, head: run3.head, ...output };
-      } catch (error2) {
-        invalidReport = true;
-        throw error2;
-      }
-    }, started.coordinatorSession);
-    if (error) console.error(error);
-    return artifacts;
-  } catch (error) {
-    failure = error.message;
-    throw error;
-  } finally {
-    clearInterval(heartbeat);
-    const interrupted = lostClaim.signal.aborted || signal.aborted;
-    releaseHeadlessClaim(
-      db,
-      started.key,
-      started.coordinatorSession,
-      interrupted ? "interrupted" : "failed",
-      signal.aborted ? "Headless launcher stopped by a signal" : failure,
-      invalidReport
-    );
-  }
-}
 async function driveRun(db, repo, database, id, host, signal, { confirm: confirm2, takeOver, launch: launch2 } = {}) {
   const session = randomUUID9();
   const run3 = claimDrive(db, repo, id, host, session, { confirm: confirm2, takeOver });
@@ -24452,71 +24319,17 @@ async function inRepository(work) {
     db.close();
   }
 }
-async function main19({ positionals, values: values2 }) {
-  const [pr] = positionals;
-  const expectedHead = typeof values2.head === "string" ? values2.head : void 0;
-  const resume = typeof values2.resume === "string" ? values2.resume : void 0;
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) || !values2.headless || expectedHead !== void 0 && !isHead(expectedHead) || resume !== void 0 && (parseRunId(resume)?.pr !== Number(pr) || expectedHead || LEVEL_FLAGS.some((flag2) => values2[flag2]))) {
-    usageError(`usage: reviewkit ${COMMANDS.review.usage}`);
-  }
-  const options = optionsOf(values2);
-  const unattended = unattendedProblem(options.host, process.env, "review --headless");
-  if (unattended) throw new Error(unattended);
-  await inRepository(async (db, repo, root, database, signal) => {
-    const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead, resume });
-    if (!result) return;
-    const description = result.phase === "final" ? "final review" : result.phase === "draft" ? `${result.mode} draft` : "review";
-    const incomplete = "complete" in result && result.complete === false ? ' \u2014 incomplete: required work was not done; see "Not checked" in the report' : "";
-    const message = (result.status === "created" ? `PR #${pr} (run ${result.run})` : `PR #${pr}: ${description} already exists for ${result.head}${result.run ? ` (run ${result.run})` : ""}`) + incomplete;
-    console.log(values2.json ? JSON.stringify(result) : [message, result.report, result.review, result.run && handOffLine(result.run)].filter(Boolean).join("\n"));
-  });
-}
-async function watch({ positionals, values: values2 }) {
-  const label2 = typeof values2.label === "string" ? values2.label.trim().toLowerCase() : "";
-  const author = typeof values2.author === "string" ? values2.author.trim().replace(/^@/, "").toLowerCase() : "";
-  if (positionals.length || !label2 && !author) usageError(`usage: reviewkit ${COMMANDS.watch.usage} (select at least one filter)`);
-  const options = optionsOf(values2);
-  requireHost(options.host);
-  const unattended = unattendedProblem(options.host, process.env, "watch");
-  if (unattended) throw new Error(unattended);
-  await inRepository(async (db, repo, root, database, signal) => {
-    const pages = JSON.parse(gh(["api", "--paginate", "--slurp", "repos/{owner}/{repo}/pulls?state=open&per_page=100"], {
-      cwd: root,
-      trim: false,
-      maxBuffer: 64 * 1024 * 1024,
-      timeout: 5 * 6e4
-    }));
-    const open = pages.flat().filter((pr) => Number.isSafeInteger(pr.number) && pr.number > 0 && isHead(pr.head.sha));
-    const toHead = (pr) => ({ pr: pr.number, head: pr.head.sha });
-    const matches = open.filter((pr) => pr.user?.login.toLowerCase() === author || pr.labels.some(({ name }) => name.toLowerCase() === label2));
-    const queue = enqueueReviews(db, repo, open.map(toHead), matches.map(toHead));
-    for (const { pr, head } of queue) {
-      signal.throwIfAborted();
-      try {
-        const result = await reviewHead(db, repo, root, database, String(pr), options, signal, { expectedHead: head, watch: true });
-        if (result?.report) console.log(`PR #${pr}: ${result.report}`);
-      } catch (error) {
-        console.error(`reviewkit watch: PR #${pr}: ${error.message}`);
-        if (!(error instanceof HeadChanged)) process.exitCode = 1;
-      }
-    }
-  });
-}
-var isHead, installed, PLAN_TOKENS, API_AUTH, CI_VARIABLES, isSet, perStageSessions, AGENT_LOG;
+var installed, PLAN_TOKENS, API_AUTH, CI_VARIABLES, isSet, perStageSessions, AGENT_LOG;
 var init_headless = __esm({
   "scripts/review/headless.ts"() {
     "use strict";
     init_args();
     init_proc();
     init_auth_path();
-    init_check_review();
     init_cli();
-    init_depth();
     init_runs();
     init_profiles();
     init_run_context();
-    init_delivery();
-    init_run_start();
     init_repo();
     init_markdown();
     init_db();
@@ -24527,7 +24340,6 @@ var init_headless = __esm({
     init_work();
     init_budget();
     init_timings();
-    isHead = (head) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head);
     installed = (host) => onPath(host);
     PLAN_TOKENS = ["CLAUDE_CODE_OAUTH_TOKEN"];
     API_AUTH = {
@@ -24545,7 +24357,7 @@ var init_headless = __esm({
 var check_config_exports = {};
 __export(check_config_exports, {
   inspect: () => inspect,
-  main: () => main20,
+  main: () => main19,
   validateShape: () => validateShape
 });
 import { existsSync as existsSync26, readFileSync as readFileSync33 } from "node:fs";
@@ -24670,7 +24482,7 @@ function inspect(files, cfg, raw) {
   }
   return { kinds, warnings };
 }
-function main20({ values: values2 }) {
+function main19({ values: values2 }) {
   const asJson = values2.json === true;
   const root = repoRoot();
   ensureReviewDirExcluded(root);
@@ -24757,7 +24569,7 @@ __export(trace_check_exports, {
   blindPlan: () => blindPlan,
   checkTrace: () => checkTrace,
   inlineReasons: () => inlineReasons,
-  main: () => main21,
+  main: () => main20,
   noPolling: () => noPolling,
   outsideWorkspace: () => outsideWorkspace,
   printed: () => printed,
@@ -25068,7 +24880,7 @@ function checkTrace(trace, isTest = testPath(), { planRan = true, workspace } = 
     ...workspace ? outsideWorkspace(trace, workspace) : []
   ].sort((a2, b3) => a2.ts < b3.ts ? -1 : a2.ts > b3.ts ? 1 : 0);
 }
-function main21({ positionals, values: values2 }) {
+function main20({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit check trace <run> [--json]");
   const { db, run: run3, root } = openRun(positionals[0]);
   let planRan;
@@ -25838,14 +25650,15 @@ id, or its first characters when no other finding of the run starts with them.
 ## "I fixed it, check again"
 
 Never edit the run, or decide yourself that a finding is fixed: a new review
-decides. Once the fix is pushed, for a PR, \`reviewkit review <N> --headless\`
-reviews its new commits without a session, from the checkout. It takes
-minutes, often more than a shell tool waits: run it in the background, or with
-a timeout of 30 minutes or more. A shell tool that gives up stops it, and the
-new run is left interrupted. It needs the network and writes ReviewKit's state
-outside the checkout: ask for that access, as above. It prints the new run's id: tell the person, and that \`reviewkit\`
-(the terminal UI) shows it. If it was stopped, \`reviewkit review <N> --headless --resume <run>\`
-goes on from where it stopped. Otherwise, or if the person prefers, ask them to
+decides. Once the fix is pushed, for a PR, \`reviewkit run start <N>\` sets up
+a review of its new commits and prints a run id, then \`reviewkit run drive <run>\`
+runs it from the checkout. It takes minutes, often more than a shell tool
+waits: run it in the background, or with a timeout of 30 minutes or more. A
+shell tool that gives up stops it, and the run is left interrupted. It needs
+the network and writes ReviewKit's state outside the checkout: ask for that
+access, as above. Tell the person the run id, and that \`reviewkit\` (the
+terminal UI) shows it. If it was stopped, \`reviewkit run drive <run>\` goes on
+from where it stopped. Otherwise, or if the person prefers, ask them to
 start one in \`reviewkit\`. A commit, a range or uncommitted work is always
 started there.
 
@@ -26038,7 +25851,7 @@ var init_revert_verdicts = __esm({
 // scripts/review/revert-check.ts
 var revert_check_exports = {};
 __export(revert_check_exports, {
-  main: () => main22,
+  main: () => main21,
   recordForRun: () => recordForRun,
   revertInstall: () => revertInstall
 });
@@ -26075,7 +25888,7 @@ function recordForRun(path2, run3, spans) {
     return false;
   }
 }
-function main22({ positionals, values: values2 }) {
+function main21({ positionals, values: values2 }) {
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("headless Phase A does not execute PR code");
   const flag2 = (name) => {
     const v = values2[name];
@@ -29506,7 +29319,7 @@ __export(init_exports, {
   initChoices: () => initChoices,
   initLaunch: () => initLaunch,
   initPrompt: () => initPrompt,
-  main: () => main23
+  main: () => main22
 });
 import { spawnSync as spawnSync5 } from "node:child_process";
 import { join as join44 } from "node:path";
@@ -29536,7 +29349,7 @@ function launch(host, update, repo) {
   if (result.status === 0) console.log(`
 ${NEXT}`);
 }
-async function main23({ positionals, values: values2 }) {
+async function main22({ positionals, values: values2 }) {
   if (positionals.length) usageError("usage: reviewkit init [--update] [--host claude|codex]");
   const update = values2.update === true;
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
@@ -29610,7 +29423,7 @@ var init_init = __esm({
 var doctor_exports = {};
 __export(doctor_exports, {
   diagnose: () => diagnose,
-  main: () => main24,
+  main: () => main23,
   render: () => render2,
   systemProbe: () => systemProbe
 });
@@ -29643,7 +29456,7 @@ function diagnose(p3) {
     add(auth.ok ? { name: "gh", status: "ok", detail: `${version}, logged in` } : { name: "gh", status: "fail", detail: `${version}, not logged in`, fix: "run `gh auth login`" });
   }
   const agents = ["claude", "codex"].filter((a2) => p3.run(a2, ["--version"]).ok);
-  add(agents.length ? { name: "agents", status: "ok", detail: `${agents.join(" and ")} on PATH` } : { name: "agents", status: "note", detail: "neither claude nor codex is on PATH", fix: "only `review --headless` and `watch` need one; in a session, the plugin is enough" });
+  add(agents.length ? { name: "agents", status: "ok", detail: `${agents.join(" and ")} on PATH` } : { name: "agents", status: "note", detail: "neither claude nor codex is on PATH", fix: "install Claude Code or Codex: `run drive` and the plugin need one" });
   for (const host of agents) add(billCheck(p3, host));
   if (p3.skills) skillCheck(p3.skills(), add);
   const s = p3.settings();
@@ -29728,7 +29541,7 @@ function render2(checks2, colour = false) {
   ]);
   const fails = checks2.filter((c3) => c3.status === "fail").length;
   const warns = checks2.filter((c3) => c3.status === "warn").length;
-  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Review a PR with reviewkit review <N> --headless`) : paint("ok", "Ready. Review a PR with reviewkit review <N> --headless");
+  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Review a PR with reviewkit run start <N>, or open reviewkit`) : paint("ok", "Ready. Review a PR with reviewkit run start <N>, or open reviewkit");
   return [...lines, "", summary].join("\n");
 }
 function systemProbe(env = process.env) {
@@ -29778,7 +29591,7 @@ function systemProbe(env = process.env) {
     }
   };
 }
-function main24({ values: values2 }) {
+function main23({ values: values2 }) {
   const checks2 = diagnose(systemProbe());
   if (values2.json) console.log(JSON.stringify({ ready: !checks2.some((c3) => c3.status === "fail"), checks: checks2 }, null, 2));
   else console.log(render2(checks2, Boolean(process.stdout.isTTY) && !process.env.NO_COLOR));
@@ -29808,7 +29621,7 @@ var init_doctor = __esm({
 var prepare_exports = {};
 __export(prepare_exports, {
   installerCodeSettings: () => installerCodeSettings,
-  main: () => main25,
+  main: () => main24,
   preparationPlan: () => preparationPlan,
   takeLock: () => takeLock
 });
@@ -29868,7 +29681,7 @@ function alive(pid) {
     return error.code === "EPERM";
   }
 }
-function main25({ positionals, values: values2 }) {
+function main24({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit prepare <run> [--install]");
   const { db, run: run3 } = openRun(positionals[0]);
   try {
@@ -29957,7 +29770,7 @@ var init_prepare = __esm({
 var bash_guard_exports = {};
 __export(bash_guard_exports, {
   bashRefusal: () => bashRefusal,
-  main: () => main26,
+  main: () => main25,
   parsePipeline: () => parsePipeline
 });
 import { readFileSync as readFileSync39 } from "node:fs";
@@ -30130,7 +29943,7 @@ function bashRefusal(line, cli = join47(toolRoot(), "bin", "reviewkit")) {
     throw error;
   }
 }
-function main26() {
+function main25() {
   let refusal2;
   try {
     const event = JSON.parse(readFileSync39(0, "utf8"));
@@ -30175,8 +29988,8 @@ async function openTui(args) {
     process.exit(2);
   }
   if (process.env.NO_COLOR) process.env.FORCE_COLOR = "0";
-  const { main: main27 } = await loadTui();
-  await main27(args);
+  const { main: main26 } = await loadTui();
+  await main26(args);
 }
 function opensTui() {
   if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.TERM === "dumb" || process.env.CI) return false;
@@ -30199,7 +30012,7 @@ function helpText({ audience = "user", all = false } = {}) {
     "usage: reviewkit <command> [args]",
     ...audience === "agent" && !all ? ["", ...plumbing] : [
       // One line, right above the list, so every command a person types still fits one 24-line screen.
-      "Review a PR: reviewkit review <N> --headless. Which fits: docs/choosing-a-review.md",
+      "Review a PR: reviewkit, or reviewkit run start <N>. Which fits: docs/choosing-a-review.md",
       ...user,
       ...all ? ["", ...plumbing] : []
     ],
@@ -30292,8 +30105,8 @@ async function run2(argv) {
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
-  const { main: main27 } = await command.load();
-  await main27(args);
+  const { main: main26 } = await command.load();
+  await main26(args);
 }
 async function runCli(argv) {
   try {
@@ -30415,20 +30228,6 @@ var init_cli = __esm({
         usage: "run <start|drive|cancel|finish> [options]",
         summary: "start or manage a review run",
         subcommands: RUN_COMMANDS
-      },
-      review: {
-        usage: "review <pr> --headless [--host claude|codex] [--lite|--standard|--deep] [--full] [--head <sha> | --resume <run>] [--json]",
-        summary: "review a PR without a session (scripts, cron, CI); saves an advisory draft",
-        audience: "user",
-        options: { headless: flag, host: value, ...levelFlags, full: flag, head: value, resume: value, json: flag },
-        load: () => Promise.resolve().then(() => (init_headless(), headless_exports))
-      },
-      watch: {
-        usage: "watch [--label <name>] [--author <login>] [--host claude|codex] [--lite|--standard|--deep] [--full]",
-        summary: "review new heads of open PRs that match a label or author",
-        audience: "user",
-        options: { label: value, author: value, host: value, ...levelFlags, full: flag },
-        load: async () => ({ main: (await Promise.resolve().then(() => (init_headless(), headless_exports))).watch })
       },
       status: withForms({
         status: {

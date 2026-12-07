@@ -23933,7 +23933,7 @@ function finishRefusal(db, run3) {
   return deliveryBlocker(db, run3);
 }
 function deliveryBlocker(db, run3) {
-  const resume = run3.mode === "headless" && run3.pr > 0 ? `resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`, or cancel it` : run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
+  const resume = run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
   if (run3.state === "finished") return `run ${run3.id} is already finished`;
   if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
   const output = run3.mode === "headless" ? "published its draft" : "released its report";
@@ -37033,7 +37033,7 @@ function summaryOf(run3, db) {
 function driveOf(db, run3, state, delivered) {
   if (state === "finished" || state === "abandoned") return void 0;
   if (run3.mode !== "interactive") {
-    return { why: `run ${run3.id} is a headless draft${run3.pr > 0 ? `: resume it with \`reviewkit review ${run3.pr} --headless --resume ${run3.id}\`` : ""}` };
+    return { why: `run ${run3.id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${run3.id}\`` };
   }
   const profile = profileOf(run3);
   if (!profile.followsStageSettings && profile.stages.includes("execute")) {
@@ -40464,7 +40464,7 @@ function render3(checks2, colour2 = false) {
   ]);
   const fails = checks2.filter((c) => c.status === "fail").length;
   const warns = checks2.filter((c) => c.status === "warn").length;
-  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Review a PR with reviewkit review <N> --headless`) : paint("ok", "Ready. Review a PR with reviewkit review <N> --headless");
+  const summary = fails ? paint("fail", `${fails} problem${fails > 1 ? "s" : ""} to fix before a review`) : warns ? paint("warn", `Ready, with ${warns} warning${warns > 1 ? "s" : ""}. Review a PR with reviewkit run start <N>, or open reviewkit`) : paint("ok", "Ready. Review a PR with reviewkit run start <N>, or open reviewkit");
   return [...lines, "", summary].join("\n");
 }
 

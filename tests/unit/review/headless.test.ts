@@ -66,17 +66,15 @@ describe('credentials (#161)', () => {
     expect(ciVariable({ JENKINS_URL: 'https://ci' })).toBe('JENKINS_URL')
   })
 
-  it('refuses a plan login in CI and in watch, and takes an API key', () => {
-    expect(unattendedProblem('claude', {}, 'review --headless')).toBeUndefined()
-    expect(unattendedProblem('claude', { CI: 'true' }, 'review --headless')).toMatch(/in CI \(CI is set\).*ANTHROPIC_API_KEY/)
-    expect(unattendedProblem('claude', { CI: 'true', ANTHROPIC_API_KEY: 'k' }, 'review --headless')).toBeUndefined()
-    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_USE_BEDROCK: '1' }, 'review --headless')).toBeUndefined()
+  it('refuses a plan login in CI, and takes an API key', () => {
+    expect(unattendedProblem('claude', {})).toBeUndefined()
+    expect(unattendedProblem('claude', { CI: 'true' })).toMatch(/run drive runs claude in CI \(CI is set\).*ANTHROPIC_API_KEY/)
+    expect(unattendedProblem('claude', { CI: 'true', ANTHROPIC_API_KEY: 'k' })).toBeUndefined()
+    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_USE_BEDROCK: '1' })).toBeUndefined()
     // A plan token is not an API key.
-    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_OAUTH_TOKEN: 't' }, 'review --headless')).toBeDefined()
-    expect(unattendedProblem('codex', { GITLAB_CI: 'true' }, 'review --headless')).toMatch(/CODEX_API_KEY/)
-    expect(unattendedProblem('codex', { GITLAB_CI: 'true', OPENAI_API_KEY: 'k' }, 'review --headless')).toBeUndefined()
-    expect(unattendedProblem('claude', {}, 'watch')).toMatch(/watch runs claude unattended/)
-    expect(unattendedProblem('codex', { CODEX_API_KEY: 'k' }, 'watch')).toBeUndefined()
+    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_OAUTH_TOKEN: 't' })).toBeDefined()
+    expect(unattendedProblem('codex', { GITLAB_CI: 'true' })).toMatch(/CODEX_API_KEY/)
+    expect(unattendedProblem('codex', { GITLAB_CI: 'true', OPENAI_API_KEY: 'k' })).toBeUndefined()
   })
 })
 
@@ -439,7 +437,7 @@ describe('run drive (#161)', () => {
   it('refuses a headless draft, a run with its report, an unconfirmed estimate without --confirm, and a run nobody can drive', () => {
     const headless = startRun(db, { repo, pr: 9, root: dir, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, mode: 'headless', coordinatorSession: 's', config, skip: {} })
     if (!('started' in headless)) throw new Error('expected a new run')
-    expect(() => claimDrive(db, repo, headless.started.id, 'claude', 'd')).toThrow(/headless draft: resume it with `reviewkit review 9 --headless --resume 9-1`/)
+    expect(() => claimDrive(db, repo, headless.started.id, 'claude', 'd')).toThrow(/headless draft from an older ReviewKit: cancel it with `reviewkit run cancel 9-1`/)
     expect(() => claimDrive(db, repo, 'commit-0123456789ab-9', 'claude', 'd')).toThrow(/no run/)
 
     const qa = startRun(db, { repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h2', level: 'standard', incremental: false, previous: null, mode: 'interactive', config: { ...config, purpose: 'testing' }, skip: {} })
