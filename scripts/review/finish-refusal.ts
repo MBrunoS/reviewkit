@@ -49,6 +49,7 @@ export function deliveryBlocker(db: Db, run: Run): string | undefined {
   if (leaseExpired(run)) return `run ${run.id}'s launcher stopped before it ${output}, so the run was interrupted; ${resume}`
   if (run.headlessLeaseUntil !== undefined) return `ReviewKit's launcher still holds run ${run.id}; wait for it to finish, or cancel the run`
   if (run.waitingFor === 'confirmation') return `run ${run.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run.id}\` cancels it`
+  if (run.waitingFor === 'budget') return `run ${run.id} stopped at its budget checkpoint and has no report yet: answer it with \`reviewkit budget ${run.id} --continue <tokens>\` or \`--finish\`, then \`reviewkit run drive ${run.id}\` (R in the TUI), or cancel it`
   if (!reportDone(db, run.key)) return `run ${run.id} has no finished report yet; ${resume}`
   const running = stagesOf(db, run.key).filter(({ state }) => state === 'running').map(({ stage }) => stage)
   if (running.length) return `${running.join(', ')} ${running.length === 1 ? 'is' : 'are'} still running in run ${run.id}; let it finish, or cancel the run`

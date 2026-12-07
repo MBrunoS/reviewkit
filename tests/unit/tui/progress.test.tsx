@@ -11,7 +11,7 @@ import { STANDARD_NEARBY } from '../../../scripts/review/profiles'
 import { TESTING_SKIP_REASON } from '../../../scripts/review/testing'
 import { openDb } from '../../../scripts/review/db'
 import type { Run } from '../../../scripts/review/run-records'
-import { abandonRun } from '../../../scripts/review/run-lifecycle'
+import { abandonRun, BUDGET_WAIT } from '../../../scripts/review/run-lifecycle'
 import { App, type Size } from '../../../scripts/tui/app'
 import { attemptsMs, duration, timingSuffix } from '../../../scripts/tui/progress'
 import { recordSpans } from '../../../scripts/review/timings'
@@ -491,6 +491,43 @@ describe('a run nothing runs', () => {
     expect(flat(view.frame())).toContain('1 review already runs on Claude Code, your limit on a plan is 1. Run')
     view.app.stdin.write('n')
     await settle()
+    view.close()
+  })
+
+  it('says a run stopped at its budget checkpoint waits for you, and R answers it with c or f, then runs it on (#161, e)', async () => {
+    const run = seedActive(dbFile, root, { tokens: 200_000 })
+    step(dbFile, run, 'begin', 'explain')
+    step(dbFile, run, 'done', 'explain')
+    const db = openDb(dbFile)
+    try {
+      db.prepare("UPDATE runs SET config_json = json_set(config_json, '$.driver', 'claude'), waiting_for = 'budget', waiting_reason = ?, waiting_since = ? WHERE key = ?").run(BUDGET_WAIT, new Date().toISOString(), run.key)
+      db.prepare('INSERT INTO run_budgets (run, tokens, decision, used, updated_at) VALUES (?, 200000, NULL, 210000, ?)').run(run.key, new Date().toISOString())
+    } finally { db.close() }
+    const view = watch(run, SIZES[0], 210_000)
+    const drive = vi.fn(async () => 'running' as const)
+    view.source.drive = drive
+    await view.start()
+    const waiting = await view.tick()
+    expect(waiting).toContain('Waiting for you: budget spent, optional work left; R answers it, x cancels it')
+    expect(flat(paneText(waiting))).toContain('R raises the budget and runs it on, or stops optional work and runs it to the report.')
+    expect(waiting).not.toContain('Not started')
+    view.app.stdin.write('R')
+    await settle()
+    expect(flat(view.frame())).toContain('Budget spent: ~210k of 200k. c raise to 410k · f skip optional work · other key no')
+    // y is no answer here: it leaves the run as it is.
+    view.app.stdin.write('y')
+    await settle()
+    expect(drive).not.toHaveBeenCalled()
+    view.app.stdin.write('R')
+    await settle()
+    view.app.stdin.write('c')
+    await settle()
+    expect(drive).toHaveBeenLastCalledWith(run.id, { budget: { continue: 410_000 } })
+    view.app.stdin.write('R')
+    await settle()
+    view.app.stdin.write('f')
+    await settle()
+    expect(drive).toHaveBeenLastCalledWith(run.id, { budget: 'finish' })
     view.close()
   })
 

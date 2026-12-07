@@ -110,7 +110,7 @@ Shows what `reviewkit status <run>` would, live:
 - where the run is, with setup and script time ([Where the time goes](review-comparison.md#where-the-time-goes));
 - input tokens from the host logs against the run's soft budget ([Budgets](budgets.md));
 - the [revert check](revert-check.md);
-- a budget checkpoint when one is due, with the commands that answer it: `reviewkit budget <run> --continue <tokens>` or `--finish`. A headless run follows its `budget.headless` setting instead.
+- a budget checkpoint when one is due. A run ReviewKit runs stops there and `R` answers it; any other shows the commands: `reviewkit budget <run> --continue <tokens>` or `--finish`. A headless run follows its `budget.headless` setting instead.
 
 Select a stage for its details: model, attempts, tokens, why it was skipped or failed. A run nothing is running says so; `R` runs it. If no stage has run for two hours, a line suggests `F` or `x`.
 
@@ -150,7 +150,7 @@ On Runs these act on the selected run; elsewhere on the review's run still going
 |---|---|---|
 | `x` | Cancel a run that is going, preparing or interrupted. Its work is kept | `reviewkit run cancel <run>` |
 | `F` | Finish a delivered run or headless draft whose report is done. Open manual checks, issue drafts and a requested post stay as tasks | `reviewkit run finish <run>` |
-| `R` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, or one awaiting estimate confirmation. Not for headless drafts (use `reviewkit review --headless --resume`) or QA runs | `reviewkit run drive <run> [--confirm]` |
+| `R` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, one awaiting estimate confirmation, or one stopped at its budget checkpoint, which `c` (raise the budget by another budget's worth) or `f` (stop optional work) answers. Not for headless drafts (use `reviewkit review --headless --resume`) or QA runs | `reviewkit budget <run> --continue <tokens>\|--finish`, then `reviewkit run drive <run> [--confirm]` |
 
 `R` runs outside the TUI, like the wizard, so it goes on if you quit. A refusal shows in the status bar.
 

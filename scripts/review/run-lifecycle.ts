@@ -160,6 +160,9 @@ export function claimDrive(db: Db, repo: number, id: string, host: Host, session
     if (run.waitingFor === 'confirmation' && !confirm) {
       throw new Refused(`run ${id} waits for its estimate to be confirmed: pass --confirm to confirm it and start`)
     }
+    if (run.waitingFor === 'budget') {
+      throw new Refused(`run ${id} spent its budget with optional work left: raise it with \`reviewkit budget ${id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${id} --finish\`, then run it again`)
+    }
     if (prCleanupInProgress(db, repo, run.pr)) throw new Refused(`${describeTarget(run.target)} is being cleaned up; retry after cleanup`)
     const preparing = preparingRun(db, repo, run.pr, run)
     if (preparing) throw new Refused(`run ${preparing.id} is preparing a workspace for this head; retry after setup`)
@@ -194,6 +197,29 @@ export function releaseDrive(db: Db, key: number, session: string): Run {
     db.prepare('UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL WHERE key = ?').run(key)
     return runByKey(db, key)!
   })
+}
+
+/**
+ * Leave a driven run at its budget checkpoint for the person (#161): drop the
+ * launcher's lease and mark it waiting for a budget decision, which the TUI's
+ * R asks for and `reviewkit budget` records. No process waits on the answer.
+ * Changes nothing, and returns undefined, when the lease isn't this
+ * launcher's any more or a stage still runs: that run is interrupted instead.
+ */
+export function parkForBudget(db: Db, key: number, session: string): Run | undefined {
+  return transaction(db, () => {
+    const run = runByKey(db, key)
+    if (run?.state !== 'active' || run.headlessLeaseUntil === undefined || run.headlessLeaseUntil <= Date.now() || run.coordinatorSession !== session) return undefined
+    if (hasRunningStage(db, key)) return undefined
+    db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL, waiting_for = 'budget', waiting_reason = ?, waiting_since = ? WHERE key = ?")
+      .run(BUDGET_WAIT, now(), key)
+    return runByKey(db, key)!
+  })
+}
+
+/** Once the person answered the budget checkpoint (`reviewkit budget`), the run no longer waits for it: R, or `run drive`, runs it on. */
+export function clearBudgetWait(db: Db, key: number): void {
+  db.prepare("UPDATE runs SET waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ? AND waiting_for = 'budget'").run(key)
 }
 
 /** Claim a pinned, unpublished run after the operator confirms its previous worker stopped. */
@@ -404,6 +430,8 @@ export class Refused extends Error {}
 
 /** What a wait the CLI starts on its own waits for, in words (#153). A reviewer wait the skill marks names no reason: it asks in the session. */
 const WAIT_REASONS: Partial<Record<WaitingFor, string>> = { confirmation: 'confirm the estimate' }
+/** A driven run's wait at its budget checkpoint (#161): `parkForBudget`. */
+export const BUDGET_WAIT = 'the budget is spent: continue past it, or stop optional work'
 /** A published headless draft's wait: a person reads it, then finishes it (`run finish`, the TUI's F), or the sweep does (#158). */
 export const HEADLESS_DRAFT_WAIT = 'the headless draft is ready to finish'
 
