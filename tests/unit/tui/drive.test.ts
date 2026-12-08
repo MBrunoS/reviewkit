@@ -7,8 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDb } from '../../../scripts/review/db'
 import { planCrowded } from '../../../scripts/tui/plan-load'
-import { driveRefusal } from '../../../scripts/tui/run-commands'
-import { driveArgs, driveDetached, openSource, type RunSummary } from '../../../scripts/tui/source'
+import { budgetAsk, driveRefusal, raisedBudget } from '../../../scripts/tui/run-commands'
+import { BUDGET_WAIT } from '../../../scripts/review/run-lifecycle'
+import { budgetArgs, driveArgs, driveDetached, openSource, type RunSummary } from '../../../scripts/tui/source'
 import { makeRepo, seedActive, step } from './seed'
 
 let dir: string
@@ -74,6 +75,39 @@ describe('which runs R can run (#161)', () => {
     const qa = seedActive(dbFile, root, { head: 'h4', testing: true })
     expect(listed(qa.id).drive).toBeUndefined()
     expect(driveRefusal(listed(qa.id))).toMatch(/QA run: it needs execute/)
+  })
+})
+
+describe('a run stopped at its budget checkpoint (#161, e)', () => {
+  /** As `run drive` leaves one: driven, its lease dropped, waiting for the budget, and the checkpoint recorded. */
+  const parked = (used: number) => {
+    const run = seedActive(dbFile, root, { tokens: 200_000 })
+    step(dbFile, run, 'begin', 'explain')
+    step(dbFile, run, 'done', 'explain')
+    sql("UPDATE runs SET config_json = json_set(config_json, '$.driver', 'claude'), waiting_for = 'budget', waiting_reason = ?, waiting_since = ? WHERE key = ?", BUDGET_WAIT, new Date().toISOString(), run.key)
+    sql('INSERT INTO run_budgets (run, tokens, decision, used, updated_at) VALUES (?, 200000, NULL, ?, ?)', run.key, used, new Date().toISOString())
+    return run
+  }
+
+  it('is answered by R, with what it spent and what is left, and runs on once answered in a terminal', () => {
+    const run = parked(210_000)
+    const summary = listed(run.id)
+    expect(summary).toMatchObject({ drive: 'budget', waitingFor: 'budget', budget: { tokens: 200_000, used: 210_000, left: ['execute', 'nearby'] } })
+    expect(budgetAsk(summary.budget)).toBe('Budget spent: ~210k of 200k. c raise to 410k · f skip optional work')
+    // Answered with `reviewkit budget` in a terminal: nothing waits, and R runs it on rather than calling it someone's session.
+    sql("UPDATE runs SET waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?", run.key)
+    expect(listed(run.id)).toMatchObject({ drive: 'resume' })
+    expect(listed(run.id).budget).toBeUndefined()
+  })
+
+  it('raises the budget by another budget\'s worth past what was used, and answers with reviewkit budget', () => {
+    expect(raisedBudget({ tokens: 200_000, used: 210_000 })).toBe(410_000)
+    expect(raisedBudget({ tokens: 200_000, used: null })).toBe(400_000)
+    expect(raisedBudget({ tokens: 150_000, used: 150_400 })).toBe(301_000)
+    expect(budgetArgs('7-1', { continue: 410_000 })).toEqual(['budget', '7-1', '--continue', '410000'])
+    expect(budgetArgs('7-1', 'finish')).toEqual(['budget', '7-1', '--finish'])
+    // The answer goes to reviewkit budget, never to run drive.
+    expect(driveArgs('7-1', { budget: 'finish' } as never)).toEqual(['run', 'drive', '7-1'])
   })
 })
 

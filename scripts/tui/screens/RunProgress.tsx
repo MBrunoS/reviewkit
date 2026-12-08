@@ -34,8 +34,8 @@ export const BACKOFF_MS = 60_000
 /**
  * What the reviewer can do from here, by the command it stands for. Only
  * commands a person types (`audience: 'user'` in cli.ts) may appear; a test
- * checks it. The budget checkpoint is answered by whatever runs the review, so
- * it is shown, not offered (see checkpointLines).
+ * checks it. A budget checkpoint is answered by R when ReviewKit's launcher
+ * stopped there (#161), else by whatever runs the review (see checkpointLines).
  */
 export const PROGRESS_ACTIONS = [
   { key: 'enter', command: 'ui', does: 'open the report once the run finishes' },

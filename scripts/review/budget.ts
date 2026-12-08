@@ -14,8 +14,9 @@
  *   It is never a hard token or money cap.
  *
  * When the budget is spent, optional work (nearby, execute) can stop. An
- * interactive run asks the reviewer once; a headless run follows the policy
- * chosen in settings and never waits. Required work (plan, explain, audit,
+ * interactive run asks the reviewer once: one ReviewKit drives stops there and
+ * waits for the TUI to ask (#161). A headless run follows the policy chosen in
+ * settings and never waits. Required work (plan, explain, audit,
  * report) is never skipped for budget: a report always says what it did not check.
  */
 import { usageError, type Args } from './args'
@@ -23,8 +24,8 @@ import { openRun } from './run-context'
 import type { Stage } from './runs'
 import { recordUnchecked } from './evidence'
 import { transaction, type Db } from './db'
-import { getRun, launched, stagesOf, type Run } from './run-records'
-import { assertCoordinator, Refused, stageStep } from './run-lifecycle'
+import { getRun, stagesOf, type Run } from './run-records'
+import { assertCoordinator, clearBudgetWait, Refused, stageStep } from './run-lifecycle'
 import { inputOf } from './logs'
 import { formatTokens } from './usage-format'
 import { BUDGET_FINISHED, BUDGET_SPENT } from './skip-reasons'
@@ -130,10 +131,11 @@ const STAGE_WORK: Partial<Record<Stage, string>> = {
 }
 
 /**
- * The mode the budget acts for: a run ReviewKit drives has nobody to ask in
- * its sessions, so it applies the headless policy until the TUI asks (#161).
+ * The mode the budget acts for: the run's own. A run ReviewKit drives is
+ * interactive: nobody in its sessions asks, so its launcher stops at the
+ * checkpoint and the TUI asks the person (#161, `parkForBudget`).
  */
-const budgetMode = (run: Run): Run['mode'] => (launched(run) ? 'headless' : run.mode)
+const budgetMode = (run: Run): Run['mode'] => run.mode
 const policyOf = (run: Run) => run.config?.budget?.headless ?? 'skip-optional'
 
 /**
@@ -176,12 +178,23 @@ export function checkpoint(db: Db, run: Run, measure: Measure = measureFromLogs)
   })
 }
 
+/**
+ * Whether the run's last checkpoint left a decision for the person, from what
+ * it recorded (no log read): spent, undecided, optional work left. What a
+ * driven run's launcher checks when its sessions stop short of the report.
+ */
+export function decisionPending(db: Db, run: Run): boolean {
+  const row = budgetRowOf(db, run.key)
+  return assess({ tokens: tokensOf(db, run), used: row?.used ?? null, decision: row?.decision ?? null, mode: budgetMode(run), policy: policyOf(run), stages: stagesOf(db, run.key) }).status.decisionRequired
+}
+
 export function continueBudget(db: Db, run: Run, tokens: number, used: number | null): BudgetStatus {
   if (used !== null && tokens <= used) throw new Refused(`the run has already used ~${formatTokens(used)} input tokens; choose a budget above that`)
   return transaction(db, () => {
     checkBudgetOwner(db, run)
     // A new budget clears the earlier decision, so spending it asks again.
     saveBudget(db, run.key, { tokens, decision: null, used: used ?? budgetRowOf(db, run.key)?.used ?? null })
+    clearBudgetWait(db, run.key)
     return assess({ tokens, used, decision: null, mode: budgetMode(run), policy: policyOf(run), stages: stagesOf(db, run.key) }).status
   })
 }
@@ -193,6 +206,7 @@ export function finishBudget(db: Db, run: Run, used: number | null): BudgetStatu
     const pending = assess({ tokens, used, decision: null, mode: budgetMode(run), policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
     stopOptional(db, run, pending.optionalPending, skipReason({ used, tokens }, true))
     saveBudget(db, run.key, { tokens, decision: 'finish', used: used ?? budgetRowOf(db, run.key)?.used ?? null })
+    clearBudgetWait(db, run.key)
     return assess({ tokens, used, decision: 'finish', mode: budgetMode(run), policy: 'skip-optional', stages: stagesOf(db, run.key) }).status
   })
 }
