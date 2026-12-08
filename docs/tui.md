@@ -81,7 +81,7 @@ The wizard asks the questions of [Choosing a review](choosing-a-review.md), one 
 
 1. **What:** a pull request, commits, or uncommitted work. The one `run start` would pick by default is marked.
 2. **Which:** an open PR (`gh pr list`; the last row takes any number), a commit or range (`space` marks one end of a range), or all/staged uncommitted work. Uncommitted work asks for a one-line intent; without one only Lite runs.
-3. **Purpose:** code review or QA. QA can't start from here yet: start it from your agent (`/reviewkit:review`); follow [#158](https://github.com/MBrunoS/reviewkit/issues/158).
+3. **Purpose:** code review or QA. QA can't start yet; follow [#158](https://github.com/MBrunoS/reviewkit/issues/158).
 4. **Level:** Automatic (with routing's pick and why), Lite, Standard or Deep, each with its token estimate.
 5. **Confirm:** the estimate and the command. **Advanced** adds excludes, `--full`, and `--join` or `--replace` for a run already going on the same head.
 

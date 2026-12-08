@@ -149,17 +149,11 @@ id, or its first characters when no other finding of the run starts with them.
 ## "I fixed it, check again"
 
 Never edit the run, or decide yourself that a finding is fixed: a new review
-decides. Once the fix is pushed, for a PR, \`reviewkit run start <N>\` sets up
-a review of its new commits and prints a run id, then \`reviewkit run drive <run>\`
-runs it from the checkout. It takes minutes, often more than a shell tool
-waits: run it in the background, or with a timeout of 30 minutes or more. A
-shell tool that gives up stops it, and the run is left interrupted. It needs
-the network and writes ReviewKit's state outside the checkout: ask for that
-access, as above. Tell the person the run id, and that \`reviewkit\` (the
-terminal UI) shows it. If it was stopped, \`reviewkit run drive <run>\` goes on
-from where it stopped. Otherwise, or if the person prefers, ask them to
-start one in \`reviewkit\`. A commit, a range or uncommitted work is always
-started there.
+decides, and the person starts it: reviews start in \`reviewkit\`, the
+terminal UI, never from this session. Once the fix is pushed, tell them to
+open \`reviewkit\` and start a review of the PR: it covers only the new
+commits and rechecks the open findings. For a fix that isn't pushed, they
+can review the commit, the range or the uncommitted work there too.
 
 ## If \`reviewkit\` isn't on your PATH
 

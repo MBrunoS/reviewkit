@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Also called by the review skill when SessionStart is unavailable or untrusted.
+# The installer creates settings too, so a terminal install works without this hook.
 # Keep stdout empty: SessionStart reserves it for host context.
 set -eu
 for tool in node git gh; do

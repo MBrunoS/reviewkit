@@ -1,6 +1,6 @@
 # ReviewKit
 
-ReviewKit helps a person review a pull request. You run one command in Claude Code or Codex; an agent studies the change and hands you a short report: where to look closely, what is wrong or unproven, and what you still need to test by hand. It is advisory: it never approves, merges, comments or files anything without your yes.
+ReviewKit helps a person review a pull request. You start a review in its terminal UI; your own Claude Code or Codex studies the change and hands you a short report: where to look closely, what is wrong or unproven, and what you still need to test by hand. It is advisory: it never approves, merges, comments or files anything without your yes.
 
 It works on **JavaScript and TypeScript repositories** hosted on GitHub.
 
@@ -17,19 +17,14 @@ Around that core, other stages explain the diff against what the PR says it does
 
 You need git, Node 22.13+, the [`gh` CLI](https://cli.github.com/) logged in, and Claude Code or Codex.
 
-**Claude Code:**
-
-```text
-/plugin marketplace add MBrunoS/reviewkit
-/plugin install reviewkit@reviewkit
-/reviewkit:review 123
+```bash
+git clone git@github.com:MBrunoS/reviewkit.git ~/reviewkit
+~/reviewkit/install.sh
+cd your-repository
+reviewkit
 ```
 
-**Codex:** run `codex plugin marketplace add MBrunoS/reviewkit`, install ReviewKit from the desktop app's Plugins directory, then use `$review 123`.
-
-To use `reviewkit` in your own terminal, see [Manual installation](docs/getting-started.md#manual-installation).
-
-You don't have to remember commands: ask in your own words ("review PR 123", "I fixed it, check again") and the agent picks the right one.
+`reviewkit` opens the terminal UI: press `n` to start a review, follow it, read the report and finish it there. Press `a` on a review to hand it to your agent and talk it through. See [Getting started](docs/getting-started.md).
 
 ## What a review gives you
 
@@ -64,7 +59,7 @@ Run it again after new commits and it reviews only those (`--full` reviews every
 
 ## Beyond the first review
 
-- **Terminal UI.** `reviewkit` (or `reviewkit ui`) starts, follows and browses reviews, including commits, ranges and uncommitted work. See [the TUI](docs/tui.md).
+- **Commits, ranges and uncommitted work.** The TUI reviews those too. See [the TUI](docs/tui.md).
 - **Set up a repository** (optional). `reviewkit init` drafts `.reviewkit/` notes and config so reviews know your conventions and how to run your app. See [Configuration](docs/configuration.md).
 - **Check your setup.** `reviewkit doctor` says what would stop a review and how to fix it.
 - **From a terminal.** `reviewkit run start 123` sets a review up and `reviewkit run drive <run>` runs it with your own Claude Code or Codex. See [Getting started](docs/getting-started.md).

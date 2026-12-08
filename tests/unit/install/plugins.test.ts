@@ -16,8 +16,9 @@ it('ships matching plugin versions, a skill entry point and marketplaces rooted 
   expect(json('.codex-plugin/plugin.json').skills).toBe('./skills/')
   expect(json('.agents/plugins/marketplace.json').plugins[0].source).toEqual({ source: 'local', path: './' })
   expect(json('.claude-plugin/marketplace.json').plugins[0].source).toBe('./')
-  expect(readFileSync(join(root, 'skills/review/references/headless.md'), 'utf8')).toContain('reviewkit work R --host <host>')
-  expect(readFileSync(join(root, 'skills/review/SKILL.md'), 'utf8')).toContain('reviewkit run start 12')
+  expect(readFileSync(join(root, 'skills/review-pr/headless.md'), 'utf8')).toContain('reviewkit work R --host <host>')
+  // Reviews start in the TUI: the plugin ships no command that starts one.
+  expect(existsSync(join(root, 'skills/review'))).toBe(false)
 })
 
 it("gives every skill a name and description that parse as YAML plain scalars, as hosts read them", () => {

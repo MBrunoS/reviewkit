@@ -120,7 +120,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   const last = stages?.[stages.length - 1]
   const root = toolRoot()
   const workspace = realpathSync(join(run.root, run.workspace))
-  const reference = join(root, 'skills', 'review', 'references', 'headless.md')
+  const reference = join(root, 'skills', 'review-pr', 'headless.md')
   const cli = join(root, 'bin', 'reviewkit')
   // Claude permission rules can't express a quoted path holding * or ?, so only there the agent falls back to PATH.
   const globbed = host === 'claude' && /[*?]/.test(cli)

@@ -278,7 +278,7 @@ describe('one agent session per stage (#91)', () => {
       expect(shared.args[promptAt]).toContain('Stop after submit for plan succeeds.')
       expect(shared.env.REVIEWKIT_HEADLESS_STAGE).toBe('explain,plan')
       // The coordination text comes in the prompt, so no session spends calls finding and reading it.
-      const section = stageSection(join(toolRoot(), 'skills', 'review', 'references', 'headless.md'))
+      const section = stageSection(join(toolRoot(), 'skills', 'review-pr', 'headless.md'))
       expect(section).toMatch(/^For a Standard or Lite review/)
       expect(section).not.toContain('## ')
       expect(shared.args[promptAt]).toContain(section)

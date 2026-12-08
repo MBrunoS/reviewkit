@@ -204,7 +204,7 @@ async function main() {
   if (interactive) {
     const summary = [
       `Agents:    ${[choices.claude && 'Claude Code', choices.codex && 'Codex'].filter(Boolean).join(', ')}`,
-      `Commands:  ${[choices.claude && '/review (Claude Code)', choices.codex && '$review (Codex)'].filter(Boolean).join(', ')}, to start a PR review; reviewkit run start <N> sets one up`,
+      'Reviews:   start in reviewkit, the terminal UI',
       `Stages:    plan, explain, audit, report${(Object.entries(choices.settings.stages) as [keyof typeof STAGE_LABELS, boolean][]).filter(([, on]) => on).map(([k]) => `, ${STAGE_LABELS[k].toLowerCase()}`).join('')}`,
       `Subagents: ${choices.settings.subagents ? 'yes' : 'no, everything in the main session'}`,
       `Skill:     ${choices.agentSkill ? 'reviewkit, for discussing a review in your agent' : 'no reviewkit skill (reviewkit guide agent instead)'}`,
@@ -223,22 +223,20 @@ async function main() {
   const ghReady = checkGh()
   if (!(process.env.PATH ?? '').split(':').includes(choices.binDir)) {
     const dir = choices.binDir.startsWith(env.home + '/') ? '$HOME' + choices.binDir.slice(env.home.length) : choices.binDir
-    p.log.warn(`${tilde(choices.binDir)} is not on your PATH, so \`reviewkit\` won't run from your terminal yet. /review works either way. Add this to your shell profile:\n  export PATH="${dir}:$PATH"`)
+    p.log.warn(`${tilde(choices.binDir)} is not on your PATH, so \`reviewkit\` won't run from your terminal yet. Add this to your shell profile:\n  export PATH="${dir}:$PATH"`)
   }
   if (dryRun) {
     p.outro('Run it again without --dry-run to install.')
     return
   }
-  const entry = [choices.claude && '/review', choices.codex && '$review'].filter(Boolean) as string[]
-  const pad = (command: string) => command.padEnd(Math.max('reviewkit init'.length, ...entry.map((e) => `${e} <N>`.length)) + 4)
+  const pad = (command: string) => command.padEnd('reviewkit init'.length + 4)
   p.note([
     ...(ghReady ? [] : ['gh auth login', '']),
     'In a JavaScript or TypeScript repository on GitHub:',
     `  ${pad('reviewkit init')}set ReviewKit up for the repository (optional, once)`,
-    `  ${pad(`${entry[0]} <N>`)}review pull request N, in your agent`,
-    ...(entry.length > 1 ? [`  (in Codex, ${entry[1]} in place of ${entry[0]})`] : []),
+    `  ${pad('reviewkit')}start, follow and finish reviews in the terminal UI`,
     '',
-    `Also: ${entry[0]} settings | cost <N> | clean, and reviewkit help in a terminal.`,
+    'Then press a on a finished review to discuss it with your agent. Also: reviewkit help.',
   ].join('\n'), 'Next')
   p.outro('ReviewKit is installed. Start a new agent session so it picks up the skills.')
 }

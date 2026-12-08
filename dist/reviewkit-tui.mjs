@@ -39628,7 +39628,7 @@ ${selected.runs.map(runLine).join("\n")}
       });
     }
   }
-  if (!rows.length) rows.push({ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: targets.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? "n starts one here, or " : "Start one with "}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.` }) });
+  if (!rows.length) rows.push({ key: "empty", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: targets.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? "n starts one here, or run " : "Start one with "}reviewkit run start <N>; \`reviewkit doctor\` checks the setup first.` }) });
   const summary = "last active first";
   const timeline = selected ? selected.runs.map((run3) => ({ key: run3.id, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: waitsForYou(run3) ? TONE.warn : GOING.includes(run3.state) ? C.info : void 0, children: truncate(runLine(run3), inner) }) })) : [];
   return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
@@ -41425,7 +41425,7 @@ function startArgv(choice) {
   }
   return argv;
 }
-var QA_NOT_YET = `${TESTING_NAME} needs execute, which a review ReviewKit runs can't do yet (#158): start it from your agent with /reviewkit:review`;
+var QA_NOT_YET = `${TESTING_NAME} needs execute, which a review ReviewKit runs can't do yet (#158)`;
 function driveStartArgv(choice, host) {
   const argv = startArgv(choice);
   if (needsExecute(choice.purpose)) throw new Error(`can't start: ${QA_NOT_YET}`);

@@ -10,6 +10,6 @@
   "interface": {
     "displayName": "ReviewKit",
     "shortDescription": "Advisory PR reviews with structured findings",
-    "defaultPrompt": "Use $review to review a pull request."
+    "defaultPrompt": "Use $reviewkit to discuss the ReviewKit run I paste."
   }
 }

@@ -14,8 +14,7 @@ It is not a service, a CI check or a bot. It runs in your own Claude Code or Cod
 
 | Path | What it is |
 | --- | --- |
-| `skills/review/SKILL.md` | The plugin entry point: starts a review with `reviewkit run start <N>` and `reviewkit run drive <run>`, hands a finished review to the `reviewkit` skill, runs the utilities |
-| `skills/review/references/headless.md` | What the headless launcher's sessions follow: the `work`/`submit` loop (Deep) or one stage per session (Lite, Standard) |
+| `skills/review-pr/headless.md` | What the headless launcher's sessions follow: the `work`/`submit` loop (Deep) or one stage per session (Lite, Standard) |
 | `skills/review-report/` | Report consolidation. Closeout has no skill: `run finish` and delivery do it |
 | `skills/review-pr/categories.md` | Finding categories, the evidence bar, comment format. Read by every stage that writes findings |
 | `skills/review-pr/finding-examples.md` | Worked examples and caps, read only by the report and Lite |
@@ -235,7 +234,7 @@ Each run writes to `.review/pr-<N>/runs/<seq>/` in the reviewed repository. `.re
 | Apply | `apply.ts` | Writes the plan and records each file in the manifest |
 
 - **Links.** The manual installer links skills and the command into the clone.
-- **Settings.** SessionStart and the review skill run `reviewkit settings init`; settings survive uninstalls.
+- **Settings.** SessionStart and the installer run `reviewkit settings init`; settings survive uninstalls.
 - **The manifest.** `install.json` tracks what the installer owns. A re-run removes what you deselected; `--uninstall` removes the rest.
 - **Only our own files.** A file is replaced or removed only if it's still a link into the clone or unchanged since we wrote it.
 

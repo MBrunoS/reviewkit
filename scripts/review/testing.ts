@@ -4,7 +4,7 @@
  * rather than review its code.
  *
  * The user-facing name lives only here (`TESTING_NAME`, `TESTING_FLAG`), so a
- * rename is a change to these constants, the review skill's request table and
+ * rename is a change to these constants and
  * the docs. Code, skills and JSON say "testing" (`purpose: 'testing'`).
  *
  * What a testing run is, which stages it has and that it is no code-review
