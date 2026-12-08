@@ -91,9 +91,9 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
   const verdict = latest?.review && verdictOf(latest.review)
   const entries: Entry[] = [
     { kind: 'start', label: 'Start a new review', detail: 'a PR, commits or uncommitted work', ...(canStart ? {} : { off: 'no review can start here' }) },
-    // A delivered run or a headless draft is finished with F (#158); only an estimate to confirm is answered.
+    // A delivered run or a headless draft is finished with F (#158); an estimate to confirm or a spent budget is answered.
     going && waiting
-      ? { kind: 'follow', label: going.waitingFor === 'confirmation' ? 'Answer the review waiting for you' : 'Finish the review waiting for you', detail: <Text>{going.subject} · {waiting} <Text color={TONE.warn}>!</Text></Text> }
+      ? { kind: 'follow', label: going.waitingFor === 'confirmation' || going.waitingFor === 'budget' ? 'Answer the review waiting for you' : 'Finish the review waiting for you', detail: <Text>{going.subject} · {waiting} <Text color={TONE.warn}>!</Text></Text> }
       : going
         ? { kind: 'follow', label: 'Follow the running review', detail: <Text>{going.subject} · {runLevelText(going)} · since {when(going.createdAt).slice(11)} <Text color={C.info}>●</Text></Text> }
         : { kind: 'follow', label: 'Follow the running review', detail: '', off: 'nothing running' },

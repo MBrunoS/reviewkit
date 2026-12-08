@@ -9,7 +9,8 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Text, type Key } from 'ink'
 import type { Copied } from './clipboard'
-import { cancelRefusal, type ReviewSource, type RunCommand, type RunSummary } from './source'
+import { cancelRefusal, type BudgetAnswer, type BudgetWait, type ReviewSource, type RunCommand, type RunSummary } from './source'
+import { formatTokens } from '../review/usage-format'
 import { ACCENT, MUTED } from './theme'
 import type { Command } from './components/Palette'
 import { planCrowded } from './plan-load'
@@ -23,7 +24,7 @@ import { useShell, type Toast } from './components/Shell'
 export const RUN_ACTIONS = [
   { key: 'x', command: 'run cancel', does: 'cancel the run, keeping its work (asks first)' },
   { key: 'F', command: 'run finish', does: 'finish a delivered run that needs nothing more from you (asks first)' },
-  { key: 'R', command: 'run drive', does: 'run it with your own Claude Code or Codex: one nothing runs yet, an interrupted one, or one that waits for its estimate, which this confirms (asks first)' },
+  { key: 'R', command: 'run drive', does: 'run it with your own Claude Code or Codex: one nothing runs yet, an interrupted one, one that waits for its estimate, which this confirms, or one stopped at its budget, which this answers (asks first)' },
 ] as const
 
 /** Why `run drive` has nothing to do for this run, as the source read it (RunSummary.drive, driveBlocked), or undefined when R can run it. */
@@ -32,11 +33,30 @@ export function driveRefusal(run: Pick<RunSummary, 'id' | 'state' | 'drive' | 'd
   return run.driveBlocked ?? `run ${run.id} is ${run.state}: there is nothing to run`
 }
 
-/** The question R asks, by what it does. */
-const DRIVE_ASK: Record<NonNullable<RunSummary['drive']>, (id: string) => string> = {
+/** The question R asks, by what it does. A budget checkpoint asks its own (budgetAsk). */
+const DRIVE_ASK: Record<Exclude<NonNullable<RunSummary['drive']>, 'budget'>, (id: string) => string> = {
   start: (id) => `Run ${id} with your agent? It goes on if you quit.`,
   resume: (id) => `Run ${id} again with your agent, from where it stopped?`,
   confirm: (id) => `Confirm run ${id}'s estimate and run it with your agent?`,
+}
+
+/**
+ * The budget R's `c` raises to: what the run used plus another budget like
+ * the one it spent, rounded up to a thousand tokens. Another amount is
+ * `reviewkit budget <run> --continue <tokens>` in a terminal.
+ */
+export function raisedBudget({ tokens, used }: Pick<BudgetWait, 'tokens' | 'used'>): number {
+  return Math.ceil((Math.max(used ?? 0, tokens) + tokens) / 1000) * 1000
+}
+
+/**
+ * R's question at a budget checkpoint, short enough for the status bar: what
+ * was spent and the two answers. The stages left are in the checkpoint box.
+ */
+export function budgetAsk(budget: BudgetWait | undefined): string {
+  if (!budget) return 'Budget spent. f skip optional work'
+  const spent = budget.used === null ? formatTokens(budget.tokens) : `~${formatTokens(budget.used)} of ${formatTokens(budget.tokens)}`
+  return `Budget spent: ${spent}. c raise to ${formatTokens(raisedBudget(budget))} · f skip optional work`
 }
 
 export interface RunCommands {
@@ -61,7 +81,7 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   /** What the screen read last (a new object on each reload): finish's refusal is read again when it changes, as another process may have answered it. */
   stamp?: unknown
 }): RunCommands {
-  const [asking, setAsking] = useState<{ id: string; command: RunCommand | 'drive'; drive?: RunSummary['drive']; crowded?: string }>()
+  const [asking, setAsking] = useState<{ id: string; command: RunCommand | 'drive'; drive?: RunSummary['drive']; budget?: BudgetWait; crowded?: string }>()
   const [busy, setBusy] = useState(false)
 
   const finishWhy = (): string | undefined => {
@@ -87,14 +107,14 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
     if (refused) return setToast({ text: `can't ${command === 'drive' ? 'run it' : command}: ${refused}`, tone: 'warn' })
     // At the plan path's limit on the run's host (#161), the question says so: R asks anyway, so it asks once.
     const crowded = command === 'drive' && run.host ? planCrowded(source.planLoad?.(run.host), run.host)?.short : undefined
-    setAsking({ id: run.id, command, ...(command === 'drive' ? { drive: run.drive } : {}), ...(crowded ? { crowded } : {}) })
+    setAsking({ id: run.id, command, ...(command === 'drive' ? { drive: run.drive, ...(run.budget ? { budget: run.budget } : {}) } : {}), ...(crowded ? { crowded } : {}) })
   }
-  /** `run drive` detached: it goes on if the TUI quits, and the run's progress shows it. */
-  const driveIt = (id: string, kind: RunSummary['drive']) => {
+  /** `run drive` detached: it goes on if the TUI quits, and the run's progress shows it. A budget checkpoint's answer is recorded first. */
+  const driveIt = (id: string, kind: RunSummary['drive'], budget?: BudgetAnswer) => {
     if (!source.drive) return
     setBusy(true)
-    setToast({ text: `starting run ${id} with your agent…` })
-    source.drive(id, kind === 'confirm' ? { confirm: true } : {})
+    setToast({ text: budget ? `recording the budget answer for run ${id}, then running it…` : `starting run ${id} with your agent…` })
+    source.drive(id, kind === 'confirm' ? { confirm: true } : budget ? { budget } : {})
       .then((how) => { setToast({ text: how === 'done' ? `run ${id} ran to its report` : `run ${id} is running: it goes on if you quit`, tone: 'good' }); onChanged() })
       .catch((error: unknown) => { setToast({ text: `run drive stopped: ${(error as Error).message}`, tone: 'bad' }); onChanged() })
       .finally(() => setBusy(false))
@@ -110,6 +130,15 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   const handle = (input: string, key: Key): boolean => {
     if (asking) {
       setAsking(undefined)
+      // A budget checkpoint takes c or f, not y: either answer runs it on.
+      if (asking.command === 'drive' && asking.drive === 'budget') {
+        const answer: BudgetAnswer | undefined = key.ctrl || key.meta ? undefined
+          : input === 'c' ? { continue: raisedBudget(asking.budget ?? { tokens: 0, used: null }) }
+          : input === 'f' ? 'finish' : undefined
+        if (answer && (answer === 'finish' || asking.budget)) driveIt(asking.id, asking.drive, answer)
+        else setToast({ text: `run ${asking.id} left as it is` })
+        return true
+      }
       // ctrl-y arrives as y with ctrl: only y itself confirms.
       if ((input === 'y' || input === 'Y') && !key.ctrl && !key.meta) {
         if (asking.command === 'drive') driveIt(asking.id, asking.drive)
@@ -127,12 +156,13 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   const commands: Command[] = run ? [
     { id: 'run-cancel', label: `Cancel run ${run.id}`, key: 'x', reason: why('cancel'), run: () => ask('cancel') },
     { id: 'run-finish', label: `Finish run ${run.id}`, key: 'F', reason: why('finish'), run: () => ask('finish') },
-    { id: 'run-drive', label: run.drive === 'resume' ? `Run ${run.id} again` : run.drive === 'confirm' ? `Confirm and run ${run.id}` : `Run ${run.id} with your agent`, key: 'R', reason: why('drive'), run: () => ask('drive') },
+    { id: 'run-drive', label: run.drive === 'resume' ? `Run ${run.id} again` : run.drive === 'confirm' ? `Confirm and run ${run.id}` : run.drive === 'budget' ? `Answer run ${run.id}'s budget and run it on` : `Run ${run.id} with your agent`, key: 'R', reason: why('drive'), run: () => ask('drive') },
   ] : []
 
-  const prompt = asking
-    ? <Text><Text bold>{asking.command === 'cancel' ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === 'drive' ? `${asking.crowded ? `${asking.crowded}. ` : ''}${DRIVE_ASK[asking.drive ?? 'start'](asking.id)}` : `Finish run ${asking.id}?`}</Text> <Text color={ACCENT}>y</Text><Text color={MUTED}> yes · any other key no</Text></Text>
-    : undefined
+  const prompt = !asking ? undefined
+    : asking.command === 'drive' && asking.drive === 'budget'
+      ? <Text><Text bold>{`${asking.crowded ? `${asking.crowded}. ` : ''}${budgetAsk(asking.budget)}`}</Text><Text color={MUTED}> · other key no</Text></Text>
+      : <Text><Text bold>{asking.command === 'cancel' ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === 'drive' ? `${asking.crowded ? `${asking.crowded}. ` : ''}${DRIVE_ASK[(asking.drive ?? 'start') as keyof typeof DRIVE_ASK](asking.id)}` : `Finish run ${asking.id}?`}</Text> <Text color={ACCENT}>y</Text><Text color={MUTED}> yes · any other key no</Text></Text>
 
   return { commands, handle, prompt, asking: Boolean(asking) }
 }

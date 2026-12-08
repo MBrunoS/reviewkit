@@ -119,6 +119,7 @@ export function staleReason(db: Db, run: Run, { open, days = DEFAULT_UNFINISHED_
   if (!(idle >= days * DAY_MS)) return undefined
   const span = `${Math.floor(idle / DAY_MS)} day${Math.floor(idle / DAY_MS) === 1 ? '' : 's'}`
   return run.waitingFor === 'confirmation' ? `its estimate waited ${span} for confirmation`
+    : run.waitingFor === 'budget' ? `its spent budget waited ${span} for a decision`
     : run.waitingFor ? `it waited ${span} for the reviewer`
     : `nothing happened to it for ${span}`
 }
