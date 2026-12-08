@@ -18,7 +18,7 @@ Plain `reviewkit` in a terminal inside a repository opens it too. Without a term
 | [History](#history) | Every review in this repository, one per target, those with a run still going first | `r` |
 | [Usage](#usage) | Tokens, runs, findings and yield over every review here | `u` |
 | [Start a review](#starting-a-review) | The start wizard | `ctrl-n` anywhere, `1` or `n` in Home, `n` in history |
-| [Review](#a-review) | One target (a PR, commits, a commit, uncommitted work): its merged findings, newest report, runs and stages | `enter` on a review, or Review in the sidebar |
+| [Review](#a-review) | One target (a PR, commits, a commit, uncommitted work): its merged findings, newest report, runs and stages | `enter` on a review, or Review in the sidebar. With more than one review still going (`● 2`), Review again opens the next |
 | [Settings and doctor](#settings-and-doctor) | Edit your settings, see what's in force, run the doctor | `s` |
 
 Keys that work everywhere they apply:
@@ -46,7 +46,7 @@ Per-screen keys:
 |---|---|
 | Home | `1`–`5` pick an entry |
 | History | `x`, `F` act on the selected review's run still going ([Run commands](#run-commands)) |
-| Findings | `e` open `path:line` in `$VISUAL`/`$EDITOR`; `f` file; `d` dismiss; `U` reopen; `p` post the finding; `i` file its issue draft ([Acting on findings](#acting-on-findings)) |
+| Findings | `e` open `path:line` in `$VISUAL`/`$EDITOR`; `d` dismiss; `c` copy; `f` file its issue draft; `p` post the finding; `U` reopen; Mark as filed elsewhere in the palette (`ctrl-p`) ([Acting on findings](#acting-on-findings)) |
 | Manual checks, Hand-off | `m` record a check's result |
 | Any review tab | `P` post the whole review; `a`/`A` hand it to your agent; `x`, `F`, `R` run commands |
 | Settings | `space`/`enter` change, `u` undo, `ctrl-s` or `w` save; `R` reruns the doctor |
@@ -132,9 +132,9 @@ If no clipboard program is found, the text is also saved to a temporary file and
 
 These run the same code as the CLI, so the same rules apply ([Finding lifecycle](finding-lifecycle.md)):
 
-- `f` files the finding (optional link or note); `d` dismisses it as contradicted, decided or not worth it, with the reason that kind needs; `U` reopens it after asking. Same as `reviewkit finding file|dismiss|reopen`.
-- `m` on a manual check records pass, fail (needs a note) or skip. Same as `reviewkit manual`.
-- `p` posts the finding on the PR, `P` the whole review, `i` files the finding's issue draft. Each shows exactly what would be sent first; `y` sends it, `esc` doesn't. Same as `reviewkit post` / `reviewkit issue` ([Posting to the PR](finding-lifecycle.md#posting-to-the-pr)).
+- `d` dismisses it as contradicted, decided or not worth it, with the reason that kind needs; Mark as filed elsewhere, in the palette, records that you filed it yourself (optional link or note); `U` reopens it after asking. Each opens a dialog under the list: the choices, then the text, `enter` saves and `esc` cancels. Same as `reviewkit finding dismiss|file|reopen`.
+- `m` on a manual check records pass, fail (needs a note) or skip, in the same dialog. Same as `reviewkit manual`.
+- `f` files the finding's issue draft, `p` posts the finding on the PR, `P` the whole review. Each shows exactly what would be sent first; `y` sends it, `esc` doesn't. Same as `reviewkit post` / `reviewkit issue` ([Posting to the PR](finding-lifecycle.md#posting-to-the-pr)).
 
 The TUI reads `review.json` as the state database keeps it, never `report.md`.
 

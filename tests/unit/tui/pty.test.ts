@@ -243,7 +243,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       { wait: 'Follow the running review' }, { sleep: 0.1 }, { send: '3' },
       // The report. Dismiss its finding, as `finding dismiss` does.
       { wait: 'A retry can save the task twice' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Review' }, { send: '\u001B' },
-      { wait: 'Ask before approving' }, { send: 'd' }, { wait: 'Dismiss as' }, { send: 'n' }, { wait: 'Why' }, { send: 'dup' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'dismissed' },
+      { wait: 'Ask before approving' }, { send: 'd' }, { wait: 'Why dismiss it?' }, { send: 'n' }, { wait: 'Why' }, { send: 'dup' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'dismissed' },
       // History: both runs, the one still going first.
       { send: 'r' }, { wait: 'last active first' }, { wait: 'Still going' }, { send: '?' }, { wait: 'Keys: History' }, { send: '\u001B' },
       // The review of the run still going opens on its stages.

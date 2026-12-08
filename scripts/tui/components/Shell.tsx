@@ -26,6 +26,10 @@ export interface NavEntry {
   reason?: string
   /** A run is going: the entry carries a live dot. */
   live?: boolean
+  /** How many are going, said by the live dot when more than one. */
+  liveCount?: number
+  /** Opening it again while on it does something: what, as the palette says it (the next review still going). */
+  again?: string
 }
 
 /** A screen's own entries under the destinations: the report's tabs, settings' two. */
@@ -150,9 +154,9 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
   const [cursor, setCursor] = useState(() => Math.max(0, rows.findIndex((row) => row.kind === 'nav' && row.entry.id === shell.current)))
   const at = Math.min(cursor, rows.length - 1)
 
-  const destinations: Command[] = shell.nav.filter((entry) => entry.id !== shell.current).map((entry) => ({
+  const destinations: Command[] = shell.nav.filter((entry) => entry.id !== shell.current || entry.again).map((entry) => ({
     id: `go:${entry.id}`,
-    label: `Go to ${entry.label.toLowerCase()}`,
+    label: entry.id === shell.current ? entry.again! : `Go to ${entry.label.toLowerCase()}`,
     reason: entry.reason,
     run: () => { if (!onLeave || onLeave()) shell.go(entry.id) },
   }))
@@ -188,7 +192,7 @@ export function Shell({ width, height, crumb, headerRight, headerRightWidth = 0,
         if (row.entry.reason) return
         if (row.entry.id !== shell.current && onLeave && !onLeave()) return
         shell.setNavFocused(false)
-        return row.entry.id === shell.current ? undefined : shell.go(row.entry.id)
+        return row.entry.id === shell.current && !row.entry.again ? undefined : shell.go(row.entry.id)
       }
       if (row.kind === 'sub') { shell.setNavFocused(false); return sub?.pick(row.index) }
     }
@@ -311,7 +315,7 @@ function Sidebar({ rows, width, height, cursor, current, sub, repo }: { rows: Na
       ? (icons ? NAV_ICON[row.entry.id] : `${NAV_ICON[row.entry.id]}  ${row.entry.label}`)
       : (icons ? String(row.index + 1) : `   ${row.label}`)
     const count = !icons && row.kind === 'sub' && row.count !== undefined ? String(row.count) : ''
-    const live = row.kind === 'nav' && row.entry.live && !icons ? '●' : ''
+    const live = row.kind === 'nav' && row.entry.live && !icons ? `●${(row.entry.liveCount ?? 0) > 1 ? ` ${row.entry.liveCount}` : ''}` : ''
     const fill = selected ? C.selectedBg : here && !icons ? C.pillBg : undefined
     const fg = selected ? C.selectedFg : disabled ? MUTED : here ? C.accent : undefined
     const room = inner - pad - 2 - 1

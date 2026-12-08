@@ -11572,7 +11572,7 @@ function buildReadingGuide(files, input) {
       ...removal.reason ? [removal.reason] : [],
       ...file.excluded ? ["Excluded from the review diffs; coverage is unknown"] : [],
       ...file.opaque ? ["No text change to inspect: check binary content or file metadata"] : [],
-      ...concerns.filter((concern) => mentionsPath(concern, file.path) || !files.some((other) => mentionsPath(concern, other.path)) && file.kind !== "generated" && file.kind !== "docs").map(() => "Unresolved high-risk case or unexplained change"),
+      ...concerns.filter((concern) => mentionsPath(concern, file.path)).map(() => "Unresolved high-risk case or unexplained change"),
       ...unchecked.filter((item) => mentionsPath(item, file.path)).map(() => "Not checked in this review")
     ];
     if (reasons.length) return { ...entry, line: found[0]?.startLine ?? file.line, group: "Read closely", evidence: [...new Set(reasons)] };

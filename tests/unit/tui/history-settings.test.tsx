@@ -203,7 +203,7 @@ describe('moving between the screens', () => {
     await settle()
     const report = await press('?')
     expect(report).toContain('Keys: Review')
-    expect(report).toMatch(/f\s+finding file/)
+    expect(report).toMatch(/f\s+file issue/)
     expect(await press(KEY.escape)).toContain('Request changes')
     await press('r')
     expect(await press('?')).toContain('Keys: History')

@@ -26,7 +26,7 @@ A Blocker needs **proof**: a concrete failing scenario tied to `path:line`, a re
 
 ## Should fix
 
-- An H-risk plan case with no test, or with a test that covers only part of it.
+- An H-risk plan case with no test, a test only at the wrong level (a UI test mocking the server can't prove a server rule), or a test that still passes with the change reverted.
 - A new test that claims to test the change but still passes with the change reverted, and isn't a deliberate negative control.
 - A required device platform that nobody ran. When the PR has no Mobile section, "no device evidence" is still a Should fix, but at M risk.
 - Behaviour the PR removed that nothing replaces, or that is replaced only in some of the situations the old code covered (the screen open, the connection up, one tab, one caller).
@@ -42,6 +42,7 @@ When reading the code, a test result or a probe already shows that something isn
 
 ## Test improvement
 
+- An H-risk plan case a test proves at the right level, but only partly: a situation, input or path of it left out. Name what's left out and the test to add.
 - Weak patterns from the audit list: asserting the mock, a tautology, snapshot spam, sleeps.
 - Partial assertions on an M or L case.
 - Missing M or L plan cases.

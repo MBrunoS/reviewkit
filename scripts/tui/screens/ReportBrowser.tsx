@@ -49,13 +49,13 @@ import { edited } from '../components/input'
  * run commands (x, F, R) are run-commands.tsx's.
  */
 export const ACTIONS = [
-  { key: 'f', command: 'finding file', does: 'record that you filed the finding, and where' },
+  { key: 'ctrl-p', command: 'finding file', does: 'mark it filed: record that you filed it yourself elsewhere, and where (Mark as filed elsewhere, in the palette)' },
   { key: 'd', command: 'finding dismiss', does: 'dismiss it: contradicted, decided or not worth it' },
   { key: 'U', command: 'finding reopen', does: 'undo your decision on it: open again' },
   { key: 'm', command: 'manual', does: 'record a manual check\'s result: pass, fail or skip, with a note' },
   { key: 'p', command: 'post', does: 'post the selected finding on the PR, once you saw exactly what it sends' },
   { key: 'P', command: 'post', does: 'post the newest finished review on the PR, once you saw exactly what it sends' },
-  { key: 'i', command: 'issue', does: 'file the issue draft the selected finding links to, once you saw exactly what it files' },
+  { key: 'f', command: 'issue', does: 'file the issue draft the selected finding links to, once you saw exactly what it files' },
   { key: 'r', command: 'status', does: 'history: pick another review, finished or still going' },
   { key: 's', command: 'settings', does: 'settings and doctor, read-only' },
 ] as const
@@ -75,15 +75,15 @@ const AGENTS: { host: Host; name: string; key: string }[] = [
 ]
 
 const KINDS = [
-  { key: 'c', kind: 'contradicted', ask: 'Where the code handles it, as path:line (required)' },
-  { key: 'd', kind: 'decided', ask: 'Where it was decided: a link or a short note (required)' },
-  { key: 'n', kind: 'not-worth-it', ask: 'Why (optional)' },
+  { key: 'c', kind: 'contradicted', means: 'the code already handles it', ask: 'Where the code handles it, as path:line (required)' },
+  { key: 'd', kind: 'decided', means: 'decided elsewhere: an ADR, a thread, a call', ask: 'Where it was decided: a link or a short note (required)' },
+  { key: 'n', kind: 'not-worth-it', means: 'real, but not worth acting on', ask: 'Why (optional)' },
 ] as const
 
 const RESULTS = [
-  { key: 'p', status: 'pass', ask: 'What you saw (optional)' },
-  { key: 'f', status: 'fail', ask: 'What you saw (required)' },
-  { key: 's', status: 'skip', ask: 'Why you skipped it (optional)' },
+  { key: 'p', status: 'pass', means: 'it behaves as the check says', ask: 'What you saw (optional)' },
+  { key: 'f', status: 'fail', means: 'it doesn\'t', ask: 'What you saw (required)' },
+  { key: 's', status: 'skip', means: 'you didn\'t check it', ask: 'Why you skipped it (optional)' },
 ] as const
 
 /** Where a decision is recorded: the run, and the finding's id there. */
@@ -564,10 +564,10 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       return hasNav ? focusNav() : (onBack ?? onPick)()
     }
     if (input === 'e' || input === 'o') return void openEditor()
-    if ((input === 'f' || input === 'd') && tabName === 'Findings') {
-      if (undecidable) return setMessage({ text: `can't ${input === 'f' ? 'file' : 'dismiss'} here: ${undecidable}`, tone: 'warn' })
+    if (input === 'd' && tabName === 'Findings') {
+      if (undecidable) return setMessage({ text: `can't dismiss here: ${undecidable}`, tone: 'warn' })
       if (busy) return setMessage({ text: 'still recording the last decision' })
-      return input === 'f' ? startFile() : startDismiss()
+      return startDismiss()
     }
     if (input === 'm' && (tabName === 'Manual checks' || tabName === 'Hand-off')) {
       if (uncheckable) return setMessage({ text: `can't record a result here: ${uncheckable}`, tone: 'warn' })
@@ -586,8 +586,9 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       if (busy) return setMessage({ text: 'still busy with the last action' })
       return startPostReview()
     }
-    if (input === 'i' && tabName === 'Findings') {
-      if (unfileable) return setMessage({ text: `can't file an issue here: ${unfileable}`, tone: 'warn' })
+    // f files the finding's issue draft (daily use, Dec 2026); marking it filed by hand is in the palette.
+    if (input === 'f' && tabName === 'Findings') {
+      if (unfileable) return setMessage({ text: `can't file an issue here: ${unfileable}${finding && !draftOf && !undecidable ? ' · filed it yourself? ctrl-p' : ''}`, tone: 'warn' })
       if (busy) return setMessage({ text: 'still busy with the last action' })
       return startIssue()
     }
@@ -623,10 +624,9 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     if (mode.name === 'preview') return <Text><Text bold>{mode.preview.kind === 'post' ? 'Post exactly this?' : 'File exactly this?'}</Text> y {mode.preview.kind === 'post' ? 'post' : 'file'}<Text color={MUTED}> · ↑/↓ scroll · esc cancel</Text></Text>
     if (mode.name === 'agent') return <Text><Text bold>Open run {mode.run} in:</Text> {AGENTS.filter(({ host }) => mode.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}> · any other key cancels</Text></Text>
     if (mode.name === 'reopen') return <Text><Text bold>Reopen it?</Text> Undoes your decision in run {mode.on.run}<Text color={MUTED}> · y reopen · any key keeps it</Text></Text>
-    if (mode.name === 'result') return <Text><Text bold>{mode.check} result:</Text> {RESULTS.map((r) => `${r.key} ${r.status}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
-    if (mode.name === 'note') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
-    if (mode.name === 'kind') return <Text><Text bold>Dismiss as:</Text> {KINDS.map((k) => `${k.key} ${k.kind}`).join(' · ')}<Text color={MUTED}> · esc cancel</Text></Text>
-    if (mode.name === 'reason') return <Text><Text bold>{mode.ask}:</Text> {mode.text}<Text inverse>{' '}</Text></Text>
+    // A decision's steps are a dialog (decisionDialog): the status bar keeps only its keys.
+    if (mode.name === 'result' || mode.name === 'kind') return <Text><Text bold>Choose:</Text> {(mode.name === 'kind' ? KINDS : RESULTS).map((c) => c.key).join(', ')}<Text color={MUTED}> · esc cancel</Text></Text>
+    if (mode.name === 'note' || mode.name === 'reason') return <Text><Text bold>Typing</Text><Text color={MUTED}> · enter save · esc cancel</Text></Text>
     return undefined
   })()
 
@@ -639,11 +639,11 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
     ...(tabName === 'Findings' ? [
       { id: 'copy-one', label: 'Copy this finding as Markdown', key: 'c', ...(finding ? {} : { reason: 'select a finding' }), run: copyOne },
       { id: 'copy-all', label: 'Copy all findings as Markdown', key: 'C', run: copyAll },
-      { id: 'file', label: 'File this finding', key: 'f', ...(undecidable ? { reason: undecidable } : {}), run: startFile },
+      { id: 'file', label: 'Mark as filed elsewhere', ...(undecidable ? { reason: undecidable } : {}), run: startFile },
       { id: 'dismiss', label: 'Dismiss this finding', key: 'd', ...(undecidable ? { reason: undecidable } : {}), run: startDismiss },
       { id: 'reopen', label: 'Reopen this finding: undo your decision', key: 'U', ...(unreopenable ? { reason: unreopenable } : {}), run: startReopen },
       { id: 'post', label: 'Post this finding on the PR', key: 'p', ...(unpostable ? { reason: unpostable } : {}), run: startPost },
-      { id: 'issue', label: 'File the issue draft this finding links to', key: 'i', ...(unfileable ? { reason: unfileable } : {}), run: startIssue },
+      { id: 'issue', label: 'File this finding\'s issue draft on GitHub', key: 'f', ...(unfileable ? { reason: unfileable } : {}), run: startIssue },
     ] : [
       { id: 'copy-one', label: tabName === RUNS ? 'Copy this run' : 'Copy this row as Markdown', key: 'c', ...(selected ? {} : { reason: 'select a row' }), run: copyOne },
       { id: 'copy-all', label: `Copy the ${tabName.toLowerCase()} as Markdown`, key: 'C', ...(rows.length ? {} : { reason: 'nothing on this tab' }), run: copyAll },
@@ -706,6 +706,40 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   const previewTop = mode.name === 'preview' ? Math.min(mode.top, previewMax) : 0
   const previewMore = previewMax ? `${previewTop ? '↑ ' : ''}${previewTop < previewMax ? `↓ ${previewRows.length - previewRoom - previewTop} more` : ''}`.trim() : ''
 
+  /**
+   * Dismissing a finding, marking it filed, or recording a manual check's
+   * result: a dialog under the list, with what it acts on, the choices or the
+   * question, and the text typed so far (daily use, Dec 2026).
+   */
+  const decision = (() => {
+    const about = finding ? mergedTitle(finding) : undefined
+    const choices = (list: readonly { key: string; means: string }[], names: string[]) => list.map((c, i): Row => ({
+      key: `choice:${c.key}`,
+      node: <Text>{'  '}<Text bold color={ACCENT}>{c.key}</Text>{'  '}<Text bold>{names[i].padEnd(14)}</Text><Text color={MUTED}>{c.means}</Text></Text>,
+    }))
+    const field = (ask: string, text: string): Row[] => {
+      const lines = hardWrap(text, Math.max(10, listInner - 6))
+      return [
+        { key: 'ask', node: <Text bold>{ask}</Text> },
+        ...lines.map((line, i): Row => ({ key: `text:${i}`, node: <Text><Text color={ACCENT}>{i ? '  ' : '› '}</Text>{line}{i === lines.length - 1 ? <Text inverse>{' '}</Text> : null}</Text> })),
+      ]
+    }
+    const on = (text?: string): Row[] => text ? [...wrap(text, Math.max(10, listInner - 4)).map((line, i): Row => ({ key: `on:${i}`, node: <Text color={MUTED}>{line}</Text> })), { key: 'gap', node: <Text> </Text> }] : []
+    if (mode.name === 'kind') return { title: 'Dismiss this finding', rows: [...on(about), { key: 'why', node: <Text bold>Why dismiss it?</Text> }, ...choices(KINDS, KINDS.map((k) => k.kind))], hint: 'press a letter · esc cancel' }
+    if (mode.name === 'reason') {
+      return {
+        title: mode.action === 'file' ? 'Mark this finding filed' : `Dismiss this finding as ${mode.kind}`,
+        rows: [...on(about), ...field(mode.ask, mode.text)],
+        hint: 'enter save · esc cancel',
+      }
+    }
+    if (mode.name === 'result') return { title: `Record ${mode.check}'s result`, rows: [...on(selected?.title), { key: 'how', node: <Text bold>How did it go?</Text> }, ...choices(RESULTS, RESULTS.map((r) => r.status))], hint: 'press a letter · esc cancel' }
+    if (mode.name === 'note') return { title: `${mode.check}: ${mode.status}`, rows: [...on(selected?.title), ...field(mode.ask, mode.text)], hint: 'enter save · esc cancel' }
+    return undefined
+  })()
+  // Its rows, its hint, and the box around them (BoxedPane: a title row and a bottom border).
+  const dialogHeight = decision ? Math.min(Math.max(3, body.height - 4), decision.rows.length + 4) : 0
+
   return (
     <Shell
       width={width}
@@ -727,10 +761,16 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
           <Viewport rows={previewRows.slice(previewTop)} focus={[0, 0]} height={Math.min(previewRoom, Math.max(1, previewRows.length - previewTop))} width={listInner} />
         </Pane>
       ) : <Box flexDirection="column" width={body.width} height={body.height}>
-        <Pane tabs={strip} active={tab} right={filter ? `/${filter}` : undefined} width={body.width} height={listHeight} focused={active && pane === 'list'}>
-          <Viewport rows={allRows} focus={listFocus} height={bodyHeight} width={listInner} />
+        <Pane tabs={strip} active={tab} right={filter ? `/${filter}` : undefined} width={body.width} height={decision ? body.height - dialogHeight : listHeight} focused={active && pane === 'list' && !decision}>
+          <Viewport rows={allRows} focus={listFocus} height={decision ? Math.max(1, body.height - dialogHeight - PANE_Y) : bodyHeight} width={listInner} />
         </Pane>
-        {split ? (
+        {decision ? (
+          <Box paddingX={1} flexShrink={0}>
+            <Pane boxed title={decision.title} width={body.width - 2} height={dialogHeight} focused={active}>
+              <Viewport rows={[...decision.rows, { key: 'hint-gap', node: <Text> </Text> }, { key: 'hint', node: <Text color={MUTED}>{decision.hint}</Text> }]} focus={[0, 0]} height={Math.max(1, dialogHeight - 2)} width={body.width - 6} />
+            </Pane>
+          </Box>
+        ) : split ? (
           <Pane title={finding ? mergedTitle(finding) : tabName === RUNS && selected ? `Run ${selected.id}` : 'Details'} right={more || undefined} width={body.width} height={detailHeight} focused={active && pane === 'detail'}>
             <Viewport rows={detailShown.slice(top)} focus={[0, 0]} height={Math.min(detailRoom, Math.max(1, detailShown.length - top))} width={detailInner} />
           </Pane>
