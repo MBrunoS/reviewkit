@@ -171,7 +171,9 @@ function removalEvidence(file: ReadingFile, rows: RemovedBehaviourRow[]): { reas
 }
 
 /**
- * `concerns` are stage observations: one naming no changed file applies to every source file.
+ * `concerns` are stage observations; like `unchecked`, they promote only the files they name. One naming no
+ * file used to promote every source file, which on a real PR (poolproof #4403, 109 of 111 files) put a
+ * one-line comment change under Read closely: the report says those concerns elsewhere (findings, Needs Deep).
  * `unchecked` are ledger items for work nobody did; they promote only the files they name, because
  * most record context or budget limits that say nothing about any one file.
  * `removedBehaviour` are explain's Removed behaviour rows (`removalEvidence`): a removal they settle no longer forces Read closely.
@@ -190,9 +192,7 @@ export function buildReadingGuide(files: ReadingFile[], input: {
       ...(removal.reason ? [removal.reason] : []),
       ...(file.excluded ? ['Excluded from the review diffs; coverage is unknown'] : []),
       ...(file.opaque ? ['No text change to inspect: check binary content or file metadata'] : []),
-      ...concerns.filter((concern) => mentionsPath(concern, file.path) ||
-        (!files.some((other) => mentionsPath(concern, other.path)) && file.kind !== 'generated' && file.kind !== 'docs'))
-        .map(() => 'Unresolved high-risk case or unexplained change'),
+      ...concerns.filter((concern) => mentionsPath(concern, file.path)).map(() => 'Unresolved high-risk case or unexplained change'),
       ...unchecked.filter((item) => mentionsPath(item, file.path)).map(() => 'Not checked in this review'),
     ]
     if (reasons.length) return { ...entry, line: found[0]?.startLine ?? file.line, group: 'Read closely', evidence: [...new Set(reasons)] }

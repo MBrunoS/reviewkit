@@ -25,7 +25,8 @@ export const SCREEN_NAMES: Record<HelpScreen, string> = {
  */
 export const HELP = {
   home: ['↑/↓ move', 'enter open', '1-5 jump', 'ctrl-p commands', 'n new review', 's settings'],
-  findings: ['↑/↓ move', '←/→ tabs', 'enter details', 'c copy', 'C copy all', 'f file', 'd dismiss', 'e editor', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
+  // What you do with a finding first, in plain words: dismiss, copy, file its issue, post (poolproof, Dec 2026). The status bar shows four keys.
+  findings: ['d dismiss', 'c copy', 'f file issue', 'p post', '↑/↓ move', 'enter details', '←/→ tabs', 'C copy all', 'e editor', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
   other: ['↑/↓ move', 'enter details', '←/→ tabs', 'e editor', 'c copy', 'C copy all', '/ filter', 'ctrl-p commands', 'r history', 's settings', 'esc back'],
   runs: ['↑/↓ move', 'enter stages', '←/→ tabs', 'c copy', 'R run it', 'x cancel', 'F finish', 'C copy all', '/ filter', 'r history', 'esc back'],
   picker: ['↑/↓ move', 'enter open', 'n new review', 's settings', '/ filter', 'esc back', 'R run it', 'c copy', 'C copy all', 'x cancel', 'F finish'],
@@ -93,12 +94,11 @@ export const KEYS: readonly Key[] = [
   { keys: 'u', does: 'undo the change to the selected setting', on: ['settings'] },
   { keys: '/', does: 'filter the rows; enter keeps it, esc clears it', on: ['history', 'report'] },
   { keys: 'e', does: 'open path:line in $VISUAL or $EDITOR', on: ['report'] },
-  { keys: 'f', does: 'finding file: record that you filed it, and where (on the run that last raised it)', on: ['report'] },
   { keys: 'd', does: 'finding dismiss: contradicted, decided or not worth it', on: ['report'] },
   { keys: 'U', does: 'finding reopen: undo your decision on it, so it is open again; asks first', on: ['report'] },
   { keys: 'm', does: 'manual: on Manual checks or Hand-off, record the selected check\'s result (pass, fail or skip) and a note', on: ['report'] },
   { keys: 'p / P', does: 'post: the selected finding, or the newest finished review, on the PR; shows exactly what it sends, and y sends that', on: ['report'] },
-  { keys: 'i', does: 'issue: file the issue draft the selected finding links to; shows exactly what it files, and y files that', on: ['report'] },
+  { keys: 'f', does: 'file issue: file the issue draft the selected finding links to; shows exactly what it files, and y files that. Filed it yourself? ctrl-p, Mark as filed elsewhere', on: ['report'] },
   { keys: 'a', does: 'copy the prompt that hands the review to your agent: paste it into Claude or Codex (reviewkit guide run)', on: ['report'] },
   { keys: 'A', does: 'open Claude Code or Codex here with that prompt; the review is back when it exits', on: ['report'] },
   { keys: 'x', does: 'run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first', on: ['history', 'report', 'progress'] },

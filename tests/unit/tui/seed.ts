@@ -21,15 +21,15 @@ export function makeRepo(dir: string): string {
 }
 
 /**
- * Record a finished run of PR 7 holding `review`, as a review's stages would:
+ * Record a finished run of PR 7 (or `pr`) holding `review`, as a review's stages would:
  * started, the report done, the review kept in the database, then finished.
  * `finish: false` leaves it active.
  */
-export function seedRun(dbFile: string, root: string, review: Review, { finish = true, head = 'h1', mergeBase = 'b' } = {}): Run {
+export function seedRun(dbFile: string, root: string, review: Review, { finish = true, head = 'h1', mergeBase = 'b', pr = 7 } = {}): Run {
   const db = openDb(dbFile)
   try {
     const repo = ensureRepo(db, repoKey(root))
-    const started = startRun(db, { repo, pr: 7, root, base: mergeBase, mergeBase, head, level: 'standard', incremental: false, previous: null, skip: {} })
+    const started = startRun(db, { repo, pr, root, base: mergeBase, mergeBase, head, level: 'standard', incremental: false, previous: null, skip: {} })
     if (!('started' in started)) throw new Error('expected a new run')
     const run = started.started
     if (!finish) return run
@@ -63,10 +63,12 @@ export interface ActiveRunOptions {
   skip?: Partial<Record<Stage, string>>
   /** The session that holds the run, as the headless launcher's run start records it. */
   session?: string
+  /** The PR it reviews: 7 unless given. */
+  pr?: number
 }
 
 /** A run of PR 7 still going, with a pinned config as `run start` records one; `step` then moves its stages. */
-export function seedActive(dbFile: string, root: string, { head = 'h9', level = 'standard', testing = false, tokens = null, revertCheck = true, mode = 'interactive', skip = {}, session }: ActiveRunOptions = {}): Run {
+export function seedActive(dbFile: string, root: string, { head = 'h9', level = 'standard', testing = false, tokens = null, revertCheck = true, mode = 'interactive', skip = {}, session, pr = 7 }: ActiveRunOptions = {}): Run {
   const db = openDb(dbFile)
   try {
     const repo = ensureRepo(db, repoKey(root))
@@ -77,7 +79,7 @@ export function seedActive(dbFile: string, root: string, { head = 'h9', level = 
       budget: { tokens, limits: DEFAULT_SETTINGS.budget.limits, headless: 'skip-optional' },
       ...(testing ? { purpose: 'testing' as const } : {}),
     }
-    const started = startRun(db, { repo, pr: 7, root, base: 'b', mergeBase: 'b', head, level, incremental: false, previous: null, skip, config, mode, ...(session ? { coordinatorSession: session } : {}) })
+    const started = startRun(db, { repo, pr, root, base: 'b', mergeBase: 'b', head, level, incremental: false, previous: null, skip, config, mode, ...(session ? { coordinatorSession: session } : {}) })
     if (!('started' in started)) throw new Error('expected a new run')
     return started.started
   } finally {

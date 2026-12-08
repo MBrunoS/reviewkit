@@ -11,6 +11,8 @@ const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
 const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: '\u001B' }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+/** Mark as filed elsewhere has no key of its own: ctrl-p, its name, enter. */
+const MARK_FILED = ['\u0010', ...'mark as'.split(''), KEY.enter]
 
 function open(review: ReturnType<typeof codeReview>, size: Size) {
   const { source, decisions, checked, previewed, sent } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
@@ -85,10 +87,10 @@ describe.each(SIZES)('report browser at $columns×$rows', (size) => {
 describe('report browser actions', () => {
   const size = SIZES[0]
 
-  it('files a finding with f, as finding file does', async () => {
+  it('marks a finding filed elsewhere from the palette, as finding file does', async () => {
     const { app, press, decisions } = open(codeReview(), size)
     await settle()
-    expect(await press('f')).toContain('Where you filed it')
+    expect(await press(...MARK_FILED)).toContain('Where you filed it')
     const after = await press('h', 't', 't', 'p', 's', ':', '/', '/', 'x', KEY.enter)
     expect(decisions).toEqual([{ id: '7-1', findingIds: ['22222222-1111-4111-8111-222222222222'], decision: 'file', reason: 'https://x', kind: undefined }])
     expect(after).toContain('[filed]')
@@ -99,11 +101,21 @@ describe('report browser actions', () => {
   it('dismisses a finding with d, a kind and a reason, and Esc cancels', async () => {
     const { app, press, decisions } = open(codeReview(), size)
     await settle()
-    expect(await press('j', 'd')).toContain('Dismiss as: c contradicted · d decided · n not-worth-it')
+    // A dialog under the list: the finding, then the choices and what each means.
+    const asked = await press('j', 'd')
+    expect(asked).toContain('╭─ Dismiss this finding ─')
+    expect(asked).toMatch(/│ A retry can save twice\s+│/)
+    expect(asked).toMatch(/c {2}contradicted {2}the code already handles it/)
+    expect(asked).toMatch(/n {2}not-worth-it {2}real, but not worth acting on/)
     await press(KEY.escape)
     expect(decisions).toEqual([])
     await press('d', 'n')
-    const after = await press('d', 'u', 'p', KEY.enter)
+    const typing = await press('d', 'u', 'p')
+    expect(typing).toContain('╭─ Dismiss this finding as not-worth-it ─')
+    expect(typing).toContain('Why (optional)')
+    expect(typing).toMatch(/│ › dup \s+│/)
+    expect(typing).toContain('enter save · esc cancel')
+    const after = await press(KEY.enter)
     expect(decisions).toEqual([{ id: '7-1', findingIds: ['11111111-1111-4111-8111-111111111111'], decision: 'dismiss', reason: 'dup', kind: 'not-worth-it' }])
     expect(after).toContain('[dismissed: not-worth-it]')
     app.unmount()
@@ -145,8 +157,8 @@ describe('report browser actions', () => {
     const after = await press('y')
     expect(sent).toEqual([{ request: { kind: 'post', run: '7-1', findingIds: [] }, token: 'tok-2' }])
     expect(after).toContain('posted on PR #7')
-    // i: only on a finding that links a draft.
-    expect(await press('1', 'i')).toContain("can't file an issue here: it has no issue draft")
+    // f: only on a finding that links a draft; one you filed yourself is marked from the palette.
+    expect(await press('1', 'f')).toContain("can't file an issue here: it has no issue draft · filed it yourself? ctrl-p")
     app.unmount()
   })
 
@@ -155,7 +167,7 @@ describe('report browser actions', () => {
     review.findings[0].draft = 'Draft: `issues/tenant.md`'
     const { app, press, previewed, sent } = open(review, size)
     await settle()
-    const shown = await press('i')
+    const shown = await press('f')
     expect(previewed).toEqual([{ kind: 'issue', run: '7-1', draft: 'tenant.md' }])
     expect(shown).toContain('File an issue in example/tasks')
     expect(shown).toContain('Title: Issue from tenant.md')
@@ -170,10 +182,13 @@ describe('report browser actions', () => {
     const { app, press, checked } = open(qaReview(), size)
     await settle()
     expect(await press('m')).toContain("can't record a result here: select a manual check")
-    expect(await press('G', 'm')).toContain('M2 result: p pass · f fail · s skip · esc cancel')
+    const asked = await press('G', 'm')
+    expect(asked).toContain("╭─ Record M2's result ─")
+    expect(asked).toMatch(/p {2}pass {10}it behaves as the check says/)
+    expect(asked).toContain('s  skip')
     await press(KEY.escape)
     expect(checked).toEqual([])
-    expect(await press('m', 's')).toContain('Why you skipped it (optional):')
+    expect(await press('m', 's')).toMatch(/╭─ M2: skip ─[\s\S]*Why you skipped it \(optional\)/)
     const after = await press('n', 'o', ' ', 'a', 'p', 'p', KEY.enter)
     expect(checked).toEqual([{ id: '7-1', checkId: 'M2', status: 'skip', note: 'no app' }])
     expect(after).toContain('run 7-1: M2 recorded as skip (no app)')
@@ -309,8 +324,8 @@ describe('copying the other tabs', () => {
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
     const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
     await settle()
-    // The status bar shows the arrows, and c to copy; j/k and h/l still work.
-    expect(frame()).toContain('↑/↓ move · ←/→ tabs')
+    // The status bar shows what you do with a finding: dismiss, copy, file its issue, post.
+    expect(frame()).toContain('d dismiss · c copy · f file issue · p post · ? help · q quit')
     expect(frame()).not.toContain('j/k')
     expect(frame()).toContain('c copy')
     await press('l')
@@ -462,14 +477,14 @@ describe('one review per target', () => {
     const { press } = drive(app)
     await settle()
     // The blocker was last raised by run 2: the decision is recorded there.
-    const filed = await press('f', 'x', KEY.enter)
+    const filed = await press(...MARK_FILED, 'x', KEY.enter)
     expect(decisions).toEqual([{ id: '7-2', findingIds: [BLOCKER], decision: 'file', reason: 'x', kind: undefined }])
     expect(filed).toContain('run 7-2: 1 finding filed')
     expect(filed).toContain('[filed]')
     // The resolved finding has nowhere to record a decision here.
     expect(await press('G', 'd')).toContain("can't dismiss here: no finished run still has it to record it on")
     expect(decisions).toHaveLength(1)
-    expect(await press('\u0010', ...'file this'.split(''))).toMatch(/File this finding\s+\(no finished/)
+    expect(await press('\u0010', ...'mark as'.split(''))).toMatch(/Mark as filed elsewhere\s+\(no finished/)
     app.unmount()
   })
 
@@ -576,7 +591,7 @@ describe('keys with ctrl in a prompt', () => {
     const { frame, press } = drive(app)
     await settle()
     await press('1')
-    expect(await press('d')).toContain('Dismiss as: c contradicted · d decided · n not-worth-it')
+    expect(await press('d')).toContain('Why dismiss it?')
     // ctrl-d and ctrl-n arrive as d and n with ctrl: neither is decided nor not-worth-it.
     expect(await press('\u0004')).not.toContain('Where it was decided')
     expect(await press('\u000E')).not.toContain('Why (optional)')
