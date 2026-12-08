@@ -21,15 +21,13 @@ import { isDeepStrictEqual } from 'node:util'
 import { usageError, type Args } from './args'
 import { projectRunsApp } from './config'
 import { LEVELS, type ReviewLevel } from './depth'
-import { levelTraits, profileOf } from './profiles'
 import { tryRepoRoot } from './run-context'
-import { launched, type Run } from './run-records'
-import { kindOf } from './target'
-import { independent, knownModel } from './verification'
-import { HEADLESS_CODEX_SECOND_EXPLAIN, HEADLESS_NO_PR_CODE, NO_RUNNING_THE_APP, SECOND_EXPLAIN_MODELS, SETTINGS_OFF } from './skip-reasons'
+import type { Run } from './run-records'
+import { knownModel } from './verification'
+import { NO_RUNNING_THE_APP, SETTINGS_OFF } from './skip-reasons'
 
 export type Host = 'claude' | 'codex'
-export type ModelRole = 'explain' | 'explainDeep' | 'nearby' | 'verify' | 'verifyUltra'
+export type ModelRole = 'explain' | 'explainDeep' | 'nearby' | 'verify'
 export type Models = Record<Host, Record<ModelRole, string>>
 
 export interface Retention {
@@ -126,16 +124,6 @@ export interface UserSettings {
     nearby: boolean
     verifyFindings: boolean
     revertCheck: boolean
-    /** Diff-scoped mutation testing for Ultra runs with the revert check enabled. */
-    mutation: boolean
-    secondExplain: boolean
-    higherLimits: boolean
-    fullCallChains: boolean
-    mediumRiskVariants: boolean
-    strongVerifier: boolean
-    securityLens: boolean
-    dataLens: boolean
-    migrationsLens: boolean
     /** Only take effect in projects whose notes say how to run the app. */
     execute: boolean
     handoff: boolean
@@ -161,19 +149,16 @@ export const DEFAULT_SETTINGS: UserSettings = {
   subagents: true,
   liteFastApproval: false,
   models: {
-    claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku', verifyUltra: 'sonnet' },
-    codex: { explain: 'gpt-6-luna', explainDeep: 'gpt-6.1-sol', nearby: 'gpt-6-luna', verify: 'gpt-6-luna', verifyUltra: 'gpt-6.2-sol' },
+    claude: { explain: 'sonnet', explainDeep: 'opus', nearby: 'haiku', verify: 'haiku' },
+    codex: { explain: 'gpt-6-luna', explainDeep: 'gpt-6.1-sol', nearby: 'gpt-6-luna', verify: 'gpt-6-luna' },
   },
-  stages: { nearby: true, verifyFindings: true, revertCheck: true, mutation: false, secondExplain: false, higherLimits: false, fullCallChains: false, mediumRiskVariants: false, strongVerifier: false, securityLens: false, dataLens: false, migrationsLens: false, execute: true, handoff: true },
+  stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true },
 }
 
-/** The limits a review at `level` follows: the shared limits with that level's overrides applied, raised when the level offers higher limits and they're on. */
-export function limitsFor(budget: Budget, level: string, higherLimits = false): InvestigationLimits & Partial<ContextLimits> {
+/** The limits a review at `level` follows: the shared limits with that level's overrides applied. */
+export function limitsFor(budget: Budget, level: string): InvestigationLimits & Partial<ContextLimits> {
   const resolved: Record<string, number> = {}
   for (const key of LIMIT_KEYS) if (typeof budget.limits[key] === 'number') resolved[key] = budget.limits[key]!
-  if (levelTraits(level).additions && higherLimits) {
-    for (const key of ['additionalFiles', 'leads', 'probes'] as const) resolved[key] = Math.max(resolved[key], DEFAULT_SETTINGS.budget.limits[key] * 2)
-  }
   const own = (LEVELS as readonly string[]).includes(level) ? budget.limits[level as BudgetLevel] : undefined
   for (const [key, value] of Object.entries(own ?? {})) if (typeof value === 'number') resolved[key] = value
   return resolved as unknown as InvestigationLimits & Partial<ContextLimits>
@@ -268,7 +253,7 @@ export function mergeSettings(partial: unknown, strict = true): UserSettings {
       }
       for (const [role, model] of Object.entries(roles)) {
         if (Object.hasOwn(settings.models[host], role) && typeof model === 'string' && model.trim() &&
-            ((role !== 'verify' && role !== 'verifyUltra') || knownModel(model))) {
+            (role !== 'verify' || knownModel(model))) {
           settings.models[host][role as ModelRole] = model
         } else if (strict) throw new Error(`invalid model: ${host}.${role}`)
       }
@@ -414,45 +399,6 @@ export interface EffectiveStage {
   reason?: string
 }
 
-
-function mutationSetting(stages: { mutation?: boolean; revertCheck?: boolean } | undefined): EffectiveStage {
-  if (!stages?.mutation) return { run: false, reason: SETTINGS_OFF }
-  if (!stages.revertCheck) return { run: false, reason: 'requires the revert check' }
-  return { run: true }
-}
-
-/** Mutation runs only on an eligible run at a level with Ultra's additions, using the settings saved at its start. */
-export function mutationStage(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>): EffectiveStage {
-  if (!profileOf(run).additions) return { run: false, reason: 'only Ultra runs mutation checks' }
-  if (run.mode === 'headless') return { run: false, reason: HEADLESS_NO_PR_CODE }
-  if (kindOf(run.target) === 'uncommitted') return { run: false, reason: 'uncommitted work has no commit of its own to revert' }
-  return mutationSetting(run.config?.stages)
-}
-
-/** The extra explanation needs a pinned primary and a distinct alternate model. */
-export function secondExplainStage(run: Pick<Run, 'level' | 'mode' | 'config'>, host = run.config?.host): EffectiveStage {
-  const config = run.config
-  if (!profileOf(run).additions || !config?.stages.secondExplain) return { run: false }
-  if (!config.subagents) return { run: false, reason: 'subagents are off in settings' }
-  if (launched(run) && host === 'codex') return { run: false, reason: HEADLESS_CODEX_SECOND_EXPLAIN }
-  if (host) {
-    const { explain, explainDeep } = config.models[host]
-    if (!knownModel(explain) || !knownModel(explainDeep) || !independent(explain, { sourceModels: [explainDeep] })) {
-      return { run: false, reason: SECOND_EXPLAIN_MODELS }
-    }
-  }
-  return { run: true }
-}
-
-/** The stronger verifier is pinned in the run and requires a model-specific worker. */
-export function ultraVerification(run: Pick<Run, 'level' | 'mode' | 'config'>, host: Host): { model: string } | undefined {
-  const config = run.config
-  if (!profileOf(run).additions || !config?.stages.strongVerifier || !config.stages.verifyFindings || !config.subagents ||
-      (config.host && config.host !== host) || (launched(run) && host === 'codex')) return undefined
-  const model = config.models[host]?.verifyUltra
-  return knownModel(model) ? { model } : undefined
-}
-
 /** What a review in this repository runs: the user's choices, limited by what the project supports. */
 export function effectiveStages(settings: UserSettings, projectRunsApp: boolean): Record<keyof UserSettings['stages'], EffectiveStage> & { subagents: boolean } {
   const off = SETTINGS_OFF
@@ -463,16 +409,6 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
     nearby: settings.stages.nearby ? { run: true } : { run: false, reason: off },
     verifyFindings: verifySetting(settings.stages.verifyFindings, settings.subagents),
     revertCheck: settings.stages.revertCheck ? { run: true } : { run: false, reason: off },
-    mutation: mutationSetting(settings.stages),
-    secondExplain: !settings.stages.secondExplain ? { run: false, reason: off }
-      : settings.subagents ? { run: true } : { run: false, reason: 'subagents are off' },
-    higherLimits: settings.stages.higherLimits ? { run: true } : { run: false, reason: off },
-    fullCallChains: settings.stages.fullCallChains ? { run: true } : { run: false, reason: off },
-    mediumRiskVariants: settings.stages.mediumRiskVariants ? { run: true } : { run: false, reason: off },
-    strongVerifier: settings.stages.strongVerifier ? { run: true } : { run: false, reason: off },
-    securityLens: settings.stages.securityLens ? { run: true } : { run: false, reason: off },
-    dataLens: settings.stages.dataLens ? { run: true } : { run: false, reason: off },
-    migrationsLens: settings.stages.migrationsLens ? { run: true } : { run: false, reason: off },
     execute: appOnly(settings.stages.execute),
     handoff: settings.stages.handoff ? { run: true } : { run: false, reason: off },
   }

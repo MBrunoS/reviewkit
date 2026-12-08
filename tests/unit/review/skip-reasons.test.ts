@@ -3,7 +3,7 @@ import { skipReason } from '../../../scripts/review/budget'
 import { effectiveStages, DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { startSkips } from '../../../scripts/review/start-routing'
 import { resolveProfile } from '../../../scripts/review/profiles'
-import { EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, skipKind } from '../../../scripts/review/skip-reasons'
+import { EXECUTE_NOT_NEEDED, HEADLESS_NO_PR_CODE, NEARBY_NO_LEADS, skipKind } from '../../../scripts/review/skip-reasons'
 
 describe('skipKind', () => {
   it('names the kind of each reason the CLI records', () => {
@@ -16,8 +16,7 @@ describe('skipKind', () => {
     expect(skipKind('trivial')).toBe('trivial')
     expect(skipKind('subagents are off in settings')).toBe('settings')
     expect(skipKind('turned off')).toBe('settings')
-    expect(skipKind('the configured explain and explainDeep models must be known and distinct')).toBe('settings')
-    expect(skipKind('headless Codex cannot dispatch a distinct explainer model')).toBe('headless')
+    expect(skipKind(HEADLESS_NO_PR_CODE)).toBe('headless')
     expect(skipKind('off')).toBe('other')
     expect(skipKind(null)).toBe('other')
   })

@@ -42,9 +42,7 @@ import { openRepoDb, targetNumber, type Db } from './db'
 import { runDetails, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, workspaceFrom, type Run } from './run-records'
 import { checkStep, coordinatorWait, Refused, stageStep } from './run-lifecycle'
 import { finishedRuns } from './history'
-import { independent, knownModel, modelName } from './verification'
-import { mutationStage, secondExplainStage } from './settings'
-import { enabledLenses, lensOutputProblem } from './ultra-lenses'
+import { knownModel } from './verification'
 
 const ACTIONS: readonly StageAction[] = ['begin', 'done', 'fail', 'skip']
 
@@ -120,27 +118,13 @@ export function guardPinned(run: Pick<Run, 'id' | 'mode'>, stage: Stage, action:
  */
 export function completeStage(db: Db, run: Run, root: string, stage: Stage, { model, session, attempt, inlineReason, reason }: { model?: string; session?: string; attempt?: string; inlineReason?: string; reason?: string } = {}): Run {
   // Owner, state and attempt first: a stale worker must hear that, not to write the output the live attempt owns.
-  const { stages } = checkStep(db, run.key, 'done', stage, { session, attempt })
-  if (stage === 'second-explain') {
-    const primary = stages.find((row) => row.stage === 'explain')?.model
-    // A run can resume under a different host: its alternate must still come from the pinned settings.
-    const hosts = ['claude', 'codex'] as const
-    const expected = hosts.some((host) => secondExplainStage(run, host).run
-      && knownModel(model) && modelName(model) === modelName(run.config!.models[host].explain))
-    if (!expected || !knownModel(model) || !knownModel(primary) || !independent(model, { sourceModels: [primary] })) {
-      throw new Refused('second-explain requires --model naming the pinned alternate model, distinct from the recorded primary')
-    }
-  }
+  checkStep(db, run.key, 'done', stage, { session, attempt })
   const ws = join(run.root, run.workspace)
   const file = OUTPUT[stage]
   if (file && (!existsSync(join(ws, file)) || statSync(join(ws, file)).size === 0)) {
     throw new Refused(`${stage} has no ${file} in ${workspaceFrom(run, root)}. Write it, then mark the stage done`)
   }
-  if (stage === 'lenses') {
-    const problem = lensOutputProblem(readFileSync(join(ws, OUTPUT.lenses!), 'utf8'), enabledLenses(run))
-    if (problem) throw new Refused(problem)
-  }
-  if ((stage === 'explain' || stage === 'second-explain') && !hasParaphrase(readFileSync(join(ws, file!), 'utf8'))) {
+  if (stage === 'explain' && !hasParaphrase(readFileSync(join(ws, file!), 'utf8'))) {
     throw new Refused(`${file} has no "## What the diff does" section with a description under it. Write it from the code, before reading intent.md, then mark the stage done`)
   }
   // The report's "Deep suggested" line copies these as written, and the report stage can't edit another stage's output.
@@ -291,7 +275,6 @@ function runsOfPr({ positionals, values }: Args): void {
       level: run.level,
       ...(profileOf(run).recordedPurpose ? { purpose: profileOf(run).recordedPurpose } : {}),
       mode: run.mode,
-      ...(profileOf(run).additions ? { mutationCheck: mutationStage(run) } : {}),
       incremental: run.incremental,
       previous: run.previous,
       workspace: workspaceFrom(run, root),
@@ -339,7 +322,7 @@ export function listRuns({ positionals }: Args): void {
   try {
     const runs = finishedRuns(db, repo)
     if (!runs.length) {
-      console.log('no finished review runs in this repository yet.\nStart one with `reviewkit review <N> --headless`; `reviewkit doctor` checks the setup first.')
+      console.log('no finished review runs in this repository yet.\nStart one with `reviewkit run start <N>`, or in `reviewkit`; `reviewkit doctor` checks the setup first.')
       return
     }
     console.log('RUN\tPR\tHEAD\tLEVEL\tFINISHED\tFINDINGS')

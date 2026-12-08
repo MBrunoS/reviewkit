@@ -70,15 +70,6 @@ The last completed review (run 7-1) has no saved report. Reviewing from the PR m
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -87,15 +78,13 @@ The last completed review (run 7-1) has no saved report. Reviewing from the PR m
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {

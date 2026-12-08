@@ -288,7 +288,7 @@
       ]
     },
     "level": {
-      "description": "v0.5. The review level the run used. quick appears only on runs from before Lite.",
+      "description": "v0.5. The review level the run used. quick appears only on runs from before Lite, and ultra only on runs from before it was removed.",
       "enum": [
         "lite",
         "standard",

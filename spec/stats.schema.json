@@ -173,13 +173,12 @@
     "nullableString": { "oneOf": [{ "type": "string" }, { "type": "null" }] },
     "levelCounts": {
       "type": "object",
-      "required": ["total", "lite", "standard", "deep", "ultra"],
+      "required": ["total", "lite", "standard", "deep"],
       "properties": {
         "total": { "$ref": "#/$defs/count" },
         "lite": { "$ref": "#/$defs/count" },
         "standard": { "$ref": "#/$defs/count" },
-        "deep": { "$ref": "#/$defs/count" },
-        "ultra": { "$ref": "#/$defs/count" }
+        "deep": { "$ref": "#/$defs/count" }
       }
     },
     "categoryCounts": {
@@ -198,7 +197,7 @@
       "required": ["source", "automatic", "reason"],
       "properties": {
         "source": { "enum": ["automatic", "override"] },
-        "automatic": { "enum": ["lite", "standard", "deep", "ultra"] },
+        "automatic": { "enum": ["lite", "standard", "deep"] },
         "reason": { "type": "string" }
       }
     },

@@ -52,7 +52,7 @@ When the budget is spent and optional work remains:
 | --- | --- |
 | Interactive | The run waits for a person: `reviewkit budget <run> --continue <tokens>` or `reviewkit budget <run> --finish` (the TUI's Stages shows both). A new budget asks again only when it too is spent |
 | Run by ReviewKit (`run drive`, the TUI) | The launcher stops and leaves the run waiting for your decision. In the TUI, `R` asks: `c` raises the budget by another budget's worth, `f` stops optional work; either runs it on. Or answer with `reviewkit budget` and run `reviewkit run drive <run>` again |
-| Headless | `budget.headless` applies and the run never waits: `skip-optional` skips nearby and execute, `continue` keeps going and records the overrun |
+| Headless (older ReviewKit only) | `budget.headless` applies and the run never waits: `skip-optional` skips nearby and execute, `continue` keeps going and records the overrun |
 
 `reviewkit budget <run>` shows the status. `--finish` also stops optional work before the budget is spent.
 

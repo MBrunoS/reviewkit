@@ -5,15 +5,14 @@ import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import type { Run } from '../../../scripts/review/run-records'
 import { startRun } from '../../../scripts/review/run-lifecycle'
 import { claim } from '../../../scripts/review/work'
-import { hasParaphrase, isOptInStage, nextStages, parseRunId, runId, plannedSkips as planned, refusal, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
+import { hasParaphrase, nextStages, parseRunId, runId, plannedSkips as planned, refusal, STAGES, workspaceOf, type Stage, type StageRow, type StageState } from '../../../scripts/review/runs'
 import { resolveProfile, STANDARD_NEARBY } from '../../../scripts/review/profiles'
 
 /** The skips a code review at `level` starts with: the stages its profile doesn't have, and the settings'. */
 const plannedSkips = (level: string, settings: Parameters<typeof planned>[1]) => planned(resolveProfile('review', level), settings)
 
 const run = (states: Partial<Record<Stage, StageState>>): StageRow[] =>
-  STAGES.filter((stage) => !isOptInStage(stage) || stage in states)
-    .map((stage) => ({ stage, state: states[stage] ?? 'pending' }))
+  STAGES.map((stage) => ({ stage, state: states[stage] ?? 'pending' }))
 
 const allDone = Object.fromEntries(STAGES.map((s) => [s, 'done'])) as Record<Stage, StageState>
 
@@ -32,10 +31,6 @@ describe('stage transitions', () => {
     ['nearby begins when execute was skipped', { plan: 'done', explain: 'done', audit: 'done', execute: 'skipped' }, 'begin', 'nearby', null],
     ['the report waits for the explanation', { plan: 'done', audit: 'done', execute: 'done', nearby: 'done' }, 'begin', 'report', /needs explain/],
     ['the report waits for a running stage', { plan: 'done', explain: 'running', audit: 'done', execute: 'skipped', nearby: 'skipped' }, 'begin', 'report', /needs explain/],
-    ['the second explanation waits for the primary', { explain: 'running', 'second-explain': 'pending' }, 'begin', 'second-explain', /needs explain/],
-    ['the report waits for an enabled second explanation', { plan: 'done', explain: 'done', 'second-explain': 'pending', audit: 'done', execute: 'done', nearby: 'done' }, 'begin', 'report', /needs second-explain/],
-    ['lenses wait for the audit', { explain: 'done', lenses: 'pending' }, 'begin', 'lenses', /needs audit/],
-    ['the report waits for configured lenses', { plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done', lenses: 'pending' }, 'begin', 'report', /needs lenses/],
     ['the report begins once every earlier stage is settled', { plan: 'done', explain: 'done', audit: 'done', execute: 'skipped', nearby: 'done' }, 'begin', 'report', null],
     ['handoff waits for the report', { plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done' }, 'begin', 'handoff', /needs report/],
     ['finish waits for the hand-off', { plan: 'done', explain: 'done', audit: 'done', execute: 'done', nearby: 'done', report: 'done' }, 'begin', 'finish', /needs handoff/],
@@ -104,9 +99,8 @@ describe('run ids', () => {
 describe('stages skipped up front', () => {
   const on = { run: true }
   const all = { nearby: on, execute: on, handoff: on }
-  it('skips nothing at Deep or Ultra with everything on', () => {
+  it('skips nothing at Deep with everything on', () => {
     expect(plannedSkips('deep', all)).toEqual({})
-    expect(plannedSkips('ultra', all)).toEqual({})
   })
   it('skips every stage but the report and closeout at Lite, whatever the settings say', () => {
     const lite = { plan: 'Lite', explain: 'Lite', audit: 'Lite', execute: 'Lite', nearby: 'Lite', handoff: 'Lite' }

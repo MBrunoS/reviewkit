@@ -346,7 +346,7 @@ export function StartWizard({ starter, drive, runOf, planLoad, onStarted, width,
 
   /**
    * Enter on Start (#161): `run start` sets the run up, then `run drive` runs
-   * it, detached. A run that waits for its estimate's confirmation (Ultra), as
+   * it, detached. A run that waits for its estimate's confirmation, as
    * the state database records it, is left waiting: its Stages ask, and R
    * confirms. run start prints "Confirmation required" for a large estimate at
    * any level, but only that run waits, so the text decides nothing. A drive

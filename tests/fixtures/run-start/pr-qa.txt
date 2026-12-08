@@ -69,15 +69,6 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": false,
       "handoff": true
     },
@@ -86,15 +77,13 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {

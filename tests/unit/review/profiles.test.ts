@@ -101,7 +101,7 @@ describe('profiles', () => {
 
   it('refuses a level no run can have, but reads a stored run at one as unlevelled', () => {
     expect(() => resolveProfile('review', 'huge')).toThrow('invalid review level: huge')
-    expect(profileOf({ level: 'huge' })).toMatchObject({ purpose: 'review', level: undefined, additions: false, alwaysConfirms: false, perStageSessions: false, recordsCoverage: false })
+    expect(profileOf({ level: 'huge' })).toMatchObject({ purpose: 'review', level: undefined, perStageSessions: false, recordsCoverage: false })
     expect(profileOf({ level: 'huge', config: { purpose: 'testing' } })).toMatchObject({ purpose: 'testing', stages: resolveProfile('testing', 'deep').stages })
   })
 
@@ -114,7 +114,6 @@ describe('profiles', () => {
 
   it('builds the levels of a purpose from the same parts', () => {
     const deep = resolveProfile('review', 'deep')
-    expect(resolveProfile('review', 'ultra').inputs).toEqual(deep.inputs)
     expect(resolveProfile('review', 'lite').inputs).toEqual({ ...deep.inputs, report: resolveProfile('review', 'lite').inputs.report })
     expect(resolveProfile('testing', 'standard').inputs).toEqual(resolveProfile('testing', 'deep').inputs)
     expect(resolveProfile('review', 'lite')).toMatchObject({ singlePass: 'report', verifiesFindings: false, readsSettled: true })
@@ -143,9 +142,8 @@ describe('report profiles', () => {
     const report = (level: string) => resolveProfile('review', level).report
     expect(report('lite')).toMatchObject({ leftOut: LITE_NOTE, verifierOff: 'Lite', fastApproval: true, suggestsDeep: false, verificationScope: 'claims' })
     expect(report('standard')).toMatchObject({ scopeNote: STANDARD_NOTE, suggestsDeep: true, verificationScope: 'demoted-blockers', lengthTarget: 50, fastApproval: false })
-    expect(report('ultra')).toMatchObject({ ultraNotes: true, verifiesEveryFinding: true, verificationScope: 'claims' })
     for (const level of ['deep', 'quick']) {
-      expect(report(level)).toMatchObject({ ultraNotes: false, verifiesEveryFinding: false, suggestsDeep: false, fastApproval: false, verificationScope: 'claims' })
+      expect(report(level)).toMatchObject({ suggestsDeep: false, fastApproval: false, verificationScope: 'claims' })
       expect(report(level)).not.toHaveProperty('leftOut')
       expect(report(level)).not.toHaveProperty('lengthTarget')
     }
@@ -157,13 +155,15 @@ describe('report profiles', () => {
     expect(runReportProfile({ level: 'lite', config: { purpose: 'testing' } })).toBe(resolveProfile('testing', 'lite').report)
     expect(runReportProfile({ level: 'deep', config: null })).toBe(resolveProfile('review', 'deep').report)
     expect(reviewReportProfile({ purpose: 'testing', level: 'standard' })).toBe(resolveProfile('testing', 'standard').report)
-    expect(reviewReportProfile({ purpose: 'codeReview', level: 'ultra' })).toBe(resolveProfile('review', 'ultra').report)
+    expect(reviewReportProfile({ purpose: 'codeReview', level: 'deep' })).toBe(resolveProfile('review', 'deep').report)
+    // A review saved at the removed Ultra level reads as unlevelled.
+    expect(reviewReportProfile({ purpose: 'codeReview', level: 'ultra' })).toBe(reviewReportProfile({ purpose: 'codeReview' }))
     expect(reviewReportProfile({ level: 'lite' })).toBe(resolveProfile('review', 'lite').report)
   })
 
   it('gives a review saved without a level, or a run at a level no run can have, none of a level\'s notes or allowances', () => {
     for (const report of [reviewReportProfile({}), runReportProfile({ level: 'huge' }), reviewReportProfile({ purpose: 'testing' })]) {
-      expect(report).toMatchObject({ suggestsDeep: false, ultraNotes: false, verificationScope: 'claims', verifiesEveryFinding: false, fastApproval: false })
+      expect(report).toMatchObject({ suggestsDeep: false, verificationScope: 'claims', fastApproval: false })
       for (const field of ['leftOut', 'scopeNote', 'verifierOff', 'lengthTarget']) expect(report).not.toHaveProperty(field)
     }
     expect(reviewReportProfile({ purpose: 'testing' }).view).toBe(TESTING_REPORT)
@@ -188,7 +188,7 @@ describe('the stages a run has', () => {
     expect(has('review', 'lite')).toEqual(['report', 'finish'])
     expect(has('review', 'standard')).toEqual(['plan', 'explain', 'audit', 'execute', 'report', 'handoff', 'finish'])
     expect(has('review', 'deep')).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'])
-    expect(has('review', 'ultra')).toEqual(STAGES)
+    expect(has('review', 'deep')).toEqual(STAGES)
     expect(has('review', 'quick')).toEqual(['plan', 'explain', 'audit', 'report', 'handoff', 'finish'])
     for (const level of STORED_LEVELS) expect(has('testing', level)).toEqual(['plan', 'execute', 'report', 'handoff', 'finish'])
   })
@@ -228,14 +228,12 @@ describe('history', () => {
 
 describe('level traits', () => {
   it('puts what each level does in one place, and gives a level no run can have none of it', () => {
-    expect(STORED_LEVELS.filter((level) => levelTraits(level).additions)).toEqual(['ultra'])
-    expect(STORED_LEVELS.filter((level) => levelTraits(level).alwaysConfirms)).toEqual(['ultra'])
     expect(STORED_LEVELS.filter((level) => levelTraits(level).recordsCoverage)).toEqual(['lite'])
-    expect(STORED_LEVELS.filter((level) => levelTraits(level).escalates)).toEqual(['standard', 'deep', 'ultra'])
+    expect(STORED_LEVELS.filter((level) => levelTraits(level).escalates)).toEqual(['standard', 'deep'])
     expect(STORED_LEVELS.filter((level) => levelTraits(level).perStageSessions)).toEqual(['lite', 'standard', 'quick'])
     expect(STORED_LEVELS.filter((level) => levelTraits(level).noRevertCheck)).toEqual(['lite'])
-    expect(STORED_LEVELS.map((level) => levelTraits(level).explainer.role)).toEqual(['explain', 'explain', 'explainDeep', 'explainDeep', 'explain'])
-    expect(levelTraits('huge')).toMatchObject({ additions: false, alwaysConfirms: false, recordsCoverage: false, escalates: false, perStageSessions: false, sharedSession: [] })
-    for (const level of STORED_LEVELS) expect(profileOf({ level }).additions).toBe(levelTraits(level).additions)
+    expect(STORED_LEVELS.map((level) => levelTraits(level).explainer.role)).toEqual(['explain', 'explain', 'explainDeep', 'explain'])
+    expect(levelTraits('huge')).toMatchObject({ recordsCoverage: false, escalates: false, perStageSessions: false, sharedSession: [] })
+    for (const level of STORED_LEVELS) expect(profileOf({ level }).escalates).toBe(levelTraits(level).escalates)
   })
 })

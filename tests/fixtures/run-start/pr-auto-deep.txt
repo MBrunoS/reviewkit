@@ -4,7 +4,6 @@ exit 0
 PR #7 → run 7-1, workspace .review/pr-7/runs/1
   Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md)
   Review level: deep (risk path src/auth/session.ts; 1 change region in 1 file, 2 non-trivial lines)
-  Ultra is available with --ultra: it is never picked automatically, runs the Deep workflow with its own budget and can also run a diff-scoped mutation check. It costs at least as much as Deep.
   Explanation: in a background explainer
   Estimated input: ~1,504,000 tokens (rough guess: no past review at this level to compare; no per-stage history from Deep full review(s) here yet)
   Token counts are estimates, and they count cached re-reads at full size, though those cost much less.
@@ -55,15 +54,6 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -72,15 +62,13 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {

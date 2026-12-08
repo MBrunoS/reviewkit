@@ -3,16 +3,12 @@ import { spawn } from 'node:child_process'
 import { closeSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
-import { gh, onPath } from './proc'
+import { onPath } from './proc'
 import { API_KEY_VARS } from './auth-path'
-import { validateReviewArtifacts, type Review } from './check-review'
-import { COMMANDS, RUN_COMMANDS, toolRoot } from './cli'
-import { LEVEL_FLAGS, levelOverride, type ReviewLevel } from './depth'
+import { RUN_COMMANDS, toolRoot } from './cli'
 import { parseRunId } from './runs'
 import { levelTraits } from './profiles'
 import { repoRoot } from './run-context'
-import { handOffLine } from './delivery'
-import { HeadChanged, startReview } from './run-start'
 import { dbPath } from './repo'
 import { sectionBody } from './markdown'
 import type { Host } from './settings'
@@ -20,22 +16,12 @@ import { openRepoDb, transaction, type Db } from './db'
 import { getRun, reportDone, stagesOf, type Run } from './run-records'
 import { settleDelivery } from './settle'
 import { logTail } from './log-tail'
-import { claimDrive, enqueueReviews, HEADLESS_HEARTBEAT_MS, parkForBudget, publishHeadlessReview, Refused, releaseDrive, releaseHeadlessClaim, renewHeadlessLease, resumeHeadlessRun, stageStep } from './run-lifecycle'
+import { claimDrive, HEADLESS_HEARTBEAT_MS, parkForBudget, Refused, releaseDrive, releaseHeadlessClaim, renewHeadlessLease, stageStep } from './run-lifecycle'
 import type { Stage, StageRow } from './runs'
 import { nextClaim, standing } from './work'
 import { budgetRowOf, checkpoint, decisionPending, describeBudget, OPTIONAL_WORK, tokensOf, type BudgetStatus, type Measure } from './budget'
 import { formatTokens } from './usage-format'
 import { recordSpans } from './timings'
-
-interface Options {
-  host: Host
-  /** The level asked for. Unset: route automatically. */
-  level?: ReviewLevel
-  /** Review the whole PR even when a person finished a review of an earlier head. */
-  full?: boolean
-}
-
-const isHead = (head: string) => /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head)
 
 const installed = (host: Host): boolean => onPath(host)
 
@@ -70,30 +56,19 @@ export function ciVariable(env: NodeJS.ProcessEnv): string | undefined {
 
 /**
  * Why `host` may not run unattended here, or undefined (#161, decision 1).
- * A plan login is for reviews a person starts: in CI, and in `watch`, which
- * reviews every matching PR on its own, the agent needs an API key. Only
- * the environment is read, never a credential file.
+ * A plan login is for reviews a person starts: in CI the agent needs an API
+ * key. Only the environment is read, never a credential file.
  */
-export function unattendedProblem(host: Host, env: NodeJS.ProcessEnv, command: 'review --headless' | 'run drive' | 'watch'): string | undefined {
+export function unattendedProblem(host: Host, env: NodeJS.ProcessEnv, command: 'run drive' = 'run drive'): string | undefined {
   const ci = ciVariable(env)
-  if (command !== 'watch' && !ci) return undefined
+  if (!ci) return undefined
   if (API_AUTH[host].some((name) => isSet(env[name]))) return undefined
-  const where = ci ? `in CI (${ci} is set)` : 'unattended'
-  return `reviewkit ${command} runs ${host} ${where}, which needs an API key: set ${API_AUTH[host][0]}. ` +
+  return `reviewkit ${command} runs ${host} in CI (${ci} is set), which needs an API key: set ${API_AUTH[host][0]}. ` +
     'A plan login (Claude Pro or Max, a ChatGPT plan) is only for reviews a person starts.'
 }
 
 function requireHost(host: Host): void {
   if (!installed(host)) throw new Error(`could not find ${host} on PATH; install and authenticate the agent first`)
-}
-
-function optionsOf(values: Args['values']): Options {
-  const { host } = values
-  if (host !== undefined && host !== 'claude' && host !== 'codex') usageError('--host must be claude or codex')
-  const override = levelOverride(values)
-  if (override.error) usageError(override.error)
-  const selected = host ?? (installed('claude') ? 'claude' : 'codex')
-  return { host: selected, level: override.level, full: values.full === true }
 }
 
 /**
@@ -104,7 +79,7 @@ function optionsOf(values: Args['values']): Options {
  * and plan share one (`sessionStages`).
  *
  * The level decides (`perStageSessions` in profiles.ts): Standard and Lite,
- * every stage of theirs runs inline (Lite has one). Deep and Ultra stay one session. Their layout dispatches explain and nearby
+ * every stage of theirs runs inline (Lite has one). Deep stays one session. Its layout dispatches explain and nearby
  * to background subagents that run beside the coordinator's inline stages;
  * a `--print` session per stage would serialize them, or exit before a
  * subagent finished.
@@ -146,7 +121,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   const last = stages?.[stages.length - 1]
   const root = toolRoot()
   const workspace = realpathSync(join(run.root, run.workspace))
-  const reference = join(root, 'skills', 'review', 'references', 'headless.md')
+  const reference = join(root, 'skills', 'review-pr', 'headless.md')
   const cli = join(root, 'bin', 'reviewkit')
   // Claude permission rules can't express a quoted path holding * or ?, so only there the agent falls back to PATH.
   const globbed = host === 'claude' && /[*?]/.test(cli)
@@ -372,91 +347,6 @@ export async function runStages(db: Db, repo: number, run: Run, host: Host, laun
   }
 }
 
-interface HeadlessResult {
-  status: 'created' | 'reviewed'
-  head: string
-  run?: string
-  report?: string
-  review?: string
-  phase?: Review['phase']
-  mode?: Review['mode']
-}
-
-async function reviewHead(db: Db, repo: number, root: string, database: string, pr: string, options: Options, signal: AbortSignal, selection: { expectedHead?: string; watch?: boolean; resume?: string }): Promise<HeadlessResult | undefined> {
-  if (selection.resume) requireHost(options.host)
-  const result = selection.resume ? { started: resumeHeadlessRun(db, repo, selection.resume, randomUUID()) } : startReview(db, repo, root, pr, {
-    ...options, headless: true, expectedHead: selection.expectedHead,
-    // Like run start: a head after a finished review gets the new commits only. A headless
-    // draft, or a headless run finished without a person's confirmation, is never a baseline (lastFinished).
-    sinceLast: !options.full,
-    beforeNewRun: selection.watch ? undefined : () => requireHost(options.host),
-  })
-  if ('skipped' in result) return { status: 'reviewed', head: result.head }
-  if ('unchanged' in result) return { status: 'reviewed', run: result.unchanged.id, head: result.unchanged.head }
-  if ('reviewed' in result) {
-    const run = result.reviewed
-    const existing = { status: 'reviewed' as const, run: run.id, head: run.head }
-    if (selection.watch) return existing
-    try {
-      // Final rendering also holds this lock, so these are one matching pair.
-      return { ...existing, ...transaction(db, () => validateReviewArtifacts(db, run)) }
-    } catch (error) {
-      console.error(`PR #${pr}: existing review artifacts unavailable in run ${run.id}: ${(error as Error).message}`)
-      return existing
-    }
-  }
-  if ('active' in result) {
-    const { id, state } = result.active
-    const message = state === 'preparing' ? `PR #${pr}: run ${id} is preparing a workspace for this head`
-      : `PR #${pr}: review already in progress in run ${id}`
-    if (!selection.watch) throw new Error(message)
-    console.error(message)
-    return
-  }
-
-  const { started } = result
-  const lostClaim = new AbortController()
-  const heartbeat = setInterval(() => {
-    try {
-      if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) lostClaim.abort()
-    } catch (error) {
-      console.error(`run ${started.id}: could not renew the headless claim: ${(error as Error).message}`)
-      lostClaim.abort()
-    }
-  }, HEADLESS_HEARTBEAT_MS)
-  let failure = 'Headless launcher stopped before validating Phase A'
-  let invalidReport = false
-  try {
-    if (!renewHeadlessLease(db, started.key, started.coordinatorSession)) throw new Error(`run ${started.id} lost its headless claim`)
-    const stop = AbortSignal.any([signal, lostClaim.signal])
-    const error = reportDone(db, started.key) ? undefined
-      : await runStages(db, repo, started, options.host, (stages) => launchAgent(db, started, options.host, database, stop, stages), stop)
-    const artifacts = publishHeadlessReview(db, started.key, (run) => {
-      if (!reportDone(db, run.key)) {
-        throw new Error(`run ${run.id} ended without completing the report${error ? `: ${error}` : ''}`)
-      }
-      try {
-        const output = validateReviewArtifacts(db, run)
-        if (output.mode !== 'headless' || output.phase !== 'draft') throw new Error('expected a headless Phase A draft')
-        return { status: 'created' as const, run: run.id, head: run.head, ...output }
-      } catch (error) {
-        invalidReport = true
-        throw error
-      }
-    }, started.coordinatorSession)
-    if (error) console.error(error)
-    return artifacts
-  } catch (error) {
-    failure = (error as Error).message
-    throw error
-  } finally {
-    clearInterval(heartbeat)
-    const interrupted = lostClaim.signal.aborted || signal.aborted
-    releaseHeadlessClaim(db, started.key, started.coordinatorSession, interrupted ? 'interrupted' : 'failed',
-      signal.aborted ? 'Headless launcher stopped by a signal' : failure, invalidReport)
-  }
-}
-
 /**
  * How a `run drive` ended: the review finished, or delivered and waiting for
  * the person; or, short of its report, `budget`: stopped at a spent budget
@@ -576,65 +466,4 @@ async function inRepository(work: (db: Db, repo: number, root: string, database:
     process.off('SIGTERM', stop)
     db.close()
   }
-}
-
-export async function main({ positionals, values }: Args): Promise<void> {
-  const [pr] = positionals
-  const expectedHead = typeof values.head === 'string' ? values.head : undefined
-  const resume = typeof values.resume === 'string' ? values.resume : undefined
-  if (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr) || !Number.isSafeInteger(Number(pr)) ||
-      !values.headless || (expectedHead !== undefined && !isHead(expectedHead)) ||
-      (resume !== undefined && (parseRunId(resume)?.pr !== Number(pr) || expectedHead || LEVEL_FLAGS.some((flag) => values[flag])))) {
-    usageError(`usage: reviewkit ${COMMANDS.review.usage}`)
-  }
-  const options = optionsOf(values)
-  const unattended = unattendedProblem(options.host, process.env, 'review --headless')
-  if (unattended) throw new Error(unattended)
-  await inRepository(async (db, repo, root, database, signal) => {
-    const result = await reviewHead(db, repo, root, database, pr, options, signal, { expectedHead, resume })
-    if (!result) return
-    const description = result.phase === 'final' ? 'final review' : result.phase === 'draft' ? `${result.mode} draft` : 'review'
-    const incomplete = 'complete' in result && result.complete === false ? ' — incomplete: required work was not done; see "Not checked" in the report' : ''
-    const message = (result.status === 'created' ? `PR #${pr} (run ${result.run})`
-      : `PR #${pr}: ${description} already exists for ${result.head}${result.run ? ` (run ${result.run})` : ''}`) + incomplete
-    // A run made here can be handed to your agent once its report is drafted (#158).
-    console.log(values.json ? JSON.stringify(result) : [message, result.report, result.review, result.run && handOffLine(result.run)].filter(Boolean).join('\n'))
-  })
-}
-
-interface OpenPr {
-  number: number
-  head: { sha: string }
-  labels: { name: string }[]
-  user: { login: string } | null
-}
-
-export async function watch({ positionals, values }: Args): Promise<void> {
-  const label = typeof values.label === 'string' ? values.label.trim().toLowerCase() : ''
-  const author = typeof values.author === 'string' ? values.author.trim().replace(/^@/, '').toLowerCase() : ''
-  if (positionals.length || (!label && !author)) usageError(`usage: reviewkit ${COMMANDS.watch.usage} (select at least one filter)`)
-  const options = optionsOf(values)
-  requireHost(options.host)
-  const unattended = unattendedProblem(options.host, process.env, 'watch')
-  if (unattended) throw new Error(unattended)
-  await inRepository(async (db, repo, root, database, signal) => {
-    // Every page of open PRs: a large repository's list takes a while, so it gets longer than gh's usual minute.
-    const pages = JSON.parse(gh(['api', '--paginate', '--slurp', 'repos/{owner}/{repo}/pulls?state=open&per_page=100'], {
-      cwd: root, trim: false, maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60_000,
-    })) as OpenPr[][]
-    const open = pages.flat().filter((pr) => Number.isSafeInteger(pr.number) && pr.number > 0 && isHead(pr.head.sha))
-    const toHead = (pr: OpenPr) => ({ pr: pr.number, head: pr.head.sha })
-    const matches = open.filter((pr) => pr.user?.login.toLowerCase() === author || pr.labels.some(({ name }) => name.toLowerCase() === label))
-    const queue = enqueueReviews(db, repo, open.map(toHead), matches.map(toHead))
-    for (const { pr, head } of queue) {
-      signal.throwIfAborted()
-      try {
-        const result = await reviewHead(db, repo, root, database, String(pr), options, signal, { expectedHead: head, watch: true })
-        if (result?.report) console.log(`PR #${pr}: ${result.report}`)
-      } catch (error) {
-        console.error(`reviewkit watch: PR #${pr}: ${(error as Error).message}`)
-        if (!(error instanceof HeadChanged)) process.exitCode = 1
-      }
-    }
-  })
 }

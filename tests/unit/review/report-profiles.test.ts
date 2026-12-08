@@ -117,11 +117,8 @@ const lengthWarningAt = (level: string | undefined, report: string) => lengthWar
 
 const settings = mergeSettings({})
 const baseConfig: RunConfig = { schema: 1, version: '0', host: null, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
-/** Every Ultra addition on, with a host, so Ultra's notes and stronger verification show. Other levels must ignore them. */
-const ultraConfig: RunConfig = {
-  ...baseConfig, host: 'claude',
-  stages: { ...settings.stages, mutation: true, higherLimits: true, fullCallChains: true, mediumRiskVariants: true, strongVerifier: true, securityLens: true },
-}
+/** The same settings with a host: the runs started with it also state their expected paths. */
+const scopedConfig: RunConfig = { ...baseConfig, host: 'claude' }
 
 const SOURCE_LINES = 40
 const source = Array.from({ length: SOURCE_LINES }, (_, i) => `export const value${i + 1} = ${i + 1}`).join('\n') + '\n'
@@ -140,10 +137,10 @@ function findingsFor(): { category: 'Blocker' | 'Should fix' | 'Test improvement
 }
 
 /**
- * Runs: a code review and a QA run at every stored level, under default settings and with every
- * Ultra addition on, rendered with `reviewkit report` (the draft, and the verifier's input) and checked
+ * Runs: a code review and a QA run at every stored level, under default settings and with a host,
+ * rendered with `reviewkit report` (the draft, and the verifier's input) and checked
  * with `check review` and `check report`. A code review renders twice: with findings in every section,
- * and as a trivial report. Runs with every Ultra addition on also state their expected paths, which a
+ * and as a trivial report. Runs with a host also state their expected paths, which a
  * QA run's review.json leaves out. Last, some rendered runs are changed behind the renderer's back
  * (report.md edited, a QA run's review.json deleted, the recorded purpose flipped) and checked again.
  */
@@ -175,7 +172,7 @@ function runView(ref: (text: string) => string, dir: string): Record<string, unk
     return { ...result, out: result.out.trim(), err: result.err.trim() }
   }
   let pr = 0
-  for (const [configName, config] of [['default', baseConfig], ['ultra additions', ultraConfig]] as const) {
+  for (const [configName, config] of [['default', baseConfig], ['scoped', scopedConfig]] as const) {
     for (const level of STORED_LEVELS) {
       for (const variant of ['findings', 'trivial', 'testing'] as const) {
         pr++
@@ -195,8 +192,7 @@ function runView(ref: (text: string) => string, dir: string): Record<string, unk
           id = run.id
           ws = join(repo, run.workspace)
           mkdirSync(ws, { recursive: true })
-          // Ultra's notes name the stages that ran: plan, explain, audit and lenses here.
-          for (const stage of testing ? ['plan'] : ['plan', 'explain', 'audit', 'lenses']) {
+          for (const stage of testing ? ['plan'] : ['plan', 'explain', 'audit']) {
             db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, ?, 'done') ON CONFLICT (run, stage) DO UPDATE SET state = 'done'").run(run.key, stage)
           }
           writeFileSync(join(ws, 'intent.md'), `# PR #${pr}: Save values\nhttps://github.com/example/values/pull/${pr} — by @test\n`)

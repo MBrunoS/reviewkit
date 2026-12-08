@@ -238,7 +238,7 @@ export function liteRunsToEscalate(
  */
 export function liteSuggestion(line: string | undefined | null): string | null {
   const text = line?.trim()
-  return text && /--(?:standard|deep|ultra)\b/.test(text) ? text : null
+  return text && /--(?:standard|deep)\b/.test(text) ? text : null
 }
 
 // ---- the export's lite block ----

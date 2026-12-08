@@ -6,7 +6,7 @@
  *
  * A profile holds the stages the run has (the stage engine in runs.ts skips the rest from
  * the start), each stage's skill, inputs, limits and instructions (stage-spec.ts), what its
- * level does (`LevelTraits`: layout, Ultra's additions, Lite's coverage, headless sessions,
+ * level does (`LevelTraits`: layout, Lite's coverage, headless sessions,
  * the estimate's baseline), whether it counts as code-review history, and its report
  * profile: which report the run writes, and what its level says and checks there.
  *
@@ -21,7 +21,7 @@ import type { FastApproval } from './fast-approval'
 import type { Finding } from './findings'
 import { MECHANICAL_FILE } from './mechanical'
 import { CODE_REVIEW_REPORT, type Prose } from './report'
-import { isOptInStage, STAGES, type Stage, type StagePlan } from './runs'
+import { STAGES, type Stage, type StagePlan } from './runs'
 import type { Host, InvestigationLimits } from './settings'
 import { COMMENTS_FILE, NON_FINDINGS_FILE } from './settled'
 import type { Db } from './db'
@@ -49,10 +49,6 @@ export interface LevelTraits {
   inlineExplainBefore86(diffBytes: number): boolean
   /** The settings model a background explainer uses, and a Codex explainer's reasoning effort. */
   explainer: { role: 'explain' | 'explainDeep'; codexEffort: 'medium' | 'high' }
-  /** Whether the level offers Ultra's opt-in additions: mutation check, second explainer, lenses, stronger verifier, higher limits, full call chains and medium-risk variants. */
-  additions: boolean
-  /** Whether a run at this level always waits for the reviewer to confirm its estimate. */
-  alwaysConfirms: boolean
   /** Typical input for a review at this level: the estimate's fixed part, and its guess with nothing to compare. */
   typicalInput: number
   /** Why the level never runs the revert check, whatever the settings say. */
@@ -137,14 +133,10 @@ export interface ReportProfile {
   scopeNote?: string
   /** Whether a report that isn't trivial suggests Deep when the run found reasons to (a Blocker, a gap, a `## Needs Deep` line). */
   suggestsDeep: boolean
-  /** Whether the header says what Ultra's additions did: higher limits, full call chains, medium-risk variants and the mutation check. */
-  ultraNotes: boolean
   /** Why findings go to no verifier at this level, whatever the settings say. */
   verifierOff?: string
   /** The unproven claims a verifier checks: all of them, or only Blockers demoted for want of proof (Standard, #61). */
   verificationScope: VerificationScope
-  /** Whether a stronger verifier may check every finding, not only claims (Ultra). */
-  verifiesEveryFinding: boolean
   /** Whether review.json may carry a Lite fast-approval verdict. */
   fastApproval: boolean
   /** The non-blank lines report.md should stay within; `check report` warns past it. */
@@ -213,26 +205,24 @@ export interface ReportView {
 
 // Finish has no skill (#158): `run finish`, delivery and the sweep close a run out, never a session.
 const SKILLS: PerStage<string> = {
-  plan: 'review-plan', explain: 'review-explain', 'second-explain': 'review-second-explain', audit: 'review-audit', execute: 'review-execute',
-  nearby: 'review-nearby', lenses: 'review-lenses', report: 'review-report', handoff: 'review-handoff', finish: '',
+  plan: 'review-plan', explain: 'review-explain', audit: 'review-audit', execute: 'review-execute',
+  nearby: 'review-nearby', report: 'review-report', handoff: 'review-handoff', finish: '',
 }
 // A function, not a constant: mechanical.ts and this module import each other through report.ts,
 // so MECHANICAL_FILE may not exist yet while this module loads. Profiles are built on first use.
 const inputs = (): PerStage<readonly string[]> => ({
   plan: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', 'callers.md', 'project.md', 'org-misses.md'],
   explain: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', MECHANICAL_FILE, 'callers.md', 'project.md', 'org-misses.md'],
-  'second-explain': ['source.diff', 'signals.md', MECHANICAL_FILE, 'callers.md', 'intent.md', 'files.md', 'project.md'],
   audit: ['meta.json', 'intent.md', 'plan.md', 'tests.diff', 'source.diff', 'signals.md', MECHANICAL_FILE, 'project.md'],
   execute: ['meta.json', 'plan.md', 'audit.md', 'project.md'],
   nearby: ['meta.json', 'plan.md', 'explain.md', 'execute.md'],
-  lenses: ['meta.json', 'intent.md', 'files.md', 'source.diff', 'signals.md', MECHANICAL_FILE, 'callers.md', 'project.md'],
   report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md', 'signals.md', MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
   handoff: ['meta.json', 'intent.md', 'review.json', 'report.md', 'report-prose.json', 'checklist.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'project.md', 'app-preparation.json', 'preparation-choice.json'],
   // report.md stays an input for drafts made before v0.7, which have no complete review.json.
   finish: ['meta.json', 'review.json', 'report.md', 'report-prose.json', 'checklist.md'],
 })
 const STAGE_LIMITS: Partial<PerStage<readonly LimitKey[]>> = {
-  plan: ['additionalFiles'], explain: ['additionalFiles'], 'second-explain': ['additionalFiles'], nearby: ['leads'], lenses: ['additionalFiles'], execute: ['probes'], handoff: ['checks'],
+  plan: ['additionalFiles'], explain: ['additionalFiles'], nearby: ['leads'], execute: ['probes'], handoff: ['checks'],
 }
 
 /** A testing run (testing.ts) has no explanation or audit: execute works from the plan, and the report from the plan and probes. */
@@ -312,8 +302,8 @@ export const STANDARD_NOTE = 'Standard review: the explanation covers removed be
 
 // What a level does, whatever the purpose.
 
-/** Why a Standard run skips nearby: the search for older bugs is Deep's and Ultra's. */
-export const STANDARD_NEARBY = 'Standard: runs at Deep and Ultra'
+/** Why a Standard run skips nearby: the search for older bugs is Deep's. */
+export const STANDARD_NEARBY = 'Standard: runs at Deep'
 
 /** Deep's layout (#86): explain and nearby in subagents, unless the settings or the host can't. */
 function subagentLayout({ subagents, host, headless }: LayoutContext): Layout {
@@ -326,8 +316,6 @@ const NO_LEVEL: LevelTraits = {
   layout: subagentLayout,
   inlineExplainBefore86: () => false,
   explainer: { role: 'explain', codexEffort: 'high' },
-  additions: false,
-  alwaysConfirms: false,
   typicalInput: 0,
   perStageSessions: false,
   sharedSession: [],
@@ -342,7 +330,7 @@ const onePass = (level: StoredLevel): Partial<LevelTraits> => ({
   perStageSessions: true,
 })
 
-/** Deep's workflow, which Ultra shares and adds to: the deep explainer, and before #86 explain inline up to 64 KB of diff. */
+/** Deep's workflow: the deep explainer, and before #86 explain inline up to 64 KB of diff. */
 const DEEP: Partial<LevelTraits> = {
   explainer: { role: 'explainDeep', codexEffort: 'medium' },
   inlineExplainBefore86: (diffBytes) => diffBytes <= 64 * 1024,
@@ -354,9 +342,8 @@ const DEEP: Partial<LevelTraits> = {
  * Standard runs explain inline before plan, a headless session per stage with explain and plan
  * sharing one (#91). Headless Claude runs it at medium effort, like Codex's Standard subagents:
  * at the user's high, 16.5k of a measured Standard run's 39k output tokens were thinking (#86).
- * Deep and Ultra give explain and nearby subagents and stay one headless session: a `--print`
- * session per stage would serialize their background subagents. Ultra adds its opt-in additions
- * and always confirms.
+ * Deep gives explain and nearby subagents and stays one headless session: a `--print`
+ * session per stage would serialize its background subagents.
  */
 const LEVEL_TRAITS: Readonly<Record<StoredLevel, LevelTraits>> = {
   lite: { ...NO_LEVEL, ...onePass('lite'), typicalInput: 50_000, noRevertCheck: 'Lite runs no revert check', recordsCoverage: true },
@@ -367,15 +354,11 @@ const LEVEL_TRAITS: Readonly<Record<StoredLevel, LevelTraits>> = {
     perStageSessions: true, sharedSession: ['explain', 'plan'], headlessEffort: 'medium',
   },
   deep: { ...NO_LEVEL, ...DEEP, typicalInput: 1_500_000 },
-  ultra: {
-    ...NO_LEVEL, ...DEEP, typicalInput: 1_800_000, additions: true, alwaysConfirms: true,
-    about: 'Never picked automatically: Deep with its own budget, and optional extras such as the mutation check.',
-  },
 }
 
 /** What a level does, for a level alone (a history row, a usage sample). A level no run can have does nothing a level does. */
 /**
- * Rows that each carry a level, in level order (lite → standard → deep → ultra,
+ * Rows that each carry a level, in level order (lite → standard → deep,
  * then any other level by name), each with the level's name as people read it:
  * for screens that list levels side by side.
  */
@@ -390,8 +373,6 @@ export const levelTraits = (level: string): LevelTraits => isStoredLevel(level) 
 
 // The stages a run has.
 
-/** Every stage but the opt-in ones, which only Ultra's settings add. */
-const coreStages = () => STAGES.filter((stage) => !isOptInStage(stage))
 const without = (stages: readonly Stage[], left: readonly Stage[]) => stages.filter((stage) => !left.includes(stage))
 
 /** The stages a code review has at a level. Lite's one pass runs as its report stage. */
@@ -399,10 +380,9 @@ function reviewStages(level: StoredLevel): { stages: readonly Stage[]; absentRea
   switch (level) {
     case 'lite': return { stages: ['report', 'finish'], absentReason: 'Lite' }
     // Quick runs started before Lite existed keep their old skips.
-    case 'quick': return { stages: without(coreStages(), ['nearby', 'execute']), absentReason: 'Quick' }
-    case 'standard': return { stages: without(coreStages(), ['nearby']), absentReason: STANDARD_NEARBY }
-    case 'deep': return { stages: coreStages(), absentReason: 'none' }
-    case 'ultra': return { stages: STAGES, absentReason: 'none' }
+    case 'quick': return { stages: without(STAGES, ['nearby', 'execute']), absentReason: 'Quick' }
+    case 'standard': return { stages: without(STAGES, ['nearby']), absentReason: STANDARD_NEARBY }
+    case 'deep': return { stages: STAGES, absentReason: 'none' }
   }
 }
 
@@ -522,9 +502,7 @@ function buildReport(purpose: Purpose, level: StoredLevel | undefined): ReportPr
     ...(level === 'lite' ? { leftOut: LITE_NOTE, verifierOff: 'Lite' } : {}),
     ...(standard ? { scopeNote: STANDARD_NOTE } : {}),
     suggestsDeep: standard,
-    ultraNotes: level === 'ultra',
     verificationScope: standard ? 'demoted-blockers' : 'claims',
-    verifiesEveryFinding: level === 'ultra',
     fastApproval: level === 'lite',
     ...(standard && codeFindings ? { lengthTarget: STANDARD_OUTPUT.reportLines } : {}),
   }

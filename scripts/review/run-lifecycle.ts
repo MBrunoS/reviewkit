@@ -11,8 +11,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { readFileSync, readlinkSync } from 'node:fs'
 import { countsAsReview, profileOf, reviewHistorySql } from './profiles'
 import type { Scope } from './scope'
-import { enabledLenses } from './ultra-lenses'
-import { describeTarget, isPrTarget, prKey } from './target'
+import { describeTarget, prKey } from './target'
 import { AFTER, refusal, runId, type Stage, type StageAction } from './runs'
 import { allRows, now, transaction, type Db } from './db'
 import {
@@ -135,7 +134,7 @@ export function claimDrive(db: Db, repo: number, id: string, host: Host, session
     const run = getRun(db, repo, id)
     if (!run) throw new Refused(`no run ${id}`)
     if (run.mode !== 'interactive') {
-      throw new Refused(`run ${id} is a headless draft${run.pr > 0 ? `: resume it with \`reviewkit review ${run.pr} --headless --resume ${id}\`` : ''}`)
+      throw new Refused(`run ${id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${id}\``)
     }
     // A purpose that always runs execute (QA) has nothing to do without it.
     const profile = profileOf(run)
@@ -356,12 +355,6 @@ export function startRun(
       start.scope === undefined ? null : JSON.stringify(start.scope), start.mode ?? 'interactive',
       start.config ? JSON.stringify(start.config) : null, start.coordinatorSession ?? null, start.waitingFor ?? null,
       start.waitingFor ? WAIT_REASONS[start.waitingFor] ?? null : null, start.waitingFor ? createdAt : null, process.pid, localPidScope()) as { key: number }
-    if (profileOf(start).additions && start.config?.stages.secondExplain && !start.skip['second-explain']) {
-      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'second-explain', 'pending')").run(key)
-    }
-    if (enabledLenses(start).length && !start.skip.lenses) {
-      db.prepare("INSERT INTO stages (run, stage, state) VALUES (?, 'lenses', 'pending')").run(key)
-    }
     for (const [stage, reason] of Object.entries(start.skip)) {
       db.prepare("INSERT INTO stages (run, stage, state, reason, ended_at) VALUES (?, ?, 'skipped', ?, ?)").run(key, stage, reason ?? null, now())
     }
@@ -436,9 +429,9 @@ export const BUDGET_WAIT = 'the budget is spent: continue past it, or stop optio
 export const HEADLESS_DRAFT_WAIT = 'the headless draft is ready to finish'
 
 
-/** Published headless drafts can show finish as ready after the coordinator is released. A level that always confirms waits for that confirmation too. */
+/** Published headless drafts can show finish as ready after the coordinator is released. */
 export function coordinatorWait(run: Run): Run['waitingFor'] {
-  if (run.coordinatorSession || (profileOf(run).alwaysConfirms && run.waitingFor === 'confirmation')) return run.waitingFor
+  if (run.coordinatorSession) return run.waitingFor
 }
 
 export function assertCoordinator(run: Run, session?: string): void {
@@ -526,7 +519,7 @@ export function checkStep(db: Db, key: number, action: StageAction, stage: Stage
   }
   if (attempt !== undefined && (action === 'done' || action === 'fail') && current.attempt !== attempt) {
     throw new Refused(current.attempt === null
-      ? `${stage} is running without a recorded attempt (begun before attempts were recorded): cancel the run with \`reviewkit run cancel ${run.id}\`${run.mode === 'headless' && isPrTarget(run.target) ? `, or resume it with \`reviewkit review ${run.pr} --headless --resume ${run.id}\`` : ''}`
+      ? `${stage} is running without a recorded attempt (begun before attempts were recorded): cancel the run with \`reviewkit run cancel ${run.id}\``
       : `attempt ${attempt} is no longer ${stage}'s current attempt (${current.attempt}): another claim took the stage over. Stop this work and leave the stage's output to the current attempt`)
   }
   return { run, stages }
@@ -571,7 +564,7 @@ export function stageStep(
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?").run(at, key)
     }
-    // Only code-review history leaves a receipt for watch and headless: a QA run's report is no code review of its head.
+    // Only code-review history leaves a receipt of a reviewed head: a QA run's report is no code review of its head.
     if (action === 'done' && stage === 'report' && run.mode === 'interactive' && countsAsReview(run)) completeReview(db, run)
     return runByKey(db, key)!
   })

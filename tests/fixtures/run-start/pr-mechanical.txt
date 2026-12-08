@@ -2,7 +2,7 @@ $ reviewkit run start 7 --host claude
 exit 0
 --- stdout
 PR #7 → run 7-1, workspace .review/pr-7/runs/1
-  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep)
   Review level: standard (13 change regions in 13 files, 50 non-trivial lines)
   Explanation: inline (Standard runs explain inline, before plan)
   Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.
@@ -55,15 +55,6 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -72,15 +63,13 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {
@@ -116,7 +105,7 @@ plan: pending
 explain: pending
 audit: pending
 execute: skipped (no "Running the app" section in .reviewkit/project.md)
-nearby: skipped (Standard: runs at Deep and Ultra)
+nearby: skipped (Standard: runs at Deep)
 report: pending
 handoff: pending
 finish: pending
@@ -835,7 +824,7 @@ $ reviewkit run start 7 --exclude docs/ --replace
 exit 0
 --- stdout
 PR #7 → run 7-2, workspace .review/pr-7/runs/2
-  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep)
   Review level: standard (13 change regions in 13 files, 50 non-trivial lines)
   Explanation: inline (Standard runs explain inline, before plan)
   Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.
@@ -889,15 +878,6 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -906,15 +886,13 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {
@@ -952,7 +930,7 @@ plan: pending
 explain: pending
 audit: pending
 execute: skipped (no "Running the app" section in .reviewkit/project.md)
-nearby: skipped (Standard: runs at Deep and Ultra)
+nearby: skipped (Standard: runs at Deep)
 report: pending
 handoff: pending
 finish: pending

@@ -53,21 +53,6 @@ Test files are `*.test.*`, `*.spec.*` and each runner's own conventions. The rep
 
 Tests that skip without a database come back `not-run`. `reviewkit revert-check --database-url <url>` runs them against a local database you name. It refuses a non-local host and the URL in the repository's `.env`. When the PR changes the schema, database results are marked inconclusive, since both passes share one database.
 
-## Diff-scoped mutation check
-
-The mutation check asks whether the changed tests notice a small change in the new behaviour. A test can detect the revert of `attempts >= limit` yet still pass with `attempts > limit`; the surviving mutant points to the missing equality case.
-
-- **Turn it on:** set `stages.mutation` to `true` and start an interactive review with `--ultra`. It also needs `stages.revertCheck` and a PR, commit or range. Headless Phase A and uncommitted reviews skip it. Standalone: `reviewkit revert-check --base <rev> --head <rev> --mutation`.
-- **What it does:** up to 12 mutations, one at a time, on changed JavaScript and TypeScript lines, run against changed test files with a `detects-change` case (15 seconds each, two minutes in all). `mutation.runners` overrides the runner, like `revert.runners`.
-- **Results:** in the report header and in `mutation-check.md`/`mutation-check.json`. The auditor treats survivors as possible test gaps.
-
-| Verdict | Meaning |
-| --- | --- |
-| `killed` | A test failed |
-| `survived` | The tests ran and still passed |
-| `timed-out` | The run exceeded its time budget |
-| `not-run` | No conclusion, for example a required test wasn't collected |
-
 ## Tests
 
 `tests/unit/review/runners.test.ts` covers runner detection and result parsing. `tests/unit/review/revert-check.test.ts` runs the whole check on throwaway repositories; jest, vitest, mocha and JUnit cases need `REVIEWKIT_E2E_INSTALL=1`.

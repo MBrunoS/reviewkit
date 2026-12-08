@@ -109,43 +109,6 @@ describe('revert-check, end to end', () => {
     expect(verdicts(revertCheck({ ...r, from: 'src' }).json)).toEqual(EXPECTED)
   }, 120_000)
 
-  it('finds a surviving boundary mutant using only revert-detecting changed tests and source lines', () => {
-    const suite = (file: string, title: string, assertion: string) =>
-      `import { it } from 'node:test'\nimport assert from 'node:assert/strict'\n` +
-      `import { queue } from '../src/${file}.mjs'\nit(${JSON.stringify(title)}, () => assert.equal(${assertion}))\n`
-    const renamed = 'export const moved = n => n >= 5\n'
-    const r = repoWith({
-      'src/queue.mjs': "export function queue(attempts, limit) {\n  if (attempts < 0) return 'invalid'\n  return 'keep'\n}\n",
-      'src/old.mjs': renamed,
-    }, {
-      'src/queue.mjs': "export function queue(attempts, limit) {\n  if (attempts < 0) return 'invalid'\n  if (attempts >= limit) return 'evict'\n  return 'keep'\n}\n",
-      'src/old.mjs': null,
-      'src/moved.mjs': renamed,
-      'test/evicts.test.mjs': suite('queue', 'evicts far above limit', "queue(10, 3), 'evict'"),
-      'test/keeps.test.mjs': suite('queue', 'keeps below limit', "queue(0, 3), 'keep'"),
-    })
-
-    const { json } = revertCheck(r, '--mutation')
-    expect(verdicts(json)).toEqual([
-      ['evicts far above limit', 'detects-change', true],
-      ['keeps below limit', 'still-passes', true],
-    ])
-    const folder = join(r.repo, '.review', `local-${r.head.slice(0, 10)}`)
-    const report = JSON.parse(readFileSync(join(folder, 'mutation-check.json'), 'utf8'))
-    expect(report).toMatchObject({
-      base: r.base, head: r.head, applicable: true, testFiles: ['test/evicts.test.mjs'],
-      generated: 2, skippedByCap: 0, skippedByTime: 0, ran: 2,
-      verdicts: [
-        { file: 'src/queue.mjs', line: 3, original: '>=', replacement: '>', verdict: 'survived' },
-        { file: 'src/queue.mjs', line: 3, original: 'attempts >= limit', replacement: '!(attempts >= limit)', verdict: 'killed' },
-      ],
-    })
-    const md = readFileSync(join(folder, 'mutation-check.md'), 'utf8')
-    expect(md).toContain('"src/queue.mjs":3 — no selected test distinguished ">=" from ">".')
-    expect(readFileSync(join(r.repo, 'src/queue.mjs'), 'utf8')).toContain("if (attempts >= limit) return 'evict'")
-    expect(execFileSync('git', ['-C', r.repo, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' })).not.toContain('/.tmp/reviewkit-revert-')
-  }, 60_000)
-
   it('says "not applicable" when no adapter can run the changed tests', () => {
     const r = repoWith(
       { 'src/a.mjs': 'export const a = 1\n' },

@@ -390,12 +390,10 @@ exports[`usage, the yield, rules, stages and Lite tabs > shares out Lite runs a 
     │      lite                   1   25% ██
     │      standard               2   50% ███
     │      deep                   1   25% ██
-    │      ultra                  0    0%
     │    Overridden               0    0%
     │      lite                   0
     │      standard               0
     │      deep                   0
-    │      ultra                  0
     │
     │    Lite reviews             1
     │      suggested deeper       0    0%
@@ -405,11 +403,13 @@ exports[`usage, the yield, rules, stages and Lite tabs > shares out Lite runs a 
     │  ● Followed by a deeper review
     │    8-1 → 8-2                0               standard · same head · not suggested
     │    8-1 → 8-3                0               deep · same head · not suggested
+    │    8-1 → 8-4                0               standard · same head · not suggested
+    │
     │
     │  Lite, routed: 4 of 4 reviews
     │
     │  More: reviewkit status --verbose · every number: status --json or --csv
- BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                            1/17"
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                            1/15"
 `;
 
 exports[`usage, the yield, rules, stages and Lite tabs at 60×20 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 60x20 lite 1`] = `
@@ -424,15 +424,15 @@ exports[`usage, the yield, rules, stages and Lite tabs at 60×20 > shows the yie
       lite                   1  100% █████████████████████
       standard               0    0%
       deep                   0    0%
-      ultra                  0    0%
     Overridden               1   50% ███████████
       lite                   0    0%
       standard               1  100% █████████████████████
+      deep                   0    0%
 
   Lite, routed: 1 of 2 reviews
 
   More: reviewkit status --verbose
- BROWSE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit 1/15"
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit 1/13"
 `;
 
 exports[`usage, the yield, rules, stages and Lite tabs at 60×20 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 60x20 rules 1`] = `
@@ -516,12 +516,10 @@ exports[`usage, the yield, rules, stages and Lite tabs at 100×30 > shows the yi
     │      lite                   1  100% ██████
     │      standard               0    0%
     │      deep                   0    0%
-    │      ultra                  0    0%
     │    Overridden               1   50% ███
     │      lite                   0    0%
     │      standard               1  100% ██████
     │      deep                   0    0%
-    │      ultra                  0    0%
     │
     │    Lite reviews             1
     │      suggested deeper       1  100% ██████
@@ -531,10 +529,12 @@ exports[`usage, the yield, rules, stages and Lite tabs at 100×30 > shows the yi
     │  ● Followed by a deeper review
     │    6-1 → 6-2                1               standard · same head · suggested by Lite
     │
+    │
+    │
     │  Lite, routed: 1 of 2 reviews
     │
     │  More: reviewkit status --verbose · every number: status --json or --csv
- BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                            1/15"
+ BROWSE  ↑/↓ move · ←/→ tabs · c copy · C copy all · ? help · q quit                            1/13"
 `;
 
 exports[`usage, the yield, rules, stages and Lite tabs at 100×30 > shows the yield, rules, stages and Lite on 4–7 and the arrows > 100x30 rules 1`] = `

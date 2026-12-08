@@ -99,7 +99,7 @@ export function diagnose(p: Probe): Check[] {
   const agents = (['claude', 'codex'] as const).filter((a) => p.run(a, ['--version']).ok)
   add(agents.length
     ? { name: 'agents', status: 'ok', detail: `${agents.join(' and ')} on PATH` }
-    : { name: 'agents', status: 'note', detail: 'neither claude nor codex is on PATH', fix: 'only `review --headless` and `watch` need one; in a session, the plugin is enough' })
+    : { name: 'agents', status: 'note', detail: 'neither claude nor codex is on PATH', fix: 'install Claude Code or Codex: `run drive` and the plugin need one' })
   for (const host of agents) add(billCheck(p, host))
 
   if (p.skills) skillCheck(p.skills(), add)
@@ -225,8 +225,8 @@ export function render(checks: Check[], colour = false): string {
   const summary = fails
     ? paint('fail', `${fails} problem${fails > 1 ? 's' : ''} to fix before a review`)
     : warns
-      ? paint('warn', `Ready, with ${warns} warning${warns > 1 ? 's' : ''}. Review a PR with reviewkit review <N> --headless`)
-      : paint('ok', 'Ready. Review a PR with reviewkit review <N> --headless')
+      ? paint('warn', `Ready, with ${warns} warning${warns > 1 ? 's' : ''}. Review a PR with reviewkit run start <N>, or open reviewkit`)
+      : paint('ok', 'Ready. Review a PR with reviewkit run start <N>, or open reviewkit')
   return [...lines, '', summary].join('\n')
 }
 

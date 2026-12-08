@@ -597,7 +597,7 @@ describe('stats export', () => {
     ])
     const summary = statsSummary(doc).join('\n')
     expect(summary).toContain('Routing, over 2 reviews that recorded it (left out: 1 older):')
-    expect(summary).toContain('  routed: lite 1 (100%), standard 0 (0%), deep 0 (0%), ultra 0 (0%)')
+    expect(summary).toContain('  routed: lite 1 (100%), standard 0 (0%), deep 0 (0%)')
     expect(summary).toContain('Lite reviews: 1, 1 suggesting a deeper level. Followed by a full, deeper review: 1 (1 suggested by Lite, 1 on the same head).')
     expect(summary).toContain('Lite misses (Blocker or Should fix): 1.')
     // Documents from before the lite block still validate.

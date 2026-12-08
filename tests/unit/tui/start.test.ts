@@ -127,7 +127,7 @@ describe('the run start command', () => {
     expect(levelProblem('auto', unstated, 'review')).toBeUndefined()
     expect(levelProblem('lite', unstated, 'review')).toBeUndefined()
     expect(levelProblem('standard', unstated, 'review')).toMatch(/Lite only/)
-    expect(levelProblem('ultra', { kind: 'pr', pr: 7 }, 'testing')).toMatch(/QA runs at Standard/)
+    expect(levelProblem('lite', { kind: 'pr', pr: 7 }, 'testing')).toMatch(/QA runs at Standard/)
     expect(qaProblem(false, undefined)).toMatch(/^--qa needs a "## Running the app" section in \.reviewkit\/project\.md/)
     expect(qaProblem(true, unstated)).toMatch(/needs a one-line intent/)
     expect(qaProblem(true, { kind: 'pr', pr: 7 })).toBeUndefined()
@@ -136,7 +136,7 @@ describe('the run start command', () => {
   it('puts an estimate on one line', () => {
     expect(estimateText({ level: 'deep', inputTokens: 412_000, basis: 'total', samples: 0, usual: null, confirm: false, why: null })).toBe('~412k tokens · a rough guess')
     expect(estimateText({
-      level: 'ultra', inputTokens: 2_350_000, basis: 'stages', samples: 3, usual: null, confirm: true, why: 'x',
+      level: 'deep', inputTokens: 2_350_000, basis: 'stages', samples: 3, usual: null, confirm: true, why: 'x',
       cost: { amount: 4.5, currency: 'USD', unavailable: null },
     })).toBe('~2.4M tokens · 3 past reviews · ~4.50 USD · asks first')
   })

@@ -115,4 +115,4 @@ When a bug the review should have caught turns up, record the PR, the bug, which
 
 ## Plugin releases
 
-Keep `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and the Claude marketplace entry on the same version, and rebuild the bundle. In Claude Code, run `claude plugin validate .`, then a review through `/reviewkit:review`. In Codex, install from the repo marketplace and run `$review`. Change a host model in settings and check the next spec picks it up. Finish a headless draft with `reviewkit run finish` and check that a declined post sends nothing.
+Keep `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and the Claude marketplace entry on the same version, and rebuild the bundle. In Claude Code, run `claude plugin validate .`; in Codex, install from the repo marketplace. Start a review in the TUI and press `a` to discuss it with each agent. Change a host model in settings and check the next spec picks it up. Check that a declined post sends nothing.

@@ -15,7 +15,7 @@
  *     heredoc's body, or of a subagent's prompt or message, that name no
  *     ReviewKit command, workspace, skill or close-out (`keptCommand`). A
  *     heredoc a shell runs is kept as a command line. The files a rule reads
- *     the content of (`explain.md`, `second-explain.md`: blind-paraphrase)
+ *     the content of (`explain.md`: blind-paraphrase)
  *     keep theirs. A call that lost anything carries a hash of its arguments
  *     as logged, so no-polling still tells two Writes of the same file apart.
  *   - A call's output: for a call that runs the CLI (`CLI_CALL`), the start
@@ -132,7 +132,7 @@ export function keptPrompt(text: string): string {
 // ---- calls ----
 
 /** The files a rule reads the content of: blind-paraphrase's paraphrases. */
-export const CONTENT_READ = new Set([OUTPUT.explain!, OUTPUT['second-explain']!])
+export const CONTENT_READ = new Set([OUTPUT.explain!])
 const readByRule = (path: string) => CONTENT_READ.has(basename(path.trim()))
 
 /** Claude Code's file tools, and the arguments that hold what they write. */

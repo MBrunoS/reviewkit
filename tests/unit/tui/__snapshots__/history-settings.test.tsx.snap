@@ -380,18 +380,18 @@ exports[`settings and doctor at 60×20 > shows the settings in force, then runs 
               on
 
   Optional stages: what a review here runs
-    ✓ Nearby                runs
-    ✓ Verify findings       runs
-    ✓ Revert check          runs
-    · Mutation              off: turned off in your
-                            reviewkit settings
-    · Second explain        off: turned off in your
-                            reviewkit settings
-    · Higher limits         off: turned off in your
-                            reviewkit settings
-    · Full call chains      off: turned off in your
-                            reviewkit settings
-    · Medium risk variants  off: turned off in your
+    ✓ Nearby           runs
+    ✓ Verify findings  runs
+    ✓ Revert check     runs
+    · Execute          off: no "Running the app" section
+                       in .reviewkit/project.md
+    ✓ Handoff          runs
+    ✓ Subagents        on: model-specific subagents may r…
+
+  Models
+    Claude          explain sonnet · explainDeep opus ·
+                    nearby haiku · verify haiku
+    Codex           explain gpt-6-luna · explainDeep
  READ-ONLY  ↑/↓ scroll · ←/→ switch · ? help · q quit"
 `;
 
@@ -559,27 +559,27 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
 ▌ ⚙ │    File      /home/reviewer/.config/reviewkit/settings.json
     │
     │  Optional stages: what a review here runs
-    │    ✓ Nearby                runs
-    │    ✓ Verify findings       runs
-    │    ✓ Revert check          runs
-    │    · Mutation              off: turned off in your reviewkit settings
-    │    · Second explain        off: turned off in your reviewkit settings
-    │    · Higher limits         off: turned off in your reviewkit settings
-    │    · Full call chains      off: turned off in your reviewkit settings
-    │    · Medium risk variants  off: turned off in your reviewkit settings
-    │    · Strong verifier       off: turned off in your reviewkit settings
-    │    · Security lens         off: turned off in your reviewkit settings
-    │    · Data lens             off: turned off in your reviewkit settings
-    │    · Migrations lens       off: turned off in your reviewkit settings
-    │    · Execute               off: no "Running the app" section in .reviewkit/project.md
-    │    ✓ Handoff               runs
-    │    ✓ Subagents             on: model-specific subagents may run
+    │    ✓ Nearby           runs
+    │    ✓ Verify findings  runs
+    │    ✓ Revert check     runs
+    │    · Execute          off: no "Running the app" section in .reviewkit/project.md
+    │    ✓ Handoff          runs
+    │    ✓ Subagents        on: model-specific subagents may run
     │
     │  Models
-    │    Claude          explain sonnet · explainDeep opus · nearby haiku · verify haiku ·
-    │                    verifyUltra sonnet
+    │    Claude          explain sonnet · explainDeep opus · nearby haiku · verify haiku
     │    Codex           explain gpt-6-luna · explainDeep gpt-6.1-sol · nearby gpt-6-luna · verify
-    │                    gpt-6-luna · verifyUltra gpt-6.2-sol
+    │                    gpt-6-luna
+    │
+    │  Budget
+    │    Tokens          lite 200,000; other levels have none
+    │    Headless        skip-optional once a headless review's budget is spent
+    │    Limits          additionalFiles 5 · leads 2 · probes 6 · checks 8 · intentChars 12,000 ·
+    │                    signalsChars 16,000 · callersChars 8,000 · callerCandidates 40 ·
+    │                    commentsChars 12,000
+    │      lite          additionalFiles 2
+    │      standard      additionalFiles 3 · leads 1
+    │
  READ-ONLY  ↑/↓ scroll · ←/→ switch · c copy · r history · ? help · q quit"
 `;
 
@@ -589,14 +589,14 @@ exports[`settings and doctor at 100×30 > shows the settings in force, then runs
   ▤ │  ━━━━━━━━───────────────────────────────────────────────────────────────────────────────────
   ↺ │  Your settings, and what they mean in this repository
   ∑ │
-▌ ⚙ │    ✓ Handoff               runs
-    │    ✓ Subagents             on: model-specific subagents may run
+▌ ⚙ │    · Execute          off: no "Running the app" section in .reviewkit/project.md
+    │    ✓ Handoff          runs
+    │    ✓ Subagents        on: model-specific subagents may run
     │
     │  Models
-    │    Claude          explain sonnet · explainDeep opus · nearby haiku · verify haiku ·
-    │                    verifyUltra sonnet
+    │    Claude          explain sonnet · explainDeep opus · nearby haiku · verify haiku
     │    Codex           explain gpt-6-luna · explainDeep gpt-6.1-sol · nearby gpt-6-luna · verify
-    │                    gpt-6-luna · verifyUltra gpt-6.2-sol
+    │                    gpt-6-luna
     │
     │  Budget
     │    Tokens          lite 200,000; other levels have none

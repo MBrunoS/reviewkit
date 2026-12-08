@@ -114,8 +114,8 @@ describe('Lite stats', () => {
     ])
     expect(stats).toEqual({
       runs: { recorded: 3, unrecorded: 2 },
-      routed: { total: 2, lite: 1, standard: 0, deep: 1, ultra: 0 },
-      overridden: { total: 1, lite: 0, standard: 1, deep: 0, ultra: 0 },
+      routed: { total: 2, lite: 1, standard: 0, deep: 1 },
+      overridden: { total: 1, lite: 0, standard: 1, deep: 0 },
       liteRuns: { total: 1, suggested: 1 },
       escalations: {
         total: 1, suggested: 1, sameHead: 1, onCovered, misses: 1,

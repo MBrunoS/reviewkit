@@ -30,25 +30,15 @@ const STAGE_HELP: Record<keyof UserSettings['stages'], string> = {
   nearby: 'Reads the code around the change for problems the diff itself does not show.',
   verifyFindings: 'Checks each finding again before it reaches the report, and drops the ones that do not hold.',
   revertCheck: 'Reverts each change the tests should catch and runs them, to see whether they do.',
-  mutation: 'Ultra only: mutates the changed lines and runs the tests. Needs the revert check.',
-  secondExplain: 'A second, independent explanation of the change, at the levels that offer it.',
-  higherLimits: 'Raises the reading limits (files, leads, probes) at the levels that offer it.',
-  fullCallChains: 'Follows call chains to their end instead of a few steps.',
-  mediumRiskVariants: 'Also looks for variants of medium-risk findings, not only high-risk ones.',
-  strongVerifier: 'Verifies findings with the stronger model.',
-  securityLens: 'A pass that looks only for security problems.',
-  dataLens: 'A pass for data handling: migrations of rows, privacy, consistency.',
-  migrationsLens: 'A pass for schema and data migrations.',
   execute: 'Runs the app to try the riskiest cases. Only where the project notes say how to run it.',
   handoff: 'Leaves a checklist of what only a person can check.',
 }
 
 const ROLE_HELP: Record<ModelRole, string> = {
   explain: 'Explains the change.',
-  explainDeep: 'Explains the change at Deep and Ultra.',
+  explainDeep: 'Explains the change at Deep.',
   nearby: 'Reads the code around the change.',
   verify: 'Verifies findings.',
-  verifyUltra: 'Verifies findings at Ultra.',
 }
 
 /** Every field the screen edits, in order. */

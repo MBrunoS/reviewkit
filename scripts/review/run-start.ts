@@ -4,9 +4,9 @@
  * workspace: `.review/<target>/runs/<seq>/`, where the target is `pr-<N>`,
  * `commit-<sha12>` or `range-<base12>-<head12>` (target.ts).
  *
- *   reviewkit run start [<pr>] [--lite|--standard|--deep|--ultra] [--full] [--join|--replace] [--exclude <glob>]…
- *   reviewkit run start --commit <rev> | --range <base>..<head> [--lite|--standard|--deep|--ultra] [--join|--replace] [--exclude <glob>]…
- *   reviewkit run start --uncommitted [--staged] [--intent "<one line>"] [--lite|--standard|--deep|--ultra] …
+ *   reviewkit run start [<pr>] [--lite|--standard|--deep] [--full] [--join|--replace] [--exclude <glob>]…
+ *   reviewkit run start --commit <rev> | --range <base>..<head> [--lite|--standard|--deep] [--join|--replace] [--exclude <glob>]…
+ *   reviewkit run start --uncommitted [--staged] [--intent "<one line>"] [--lite|--standard|--deep] …
  *
  * With no target, run start picks one: the current branch's open PR, else
  * uncommitted work, else the branch's commits since the default branch.
@@ -45,7 +45,7 @@ import { housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPr
 import { markWorkspaceOwner, workspaceOwner } from './repo'
 import { describeTarget, short } from './target'
 import { fastApprovalInput } from './fast-approval'
-import { levelName, levelOverride, TOKEN_NOTE, ULTRA_HINT, type ReviewLevel } from './depth'
+import { levelName, levelOverride, TOKEN_NOTE, type ReviewLevel } from './depth'
 import { describeEstimate, type ReviewEstimate } from './estimate'
 import { coverageOf } from './lite-misses'
 import { overriddenSettings, parseRunId, plannedSkips } from './runs'
@@ -54,7 +54,7 @@ import { openRun, repoRoot } from './run-context'
 import { RUN_COMMANDS } from './cli'
 import { assessScope, scopeFromIntent } from './scope'
 import { recordUnchecked } from './evidence'
-import { DEFAULT_CONTEXT_LIMITS, limitsFor, mutationStage, unfinishedDays, type Host } from './settings'
+import { DEFAULT_CONTEXT_LIMITS, limitsFor, unfinishedDays, type Host } from './settings'
 import { targetNumber, openRepoDb, type Db } from './db'
 import { getRun, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, stagesOf, type Run } from './run-records'
 import { cancelRun, reviewOfHead, startRun, type StartResult, type StartRun } from './run-lifecycle'
@@ -316,7 +316,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
       return Boolean(saved && fastApprovalInput(saved) && reviewRecordOf(db, saved.key)?.review?.verdict.fastApproval?.outcome === 'ready')
     },
   })
-  const limits = limitsFor(settings.budget, depth.level, settings.stages.higherLimits)
+  const limits = limitsFor(settings.budget, depth.level)
   const contextLimits = { ...DEFAULT_CONTEXT_LIMITS, ...limits }
 
   // ── what the PR says ───────────────────────────────────────────────────────
@@ -331,7 +331,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
 
   // ── stages, config and estimate ────────────────────────────────────────────
   timer.step('estimate')
-  const { profile, layout, skip, second, lenses, estimate } = planned.atLevel(depth.level, purpose)
+  const { profile, layout, skip, estimate } = planned.atLevel(depth.level, purpose)
   const explainInline = layout.inline
   const testingPlan = testing ? { overridden: overriddenSettings(profile, effective) } : undefined
   const runConfig: NonNullable<StartRun['config']> = {
@@ -352,7 +352,6 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     repo, pr: number, ...(local ? { target: key } : {}), root, base, mergeBase, head, level: depth.level, incremental,
     mode: headless ? 'headless' : 'interactive',
     coordinatorSession: headless ? randomUUID() : undefined,
-    waitingFor: !headless && estimate.confirm && depth.level === 'ultra' ? 'confirmation' : undefined,
     previous: previous?.id ?? null, scope: scope ?? null, skip,
     config: runConfig,
   }
@@ -418,7 +417,6 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     label, run, previous, headless, missingBaselineInputs, storedReport: storedReport !== undefined,
     skipped: stagesOf(db, run.key).filter((st) => st.state === 'skipped'),
     depth, unstated, local, testing, testingPlan, layout, estimate, liteEstimate,
-    mutation: depth.level === 'ultra' ? mutationStage(run) : undefined, secondExplain: second.run, lenses,
     capture, excluded,
   }))
   return started
@@ -445,9 +443,6 @@ export function startSummary(input: {
   layout: { inline: boolean; reason?: string }
   estimate: ReviewEstimate
   liteEstimate: Pick<ReviewEstimate, 'inputTokens'>
-  mutation: { run: boolean; reason?: string } | undefined
-  secondExplain: boolean
-  lenses: string[]
   capture: Pick<DiffCapture, 'files' | 'visible' | 'excludedFiles'>
   excluded: string[]
 }): string {
@@ -461,10 +456,6 @@ export function startSummary(input: {
     (input.skipped.length ? `  Skipped from the start: ${input.skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
     `  Review level: ${depth.level} (${input.unstated ? 'uncommitted work without --intent: Lite only' : depth.reason})\n` +
     (local?.uncommitted ? `  Snapshot of ${local.uncommitted.staged ? 'staged' : 'uncommitted'} changes on ${short(local.base)}: ${local.head}. Later edits don't change this review. No revert check.\n` : '') +
-    (depth.risk && !headless && !input.testing ? `  ${ULTRA_HINT}\n` : '') +
-    (input.mutation ? `  Mutation check: ${input.mutation.run ? 'enabled' : input.mutation.reason}.\n` : '') +
-    (input.secondExplain ? '  Second explainer: enabled with a distinct model.\n' : '') +
-    (input.lenses.length ? `  Ultra lenses: ${input.lenses.join(', ')}.\n` : '') +
     (testingPlan ? `  ${TESTING_NAME}: plan, execute and hand-off only; no code review and no code findings.` +
       (testingPlan.overridden.length ? ` ${testingPlan.overridden.join(' and ')} ${testingPlan.overridden.length === 1 ? 'runs' : 'run'} although your settings turn ${testingPlan.overridden.length === 1 ? 'it' : 'them'} off.` : '') + '\n'
     : depth.level === 'lite' ? '  Lite: one pass in this session. No revert check, verification, nearby, execute or hand-off.\n'

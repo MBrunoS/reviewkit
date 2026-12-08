@@ -54,15 +54,6 @@ commit bd86dcd75a74 → run commit-bd86dcd75a74-1, workspace .review/commit-bd86
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -71,15 +62,13 @@ commit bd86dcd75a74 → run commit-bd86dcd75a74-1, workspace .review/commit-bd86
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {
@@ -388,7 +377,7 @@ $ reviewkit run start --range 79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115..43382bf3
 exit 0
 --- stdout
 range 79ed5031b4a1..43382bf3cc4b → run range-79ed5031b4a1-43382bf3cc4b-1, workspace .review/range-79ed5031b4a1-43382bf3cc4b/runs/1
-  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep and Ultra)
+  Skipped from the start: execute (no "Running the app" section in .reviewkit/project.md), nearby (Standard: runs at Deep)
   Review level: standard (4 change regions in 3 files, 10 non-trivial lines)
   Explanation: inline (Standard runs explain inline, before plan)
   Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.
@@ -441,15 +430,6 @@ range 79ed5031b4a1..43382bf3cc4b → run range-79ed5031b4a1-43382bf3cc4b-1, work
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -458,15 +438,13 @@ range 79ed5031b4a1..43382bf3cc4b → run range-79ed5031b4a1-43382bf3cc4b-1, work
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {
@@ -502,7 +480,7 @@ plan: pending
 explain: pending
 audit: pending
 execute: skipped (no "Running the app" section in .reviewkit/project.md)
-nearby: skipped (Standard: runs at Deep and Ultra)
+nearby: skipped (Standard: runs at Deep)
 report: pending
 handoff: pending
 finish: pending
@@ -946,15 +924,6 @@ commit 43382bf3cc4b → run commit-43382bf3cc4b-1, workspace .review/commit-4338
       "nearby": true,
       "verifyFindings": true,
       "revertCheck": true,
-      "mutation": false,
-      "secondExplain": false,
-      "higherLimits": false,
-      "fullCallChains": false,
-      "mediumRiskVariants": false,
-      "strongVerifier": false,
-      "securityLens": false,
-      "dataLens": false,
-      "migrationsLens": false,
       "execute": true,
       "handoff": true
     },
@@ -963,15 +932,13 @@ commit 43382bf3cc4b → run commit-43382bf3cc4b-1, workspace .review/commit-4338
         "explain": "sonnet",
         "explainDeep": "opus",
         "nearby": "haiku",
-        "verify": "haiku",
-        "verifyUltra": "sonnet"
+        "verify": "haiku"
       },
       "codex": {
         "explain": "gpt-6-luna",
         "explainDeep": "gpt-6.1-sol",
         "nearby": "gpt-6-luna",
-        "verify": "gpt-6-luna",
-        "verifyUltra": "gpt-6.2-sol"
+        "verify": "gpt-6-luna"
       }
     },
     "budget": {

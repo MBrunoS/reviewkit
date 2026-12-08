@@ -159,7 +159,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
       })
     }
   }
-  if (!rows.length) rows.push({ key: 'empty', node: <Text color={MUTED}>{targets.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? 'n starts one here, or ' : 'Start one with '}/review <N> in Claude Code or $review <N> in Codex; \`reviewkit doctor\` checks the setup first.`}</Text> })
+  if (!rows.length) rows.push({ key: 'empty', node: <Text color={MUTED}>{targets.length ? `Nothing matches /${filter}.` : `No reviews in this repository yet. ${onNew ? 'n starts one here, or run ' : 'Start one with '}reviewkit run start <N>; \`reviewkit doctor\` checks the setup first.`}</Text> })
 
   // The sections count the reviews; the title row says the order.
   const summary = 'last active first'

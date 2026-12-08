@@ -70,7 +70,7 @@ describe('which runs R can run (#161)', () => {
 
     const headless = seedActive(dbFile, root, { head: 'h3', mode: 'headless' })
     expect(listed(headless.id).drive).toBeUndefined()
-    expect(driveRefusal(listed(headless.id))).toMatch(/headless draft: resume it with `reviewkit review .* --headless --resume/)
+    expect(driveRefusal(listed(headless.id))).toMatch(/headless draft from an older ReviewKit: cancel it with `reviewkit run cancel /)
 
     const qa = seedActive(dbFile, root, { head: 'h4', testing: true })
     expect(listed(qa.id).drive).toBeUndefined()

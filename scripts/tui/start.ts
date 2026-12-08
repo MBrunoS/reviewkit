@@ -210,7 +210,7 @@ export function startArgv(choice: StartChoice): string[] {
 }
 
 /** Why the TUI can't run a QA run: it needs execute, which a run ReviewKit drives skips until #158 settles how it runs. */
-export const QA_NOT_YET = `${TESTING_NAME} needs execute, which a review ReviewKit runs can't do yet (#158): start it from your agent with /reviewkit:review`
+export const QA_NOT_YET = `${TESTING_NAME} needs execute, which a review ReviewKit runs can't do yet (#158)`
 
 /**
  * `run start`'s arguments for this choice, with the host that will drive it

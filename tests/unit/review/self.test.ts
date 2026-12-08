@@ -28,18 +28,10 @@ describe('reviewkit internal', () => {
   })
 
   it('refuses an unknown verb, a missing or extra argument', () => {
-    for (const args of [[], ['nope', '{}'], ['timed-run'], ['timed-run', '{}', 'extra']]) {
+    for (const args of [[], ['nope', '{}'], ['preview-start'], ['preview-start', '{}', 'extra']]) {
       const ran = reviewkit('internal', ...args)
       expect(ran.status, args.join(' ')).toBe(2)
-      expect(ran.stderr).toContain('usage: reviewkit internal preview-start|timed-run <json>')
+      expect(ran.stderr).toContain('usage: reviewkit internal preview-start <json>')
     }
-  })
-
-  it('timed-run passes on the runner\'s outcome, and stops it at the deadline with 124', () => {
-    const run = (script: string, timeout: number) =>
-      reviewkit('internal', 'timed-run', JSON.stringify({ cmd: process.execPath, args: ['-e', script], timeout }))
-    expect(run('process.exit(0)', 10_000).status).toBe(0)
-    expect(run('process.exit(3)', 10_000).status).toBe(1)
-    expect(run('setInterval(() => {}, 10)', 300).status).toBe(124)
   })
 })
