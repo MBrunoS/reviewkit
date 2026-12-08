@@ -43,11 +43,12 @@ it('does not skip partial, boundary-crossing, unresolved or incompletely searche
   expect(buildReadingGuide([file('src/name.ts', { excluded: true })], { mechanical: rename })[0].group).toBe('Read closely')
 })
 
-it('promotes removals and unresolved stage observations, including observations without a path', () => {
+it('promotes removals, and unresolved stage observations on the files they name only', () => {
   expect(buildReadingGuide([file('src/a.ts', { removed: true, at: 'base' })], {})[0].group).toBe('Read closely')
   const inputs = [file('src/a.ts'), file('src/b.ts')]
   expect(buildReadingGuide(inputs, { concerns: ['Untested high-risk case in src/a.ts:4'] }).map((f) => f.group)).toEqual(['Read closely', 'Skim'])
-  expect(buildReadingGuide(inputs, { concerns: ['Untested high-risk concurrency case'] }).every((f) => f.group === 'Read closely')).toBe(true)
+  // An observation naming no file promotes none: on a real PR it put every file, comment-only ones too, under Read closely.
+  expect(buildReadingGuide(inputs, { concerns: ['Untested high-risk concurrency case'] }).map((f) => f.group)).toEqual(['Skim', 'Skim'])
 })
 
 it('never skips an opaque binary or file-mode change based on its path class', () => {

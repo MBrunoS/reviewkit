@@ -124,6 +124,7 @@ Start a review in `reviewkit` (the TUI), or with `reviewkit run start <N>` then 
 - **High-risk cases are planned under broken conditions too:** screen closed, connection down, a second session, stale data, a lesser role, a background job.
 - **The PR's claims are checked against the diff:** a schema change without a backfill, a new env var, a route without its siblings' permission check, a send without the project's gate, an unnamed caller.
 - **A gap is a finding, not a manual check.** "Check manually" holds only what a person must observe (a screen, a device, staging). If code or a test shows something isn't handled, it's a Should fix or a Blocker.
+- **An untested high-risk case is a Should fix; a partly tested one is a Test improvement.** No test, a test at the wrong level, or one that still passes with the change reverted asks before approving. A right-level test that leaves out a situation is the author's call.
 - **A Blocker needs proof:** a failing scenario at `path:line`, a test result or a probe. A suspicion is a Should fix worded "verify X".
 - **Pre-existing bugs are kept apart.** A bug found nearby needs proof it existed at the merge base. It becomes a Follow-up with an issue draft, at most three per PR, and never counts against the author.
 

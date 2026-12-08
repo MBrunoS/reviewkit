@@ -24164,7 +24164,7 @@ function buildReadingGuide(files, input) {
       ...removal.reason ? [removal.reason] : [],
       ...file.excluded ? ["Excluded from the review diffs; coverage is unknown"] : [],
       ...file.opaque ? ["No text change to inspect: check binary content or file metadata"] : [],
-      ...concerns.filter((concern) => mentionsPath(concern, file.path) || !files.some((other) => mentionsPath(concern, other.path)) && file.kind !== "generated" && file.kind !== "docs").map(() => "Unresolved high-risk case or unexplained change"),
+      ...concerns.filter((concern) => mentionsPath(concern, file.path)).map(() => "Unresolved high-risk case or unexplained change"),
       ...unchecked.filter((item) => mentionsPath(item, file.path)).map(() => "Not checked in this review")
     ];
     if (reasons.length) return { ...entry, line: found[0]?.startLine ?? file.line, group: "Read closely", evidence: [...new Set(reasons)] };
@@ -37833,7 +37833,8 @@ var SCREEN_NAMES = {
 };
 var HELP = {
   home: ["\u2191/\u2193 move", "enter open", "1-5 jump", "ctrl-p commands", "n new review", "s settings"],
-  findings: ["\u2191/\u2193 move", "\u2190/\u2192 tabs", "enter details", "c copy", "C copy all", "f file", "d dismiss", "e editor", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
+  // What you do with a finding first, in plain words: dismiss, copy, file its issue, post (poolproof, Dec 2026). The status bar shows four keys.
+  findings: ["d dismiss", "c copy", "f file issue", "p post", "\u2191/\u2193 move", "enter details", "\u2190/\u2192 tabs", "C copy all", "e editor", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
   other: ["\u2191/\u2193 move", "enter details", "\u2190/\u2192 tabs", "e editor", "c copy", "C copy all", "/ filter", "ctrl-p commands", "r history", "s settings", "esc back"],
   runs: ["\u2191/\u2193 move", "enter stages", "\u2190/\u2192 tabs", "c copy", "R run it", "x cancel", "F finish", "C copy all", "/ filter", "r history", "esc back"],
   picker: ["\u2191/\u2193 move", "enter open", "n new review", "s settings", "/ filter", "esc back", "R run it", "c copy", "C copy all", "x cancel", "F finish"],
@@ -37881,12 +37882,11 @@ var KEYS = [
   { keys: "u", does: "undo the change to the selected setting", on: ["settings"] },
   { keys: "/", does: "filter the rows; enter keeps it, esc clears it", on: ["history", "report"] },
   { keys: "e", does: "open path:line in $VISUAL or $EDITOR", on: ["report"] },
-  { keys: "f", does: "finding file: record that you filed it, and where (on the run that last raised it)", on: ["report"] },
   { keys: "d", does: "finding dismiss: contradicted, decided or not worth it", on: ["report"] },
   { keys: "U", does: "finding reopen: undo your decision on it, so it is open again; asks first", on: ["report"] },
   { keys: "m", does: "manual: on Manual checks or Hand-off, record the selected check's result (pass, fail or skip) and a note", on: ["report"] },
   { keys: "p / P", does: "post: the selected finding, or the newest finished review, on the PR; shows exactly what it sends, and y sends that", on: ["report"] },
-  { keys: "i", does: "issue: file the issue draft the selected finding links to; shows exactly what it files, and y files that", on: ["report"] },
+  { keys: "f", does: "file issue: file the issue draft the selected finding links to; shows exactly what it files, and y files that. Filed it yourself? ctrl-p, Mark as filed elsewhere", on: ["report"] },
   { keys: "a", does: "copy the prompt that hands the review to your agent: paste it into Claude or Codex (reviewkit guide run)", on: ["report"] },
   { keys: "A", does: "open Claude Code or Codex here with that prompt; the review is back when it exits", on: ["report"] },
   { keys: "x", does: "run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first", on: ["history", "report", "progress"] },
@@ -38082,9 +38082,9 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
   const rows = navRows(shell.nav, sub);
   const [cursor, setCursor] = (0, import_react39.useState)(() => Math.max(0, rows.findIndex((row) => row.kind === "nav" && row.entry.id === shell.current)));
   const at3 = Math.min(cursor, rows.length - 1);
-  const destinations = shell.nav.filter((entry) => entry.id !== shell.current).map((entry) => ({
+  const destinations = shell.nav.filter((entry) => entry.id !== shell.current || entry.again).map((entry) => ({
     id: `go:${entry.id}`,
-    label: `Go to ${entry.label.toLowerCase()}`,
+    label: entry.id === shell.current ? entry.again : `Go to ${entry.label.toLowerCase()}`,
     reason: entry.reason,
     run: () => {
       if (!onLeave || onLeave()) shell.go(entry.id);
@@ -38118,7 +38118,7 @@ function Shell({ width, height, crumb, headerRight, headerRightWidth = 0, sub, m
         if (row.entry.reason) return;
         if (row.entry.id !== shell.current && onLeave && !onLeave()) return;
         shell.setNavFocused(false);
-        return row.entry.id === shell.current ? void 0 : shell.go(row.entry.id);
+        return row.entry.id === shell.current && !row.entry.again ? void 0 : shell.go(row.entry.id);
       }
       if (row.kind === "sub") {
         shell.setNavFocused(false);
@@ -38255,7 +38255,7 @@ function Sidebar({ rows, width, height, cursor, current, sub, repo }) {
     const disabled = row.kind === "nav" && Boolean(row.entry.reason);
     const text2 = row.kind === "nav" ? icons ? NAV_ICON[row.entry.id] : `${NAV_ICON[row.entry.id]}  ${row.entry.label}` : icons ? String(row.index + 1) : `   ${row.label}`;
     const count3 = !icons && row.kind === "sub" && row.count !== void 0 ? String(row.count) : "";
-    const live2 = row.kind === "nav" && row.entry.live && !icons ? "\u25CF" : "";
+    const live2 = row.kind === "nav" && row.entry.live && !icons ? `\u25CF${(row.entry.liveCount ?? 0) > 1 ? ` ${row.entry.liveCount}` : ""}` : "";
     const fill = selected ? C.selectedBg : here && !icons ? C.pillBg : void 0;
     const fg = selected ? C.selectedFg : disabled ? MUTED : here ? C.accent : void 0;
     const room2 = inner - pad - 2 - 1;
@@ -38893,14 +38893,14 @@ var AGENTS = [
   { host: "codex", name: "Codex", key: "x" }
 ];
 var KINDS = [
-  { key: "c", kind: "contradicted", ask: "Where the code handles it, as path:line (required)" },
-  { key: "d", kind: "decided", ask: "Where it was decided: a link or a short note (required)" },
-  { key: "n", kind: "not-worth-it", ask: "Why (optional)" }
+  { key: "c", kind: "contradicted", means: "the code already handles it", ask: "Where the code handles it, as path:line (required)" },
+  { key: "d", kind: "decided", means: "decided elsewhere: an ADR, a thread, a call", ask: "Where it was decided: a link or a short note (required)" },
+  { key: "n", kind: "not-worth-it", means: "real, but not worth acting on", ask: "Why (optional)" }
 ];
 var RESULTS2 = [
-  { key: "p", status: "pass", ask: "What you saw (optional)" },
-  { key: "f", status: "fail", ask: "What you saw (required)" },
-  { key: "s", status: "skip", ask: "Why you skipped it (optional)" }
+  { key: "p", status: "pass", means: "it behaves as the check says", ask: "What you saw (optional)" },
+  { key: "f", status: "fail", means: "it doesn't", ask: "What you saw (required)" },
+  { key: "s", status: "skip", means: "you didn't check it", ask: "Why you skipped it (optional)" }
 ];
 var DRAFT = /issues\/([A-Za-z0-9_][\w.-]*\.md)/;
 var graphemes = new Intl.Segmenter(void 0, { granularity: "grapheme" });
@@ -39280,10 +39280,10 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       return hasNav ? focusNav() : (onBack ?? onPick)();
     }
     if (input === "e" || input === "o") return void openEditor();
-    if ((input === "f" || input === "d") && tabName === "Findings") {
-      if (undecidable) return setMessage({ text: `can't ${input === "f" ? "file" : "dismiss"} here: ${undecidable}`, tone: "warn" });
+    if (input === "d" && tabName === "Findings") {
+      if (undecidable) return setMessage({ text: `can't dismiss here: ${undecidable}`, tone: "warn" });
       if (busy) return setMessage({ text: "still recording the last decision" });
-      return input === "f" ? startFile() : startDismiss();
+      return startDismiss();
     }
     if (input === "m" && (tabName === "Manual checks" || tabName === "Hand-off")) {
       if (uncheckable) return setMessage({ text: `can't record a result here: ${uncheckable}`, tone: "warn" });
@@ -39301,8 +39301,8 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       if (busy) return setMessage({ text: "still busy with the last action" });
       return startPostReview();
     }
-    if (input === "i" && tabName === "Findings") {
-      if (unfileable) return setMessage({ text: `can't file an issue here: ${unfileable}`, tone: "warn" });
+    if (input === "f" && tabName === "Findings") {
+      if (unfileable) return setMessage({ text: `can't file an issue here: ${unfileable}${finding && !draftOf && !undecidable ? " \xB7 filed it yourself? ctrl-p" : ""}`, tone: "warn" });
       if (busy) return setMessage({ text: "still busy with the last action" });
       return startIssue();
     }
@@ -39356,38 +39356,15 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       mode.on.run,
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: " \xB7 y reopen \xB7 any key keeps it" })
     ] });
-    if (mode.name === "result") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { bold: true, children: [
-        mode.check,
-        " result:"
-      ] }),
+    if (mode.name === "result" || mode.name === "kind") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Choose:" }),
       " ",
-      RESULTS2.map((r) => `${r.key} ${r.status}`).join(" \xB7 "),
+      (mode.name === "kind" ? KINDS : RESULTS2).map((c) => c.key).join(", "),
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: " \xB7 esc cancel" })
     ] });
-    if (mode.name === "note") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { bold: true, children: [
-        mode.ask,
-        ":"
-      ] }),
-      " ",
-      mode.text,
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { inverse: true, children: " " })
-    ] });
-    if (mode.name === "kind") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Dismiss as:" }),
-      " ",
-      KINDS.map((k) => `${k.key} ${k.kind}`).join(" \xB7 "),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: " \xB7 esc cancel" })
-    ] });
-    if (mode.name === "reason") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { bold: true, children: [
-        mode.ask,
-        ":"
-      ] }),
-      " ",
-      mode.text,
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { inverse: true, children: " " })
+    if (mode.name === "note" || mode.name === "reason") return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Typing" }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: " \xB7 enter save \xB7 esc cancel" })
     ] });
     return void 0;
   })();
@@ -39399,11 +39376,11 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
     ...tabName === "Findings" ? [
       { id: "copy-one", label: "Copy this finding as Markdown", key: "c", ...finding ? {} : { reason: "select a finding" }, run: copyOne },
       { id: "copy-all", label: "Copy all findings as Markdown", key: "C", run: copyAll },
-      { id: "file", label: "File this finding", key: "f", ...undecidable ? { reason: undecidable } : {}, run: startFile },
+      { id: "file", label: "Mark as filed elsewhere", ...undecidable ? { reason: undecidable } : {}, run: startFile },
       { id: "dismiss", label: "Dismiss this finding", key: "d", ...undecidable ? { reason: undecidable } : {}, run: startDismiss },
       { id: "reopen", label: "Reopen this finding: undo your decision", key: "U", ...unreopenable ? { reason: unreopenable } : {}, run: startReopen },
       { id: "post", label: "Post this finding on the PR", key: "p", ...unpostable ? { reason: unpostable } : {}, run: startPost },
-      { id: "issue", label: "File the issue draft this finding links to", key: "i", ...unfileable ? { reason: unfileable } : {}, run: startIssue }
+      { id: "issue", label: "File this finding's issue draft on GitHub", key: "f", ...unfileable ? { reason: unfileable } : {}, run: startIssue }
     ] : [
       { id: "copy-one", label: tabName === RUNS ? "Copy this run" : "Copy this row as Markdown", key: "c", ...selected ? {} : { reason: "select a row" }, run: copyOne },
       { id: "copy-all", label: `Copy the ${tabName.toLowerCase()} as Markdown`, key: "C", ...rows.length ? {} : { reason: "nothing on this tab" }, run: copyAll },
@@ -39474,6 +39451,43 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
   const previewMax = Math.max(0, previewRows.length - previewRoom);
   const previewTop = mode.name === "preview" ? Math.min(mode.top, previewMax) : 0;
   const previewMore = previewMax ? `${previewTop ? "\u2191 " : ""}${previewTop < previewMax ? `\u2193 ${previewRows.length - previewRoom - previewTop} more` : ""}`.trim() : "";
+  const decision = (() => {
+    const about = finding ? mergedTitle(finding) : void 0;
+    const choices = (list2, names) => list2.map((c, i) => ({
+      key: `choice:${c.key}`,
+      node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+        "  ",
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, color: ACCENT, children: c.key }),
+        "  ",
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: names[i].padEnd(14) }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: c.means })
+      ] })
+    }));
+    const field = (ask, text2) => {
+      const lines = hardWrap(text2, Math.max(10, listInner - 6));
+      return [
+        { key: "ask", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: ask }) },
+        ...lines.map((line, i) => ({ key: `text:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: ACCENT, children: i ? "  " : "\u203A " }),
+          line,
+          i === lines.length - 1 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { inverse: true, children: " " }) : null
+        ] }) }))
+      ];
+    };
+    const on = (text2) => text2 ? [...wrap(text2, Math.max(10, listInner - 4)).map((line, i) => ({ key: `on:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: line }) })), { key: "gap", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " }) }] : [];
+    if (mode.name === "kind") return { title: "Dismiss this finding", rows: [...on(about), { key: "why", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Why dismiss it?" }) }, ...choices(KINDS, KINDS.map((k) => k.kind))], hint: "press a letter \xB7 esc cancel" };
+    if (mode.name === "reason") {
+      return {
+        title: mode.action === "file" ? "Mark this finding filed" : `Dismiss this finding as ${mode.kind}`,
+        rows: [...on(about), ...field(mode.ask, mode.text)],
+        hint: "enter save \xB7 esc cancel"
+      };
+    }
+    if (mode.name === "result") return { title: `Record ${mode.check}'s result`, rows: [...on(selected?.title), { key: "how", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "How did it go?" }) }, ...choices(RESULTS2, RESULTS2.map((r) => r.status))], hint: "press a letter \xB7 esc cancel" };
+    if (mode.name === "note") return { title: `${mode.check}: ${mode.status}`, rows: [...on(selected?.title), ...field(mode.ask, mode.text)], hint: "enter save \xB7 esc cancel" };
+    return void 0;
+  })();
+  const dialogHeight = decision ? Math.min(Math.max(3, body.height - 4), decision.rows.length + 4) : 0;
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
     Shell,
     {
@@ -39491,8 +39505,8 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
       commands: commands2,
       typing: mode.name !== "browse" || runCommands.asking,
       children: mode.name === "preview" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: mode.preview.kind === "post" ? "Post exactly this" : "File exactly this", right: previewMore || void 0, width: body.width, height: body.height, focused: active, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: previewRows.slice(previewTop), focus: [0, 0], height: Math.min(previewRoom, Math.max(1, previewRows.length - previewTop)), width: listInner }) }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", width: body.width, height: body.height, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { tabs: strip, active: tab, right: filter ? `/${filter}` : void 0, width: body.width, height: listHeight, focused: active && pane === "list", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: allRows2, focus: listFocus, height: bodyHeight, width: listInner }) }),
-        split ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: finding ? mergedTitle(finding) : tabName === RUNS && selected ? `Run ${selected.id}` : "Details", right: more || void 0, width: body.width, height: detailHeight, focused: active && pane === "detail", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: detailShown.slice(top), focus: [0, 0], height: Math.min(detailRoom, Math.max(1, detailShown.length - top)), width: detailInner }) }) : null
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { tabs: strip, active: tab, right: filter ? `/${filter}` : void 0, width: body.width, height: decision ? body.height - dialogHeight : listHeight, focused: active && pane === "list" && !decision, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: allRows2, focus: listFocus, height: decision ? Math.max(1, body.height - dialogHeight - PANE_Y) : bodyHeight, width: listInner }) }),
+        decision ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Box_default, { paddingX: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { boxed: true, title: decision.title, width: body.width - 2, height: dialogHeight, focused: active, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: [...decision.rows, { key: "hint-gap", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " }) }, { key: "hint", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: decision.hint }) }], focus: [0, 0], height: Math.max(1, dialogHeight - 2), width: body.width - 6 }) }) }) : split ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Pane, { title: finding ? mergedTitle(finding) : tabName === RUNS && selected ? `Run ${selected.id}` : "Details", right: more || void 0, width: body.width, height: detailHeight, focused: active && pane === "detail", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Viewport, { rows: detailShown.slice(top), focus: [0, 0], height: Math.min(detailRoom, Math.max(1, detailShown.length - top)), width: detailInner }) }) : null
       ] })
     }
   );
@@ -43456,6 +43470,12 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   }, [watched, source, pollMs]);
   const going = runs.filter((run3) => run3.state !== "finished");
   const finished = runs.filter((run3) => run3.state === "finished");
+  const goingTargets = [...new Set(going.filter(going_).map((run3) => run3.pr))];
+  const nextGoing = (() => {
+    if (screen.name !== "run") return void 0;
+    const after = goingTargets.slice(goingTargets.indexOf(screen.pr) + 1);
+    return [...after, ...goingTargets].find((pr) => pr !== screen.pr);
+  })();
   const latest = (0, import_react48.useMemo)(() => {
     if (!finished[0]) return void 0;
     if (opened?.latest?.run.id === finished[0].id) return opened.latest;
@@ -43468,7 +43488,15 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   const nav = [
     { id: "home", label: "Home" },
     // Live while a run works; one that only waits for you isn't running (#153).
-    { id: "run", label: "Review", live: going.some((run3) => !waitsForYou(run3)), ...runs.length || screen.name === "run" ? {} : { reason: "no review yet" } },
+    {
+      id: "run",
+      label: "Review",
+      live: going.some((run3) => !waitsForYou(run3)),
+      // The reviews Review goes through, so the count and the key agree.
+      liveCount: goingTargets.length,
+      ...nextGoing !== void 0 ? { again: `Go to the next review still going: ${targets.find((t) => t.pr === nextGoing)?.subject ?? `#${nextGoing}`}` } : {},
+      ...runs.length || screen.name === "run" ? {} : { reason: "no review yet" }
+    },
     { id: "history", label: "History" },
     { id: "usage", label: "Usage" },
     { id: "settings", label: "Settings", ...setup ? {} : { reason: "settings can\u2019t be read here" } }
@@ -43480,8 +43508,9 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
       case "start":
         return newReview?.();
       // The review last open, else the target of the run still going, else of the latest finished.
+      // On a review already: the next one with a run working, when there is one.
       case "run": {
-        if (screen.name === "run") return;
+        if (screen.name === "run") return nextGoing !== void 0 ? review(nextGoing) : void 0;
         const open = stack.find((s) => s.name === "run");
         if (open) {
           if (opened?.pr !== open.pr) load(open.pr);

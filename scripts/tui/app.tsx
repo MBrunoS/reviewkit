@@ -236,6 +236,14 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
 
   const going = runs.filter((run) => run.state !== 'finished')
   const finished = runs.filter((run) => run.state === 'finished')
+  /** The targets with a run still going, each once, as the runs list them. */
+  const goingTargets = [...new Set(going.filter(going_).map((run) => run.pr))]
+  /** On a review, the next target with a run still going after it, so Review reaches each of them (two reviews at once). */
+  const nextGoing = (() => {
+    if (screen.name !== 'run') return undefined
+    const after = goingTargets.slice(goingTargets.indexOf(screen.pr) + 1)
+    return [...after, ...goingTargets].find((pr) => pr !== screen.pr)
+  })()
   const latest = useMemo(() => {
     if (!finished[0]) return undefined
     if (opened?.latest?.run.id === finished[0].id) return opened.latest
@@ -246,7 +254,15 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   const nav: NavEntry[] = [
     { id: 'home', label: 'Home' },
     // Live while a run works; one that only waits for you isn't running (#153).
-    { id: 'run', label: 'Review', live: going.some((run) => !waitsForYou(run)), ...(runs.length || screen.name === 'run' ? {} : { reason: 'no review yet' }) },
+    {
+      id: 'run',
+      label: 'Review',
+      live: going.some((run) => !waitsForYou(run)),
+      // The reviews Review goes through, so the count and the key agree.
+      liveCount: goingTargets.length,
+      ...(nextGoing !== undefined ? { again: `Go to the next review still going: ${targets.find((t) => t.pr === nextGoing)?.subject ?? `#${nextGoing}`}` } : {}),
+      ...(runs.length || screen.name === 'run' ? {} : { reason: 'no review yet' }),
+    },
     { id: 'history', label: 'History' },
     { id: 'usage', label: 'Usage' },
     { id: 'settings', label: 'Settings', ...(setup ? {} : { reason: 'settings can’t be read here' }) },
@@ -256,8 +272,9 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
       case 'home': return goHome()
       case 'start': return newReview?.()
       // The review last open, else the target of the run still going, else of the latest finished.
+      // On a review already: the next one with a run working, when there is one.
       case 'run': {
-        if (screen.name === 'run') return
+        if (screen.name === 'run') return nextGoing !== undefined ? review(nextGoing) : undefined
         const open = stack.find((s): s is Extract<Screen, { name: 'run' }> => s.name === 'run')
         if (open) {
           if (opened?.pr !== open.pr) load(open.pr)

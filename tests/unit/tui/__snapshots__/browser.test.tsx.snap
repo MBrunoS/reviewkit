@@ -178,7 +178,7 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
       Raised   run 1 · aaaaaaa
     ▸  M  Timeout error is swallowed
 
- BROWSE  ↑/↓ move · ←/→ tabs · ? help · q quit           2/5"
+ BROWSE  d dismiss · c copy · ? help · q quit            2/5"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 filtered 1`] = `
@@ -201,7 +201,7 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
 
 
 
- BROWSE  ↑/↓ move · ←/→ tabs · ? help · q quit           1/1"
+ BROWSE  d dismiss · c copy · ? help · q quit            1/1"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 guide 1`] = `
@@ -263,13 +263,13 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
     C                   copy the whole tab as Markdown: e…
     /                   filter the rows; enter keeps it, …
     e                   open path:line in $VISUAL or $EDI…
-    f                   finding file: record that you fil…
     d                   finding dismiss: contradicted, de…
     U                   finding reopen: undo your decisio…
     m                   manual: on Manual checks or Hand-…
     p / P               post: the selected finding, or th…
-    i                   issue: file the issue draft the s…
+    f                   file issue: file the issue draft …
     a                   copy the prompt that hands the re…
+    A                   open Claude Code or Codex here wi…
  HELP  ↑/↓ scroll · esc close · ? help · q quit"
 `;
 
@@ -293,7 +293,7 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
 
 
 
- BROWSE  ↑/↓ move · ←/→ tabs · ? help · q quit           1/5"
+ BROWSE  d dismiss · c copy · ? help · q quit            1/5"
 `;
 
 exports[`report browser at 60×20 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 60x20 movedWhileExpanded 1`] = `
@@ -316,7 +316,7 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
       Fix      Rethrow after the second attempt and return
                504.
       Raised   run 1 · aaaaaaa
- BROWSE  ↑/↓ move · ←/→ tabs · ? help · q quit           3/5"
+ BROWSE  d dismiss · c copy · ? help · q quit            3/5"
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa caseExpanded 1`] = `
@@ -481,7 +481,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │
     │
     │
- BROWSE  ↑/↓ move · ←/→ tabs · enter details · c copy · ? help · q quit                          2/5"
+ BROWSE  d dismiss · c copy · f file issue · p post · ? help · q quit                            2/5"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 filtered 1`] = `
@@ -514,7 +514,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │  Raised   run 1 · aaaaaaa
     │
     │
- BROWSE  ↑/↓ move · ←/→ tabs · enter details · c copy · ? help · q quit                          1/1"
+ BROWSE  d dismiss · c copy · f file issue · p post · ? help · q quit                            1/1"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 guide 1`] = `
@@ -596,12 +596,11 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │    C                   copy the whole tab as Markdown: every finding, the whole reading gui…
     │    /                   filter the rows; enter keeps it, esc clears it
     │    e                   open path:line in $VISUAL or $EDITOR
-    │    f                   finding file: record that you filed it, and where (on the run that l…
     │    d                   finding dismiss: contradicted, decided or not worth it
     │    U                   finding reopen: undo your decision on it, so it is open again; asks …
     │    m                   manual: on Manual checks or Hand-off, record the selected check's re…
     │    p / P               post: the selected finding, or the newest finished review, on the PR…
-    │    i                   issue: file the issue draft the selected finding links to; shows exa…
+    │    f                   file issue: file the issue draft the selected finding links to; show…
     │    a                   copy the prompt that hands the review to your agent: paste it into C…
     │    A                   open Claude Code or Codex here with that prompt; the review is back …
     │    x                   run cancel: cancel the run still going (on Runs, the selected one), …
@@ -613,6 +612,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │    tab                 move between the list and the details pane under it
     │    esc (sidebar)       in the sidebar: back to the screen; enter opens the selected one
     │    ?                   this help; esc or ? closes it
+    │    q, Ctrl-C           quit; a review goes on without it
  HELP  ↑/↓ scroll · esc close · ? help · q quit"
 `;
 
@@ -646,7 +646,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │  Raised   run 1 · aaaaaaa
     │
     │
- BROWSE  ↑/↓ move · ←/→ tabs · enter details · c copy · ? help · q quit                          1/5"
+ BROWSE  d dismiss · c copy · f file issue · p post · ? help · q quit                            1/5"
 `;
 
 exports[`report browser at 100×30 > shows a code review: verdict, findings, an expanded finding, the reading guide, the help and a filter > 100x30 movedWhileExpanded 1`] = `
@@ -679,5 +679,5 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │
     │
     │
- BROWSE  ↑/↓ move · ←/→ tabs · enter details · c copy · ? help · q quit                          2/5"
+ BROWSE  d dismiss · c copy · f file issue · p post · ? help · q quit                            2/5"
 `;
