@@ -115,7 +115,12 @@ export function saveReviewRecord(db: Db, key: number, record: ReviewRecord): voi
     .run(key, JSON.stringify(record))
 }
 
-export type WaitingFor = 'confirmation' | 'reviewer'
+/**
+ * What a run still going waits for a person for: its estimate's confirmation,
+ * the reviewer (closeout, or an answer in their session), or a decision on a
+ * spent budget in a run ReviewKit drives (#161), which its launcher left there.
+ */
+export type WaitingFor = 'confirmation' | 'reviewer' | 'budget'
 /**
  * How a stopped run stopped: abandoned (cancelled, replaced, setup failed, or
  * stale: left waiting or idle past the cutoff, or its PR closed or moved on,

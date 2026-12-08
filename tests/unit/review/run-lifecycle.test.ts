@@ -66,8 +66,10 @@ describe('run-lifecycle.ts', () => {
       'cancelRun', // a reviewer abandons a run
       'claimDrive', // `run drive` claims an interactive run for ReviewKit's launcher (#161)
       'claimPrCleanup', // cleanup holds a PR off new runs, abandoning a dead installer's reservation
+      'clearBudgetWait', // the person answered a driven run's budget checkpoint (#161)
       'interruptStages', // running stages fail: their workers are gone
       'markDeliveredWaiting', // a delivered run waits for the reviewer's closeout
+      'parkForBudget', // `run drive` leaves a run at its spent budget, waiting for the person (#161)
       'publishHeadlessReview', // a headless launcher's draft is published and waits for the reviewer
       'releaseDrive', // `run drive` drops its claim once the report is done (#161)
       'releaseForCloseout', // `run finish` closes a run out unowned

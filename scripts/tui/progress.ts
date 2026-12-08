@@ -231,12 +231,16 @@ function stateLine(progress: RunProgress, now: number): { text: string; tone: To
     case 'active':
       // Its estimate's confirmation first: such a run is also one nothing runs yet, and R confirms it (#161).
       if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}; ${progress.run.drive === 'confirm' ? 'R confirms and runs it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
+      // Stopped at its budget checkpoint (#161): its launcher left it for you, and R answers it.
+      if (progress.waitingFor === 'budget') return { text: `Waiting for you: budget spent, optional work left; ${progress.run.drive === 'budget' ? 'R answers it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
       if (progress.unclaimed) return { text: `Not started: nothing runs this review · ${elapsed}`, tone: 'warn' }
       if (progress.activity === 'draft') return { text: `Headless draft ready: F finishes it · ${elapsed}`, tone: 'accent' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}`, tone: 'warn' }
       if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}; x cancels it · ${elapsed}`, tone: 'warn' }
       if (running.length) return { text: `Running ${running.join(', ')} · ${elapsed}`, tone: 'accent' }
+      // A run a launcher ran before, between stages with none now: its checkpoint was answered in a terminal.
+      if (progress.run.drive === 'resume') return { text: `Stopped between stages: nothing runs it now; R runs it on · ${elapsed}`, tone: 'warn' }
       if (progress.budget.checkpoint) return { text: `Budget checkpoint: optional work waits for your answer · ${elapsed}`, tone: 'warn' }
       return { text: `${ready.length ? `Next: ${ready.join(', ')}` : 'Between stages'} · ${elapsed}`, tone: 'accent' }
   }
@@ -299,16 +303,21 @@ export function deliveredLines(progress: RunProgress): string[] {
 }
 
 /**
- * The budget checkpoint, read-only: what it waits for and the commands that
- * answer it. No session asks it any more (#158): an interactive run's
- * checkpoint waits for a person, and a headless run's is decided by its
- * `budget.headless` policy, so it never shows. The keys don't answer it.
+ * The budget checkpoint: what it waits for and how to answer it. No session
+ * asks it any more (#158): an interactive run's checkpoint waits for a
+ * person, and a headless run's is decided by its `budget.headless` policy, so
+ * it never shows. A run ReviewKit drives stops there (#161), and R answers
+ * it; any other run's is answered with the commands.
  */
 export function checkpointLines(progress: RunProgress): string[] {
   const { budget, run } = progress
-  if (!budget.checkpoint) return []
+  const parked = progress.state === 'active' && progress.waitingFor === 'budget'
+  if (!budget.checkpoint && !parked) return []
+  const left = run.budget?.left ?? budget.optionalPending
   return [
-    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(', ')}).`,
-    `Continue with \`reviewkit budget ${run.id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${run.id} --finish\`.`,
+    `Budget checkpoint: spent with optional work left${left.length ? ` (${left.join(', ')})` : ''}.`,
+    run.drive === 'budget'
+      ? `R raises the budget and runs it on, or stops optional work and runs it to the report. Another amount: \`reviewkit budget ${run.id} --continue <tokens>\`, then R.`
+      : `Continue with \`reviewkit budget ${run.id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${run.id} --finish\`.`,
   ]
 }

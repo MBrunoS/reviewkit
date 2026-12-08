@@ -12,7 +12,8 @@ import type { Stage } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, launched, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
-import { claimDrive, Refused, releaseDrive, releaseHeadlessClaim, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
+import { BUDGET_WAIT, claimDrive, Refused, releaseDrive, releaseHeadlessClaim, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
+import { checkpoint, continueBudget, finishBudget, type Measure } from '../../../scripts/review/budget'
 
 let dir: string
 beforeEach(() => {
@@ -242,7 +243,7 @@ describe('one agent session per stage (#91)', () => {
     expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: expect.stringContaining('review budget spent') })
   })
 
-  it('runs Lite as one stage session and keeps Deep and Ultra in one session for the whole review', async () => {
+  it('runs Lite as one stage session and keeps Deep in one session for the whole review', async () => {
     expect(perStageSessions({ level: 'standard' })).toBe(true)
     expect(perStageSessions({ level: 'lite' })).toBe(true)
     for (const level of ['deep', 'ultra']) {
@@ -404,11 +405,13 @@ describe('run drive (#161)', () => {
     schema: 1, version: 'test', host: null, diffBytes: 10, subagents: true,
     stages: { ...DEFAULT_SETTINGS.stages }, models: DEFAULT_SETTINGS.models,
   } as RunConfig
-  /** An interactive Standard run as `run start` sets one up: no owner, no lease. */
-  const setUp = (extra: { waitingFor?: 'confirmation'; level?: string; head?: string } = {}): Run => {
+  /** An interactive Standard run as `run start` sets one up: no owner, no lease. `tokens` gives it a soft budget; `skip` replaces nearby's skip. */
+  const setUp = (extra: { waitingFor?: 'confirmation'; level?: string; head?: string; tokens?: number; skip?: Partial<Record<Stage, string>> } = {}): Run => {
     const result = startRun(db, {
       repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: extra.head ?? 'h', level: extra.level ?? 'standard',
-      incremental: false, previous: null, mode: 'interactive', config, skip: { nearby: 'off in settings' }, ...(extra.waitingFor ? { waitingFor: extra.waitingFor } : {}),
+      incremental: false, previous: null, mode: 'interactive',
+      config: extra.tokens === undefined ? config : { ...config, budget: { tokens: extra.tokens, limits: DEFAULT_SETTINGS.budget.limits, headless: 'skip-optional' } },
+      skip: extra.skip ?? { nearby: 'off in settings' }, ...(extra.waitingFor ? { waitingFor: extra.waitingFor } : {}),
     })
     if (!('started' in result)) throw new Error('expected a new run')
     const run = result.started
@@ -557,6 +560,84 @@ describe('run drive (#161)', () => {
     stageStep(db, own.key, 'skip', 'execute', 'off')
     reported(undefined)(own)
     expect(() => claimDrive(db, repo, own.id, 'claude', 'f')).toThrow(/already has its report: finish it with `reviewkit run finish/)
+  })
+
+  /** Agent sessions that do their stages (an audit with nothing untested), each adding `per` input tokens to what `measure` reads. */
+  const spending = (run: Run, per: number) => {
+    let used = 0
+    const sessions: (Stage[] | undefined)[] = []
+    const launch = async (driven: Run, _signal: AbortSignal, stages?: Stage[]) => {
+      sessions.push(stages)
+      for (const stage of stages ?? []) {
+        stageStep(db, run.key, 'begin', stage, undefined, { session: driven.coordinatorSession })
+        if (stage === 'audit') writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\nnone\n')
+        stageStep(db, run.key, 'done', stage, undefined, { session: driven.coordinatorSession })
+      }
+      used += per
+      return undefined
+    }
+    const measure: Measure = () => ({ used, gaps: [] })
+    return { launch, measure, sessions, used: () => used }
+  }
+
+  it('stops at a spent budget with optional work left and leaves the run waiting for the person, not interrupted (#161, e)', async () => {
+    const run = setUp({ tokens: 200_000, skip: {} })
+    const agent = spending(run, 210_000)
+    const drive = () => driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, { launch: agent.launch, measure: agent.measure })
+    expect(await drive()).toMatchObject({ run: run.id, status: 'budget', reason: '~210k of 200k input tokens; nearby left' })
+    // One session, then the checkpoint at the next stage boundary: nearby gets no session.
+    expect(agent.sessions).toEqual([['explain', 'plan']])
+    expect(state(run, 'nearby').state).toBe('pending')
+    const parked = getRun(db, repo, run.id)!
+    expect(parked).toMatchObject({ state: 'active', mode: 'interactive', waitingFor: 'budget', waitingReason: BUDGET_WAIT })
+    expect(parked.headlessLeaseUntil).toBeUndefined()
+    expect(parked.coordinatorSession).toBeUndefined()
+
+    // Driving it again before the person answers would only stop there again.
+    expect(() => claimDrive(db, repo, run.id, 'claude', 'again')).toThrow(/spent its budget with optional work left: raise it with `reviewkit budget .* --continue <tokens>`, or stop optional work with `reviewkit budget .* --finish`/)
+
+    // Stopping optional work answers it: nearby is skipped for the budget, and the run goes on to its report.
+    finishBudget(db, parked, agent.used())
+    expect(getRun(db, repo, run.id)!.waitingFor).toBeUndefined()
+    expect(state(run, 'nearby')).toMatchObject({ state: 'skipped', reason: expect.stringContaining('budget') })
+    expect(await drive()).toMatchObject({ run: run.id, status: 'waiting' })
+    expect(agent.sessions).toEqual([['explain', 'plan'], ['audit'], ['report']])
+  })
+
+  it('stops when a session\'s own work met the checkpoint, and runs on past a raised budget (#161, e)', async () => {
+    // Deep is one session: its agent's `work` meets the checkpoint and the session ends short of the report.
+    const run = setUp({ tokens: 200_000, skip: {}, level: 'deep' })
+    const asWork = async (driven: Run) => {
+      for (const stage of ['explain', 'plan'] as const) {
+        stageStep(db, run.key, 'begin', stage, undefined, { session: driven.coordinatorSession })
+        stageStep(db, run.key, 'done', stage, undefined, { session: driven.coordinatorSession })
+      }
+      vi.stubEnv('REVIEWKIT_SESSION', driven.coordinatorSession!)
+      expect(checkpoint(db, getRun(db, repo, run.id)!, () => ({ used: 250_000, gaps: [] })).decisionRequired).toBe(true)
+      return undefined
+    }
+    const drive = (launch: (run: Run) => Promise<string | undefined>) => driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, { launch })
+    expect(await drive(asWork)).toMatchObject({ status: 'budget', reason: '~250k of 200k input tokens; nearby left' })
+    expect(getRun(db, repo, run.id)).toMatchObject({ state: 'active', waitingFor: 'budget' })
+
+    expect(() => continueBudget(db, getRun(db, repo, run.id)!, 240_000, 250_000)).toThrow(/already used ~250k input tokens; choose a budget above that/)
+    expect(getRun(db, repo, run.id)!.waitingFor).toBe('budget')
+    continueBudget(db, getRun(db, repo, run.id)!, 500_000, 250_000)
+    expect(getRun(db, repo, run.id)!.waitingFor).toBeUndefined()
+    expect(claimDrive(db, repo, run.id, 'claude', 'again')).toMatchObject({ state: 'active', coordinatorSession: 'again' })
+  })
+
+  it('interrupts, rather than leaves waiting, a run whose session stopped at the checkpoint with a stage still running', async () => {
+    const run = setUp({ tokens: 200_000, skip: {}, level: 'deep' })
+    await expect(driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, {
+      launch: async (driven) => {
+        // A background subagent's stage the session left running when it stopped.
+        stageStep(db, run.key, 'begin', 'explain', undefined, { session: driven.coordinatorSession })
+        db.prepare('INSERT INTO run_budgets (run, tokens, decision, used, updated_at) VALUES (?, ?, NULL, ?, ?)').run(run.key, 200_000, 250_000, new Date().toISOString())
+        return undefined
+      },
+    })).rejects.toThrow(/ended without completing the report/)
+    expect(getRun(db, repo, run.id)!.state).toBe('interrupted')
   })
 
   it('takes a run a person is partway through in their own session only with --take-over', () => {

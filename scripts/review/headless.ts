@@ -16,10 +16,11 @@ import { openRepoDb, transaction, type Db } from './db'
 import { getRun, reportDone, stagesOf, type Run } from './run-records'
 import { settleDelivery } from './settle'
 import { logTail } from './log-tail'
-import { claimDrive, HEADLESS_HEARTBEAT_MS, Refused, releaseDrive, releaseHeadlessClaim, renewHeadlessLease, stageStep } from './run-lifecycle'
+import { claimDrive, HEADLESS_HEARTBEAT_MS, parkForBudget, Refused, releaseDrive, releaseHeadlessClaim, renewHeadlessLease, stageStep } from './run-lifecycle'
 import type { Stage, StageRow } from './runs'
 import { nextClaim, standing } from './work'
-import { checkpoint, type Measure } from './budget'
+import { budgetRowOf, checkpoint, decisionPending, describeBudget, OPTIONAL_WORK, tokensOf, type BudgetStatus, type Measure } from './budget'
+import { formatTokens } from './usage-format'
 import { recordSpans } from './timings'
 
 const installed = (host: Host): boolean => onPath(host)
@@ -257,13 +258,13 @@ export const AGENT_LOG = 'agent.log'
 export { logTail }
 
 /** `checkpoint` as the coordinator session runs it. A failure is left to the stage's own `work`, which checks again. */
-function budgetCheckpoint(db: Db, repo: number, id: string, session: string | undefined, measure?: Measure): void {
+function budgetCheckpoint(db: Db, repo: number, id: string, session: string | undefined, measure?: Measure): BudgetStatus | undefined {
   const run = getRun(db, repo, id)
   if (!run) return
   const was = process.env.REVIEWKIT_SESSION
   try {
     if (session) process.env.REVIEWKIT_SESSION = session
-    checkpoint(db, run, measure)
+    return checkpoint(db, run, measure)
   } catch (error) {
     console.error(`run ${id}: budget checkpoint before the next stage failed: ${(error as Error).message}`)
   } finally {
@@ -310,8 +311,10 @@ export async function runStages(db: Db, repo: number, run: Run, host: Host, laun
   for (;;) {
     if (reportDone(db, run.key)) return undefined
     // The stage boundary: apply the headless budget policy here, as `work` would, so a stage
-    // it skips gets no session that would only find nothing to claim.
-    budgetCheckpoint(db, repo, run.id, session, measure)
+    // it skips gets no session that would only find nothing to claim. A driven run stops here
+    // when the budget needs the person's decision: `driveRun` leaves it waiting for them.
+    const budget = budgetCheckpoint(db, repo, run.id, session, measure)
+    if (budget?.decisionRequired) return describeBudget(budget, run.id)
     let stage = resumed.shift()
     const resumedStage = stage !== undefined
     if (!stage) {
@@ -344,10 +347,14 @@ export async function runStages(db: Db, repo: number, run: Run, host: Host, laun
   }
 }
 
-/** How a `run drive` ended: the review finished, or delivered and waiting for the person. */
+/**
+ * How a `run drive` ended: the review finished, or delivered and waiting for
+ * the person; or, short of its report, `budget`: stopped at a spent budget
+ * with optional work left, waiting for the person's decision.
+ */
 export interface DriveResult {
   run: string
-  status: 'finished' | 'waiting' | 'abandoned' | 'delivered'
+  status: 'finished' | 'waiting' | 'abandoned' | 'delivered' | 'budget'
   reason?: string
   report: string
 }
@@ -356,12 +363,15 @@ export interface DriveResult {
  * Drive an interactive run to its report (#161): claim it (`claimDrive`),
  * hold its lease while `runStages` launches the agent sessions, then hand the
  * delivered review to `settleDelivery`, as a submitted report in a session
- * would be. A run that doesn't reach its report is interrupted with why,
+ * would be. A run its sessions stopped at the budget checkpoint, with no
+ * stage running, is left waiting for the person's decision (`parkForBudget`),
+ * and `run drive` runs it on once `reviewkit budget` records one. Any other
+ * run that doesn't reach its report is interrupted with why,
  * including what the agent printed last, and `run drive` picks it up again.
- * `launch` replaces the agent sessions in tests.
+ * `launch` replaces the agent sessions in tests, and `measure` the read of their logs.
  */
 export async function driveRun(db: Db, repo: number, database: string, id: string, host: Host, signal: AbortSignal,
-  { confirm, takeOver, launch }: { confirm?: boolean; takeOver?: boolean; launch?: (run: Run, stop: AbortSignal, stages?: Stage[]) => Promise<string | undefined> } = {}): Promise<DriveResult> {
+  { confirm, takeOver, launch, measure }: { confirm?: boolean; takeOver?: boolean; launch?: (run: Run, stop: AbortSignal, stages?: Stage[]) => Promise<string | undefined>; measure?: Measure } = {}): Promise<DriveResult> {
   const session = randomUUID()
   const run = claimDrive(db, repo, id, host, session, { confirm, takeOver })
   const log = join(run.root, run.workspace, AGENT_LOG)
@@ -378,8 +388,14 @@ export async function driveRun(db: Db, repo: number, database: string, id: strin
   try {
     const stop = AbortSignal.any([signal, lostClaim.signal])
     const error = reportDone(db, run.key) ? undefined : await runStages(db, repo, run, host,
-      (stages) => launch ? launch(run, stop, stages) : launchAgent(db, run, host, database, stop, stages, log), stop)
-    if (!reportDone(db, run.key)) throw new Error(`run ${id} ended without completing the report${error ? `: ${error}` : ''}`)
+      (stages) => launch ? launch(run, stop, stages) : launchAgent(db, run, host, database, stop, stages, log), stop, measure)
+    if (!reportDone(db, run.key)) {
+      // Stopped at the checkpoint, in a session's `work` or at a stage boundary: the person decides, nothing is interrupted.
+      if (decisionPending(db, getRun(db, repo, id) ?? run) && parkForBudget(db, run.key, session)) {
+        return { run: id, status: 'budget', reason: budgetReason(db, repo, id), report: join(run.root, run.workspace, 'report.md') }
+      }
+      throw new Error(`run ${id} ended without completing the report${error ? `: ${error}` : ''}`)
+    }
     releaseDrive(db, run.key, session)
     if (error) console.error(error)
     const settled = settleDelivery(db, repo, id)
@@ -393,6 +409,17 @@ export async function driveRun(db: Db, repo: number, database: string, id: strin
     // Nothing to do once `releaseDrive` dropped the lease.
     releaseHeadlessClaim(db, run.key, session, interrupted ? 'interrupted' : 'failed', signal.aborted ? 'The launcher was stopped' : failure)
   }
+}
+
+/** What a run parked at its budget checkpoint used, and the optional work left, from what the checkpoint recorded. */
+function budgetReason(db: Db, repo: number, id: string): string {
+  const run = getRun(db, repo, id)
+  if (!run) return 'the budget is spent'
+  const used = budgetRowOf(db, run.key)?.used ?? null
+  const tokens = tokensOf(db, run)
+  const left = stagesOf(db, run.key).filter(({ stage, state }) => OPTIONAL_WORK.includes(stage) && (state === 'pending' || state === 'failed')).map(({ stage }) => stage)
+  const spent = used !== null && tokens !== null ? `~${formatTokens(used)} of ${formatTokens(tokens)} input tokens` : 'the budget is spent'
+  return `${spent}${left.length ? `; ${left.join(', ')} left` : ''}`
 }
 
 /** `reviewkit run drive <run>`: run a review ReviewKit set up, to its report, with the person's own agent (#161). */
@@ -410,8 +437,11 @@ export async function drive({ positionals, values }: Args): Promise<void> {
     if (unattended) throw new Error(unattended)
     try {
       const result = await driveRun(db, repo, database, id, host, signal, { confirm: values.confirm === true, takeOver: values['take-over'] === true })
-      const said = result.status === 'waiting' ? 'delivered, waiting for you' : result.status
-      console.log(values.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ''}`, result.report].join('\n'))
+      const said = result.status === 'waiting' ? 'delivered, waiting for you' : result.status === 'budget' ? 'budget spent, waiting for your decision' : result.status
+      const then = result.status === 'budget'
+        ? `Raise it with \`reviewkit budget ${id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${id} --finish\`; then \`reviewkit run drive ${id}\` runs it on. In the TUI, R asks.`
+        : result.report
+      console.log(values.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ''}`, then].join('\n'))
     } catch (error) {
       if (error instanceof Refused) throw new Error(`reviewkit run drive refused: ${error.message}`)
       // The run is interrupted, not lost: the same command picks it up again.

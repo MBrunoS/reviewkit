@@ -7,7 +7,7 @@
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync, readFileSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { assess, budgetRowOf, tokensOf } from '../review/budget'
+import { assess, budgetRowOf, OPTIONAL_WORK, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
 import { runStatus, targetFindings, type TargetFinding } from '../review/lifecycle'
@@ -19,7 +19,7 @@ import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from
 import { DEFAULT_SETTINGS, loadSettings, planReviews } from '../review/settings'
 import { closeoutLeft, finishRefusal, openTasks, tasksText } from '../review/finish-refusal'
 import { openRepoDb, type Db } from '../review/db'
-import { activeRuns, getRun, launchedRuns, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run } from '../review/run-records'
+import { activeRuns, getRun, launched, launchedRuns, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run, type WaitingFor } from '../review/run-records'
 import { finishedRuns } from '../review/history'
 import { isTargetKey } from '../review/target'
 import { inputOf } from '../review/logs'
@@ -54,8 +54,8 @@ export interface RunSummary {
   findings: number
   /** The commit reviewed, as `status` lists it. */
   head: string
-  /** A run still going that waits for a person: for its estimate's confirmation, or for you at closeout (#153). */
-  waitingFor?: 'confirmation' | 'reviewer'
+  /** A run still going that waits for a person: for its estimate's confirmation, for you at closeout (#153), or for a decision on its spent budget (#161). */
+  waitingFor?: WaitingFor
   /** What it waits for, in words ("the headless draft is ready to finish"), when the CLI recorded it. */
   waitingReason?: string
   /**
@@ -68,9 +68,12 @@ export interface RunSummary {
   /**
    * What `R` does to it (#161): run it, for one set up that nothing runs yet;
    * run it again, for an interrupted one; confirm its estimate and run it, for
-   * one that waits for that. Unset when `reviewkit run drive` has nothing to do.
+   * one that waits for that; answer its budget checkpoint and run it on, for
+   * one stopped there. Unset when `reviewkit run drive` has nothing to do.
    */
   drive?: DriveKind
+  /** For a run stopped at its budget checkpoint (`drive: 'budget'`): its budget, what it used, and the optional work left. */
+  budget?: BudgetWait
   /** Why `R` can't run it, as `run drive` would refuse it, for a run still going that it can't run. */
   driveBlocked?: string
   /** The host its run start pinned, which `run drive` runs it on, for a run `R` can run. */
@@ -142,11 +145,28 @@ export interface OpenedTarget {
 /** A run command the review screen runs as a person would type it (`audience: 'user'`). */
 export type RunCommand = 'cancel' | 'finish'
 
-/** Why a run can be driven (RunSummary.drive): nothing runs it yet, it was interrupted, or it waits for its estimate's confirmation. */
-export type DriveKind = 'start' | 'resume' | 'confirm'
+/**
+ * Why a run can be driven (RunSummary.drive): nothing runs it yet, it was
+ * interrupted (or stopped between stages), it waits for its estimate's
+ * confirmation, or it stopped at its budget checkpoint for your decision.
+ */
+export type DriveKind = 'start' | 'resume' | 'confirm' | 'budget'
 
-/** What `reviewkit run drive` takes from the TUI: the host (else the run's own, as run drive picks it), and whether its estimate is confirmed. */
-export interface DriveOptions { host?: Host; confirm?: boolean }
+/** A run stopped at its budget checkpoint: the soft budget, what it used (as the checkpoint recorded it), and the optional stages left. */
+export interface BudgetWait { tokens: number; used: number | null; left: Stage[] }
+
+/**
+ * The budget checkpoint's answer, recorded with `reviewkit budget` before the
+ * run goes on: raise the budget to `continue` input tokens, or stop optional work.
+ */
+export type BudgetAnswer = { continue: number } | 'finish'
+
+/**
+ * What `reviewkit run drive` takes from the TUI: the host (else the run's own,
+ * as run drive picks it), whether its estimate is confirmed, and the answer to
+ * its budget checkpoint, which `reviewkit budget` records first.
+ */
+export interface DriveOptions { host?: Host; confirm?: boolean; budget?: BudgetAnswer }
 
 /**
  * The reviews ReviewKit runs now on one host, in every repository, and how
@@ -215,7 +235,9 @@ export interface ReviewSource {
    * `reviewkit run drive <id>` (#161), detached: it goes on when the TUI
    * quits, and its output goes to the run's workspace. Resolves once it is
    * under way (or done); rejects with its refusal when it stops at once.
-   * Absent where nothing can run a review (a fixture may stub it).
+   * With `budget`, records the checkpoint's answer (`reviewkit budget`) first,
+   * and rejects with its refusal without driving. Absent where nothing can
+   * run a review (a fixture may stub it).
    */
   drive?(id: string, options?: DriveOptions): Promise<DriveStarted>
   /** What runs on `host` now, and the plan path's limit (#161): the start wizard and R ask first at the limit. Absent: they don't. */
@@ -277,7 +299,14 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
     ...(state === 'abandoned' && run.disposition ? { disposition: run.disposition } : {}),
     ...(drive ? ('kind' in drive ? { drive: drive.kind } : { driveBlocked: drive.why }) : {}),
     ...(drive && 'kind' in drive && run.config?.host ? { host: run.config.host } : {}),
+    ...(db && drive && 'kind' in drive && drive.kind === 'budget' ? { budget: budgetWaitOf(db, run) } : {}),
   }
+}
+
+/** A run's budget at its checkpoint, as the checkpoint recorded it. */
+function budgetWaitOf(db: Db, run: Run): BudgetWait {
+  const left = stagesOf(db, run.key).filter(({ stage, state }) => OPTIONAL_WORK.includes(stage) && (state === 'pending' || state === 'failed')).map(({ stage }) => stage)
+  return { tokens: tokensOf(db, run) ?? 0, used: budgetRowOf(db, run.key)?.used ?? null, left }
 }
 
 /**
@@ -285,8 +314,10 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
  * or why it can't, in claimDrive's words; undefined for a run that has
  * stopped. An interactive run only, and not one whose purpose needs execute
  * (QA), which a driven run skips. Interrupted: run it again. Still going with
- * no launcher: confirm its estimate when it waits for that, else run it when
- * nothing has begun a stage. A run partway through in a person's own agent
+ * no launcher: answer its budget checkpoint when its launcher stopped there,
+ * confirm its estimate when it waits for that, run it when nothing has begun
+ * a stage, and run it on when a launcher ran it before (its checkpoint
+ * answered in a terminal). A run partway through in a person's own agent
  * session is theirs, and one delivered waits for closeout.
  */
 function driveOf(db: Db, run: Run, state: RunState, delivered: boolean): { kind: DriveKind } | { why: string } | undefined {
@@ -302,9 +333,11 @@ function driveOf(db: Db, run: Run, state: RunState, delivered: boolean): { kind:
   if (state === 'preparing') return { why: `run ${run.id} is preparing its workspace` }
   if (run.headlessLeaseUntil !== undefined) return { why: `a launcher already runs run ${run.id}` }
   if (delivered) return { why: `run ${run.id} has its report: only closeout is left (F)` }
+  if (run.waitingFor === 'budget') return { kind: 'budget' }
   if (run.waitingFor === 'confirmation') return { kind: 'confirm' }
   const stages = stagesOf(db, run.key)
   if (unclaimed(run, state, stages)) return { kind: 'start' }
+  if (launched(run)) return { kind: 'resume' }
   const begun = stages.filter((row) => row.startedAt).map((row) => row.stage)
   return { why: `run ${run.id} is being reviewed in an agent session (${begun.join(', ')} begun): continue it there, or take it over in a terminal with \`reviewkit run drive ${run.id} --take-over\`` }
 }
@@ -491,6 +524,10 @@ export const DRIVE_SETTLE_MS = 3000
 
 /** How a detached `run drive` was left: still running the review, or already done with it. */
 export type DriveStarted = 'running' | 'done'
+
+/** `reviewkit budget`'s arguments for the checkpoint's answer. */
+export const budgetArgs = (id: string, answer: BudgetAnswer): string[] =>
+  ['budget', id, ...(answer === 'finish' ? ['--finish'] : ['--continue', String(answer.continue)])]
 
 /** `run drive`'s arguments for `id` with these options. */
 export const driveArgs = (id: string, { host, confirm }: DriveOptions = {}): string[] =>
@@ -743,8 +780,10 @@ export function openSource(root = repoRoot()): ReviewSource {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
-    drive: async (id, options) => {
+    drive: async (id, { budget, ...options } = {}) => {
       const run = known(id)
+      // The checkpoint's answer first, as a person would type it: its refusal (a budget below what was used) stops here.
+      if (budget) await cliInChild(root, budgetArgs(run.id, budget))
       return driveDetached(root, run.id, join(run.root, run.workspace, DRIVE_LOG), options)
     },
     planLoad: (host) => ({

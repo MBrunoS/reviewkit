@@ -23940,6 +23940,7 @@ function deliveryBlocker(db, run3) {
   if (leaseExpired(run3)) return `run ${run3.id}'s launcher stopped before it ${output}, so the run was interrupted; ${resume}`;
   if (run3.headlessLeaseUntil !== void 0) return `ReviewKit's launcher still holds run ${run3.id}; wait for it to finish, or cancel the run`;
   if (run3.waitingFor === "confirmation") return `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run3.id}\` cancels it`;
+  if (run3.waitingFor === "budget") return `run ${run3.id} stopped at its budget checkpoint and has no report yet: answer it with \`reviewkit budget ${run3.id} --continue <tokens>\` or \`--finish\`, then \`reviewkit run drive ${run3.id}\` (R in the TUI), or cancel it`;
   if (!reportDone(db, run3.key)) return `run ${run3.id} has no finished report yet; ${resume}`;
   const running2 = stagesOf(db, run3.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
   if (running2.length) return `${running2.join(", ")} ${running2.length === 1 ? "is" : "are"} still running in run ${run3.id}; let it finish, or cancel the run`;
@@ -37027,8 +37028,13 @@ function summaryOf(run3, db) {
     ...deliveredAt2 ? { deliveredAt: deliveredAt2 } : {},
     ...state === "abandoned" && run3.disposition ? { disposition: run3.disposition } : {},
     ...drive ? "kind" in drive ? { drive: drive.kind } : { driveBlocked: drive.why } : {},
-    ...drive && "kind" in drive && run3.config?.host ? { host: run3.config.host } : {}
+    ...drive && "kind" in drive && run3.config?.host ? { host: run3.config.host } : {},
+    ...db && drive && "kind" in drive && drive.kind === "budget" ? { budget: budgetWaitOf(db, run3) } : {}
   };
+}
+function budgetWaitOf(db, run3) {
+  const left = stagesOf(db, run3.key).filter(({ stage, state }) => OPTIONAL_WORK.includes(stage) && (state === "pending" || state === "failed")).map(({ stage }) => stage);
+  return { tokens: tokensOf(db, run3) ?? 0, used: budgetRowOf(db, run3.key)?.used ?? null, left };
 }
 function driveOf(db, run3, state, delivered) {
   if (state === "finished" || state === "abandoned") return void 0;
@@ -37043,9 +37049,11 @@ function driveOf(db, run3, state, delivered) {
   if (state === "preparing") return { why: `run ${run3.id} is preparing its workspace` };
   if (run3.headlessLeaseUntil !== void 0) return { why: `a launcher already runs run ${run3.id}` };
   if (delivered) return { why: `run ${run3.id} has its report: only closeout is left (F)` };
+  if (run3.waitingFor === "budget") return { kind: "budget" };
   if (run3.waitingFor === "confirmation") return { kind: "confirm" };
   const stages = stagesOf(db, run3.key);
   if (unclaimed(run3, state, stages)) return { kind: "start" };
+  if (launched(run3)) return { kind: "resume" };
   const begun = stages.filter((row) => row.startedAt).map((row) => row.stage);
   return { why: `run ${run3.id} is being reviewed in an agent session (${begun.join(", ")} begun): continue it there, or take it over in a terminal with \`reviewkit run drive ${run3.id} --take-over\`` };
 }
@@ -37200,6 +37208,7 @@ function cliInChild(root, args, { bundle, timeoutMs = ACT_TIMEOUT_MS } = {}) {
 }
 var DRIVE_LOG = "drive.log";
 var DRIVE_SETTLE_MS = 3e3;
+var budgetArgs = (id, answer) => ["budget", id, ...answer === "finish" ? ["--finish"] : ["--continue", String(answer.continue)]];
 var driveArgs = (id, { host, confirm } = {}) => ["run", "drive", id, ...host ? ["--host", host] : [], ...confirm ? ["--confirm"] : []];
 function driveDetached(root, id, log, options = {}) {
   const { bundle, settleMs = DRIVE_SETTLE_MS } = options;
@@ -37452,8 +37461,9 @@ function openSource(root = repoRoot()) {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
-    drive: async (id, options) => {
+    drive: async (id, { budget, ...options } = {}) => {
       const run3 = known(id);
+      if (budget) await cliInChild(root, budgetArgs(run3.id, budget));
       return driveDetached(root, run3.id, join22(run3.root, run3.workspace, DRIVE_LOG), options);
     },
     planLoad: (host) => ({
@@ -38302,8 +38312,8 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
   const verdict = latest?.review && verdictOf2(latest.review);
   const entries = [
     { kind: "start", label: "Start a new review", detail: "a PR, commits or uncommitted work", ...canStart ? {} : { off: "no review can start here" } },
-    // A delivered run or a headless draft is finished with F (#158); only an estimate to confirm is answered.
-    going && waiting ? { kind: "follow", label: going.waitingFor === "confirmation" ? "Answer the review waiting for you" : "Finish the review waiting for you", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
+    // A delivered run or a headless draft is finished with F (#158); an estimate to confirm or a spent budget is answered.
+    going && waiting ? { kind: "follow", label: going.waitingFor === "confirmation" || going.waitingFor === "budget" ? "Answer the review waiting for you" : "Finish the review waiting for you", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
       going.subject,
       " \xB7 ",
       waiting,
@@ -38442,6 +38452,7 @@ init_actions();
 
 // scripts/tui/run-commands.tsx
 var import_react41 = __toESM(require_react(), 1);
+init_usage_format();
 
 // scripts/tui/plan-load.ts
 var HOST_NAME = { claude: "Claude Code", codex: "Codex" };
@@ -38470,6 +38481,14 @@ var DRIVE_ASK = {
   resume: (id) => `Run ${id} again with your agent, from where it stopped?`,
   confirm: (id) => `Confirm run ${id}'s estimate and run it with your agent?`
 };
+function raisedBudget({ tokens: tokens3, used }) {
+  return Math.ceil((Math.max(used ?? 0, tokens3) + tokens3) / 1e3) * 1e3;
+}
+function budgetAsk(budget) {
+  if (!budget) return "Budget spent. f skip optional work";
+  const spent = budget.used === null ? formatTokens(budget.tokens) : `~${formatTokens(budget.used)} of ${formatTokens(budget.tokens)}`;
+  return `Budget spent: ${spent}. c raise to ${formatTokens(raisedBudget(budget))} \xB7 f skip optional work`;
+}
 function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp }) {
   const [asking, setAsking] = (0, import_react41.useState)();
   const [busy, setBusy] = (0, import_react41.useState)(false);
@@ -38491,13 +38510,13 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
     const refused = command === "cancel" ? cancelRefusal(run3) : command === "drive" ? driveWhy() : finishWhy();
     if (refused) return setToast({ text: `can't ${command === "drive" ? "run it" : command}: ${refused}`, tone: "warn" });
     const crowded = command === "drive" && run3.host ? planCrowded(source.planLoad?.(run3.host), run3.host)?.short : void 0;
-    setAsking({ id: run3.id, command, ...command === "drive" ? { drive: run3.drive } : {}, ...crowded ? { crowded } : {} });
+    setAsking({ id: run3.id, command, ...command === "drive" ? { drive: run3.drive, ...run3.budget ? { budget: run3.budget } : {} } : {}, ...crowded ? { crowded } : {} });
   };
-  const driveIt = (id, kind) => {
+  const driveIt = (id, kind, budget) => {
     if (!source.drive) return;
     setBusy(true);
-    setToast({ text: `starting run ${id} with your agent\u2026` });
-    source.drive(id, kind === "confirm" ? { confirm: true } : {}).then((how) => {
+    setToast({ text: budget ? `recording the budget answer for run ${id}, then running it\u2026` : `starting run ${id} with your agent\u2026` });
+    source.drive(id, kind === "confirm" ? { confirm: true } : budget ? { budget } : {}).then((how) => {
       setToast({ text: how === "done" ? `run ${id} ran to its report` : `run ${id} is running: it goes on if you quit`, tone: "good" });
       onChanged();
     }).catch((error) => {
@@ -38516,6 +38535,12 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
   const handle = (input, key) => {
     if (asking) {
       setAsking(void 0);
+      if (asking.command === "drive" && asking.drive === "budget") {
+        const answer = key.ctrl || key.meta ? void 0 : input === "c" ? { continue: raisedBudget(asking.budget ?? { tokens: 0, used: null }) } : input === "f" ? "finish" : void 0;
+        if (answer && (answer === "finish" || asking.budget)) driveIt(asking.id, asking.drive, answer);
+        else setToast({ text: `run ${asking.id} left as it is` });
+        return true;
+      }
       if ((input === "y" || input === "Y") && !key.ctrl && !key.meta) {
         if (asking.command === "drive") driveIt(asking.id, asking.drive);
         else act(asking.id, asking.command);
@@ -38540,14 +38565,17 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
   const commands2 = run3 ? [
     { id: "run-cancel", label: `Cancel run ${run3.id}`, key: "x", reason: why("cancel"), run: () => ask("cancel") },
     { id: "run-finish", label: `Finish run ${run3.id}`, key: "F", reason: why("finish"), run: () => ask("finish") },
-    { id: "run-drive", label: run3.drive === "resume" ? `Run ${run3.id} again` : run3.drive === "confirm" ? `Confirm and run ${run3.id}` : `Run ${run3.id} with your agent`, key: "R", reason: why("drive"), run: () => ask("drive") }
+    { id: "run-drive", label: run3.drive === "resume" ? `Run ${run3.id} again` : run3.drive === "confirm" ? `Confirm and run ${run3.id}` : run3.drive === "budget" ? `Answer run ${run3.id}'s budget and run it on` : `Run ${run3.id} with your agent`, key: "R", reason: why("drive"), run: () => ask("drive") }
   ] : [];
-  const prompt = asking ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
+  const prompt = !asking ? void 0 : asking.command === "drive" && asking.drive === "budget" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: `${asking.crowded ? `${asking.crowded}. ` : ""}${budgetAsk(asking.budget)}` }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " \xB7 other key no" })
+  ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: asking.command === "cancel" ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === "drive" ? `${asking.crowded ? `${asking.crowded}. ` : ""}${DRIVE_ASK[asking.drive ?? "start"](asking.id)}` : `Finish run ${asking.id}?` }),
     " ",
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "y" }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " yes \xB7 any other key no" })
-  ] }) : void 0;
+  ] });
   return { commands: commands2, handle, prompt, asking: Boolean(asking) };
 }
 
@@ -39801,11 +39829,13 @@ function stateLine(progress, now2) {
       return { text: `Preparing the workspace \xB7 ${elapsed2}`, tone: "accent" };
     case "active":
       if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}; ${progress.run.drive === "confirm" ? "R confirms and runs it, " : ""}x cancels it \xB7 ${elapsed2}`, tone: "warn" };
+      if (progress.waitingFor === "budget") return { text: `Waiting for you: budget spent, optional work left; ${progress.run.drive === "budget" ? "R answers it, " : ""}x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.unclaimed) return { text: `Not started: nothing runs this review \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.activity === "draft") return { text: `Headless draft ready: F finishes it \xB7 ${elapsed2}`, tone: "accent" };
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed2} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}`, tone: "warn" };
       if (progress.activity === "waiting") return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ""}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (running2.length) return { text: `Running ${running2.join(", ")} \xB7 ${elapsed2}`, tone: "accent" };
+      if (progress.run.drive === "resume") return { text: `Stopped between stages: nothing runs it now; R runs it on \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.budget.checkpoint) return { text: `Budget checkpoint: optional work waits for your answer \xB7 ${elapsed2}`, tone: "warn" };
       return { text: `${ready.length ? `Next: ${ready.join(", ")}` : "Between stages"} \xB7 ${elapsed2}`, tone: "accent" };
   }
@@ -39849,10 +39879,12 @@ function deliveredLines(progress) {
 }
 function checkpointLines(progress) {
   const { budget, run: run3 } = progress;
-  if (!budget.checkpoint) return [];
+  const parked = progress.state === "active" && progress.waitingFor === "budget";
+  if (!budget.checkpoint && !parked) return [];
+  const left = run3.budget?.left ?? budget.optionalPending;
   return [
-    `Budget checkpoint: spent with optional work left (${budget.optionalPending.join(", ")}).`,
-    `Continue with \`reviewkit budget ${run3.id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${run3.id} --finish\`.`
+    `Budget checkpoint: spent with optional work left${left.length ? ` (${left.join(", ")})` : ""}.`,
+    run3.drive === "budget" ? `R raises the budget and runs it on, or stops optional work and runs it to the report. Another amount: \`reviewkit budget ${run3.id} --continue <tokens>\`, then R.` : `Continue with \`reviewkit budget ${run3.id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${run3.id} --finish\`.`
   ];
 }
 

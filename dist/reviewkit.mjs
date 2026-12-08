@@ -10762,6 +10762,9 @@ function claimDrive(db, repo, id, host, session, { confirm: confirm2 = false, ta
     if (run3.waitingFor === "confirmation" && !confirm2) {
       throw new Refused(`run ${id} waits for its estimate to be confirmed: pass --confirm to confirm it and start`);
     }
+    if (run3.waitingFor === "budget") {
+      throw new Refused(`run ${id} spent its budget with optional work left: raise it with \`reviewkit budget ${id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${id} --finish\`, then run it again`);
+    }
     if (prCleanupInProgress(db, repo, run3.pr)) throw new Refused(`${describeTarget(run3.target)} is being cleaned up; retry after cleanup`);
     const preparing = preparingRun(db, repo, run3.pr, run3);
     if (preparing) throw new Refused(`run ${preparing.id} is preparing a workspace for this head; retry after setup`);
@@ -10789,6 +10792,18 @@ function releaseDrive(db, key, session) {
     db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL WHERE key = ?").run(key);
     return runByKey(db, key);
   });
+}
+function parkForBudget(db, key, session) {
+  return transaction(db, () => {
+    const run3 = runByKey(db, key);
+    if (run3?.state !== "active" || run3.headlessLeaseUntil === void 0 || run3.headlessLeaseUntil <= Date.now() || run3.coordinatorSession !== session) return void 0;
+    if (hasRunningStage(db, key)) return void 0;
+    db.prepare("UPDATE runs SET headless_lease_until = NULL, coordinator_session = NULL, waiting_for = 'budget', waiting_reason = ?, waiting_since = ? WHERE key = ?").run(BUDGET_WAIT, now(), key);
+    return runByKey(db, key);
+  });
+}
+function clearBudgetWait(db, key) {
+  db.prepare("UPDATE runs SET waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ? AND waiting_for = 'budget'").run(key);
 }
 function processAlive(pid) {
   try {
@@ -11057,7 +11072,7 @@ function claimPrCleanup(db, repo, pr, protectActive) {
 function releasePrCleanup(db, repo, pr, pid = process.pid) {
   db.prepare("DELETE FROM pr_cleanup WHERE repo = ? AND pr = ? AND pid = ?").run(repo, pr, pid);
 }
-var HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, WAIT_REASONS;
+var HEADLESS_LEASE_MS, HEADLESS_HEARTBEAT_MS, SETUP_TIMEOUT_MS, setupExpired, Refused, WAIT_REASONS, BUDGET_WAIT;
 var init_run_lifecycle = __esm({
   "scripts/review/run-lifecycle.ts"() {
     "use strict";
@@ -11076,6 +11091,7 @@ var init_run_lifecycle = __esm({
     Refused = class extends Error {
     };
     WAIT_REASONS = { confirmation: "confirm the estimate" };
+    BUDGET_WAIT = "the budget is spent: continue past it, or stop optional work";
   }
 });
 
@@ -12412,6 +12428,7 @@ function deliveryBlocker(db, run3) {
   if (leaseExpired(run3)) return `run ${run3.id}'s launcher stopped before it ${output}, so the run was interrupted; ${resume}`;
   if (run3.headlessLeaseUntil !== void 0) return `ReviewKit's launcher still holds run ${run3.id}; wait for it to finish, or cancel the run`;
   if (run3.waitingFor === "confirmation") return `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run3.id}\` cancels it`;
+  if (run3.waitingFor === "budget") return `run ${run3.id} stopped at its budget checkpoint and has no report yet: answer it with \`reviewkit budget ${run3.id} --continue <tokens>\` or \`--finish\`, then \`reviewkit run drive ${run3.id}\` (R in the TUI), or cancel it`;
   if (!reportDone(db, run3.key)) return `run ${run3.id} has no finished report yet; ${resume}`;
   const running = stagesOf(db, run3.key).filter(({ state }) => state === "running").map(({ stage }) => stage);
   if (running.length) return `${running.join(", ")} ${running.length === 1 ? "is" : "are"} still running in run ${run3.id}; let it finish, or cancel the run`;
@@ -15543,6 +15560,7 @@ __export(budget_exports, {
   budgetRowOf: () => budgetRowOf,
   checkpoint: () => checkpoint,
   continueBudget: () => continueBudget,
+  decisionPending: () => decisionPending,
   describeBudget: () => describeBudget,
   finishBudget: () => finishBudget,
   main: () => main7,
@@ -15614,11 +15632,16 @@ function checkpoint(db, run3, measure = measureFromLogs) {
     return next2 === decision ? status2 : assess({ tokens: tokens2, used: measured, decision: next2, mode: budgetMode(run3), policy: policyOf(run3), stages: stages(), gaps }).status;
   });
 }
+function decisionPending(db, run3) {
+  const row = budgetRowOf(db, run3.key);
+  return assess({ tokens: tokensOf(db, run3), used: row?.used ?? null, decision: row?.decision ?? null, mode: budgetMode(run3), policy: policyOf(run3), stages: stagesOf(db, run3.key) }).status.decisionRequired;
+}
 function continueBudget(db, run3, tokens2, used) {
   if (used !== null && tokens2 <= used) throw new Refused(`the run has already used ~${formatTokens(used)} input tokens; choose a budget above that`);
   return transaction(db, () => {
     checkBudgetOwner(db, run3);
     saveBudget(db, run3.key, { tokens: tokens2, decision: null, used: used ?? budgetRowOf(db, run3.key)?.used ?? null });
+    clearBudgetWait(db, run3.key);
     return assess({ tokens: tokens2, used, decision: null, mode: budgetMode(run3), policy: policyOf(run3), stages: stagesOf(db, run3.key) }).status;
   });
 }
@@ -15629,6 +15652,7 @@ function finishBudget(db, run3, used) {
     const pending = assess({ tokens: tokens2, used, decision: null, mode: budgetMode(run3), policy: "skip-optional", stages: stagesOf(db, run3.key) }).status;
     stopOptional(db, run3, pending.optionalPending, skipReason({ used, tokens: tokens2 }, true));
     saveBudget(db, run3.key, { tokens: tokens2, decision: "finish", used: used ?? budgetRowOf(db, run3.key)?.used ?? null });
+    clearBudgetWait(db, run3.key);
     return assess({ tokens: tokens2, used, decision: "finish", mode: budgetMode(run3), policy: "skip-optional", stages: stagesOf(db, run3.key) }).status;
   });
 }
@@ -15705,7 +15729,7 @@ var init_budget = __esm({
       nearby: "nearby leads were not investigated",
       execute: "no high-risk case was probed on the running app"
     };
-    budgetMode = (run3) => launched(run3) ? "headless" : run3.mode;
+    budgetMode = (run3) => run3.mode;
     policyOf = (run3) => run3.config?.budget?.headless ?? "skip-optional";
   }
 });
@@ -20865,7 +20889,7 @@ function staleReason(db, run3, { open, days = DEFAULT_UNFINISHED_DAYS, now: now2
   }
   if (!(idle >= days * DAY_MS)) return void 0;
   const span = `${Math.floor(idle / DAY_MS)} day${Math.floor(idle / DAY_MS) === 1 ? "" : "s"}`;
-  return run3.waitingFor === "confirmation" ? `its estimate waited ${span} for confirmation` : run3.waitingFor ? `it waited ${span} for the reviewer` : `nothing happened to it for ${span}`;
+  return run3.waitingFor === "confirmation" ? `its estimate waited ${span} for confirmation` : run3.waitingFor === "budget" ? `its spent budget waited ${span} for a decision` : run3.waitingFor ? `it waited ${span} for the reviewer` : `nothing happened to it for ${span}`;
 }
 function sweepRuns(db, repo, options = {}) {
   const { dryRun = false } = options;
@@ -24191,7 +24215,7 @@ function budgetCheckpoint(db, repo, id, session, measure) {
   const was = process.env.REVIEWKIT_SESSION;
   try {
     if (session) process.env.REVIEWKIT_SESSION = session;
-    checkpoint(db, run3, measure);
+    return checkpoint(db, run3, measure);
   } catch (error) {
     console.error(`run ${id}: budget checkpoint before the next stage failed: ${error.message}`);
   } finally {
@@ -24212,7 +24236,8 @@ async function runStages(db, repo, run3, host, launch2, signal, measure) {
   const ran = /* @__PURE__ */ new Set();
   for (; ; ) {
     if (reportDone(db, run3.key)) return void 0;
-    budgetCheckpoint(db, repo, run3.id, session, measure);
+    const budget = budgetCheckpoint(db, repo, run3.id, session, measure);
+    if (budget?.decisionRequired) return describeBudget(budget, run3.id);
     let stage = resumed.shift();
     const resumedStage = stage !== void 0;
     if (!stage) {
@@ -24242,7 +24267,7 @@ async function runStages(db, repo, run3, host, launch2, signal, measure) {
     return unfinished.state === "failed" ? `${unfinished.stage} failed: ${unfinished.reason ?? "no reason recorded"}` : why;
   }
 }
-async function driveRun(db, repo, database, id, host, signal, { confirm: confirm2, takeOver, launch: launch2 } = {}) {
+async function driveRun(db, repo, database, id, host, signal, { confirm: confirm2, takeOver, launch: launch2, measure } = {}) {
   const session = randomUUID9();
   const run3 = claimDrive(db, repo, id, host, session, { confirm: confirm2, takeOver });
   const log2 = join35(run3.root, run3.workspace, AGENT_LOG);
@@ -24264,9 +24289,15 @@ async function driveRun(db, repo, database, id, host, signal, { confirm: confirm
       run3,
       host,
       (stages) => launch2 ? launch2(run3, stop, stages) : launchAgent(db, run3, host, database, stop, stages, log2),
-      stop
+      stop,
+      measure
     );
-    if (!reportDone(db, run3.key)) throw new Error(`run ${id} ended without completing the report${error ? `: ${error}` : ""}`);
+    if (!reportDone(db, run3.key)) {
+      if (decisionPending(db, getRun(db, repo, id) ?? run3) && parkForBudget(db, run3.key, session)) {
+        return { run: id, status: "budget", reason: budgetReason(db, repo, id), report: join35(run3.root, run3.workspace, "report.md") };
+      }
+      throw new Error(`run ${id} ended without completing the report${error ? `: ${error}` : ""}`);
+    }
     releaseDrive(db, run3.key, session);
     if (error) console.error(error);
     const settled = settleDelivery(db, repo, id);
@@ -24279,6 +24310,15 @@ async function driveRun(db, repo, database, id, host, signal, { confirm: confirm
     const interrupted = lostClaim.signal.aborted || signal.aborted;
     releaseHeadlessClaim(db, run3.key, session, interrupted ? "interrupted" : "failed", signal.aborted ? "The launcher was stopped" : failure);
   }
+}
+function budgetReason(db, repo, id) {
+  const run3 = getRun(db, repo, id);
+  if (!run3) return "the budget is spent";
+  const used = budgetRowOf(db, run3.key)?.used ?? null;
+  const tokens2 = tokensOf(db, run3);
+  const left = stagesOf(db, run3.key).filter(({ stage, state }) => OPTIONAL_WORK.includes(stage) && (state === "pending" || state === "failed")).map(({ stage }) => stage);
+  const spent = used !== null && tokens2 !== null ? `~${formatTokens(used)} of ${formatTokens(tokens2)} input tokens` : "the budget is spent";
+  return `${spent}${left.length ? `; ${left.join(", ")} left` : ""}`;
 }
 async function drive({ positionals, values: values2 }) {
   const [id] = positionals;
@@ -24294,8 +24334,9 @@ async function drive({ positionals, values: values2 }) {
     if (unattended) throw new Error(unattended);
     try {
       const result = await driveRun(db, repo, database, id, host, signal, { confirm: values2.confirm === true, takeOver: values2["take-over"] === true });
-      const said = result.status === "waiting" ? "delivered, waiting for you" : result.status;
-      console.log(values2.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ""}`, result.report].join("\n"));
+      const said = result.status === "waiting" ? "delivered, waiting for you" : result.status === "budget" ? "budget spent, waiting for your decision" : result.status;
+      const then = result.status === "budget" ? `Raise it with \`reviewkit budget ${id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${id} --finish\`; then \`reviewkit run drive ${id}\` runs it on. In the TUI, R asks.` : result.report;
+      console.log(values2.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ""}`, then].join("\n"));
     } catch (error) {
       if (error instanceof Refused) throw new Error(`reviewkit run drive refused: ${error.message}`);
       throw new Error(`reviewkit run drive: ${error.message}
@@ -24339,6 +24380,7 @@ var init_headless = __esm({
     init_run_lifecycle();
     init_work();
     init_budget();
+    init_usage_format();
     init_timings();
     installed = (host) => onPath(host);
     PLAN_TOKENS = ["CLAUDE_CODE_OAUTH_TOKEN"];

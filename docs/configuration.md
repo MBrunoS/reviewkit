@@ -91,7 +91,7 @@ reviewkit cleanup --retention --dry-run
 | `budget.limits.callersChars` | 8000 | Characters of caller entries |
 | `budget.limits.callerCandidates` | 40 | Symbol/caller pairs, changed callers first |
 | `budget.limits.commentsChars` | 12000 | Characters of PR comments in `comments.md` |
-| `budget.headless` | `skip-optional` | When a review ReviewKit runs (`run drive`) runs out of budget: `skip-optional` skips nearby and execute; `continue` records the overrun |
+| `budget.headless` | `skip-optional` | Only for headless runs left by an older ReviewKit, when their budget runs out: `skip-optional` skips nearby and execute; `continue` records the overrun |
 
 A limit of `0` means no optional work or context of that kind. Only Lite has a token budget by default: measure with `reviewkit compare` before setting one for another level.
 
