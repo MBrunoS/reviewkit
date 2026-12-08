@@ -36,7 +36,7 @@ export const isVerificationClaim = (category: string, evidenceKind: string | und
 
 /**
  * Whether a level's verification scope (its report profile's) sends this unproven claim to the
- * verifier. Deep and Ultra verify every one. Standard verifies only a Blocker demoted to Should fix
+ * verifier. Deep verifies every one. Standard verifies only a Blocker demoted to Should fix
  * for want of proof (`raisedAs: "Blocker"` in its report details), the claims that decide whether
  * a PR is blocked (#61).
  */
@@ -47,15 +47,14 @@ export function knownSourceModels(models: unknown): models is string[] {
   return Array.isArray(models) && models.length > 0 && models.every(knownModel)
 }
 
-export function verificationCandidate(run: Run, finding: Finding, details?: Attribution, allFindings = false) {
-  const { sourceModels, what, evidenceKind } = details ?? {}
-  if ((!allFindings && finding.category !== 'Should fix') || !knownSourceModels(sourceModels)) return
-  const kind = evidenceKind ?? (finding.category === 'Blocker' ? 'proof' : 'claim')
+export function verificationCandidate(run: Run, finding: Finding, details?: Attribution) {
+  const { sourceModels, what } = details ?? {}
+  if (finding.category !== 'Should fix' || !knownSourceModels(sourceModels)) return
   // The verifier judges the scenario in `what` as well as the recorded
   // finding, so a decision only holds for the exact text it was given.
   const fingerprint = createHash('sha256')
-    .update(JSON.stringify([run.id, run.base, run.head, finding, what, sourceModels, ...(allFindings ? [kind] : [])])).digest('hex')
-  return { ...finding, what, sourceModels, fingerprint, ...(allFindings ? { evidenceKind: kind } : {}) }
+    .update(JSON.stringify([run.id, run.base, run.head, finding, what, sourceModels])).digest('hex')
+  return { ...finding, what, sourceModels, fingerprint }
 }
 
 type Candidate = NonNullable<ReturnType<typeof verificationCandidate>>
@@ -84,7 +83,7 @@ export function verificationExclusions(claims: number, candidates: { sourceModel
   }
 }
 
-export function readVerification(ws: string, candidates: Candidate[], expectedModels?: string[]) {
+export function readVerification(ws: string, candidates: Candidate[]) {
   const file = join(ws, 'verification.json')
   const decisions = new Map<string, FindingVerification>()
   let stale = 0
@@ -100,9 +99,6 @@ export function readVerification(ws: string, candidates: Candidate[], expectedMo
     throw new Error('verification.json needs a model name and a decisions array, or a null model with no decisions')
   }
   const model: string = input.model.trim()
-  if (expectedModels && !expectedModels.some((expected) => modelName(expected) === modelName(model))) {
-    throw new Error('verification.json needs the pinned stronger verifier model')
-  }
   const pending = new Map(candidates.map((finding) => [finding.findingId, finding]))
   const seen = new Set<string>()
   for (const decision of input.decisions) {

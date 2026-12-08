@@ -67,17 +67,15 @@ describe('credentials (#161)', () => {
     expect(ciVariable({ JENKINS_URL: 'https://ci' })).toBe('JENKINS_URL')
   })
 
-  it('refuses a plan login in CI and in watch, and takes an API key', () => {
-    expect(unattendedProblem('claude', {}, 'review --headless')).toBeUndefined()
-    expect(unattendedProblem('claude', { CI: 'true' }, 'review --headless')).toMatch(/in CI \(CI is set\).*ANTHROPIC_API_KEY/)
-    expect(unattendedProblem('claude', { CI: 'true', ANTHROPIC_API_KEY: 'k' }, 'review --headless')).toBeUndefined()
-    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_USE_BEDROCK: '1' }, 'review --headless')).toBeUndefined()
+  it('refuses a plan login in CI, and takes an API key', () => {
+    expect(unattendedProblem('claude', {})).toBeUndefined()
+    expect(unattendedProblem('claude', { CI: 'true' })).toMatch(/run drive runs claude in CI \(CI is set\).*ANTHROPIC_API_KEY/)
+    expect(unattendedProblem('claude', { CI: 'true', ANTHROPIC_API_KEY: 'k' })).toBeUndefined()
+    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_USE_BEDROCK: '1' })).toBeUndefined()
     // A plan token is not an API key.
-    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_OAUTH_TOKEN: 't' }, 'review --headless')).toBeDefined()
-    expect(unattendedProblem('codex', { GITLAB_CI: 'true' }, 'review --headless')).toMatch(/CODEX_API_KEY/)
-    expect(unattendedProblem('codex', { GITLAB_CI: 'true', OPENAI_API_KEY: 'k' }, 'review --headless')).toBeUndefined()
-    expect(unattendedProblem('claude', {}, 'watch')).toMatch(/watch runs claude unattended/)
-    expect(unattendedProblem('codex', { CODEX_API_KEY: 'k' }, 'watch')).toBeUndefined()
+    expect(unattendedProblem('claude', { CI: 'true', CLAUDE_CODE_OAUTH_TOKEN: 't' })).toBeDefined()
+    expect(unattendedProblem('codex', { GITLAB_CI: 'true' })).toMatch(/CODEX_API_KEY/)
+    expect(unattendedProblem('codex', { GITLAB_CI: 'true', OPENAI_API_KEY: 'k' })).toBeUndefined()
   })
 })
 
@@ -245,7 +243,7 @@ describe('one agent session per stage (#91)', () => {
     expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: expect.stringContaining('review budget spent') })
   })
 
-  it('runs Lite as one stage session and keeps Deep and Ultra in one session for the whole review', async () => {
+  it('runs Lite as one stage session and keeps Deep in one session for the whole review', async () => {
     expect(perStageSessions({ level: 'standard' })).toBe(true)
     expect(perStageSessions({ level: 'lite' })).toBe(true)
     for (const level of ['deep', 'ultra']) {
@@ -281,7 +279,7 @@ describe('one agent session per stage (#91)', () => {
       expect(shared.args[promptAt]).toContain('Stop after submit for plan succeeds.')
       expect(shared.env.REVIEWKIT_HEADLESS_STAGE).toBe('explain,plan')
       // The coordination text comes in the prompt, so no session spends calls finding and reading it.
-      const section = stageSection(join(toolRoot(), 'skills', 'review', 'references', 'headless.md'))
+      const section = stageSection(join(toolRoot(), 'skills', 'review-pr', 'headless.md'))
       expect(section).toMatch(/^For a Standard or Lite review/)
       expect(section).not.toContain('## ')
       expect(shared.args[promptAt]).toContain(section)
@@ -379,8 +377,8 @@ describe('the launch line names any target (#161)', () => {
     const commit = headlessPromptLine({ id: 'commit-0123456789ab-2', pr: -3, target: 'commit-0123456789ab', createdAt: '2026-11-30T10:00:00.000Z' })
     expect(commit).toBe('Run ReviewKit headless Phase A for existing run commit-0123456789ab-2 of commit-0123456789ab (created 2026-11-30T10:00:00.000Z).')
     expect(headlessLaunch(commit)).toEqual({ run: 'commit-0123456789ab-2', created: '2026-11-30T10:00:00.000Z' })
-    const range = headlessPromptLine({ id: 'range-0123456789ab-ba9876543210-1', pr: -4, target: 'range-0123456789ab-ba9876543210', createdAt: undefined } as never, 'second-explain')
-    expect(headlessLaunch(range)).toEqual({ run: 'range-0123456789ab-ba9876543210-1', stage: 'second-explain' })
+    const range = headlessPromptLine({ id: 'range-0123456789ab-ba9876543210-1', pr: -4, target: 'range-0123456789ab-ba9876543210', createdAt: undefined } as never, 'nearby')
+    expect(headlessLaunch(range)).toEqual({ run: 'range-0123456789ab-ba9876543210-1', stage: 'nearby' })
   })
 
   it('reads lines older launchers wrote, and refuses a run that belongs to another PR or target', () => {
@@ -442,7 +440,7 @@ describe('run drive (#161)', () => {
   it('refuses a headless draft, a run with its report, an unconfirmed estimate without --confirm, and a run nobody can drive', () => {
     const headless = startRun(db, { repo, pr: 9, root: dir, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, mode: 'headless', coordinatorSession: 's', config, skip: {} })
     if (!('started' in headless)) throw new Error('expected a new run')
-    expect(() => claimDrive(db, repo, headless.started.id, 'claude', 'd')).toThrow(/headless draft: resume it with `reviewkit review 9 --headless --resume 9-1`/)
+    expect(() => claimDrive(db, repo, headless.started.id, 'claude', 'd')).toThrow(/headless draft from an older ReviewKit: cancel it with `reviewkit run cancel 9-1`/)
     expect(() => claimDrive(db, repo, 'commit-0123456789ab-9', 'claude', 'd')).toThrow(/no run/)
 
     const qa = startRun(db, { repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h2', level: 'standard', incremental: false, previous: null, mode: 'interactive', config: { ...config, purpose: 'testing' }, skip: {} })

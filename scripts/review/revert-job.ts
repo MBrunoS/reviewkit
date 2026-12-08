@@ -1,8 +1,7 @@
 /**
  * When a run's revert check starts, and how one check is shared.
  *
- * The coordinator used to decide this from prose: the settings, Ultra's
- * mutation check, a trivial claim the plan hadn't settled, a saved result for
+ * The coordinator used to decide this from prose: the settings, a trivial claim the plan hadn't settled, a saved result for
  * the pinned revisions, a job already running. Now `work` and `submit` decide
  * (`revertLaunch`) and return the command to run in the background, and the
  * audit spec carries the same command.
@@ -16,7 +15,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { mutationStage } from './settings'
 import { kindOf, UNCOMMITTED_REVERT } from './target'
 import { launched, type Run } from './run-records'
 import { profileOf } from './profiles'
@@ -39,20 +37,14 @@ export function revertOff(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>
 
 export interface Pinned { base: string; head: string }
 
-/** Whether the workspace holds a finished check for these revisions: the revert result, and with mutation a mutation result that didn't fail. */
-export function savedResult(ws: string, { base, head }: Pinned, mutation: boolean): boolean {
-  const read = (name: string): Record<string, unknown> | undefined => {
-    try {
-      return JSON.parse(readFileSync(join(ws, name), 'utf8'))
-    } catch {
-      return undefined
-    }
+/** Whether the workspace holds a finished check for these revisions. */
+export function savedResult(ws: string, { base, head }: Pinned): boolean {
+  try {
+    const result = JSON.parse(readFileSync(join(ws, 'revert-check.json'), 'utf8'))
+    return result?.base === base && result?.head === head
+  } catch {
+    return false
   }
-  const matches = (result: Record<string, unknown> | undefined) => result?.base === base && result?.head === head
-  if (!matches(read('revert-check.json'))) return false
-  if (!mutation) return true
-  const result = read('mutation-check.json')
-  return matches(result) && result!.failed !== true
 }
 
 /**
@@ -204,7 +196,7 @@ export function revertLaunchFor(
   const pinned = ctx.meta.base && ctx.meta.head ? { base: ctx.meta.base, head: ctx.meta.head } : undefined
   return revertLaunch({
     run, stages, settingOn: ctx.settingOn, trivialCandidate: ctx.trivialCandidate,
-    saved: pinned !== undefined && existsSync(ws) && savedResult(ws, pinned, mutationStage(run).run),
+    saved: pinned !== undefined && existsSync(ws) && savedResult(ws, pinned),
     running: liveJob(ws) !== undefined,
     command: revertCommand(cli, run.id, ws),
   })

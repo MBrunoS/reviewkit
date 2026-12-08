@@ -77,19 +77,14 @@ describe('the workspace', () => {
   const pinned = { base: 'b'.repeat(40), head: 'h'.repeat(40) }
   const save = (name: string, result: object) => writeFileSync(join(ws, name), JSON.stringify(result))
 
-  it('reuses a saved result only for the pinned revisions, and with mutation only a mutation result that did not fail', () => {
-    expect(savedResult(ws, pinned, false)).toBe(false)
+  it('reuses a saved result only for the pinned revisions', () => {
+    expect(savedResult(ws, pinned)).toBe(false)
     save('revert-check.json', { ...pinned, head: 'other' })
-    expect(savedResult(ws, pinned, false)).toBe(false)
+    expect(savedResult(ws, pinned)).toBe(false)
     save('revert-check.json', { ...pinned, applicable: true })
-    expect(savedResult(ws, pinned, false)).toBe(true)
-    expect(savedResult(ws, pinned, true)).toBe(false)
-    save('mutation-check.json', { ...pinned, applicable: false, failed: true })
-    expect(savedResult(ws, pinned, true)).toBe(false)
-    save('mutation-check.json', { ...pinned, applicable: true })
-    expect(savedResult(ws, pinned, true)).toBe(true)
+    expect(savedResult(ws, pinned)).toBe(true)
     writeFileSync(join(ws, 'revert-check.json'), '{ half written')
-    expect(savedResult(ws, pinned, false)).toBe(false)
+    expect(savedResult(ws, pinned)).toBe(false)
   })
 
   const lockDir = () => join(ws, REVERT_LOCK)

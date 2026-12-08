@@ -191,7 +191,7 @@ describe('the bundled CLI', () => {
     // audiences, adding one or dropping one changes one of these lists.
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
-      'run start', 'run cancel', 'run drive', 'run finish', 'review', 'watch', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
+      'run start', 'run cancel', 'run drive', 'run finish', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
       'guide agent', 'guide run', 'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
@@ -207,7 +207,7 @@ describe('the bundled CLI', () => {
     expect(lines.length).toBeLessThanOrEqual(24)
     for (const line of lines) expect(line.length, line).toBeLessThanOrEqual(100)
     expect(helpText()).toContain('reviewkit help agent')
-    const helps = [helpText({ all: true }), run('run', 'start', '--help').stdout, run('review', '--help').stdout, run('watch', '--help').stdout]
+    const helps = [helpText({ all: true }), run('run', 'start', '--help').stdout]
     for (const text of helps) expect(text).not.toContain('--quick')
   })
 
@@ -217,7 +217,7 @@ describe('the bundled CLI', () => {
     const at = headings.map((heading) => help.indexOf(`\n${heading}`))
     for (const [i, heading] of headings.entries()) expect(at[i], heading).toBeGreaterThan(0)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
-    for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--ultra', '--qa', '--full', '--join', '--replace', '--replace-run', '--host']) {
+    for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--qa', '--full', '--join', '--replace', '--replace-run', '--host']) {
       expect(help.split('\n').slice(2).join('\n'), option).toContain(option)
     }
     expect(help).toContain('docs/choosing-a-review.md')
@@ -234,7 +234,7 @@ describe('the bundled CLI', () => {
   })
 
   it('prints a command\'s help for --help or -h, but not for a string option\'s value', () => {
-    for (const args of [['review', '--help'], ['settings', '-h'], ['run', 'start', '--help'], ['status', '--json', '-h']]) {
+    for (const args of [['cleanup', '--help'], ['settings', '-h'], ['run', 'start', '--help'], ['status', '--json', '-h']]) {
       const result = run(...args)
       expect(result.status, args.join(' ')).toBe(0)
       expect(result.stdout, args.join(' ')).toMatch(new RegExp(`^usage: reviewkit ${args[0]}`))
@@ -691,8 +691,7 @@ describe('saved review stats', () => {
   })
 })
 
-describe('headless review and watch', () => {
-  const watch = ['watch', '--host', 'codex', '--label', 'agent', '--standard']
+describe('driving a review', () => {
   const githubEnv = [
     'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'SSH_AUTH_SOCK',
     'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY', 'GITHUB_EVENT_PATH',
@@ -704,8 +703,6 @@ describe('headless review and watch', () => {
 
   /** The stage each agent session was started for, in order: `all` for a single-session launch. */
   const stagesLaunched = () => readFileSync(env.REVIEWKIT_TEST_LAUNCHES + '.stages', 'utf8').trim().split('\n')
-  /** Launches that reached the report: one per review, whatever the number of sessions. */
-  const reviewsLaunched = () => stagesLaunched().filter((stage) => stage === 'report' || stage === 'all').length
   /** The <cli> each agent session bound from its prompt, without repeats: every stage session binds the same one. */
   const cliBindings = () => [...new Set(readFileSync(env.REVIEWKIT_TEST_CLI_LOG!, 'utf8').trim().split('\n'))]
   /** Every session's environment check, which must agree. */
@@ -838,59 +835,6 @@ ${commands}
     return { head, publish }
   }
 
-  it('fails watch before listing PRs when the requested agent is missing', () => {
-    prepare('codex')
-    env.PATH = join(repo, 'tools')
-    rmSync(join(env.PATH, 'codex'))
-    writeFileSync(join(env.PATH, 'gh'), '#!/bin/sh\nprintf "unexpected gh call\n" >&2\nexit 1\n', { mode: 0o755 })
-    symlinkSync(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim(), join(env.PATH, 'git'))
-
-    const result = run(...watch)
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('could not find codex on PATH')
-    expect(result.stderr).not.toContain('unexpected gh call')
-    expect(existsSync(env.REVIEWKIT_STATE_DB!)).toBe(false)
-    expect(existsSync(join(repo, '.review'))).toBe(false)
-  })
-
-  it('requires an agent only when a direct headless review needs a new run', () => {
-    const { head, publish } = prepare('codex')
-    step(...watch)
-    const nextHead = taskCommit(3)
-    env.PATH = join(repo, 'tools')
-    rmSync(join(env.PATH, 'codex'))
-    for (const tool of ['git', 'cat']) {
-      symlinkSync(execFileSync('sh', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).trim(), join(env.PATH, tool))
-    }
-
-    const review = ['review', '7', '--headless', '--host', 'codex', '--json', '--head']
-    const existing = run(...review, head)
-    expect(existing.status, existing.stderr).toBe(0)
-    expect(JSON.parse(existing.stdout)).toMatchObject({ status: 'reviewed', run: '7-1', head })
-    publish(nextHead)
-    const missing = run(...review, nextHead)
-    expect(missing.status).toBe(1)
-    expect(missing.stderr).toContain('could not find codex on PATH')
-    expect(JSON.parse(run('status', '7', '--json').stdout).runs).toHaveLength(1)
-    expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '2'))).toBe(false)
-  })
-
-  it('routes a small PR to a headless Lite draft that the launcher validates', () => {
-    const { head } = prepare('codex')
-    const result = run('review', '7', '--headless', '--host', 'codex', '--json')
-    expect(result.status, result.stderr).toBe(0)
-    expect(result.stderr).toContain('Review level: lite')
-    // Codex's login shell puts another reviewkit first on PATH; the agent still calls this checkout's CLI.
-    expect(cliBindings()).toEqual([env.REVIEWKIT_TEST_CLI])
-    expect(existsSync(join(repo, 'impostor-ran'))).toBe(false)
-    expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, review: expect.stringMatching(/review\.json$/) })
-    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
-      specVersion: '0.7', level: 'lite', mode: 'headless', phase: 'draft',
-      coverage: { skipped: expect.arrayContaining([{ stage: 'plan', reason: 'Lite' }, { stage: 'execute', reason: 'headless review does not run PR code' }]) },
-    })
-    step('check', 'review', '7-1')
-  })
-
   it('drives a review run start set up to a finished interactive review, with its own sessions and log (#161)', () => {
     prepare('claude')
     const start = run('run', 'start', '7', '--standard', '--host', 'claude')
@@ -928,9 +872,10 @@ ${commands}
     expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0]).toMatchObject({ finishedAt: expect.any(String) })
   })
 
-  it('launches Claude in print mode and keeps the validated draft available for human confirmation', () => {
-    const { head } = prepare('claude')
-    const result = run('review', '7', '--headless', '--host', 'claude', '--standard', '--json')
+  it('launches Claude in print mode, with this checkout\'s CLI and no plan token', () => {
+    prepare('claude')
+    expect(run('run', 'start', '7', '--standard', '--host', 'claude').status).toBe(0)
+    const result = run('run', 'drive', '7-1', '--json')
     expect(result.status, result.stderr).toBe(0)
     const launch = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
     expect(launch).toContain('--print')
@@ -943,50 +888,10 @@ ${commands}
     expect(agentEnv().present)
       // A plan token never reaches the agent (#161): only the host's API key and gateway token.
       .toEqual([...claudeAuth.filter((key) => key !== 'CLAUDE_CODE_OAUTH_TOKEN'), ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
-    expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', head, report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/) })
-    expect(artifact('7-1', 'report.md')).toContain('Headless')
-    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({
-      mode: 'headless', phase: 'draft', subject: { head },
-      coverage: { complete: true, unchecked: [{ stage: 'audit', what: 'running the tests', reason: 'headless', required: false }] },
-    })
-    expect(JSON.parse(run('evidence', 'list', '7-1', '--stage', 'report', '--json').stdout).items
-      .map((item: { evidenceId: string; stage: string; status: string }) => `${item.evidenceId} ${item.stage} ${item.status}`))
-      .toEqual(['E1 explain valid', 'E2 audit open'])
     step('check', 'review', '7-1')
-    expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
-    expect(run('revert-check', '7-1').stderr).toContain('headless Phase A does not execute PR code')
-    const multiStage = run('stage', 'begin', '7-1', 'handoff', 'finish')
-    expect(multiStage.status).toBe(2)
-    expect(multiStage.stderr).toContain('usage: reviewkit stage begin <run> <stage>, stage fail <run> <stage> [--attempt <id>]')
-    expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
-    const draft = ['report.md', 'review.json'].map((file) => artifact('7-1', file))
-    expect(draft).toHaveLength(2)
-    const prose = { trivial: 'Trivial: fixture' }
-    // Without a person (#158), the final review stays mode: headless, naming no one.
-    write('7-1', 'report-prose.json', JSON.stringify(prose))
-    step('report', '7-1', '--final')
-    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ phase: 'final', mode: 'headless' })
-    expect(JSON.parse(artifact('7-1', 'review.json'))).not.toHaveProperty('confirmedBy')
-    expect(JSON.parse(run('next', '7-1', '--json').stdout).ready).toEqual(['finish'])
-    write('7-1', 'report-prose.json', JSON.stringify({ ...prose, confirmedBy: 'reviewer', humanResults: 'Checked the save flow.' }))
-    step('stage', 'begin', '7-1', 'finish')
-    step('report', '7-1', '--final')
-    const repeat = () => {
-      const result = run('review', '7', '--headless', '--host', 'claude', '--head', head, '--json')
-      expect(result.status, result.stderr).toBe(0)
-      expect(JSON.parse(result.stdout)).toMatchObject({
-        status: 'reviewed', run: '7-1', head, phase: 'final', mode: 'interactive',
-        report: expect.stringMatching(/report\.md$/), review: expect.stringMatching(/review\.json$/),
-      })
-      expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launch)
-    }
-    repeat()
-    step('stage', 'done', '7-1', 'finish')
-    repeat()
-    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ mode: 'interactive', phase: 'final', confirmedBy: 'reviewer' })
   })
 
-  it.each(['interactive', 'headless'])('keeps closed PR history and applies retention when starting a review in %s mode', (mode) => {
+  it('keeps closed PR history and applies retention when starting a review', () => {
     const { head } = prepare('codex')
     const closed = seed({ pr: 8, head })
     const expired = seed({ pr: 8, head: 'older-head' })
@@ -1005,10 +910,9 @@ ${commands}
     git('worktree', 'add', '--quiet', '--detach', app, head)
     expect(invoke(['settings', 'set', '--json'], '{"retention":{"days":30}}').status).toBe(0)
 
-    const result = mode === 'interactive' ? run('run', 'start', '7', '--standard') : run('review', '7', '--headless', '--host', 'codex', '--standard', '--json')
+    const result = run('run', 'start', '7', '--standard')
     expect(result.status, result.stderr).toBe(0)
-    expect(mode === 'interactive' ? result.stdout : result.stderr).toContain(`pruned run ${expired.id}`)
-    if (mode === 'headless') expect(JSON.parse(result.stdout).status).toBe('created')
+    expect(result.stdout).toContain(`pruned run ${expired.id}`)
     expect(existsSync(join(repo, '.review', 'pr-8'))).toBe(false)
     expect(existsSync(app)).toBe(false)
     expect(() => git('show-ref', '--verify', 'refs/review/pr-8')).toThrow()
@@ -1030,260 +934,14 @@ ${commands}
     expect(run('status').stdout).not.toContain(closed.id)
   })
 
-  it('skips a reopened PR at the same head after cleanup, then reviews the next head', () => {
-    const { head, publish } = prepare('codex')
-    step('watch', '--host', 'codex', '--label', 'human')
-    expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
-    step(...watch)
-    step('watch', '--host', 'codex', '--author', 'test', '--standard')
-    const launches = readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')
-    expect(reviewsLaunched()).toBe(1)
-    expect(stagesLaunched()).toEqual(['explain,plan', 'audit', 'report'])
-    expect(agentEnv()).toEqual({
-      present: [...codexAuth, ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'],
-      shell: ['REVIEWKIT_HEADLESS_RUN'],
-    })
-    // Each stage session's launch and exit, the launcher's part up to the spawn, and the time to its first claim (#152).
-    const { timings } = JSON.parse(run('status', '7-1', '--json').stdout).runs[0]
-    expect(timings.sessions.map(({ stage, outcome, steps, firstWorkMs }: { stage: string; outcome: string | null; steps: { name: string }[]; firstWorkMs: number | null }) =>
-      [stage, outcome, steps.map((s) => s.name), typeof firstWorkMs])).toEqual([
-      ['explain,plan', null, ['launch'], 'number'], ['audit', null, ['launch'], 'number'], ['report', null, ['launch'], 'number'],
-    ])
-    step('check', 'review', '7-1')
-    expect(JSON.parse(run('status', '7', '--json').stdout).runs).toHaveLength(1)
-    writeFileSync(env.REVIEWKIT_TEST_CLOSED!, '')
-    writeFileSync(env.REVIEWKIT_TEST_PR_LIST!, '[[]]')
-    step('cleanup')
-    expect(existsSync(join(repo, '.review', 'pr-7'))).toBe(false)
-    expect(() => git('show-ref', '--verify', 'refs/review/pr-7')).toThrow()
-    rmSync(env.REVIEWKIT_TEST_CLOSED!)
-    publish(git('rev-parse', 'HEAD'))
-    step(...watch)
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launches)
-    const repeat = run('review', '7', '--headless', '--host', 'codex', '--head', head, '--json')
-    expect(repeat.status, repeat.stderr).toBe(0)
-    expect(JSON.parse(repeat.stdout)).toEqual({ status: 'reviewed', run: '7-1', head })
-    expect(readFileSync(env.REVIEWKIT_TEST_LAUNCHES!, 'utf8')).toBe(launches)
-    const nextHead = taskCommit(3)
-    publish(nextHead)
-    step(...watch)
-    expect(JSON.parse(artifact('7-2', 'review.json')).subject.head).toBe(nextHead)
-    expect(reviewsLaunched()).toBe(2)
-  })
-
-  it('recognizes a finished interactive review at the same head, a delivered one finished by the start sweep', () => {
-    const { head } = prepare('codex')
-    // Just delivered with stage done: the headless start's sweep leaves it to its session for the grace period (#153).
-    step('run', 'start', '7', '--standard')
-    for (const stage of ['plan', 'explain', 'audit']) {
-      step('stage', 'begin', '7-1', stage)
-      write('7-1', stage + '.md', stage === 'explain' ? '## What the diff does\nSaves a task.\n' : 'x')
-      step('stage', 'done', '7-1', stage)
-    }
-    step('stage', 'skip', '7-1', 'execute', 'handoff', '--reason', 'fixture')
-    write('7-1', 'report-prose.json', '{"trivial":"Trivial: fixture"}')
-    step('stage', 'begin', '7-1', 'report')
-    step('report', '7-1')
-    step('stage', 'done', '7-1', 'report')
-    const repeat = (message: string) => {
-      const result = run('review', '7', '--headless', '--host', 'codex', '--head', head)
-      expect(result.status, result.stderr).toBe(0)
-      expect(result.stdout).toContain(message)
-      expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
-    }
-    // The start's sweep finishes the delivered run at once: no session closes it out (#158).
-    repeat('final review')
-    expect(JSON.parse(run('status', '7-1', '--json').stdout).runs[0].state).toBe('finished')
-  })
-
-  it('reviews only the commits since a finished review, never since a headless draft, and all of it with --full', () => {
-    const { head, publish } = prepare('codex')
-    step('run', 'start', '7', '--standard')
-    for (const stage of ['plan', 'explain', 'audit']) {
-      step('stage', 'begin', '7-1', stage)
-      write('7-1', stage + '.md', stage === 'explain' ? '## What the diff does\nSaves a task.\n' : 'x')
-      step('stage', 'done', '7-1', stage)
-    }
-    step('stage', 'skip', '7-1', 'execute', 'handoff', '--reason', 'fixture')
-    write('7-1', 'report-prose.json', '{"trivial":"Trivial: fixture"}')
-    step('stage', 'begin', '7-1', 'report')
-    step('report', '7-1')
-    step('stage', 'done', '7-1', 'report')
-    step('stage', 'begin', '7-1', 'finish')
-    step('report', '7-1', '--final')
-    step('stage', 'done', '7-1', 'finish')
-
-    publish(taskCommit(3))
-    const full = run('review', '7', '--headless', '--host', 'codex', '--full', '--json')
-    expect(full.status, full.stderr).toBe(0)
-    expect(full.stderr).not.toContain('Incremental:')
-    expect(JSON.parse(artifact('7-2', 'meta.json'))).toMatchObject({ incremental: false, previous: null })
-
-    // 7-2 is a draft no person confirmed: the next head builds on 7-1.
-    publish(taskCommit(4))
-    const next = run('review', '7', '--headless', '--host', 'codex', '--json')
-    expect(next.status, next.stderr).toBe(0)
-    expect(next.stderr).toContain(`Incremental: reviews the commits since ${head.slice(0, 12)} and rechecks that review's open findings.\n`)
-    expect(JSON.parse(artifact('7-3', 'meta.json'))).toMatchObject({ incremental: true, previous: '7-1', base: head })
-    expect(JSON.parse(artifact('7-3', 'review.json'))).toMatchObject({ mode: 'headless', phase: 'draft', supersedes: '7-1' })
-    step('check', 'review', '7-3')
-  })
-
-  it('does not launch an agent when the requested head has changed', () => {
-    prepare('codex')
-    const result = run('review', '7', '--headless', '--host', 'codex', '--head', '0'.repeat(40))
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('changed from')
-    expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
-  })
-
-  it('refuses a head that changes after GitHub metadata lookup', () => {
-    const { head } = prepare('codex')
-    const newer = taskCommit(3)
-    git('update-ref', 'refs/pull/7/head', newer)
-    const result = run('review', '7', '--headless', '--host', 'codex', '--head', head)
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain(`fetched head ${newer} differs from GitHub's ${head}`)
-    expect(existsSync(env.REVIEWKIT_TEST_LAUNCHES!)).toBe(false)
-  })
-
   it('keeps configured Git text conversion for interactive reviews', () => {
     prepare('codex')
     writeFileSync(join(repo, '.git', 'info', 'attributes'), 'src/task.ts diff=fixture\n')
     git('config', 'diff.fixture.textconv', 'sed s/save/converted/g')
     step('run', 'start', '7', '--standard')
     expect(artifact('7-1', 'source.diff')).toContain('converted(task)')
-    step('cleanup', '7')
-    step(...watch)
-    expect(artifact('7-2', 'source.diff')).toContain('save(task)')
-    expect(artifact('7-2', 'source.diff')).not.toContain('converted(task)')
   })
 
-  it('retries when artifacts fail launcher validation after the report stage is done', () => {
-    prepare('codex')
-    env.REVIEWKIT_TEST_CORRUPT = '1'
-    const result = run(...watch)
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('review.json')
-    delete env.REVIEWKIT_TEST_CORRUPT
-    step(...watch)
-    step('check', 'review', '7-2')
-    expect(reviewsLaunched()).toBe(2)
-  })
-
-  it('claims one launch when two watchers race from worktrees with different bases', async () => {
-    const { head, publish } = prepare('codex')
-    const currentHead = taskCommit(3)
-    publish(currentHead)
-    git('branch', 'other-base', head)
-    const other = join(repo, 'other-checkout')
-    git('worktree', 'add', '--detach', other, 'other-base')
-    const otherPr = join(repo, 'other-pr.json')
-    const pr = JSON.parse(readFileSync(env.REVIEWKIT_TEST_PR!, 'utf8'))
-    writeFileSync(otherPr, JSON.stringify({ ...pr, baseRefName: 'other-base' }))
-    const race = join(repo, 'race')
-    mkdirSync(race)
-    const execute = promisify(execFile)
-    const args = ['--disable-warning=ExperimentalWarning', bundle, ...watch]
-    await Promise.all([
-      execute(process.execPath, args, { cwd: repo, env: { ...env, REVIEWKIT_TEST_RACE: race, REVIEWKIT_TEST_WORKER: 'first' } }),
-      execute(process.execPath, args, { cwd: other, env: { ...env, REVIEWKIT_TEST_RACE: race, REVIEWKIT_TEST_WORKER: 'second', REVIEWKIT_TEST_PR: otherPr } }),
-    ])
-    expect(readdirSync(race).sort()).toEqual(['first', 'second'])
-    expect(reviewsLaunched()).toBe(1)
-    const status = JSON.parse(run('status', '7', '--json').stdout)
-    expect(status.runs).toHaveLength(1)
-    expect(JSON.parse(readFileSync(resolve(repo, status.runs[0].workspace, 'review.json'), 'utf8')).subject.head)
-      .toBe(currentHead)
-    step('check', 'review', '7-1')
-  }, 12_000)
-
-  it('holds the live claim through report validation and recovers after a hard stop', async () => {
-    prepare('codex')
-    const pause = join(repo, 'agent')
-    let launcher: ReturnType<typeof execFile>
-    const stopped = new Promise<void>((resolve) => {
-      launcher = execFile(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...watch],
-        { cwd: repo, env: { ...env, REVIEWKIT_TEST_PAUSE: pause } }, () => resolve())
-    })
-    try {
-      await vi.waitFor(() => expect(existsSync(pause + '.ready')).toBe(true), { timeout: 4500 })
-      step(...watch)
-      const join = run('run', 'start', '7', '--join')
-      expect(join.status).toBe(1)
-      expect(join.stderr).toContain('headless launcher still owns run 7-1')
-      expect(reviewsLaunched()).toBe(1)
-    } finally {
-      launcher!.kill('SIGKILL')
-      writeFileSync(pause + '.release', '')
-      await stopped
-    }
-    const { db, repoId } = openState()
-    try {
-      expect(runsOf(db, repoId, 7)[0]).toMatchObject({ state: 'active', headlessLeaseUntil: expect.any(Number) })
-      db.prepare("UPDATE runs SET headless_lease_until = 0 WHERE id = '7-1'").run()
-    } finally { db.close() }
-    const status = () => JSON.parse(run('status', '7', '--json').stdout).runs
-    expect(status()).toMatchObject([{ run: '7-1', state: 'interrupted', disposition: 'interrupted' }])
-    step('review', '7', '--headless', '--host', 'codex', '--resume', '7-1')
-    step('check', 'review', '7-1')
-    expect(status()).toMatchObject([{ run: '7-1', state: 'active', activity: 'draft', waitingFor: 'reviewer' }])
-    expect(reviewsLaunched()).toBe(1)
-  }, 12_000)
-
-  it('resumes the same headless run after SIGTERM without repeating completed stages', async () => {
-    prepare('codex')
-    const pause = join(repo, 'plan-done')
-    const args = ['--disable-warning=ExperimentalWarning', bundle, 'review', '7', '--headless', '--host', 'codex', '--standard']
-    let launcher: ReturnType<typeof execFile>
-    const stopped = new Promise<void>((resolve) => {
-      launcher = execFile(process.execPath, args, { cwd: repo, env: { ...env, REVIEWKIT_TEST_PAUSE_AFTER_PLAN: pause } }, () => resolve())
-    })
-    try {
-      await vi.waitFor(() => expect(existsSync(pause)).toBe(true), { timeout: 5000 })
-    } finally {
-      launcher!.kill('SIGTERM')
-      await stopped
-    }
-    const status = () => JSON.parse(run('status', '7-1', '--json').stdout).runs[0]
-    expect(status()).toMatchObject({ state: 'interrupted', dispositionDetail: 'Headless launcher stopped by a signal' })
-    expect(status().stages).toContainEqual({ stage: 'plan', state: 'done' })
-    env.REVIEWKIT_TEST_KEEP_PLAN = '1'
-    step('review', '7', '--headless', '--host', 'codex', '--resume', '7-1')
-    expect(status()).toMatchObject({ state: 'active', activity: 'draft' })
-    expect(status()).not.toHaveProperty('disposition')
-    step('check', 'review', '7-1')
-  }, 12_000)
-
-  it('takes the lease after preparing a slow workspace', () => {
-    prepare('codex')
-    const clock = join(repo, 'slow-workspace.cjs')
-    writeFileSync(clock, `
-const fs = require('node:fs')
-const write = fs.writeFileSync
-fs.writeFileSync = (file, ...args) => {
-  if (typeof file === 'string' && file.endsWith('/source.diff')) {
-    const now = Date.now
-    Date.now = () => now() + 121_000
-  }
-  return write(file, ...args)
-}
-require('node:module').syncBuiltinESMExports()
-`)
-    env.NODE_OPTIONS = [env.NODE_OPTIONS, `--require=${clock}`].filter(Boolean).join(' ')
-    step(...watch)
-    step('check', 'review', '7-1')
-  })
-
-  it('reports failure when the agent exits without a review and releases the head for retry', () => {
-    prepare('codex', false)
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const result = run('watch', '--host', 'codex', '--label', 'agent')
-      expect(result.status).toBe(1)
-      expect(result.stderr).toContain('without completing the report')
-    }
-    expect(JSON.parse(run('status', '7', '--json').stdout).runs.map(({ state }: { state: string }) => state)).toEqual(['interrupted', 'interrupted'])
-  })
 })
 
 describe('a run, through the CLI', () => {
@@ -3011,54 +2669,6 @@ esac`)
     expect(broken.stderr).toContain('The report copies these as written, so they can cause it: plan.md\'s "## Needs Deep" line "Retry timing behind P3"')
   })
 
-  it('verifies all independently attributable Ultra finding categories on the stronger pinned model', () => {
-    const head = taskCommit(12)
-    const { id } = seed({
-      base: head, head, level: 'ultra',
-      config: {
-        schema: 1, version: '0.2.0', host: 'codex', diffBytes: 1, subagents: true,
-        stages: { ...DEFAULT_SETTINGS.stages, strongVerifier: true }, models: DEFAULT_SETTINGS.models,
-      },
-    })
-    intent(id)
-    const categories = ['Blocker', 'Test improvement', 'Follow-up', 'Should fix']
-    const saved = categories.map((category, index) =>
-      JSON.parse(addFinding(id, { ...finding, category, rule: `Ultra verification marker ${index}` }).stdout))
-    const prose = (allOverlap = false) => JSON.stringify({
-      summary: summary(sourceLink(head, 12), 12),
-      details: Object.fromEntries(saved.map((f, index) => [
-        f.findingId, { ...details, sourceModels: allOverlap || index === 3 ? ['gpt-6.2-sol'] : ['gpt-6.1-sol'] },
-      ])),
-    })
-    write(id, 'report-prose.json', prose())
-    expect(invoke(['settings', 'set', '--json'], '{"subagents":false,"stages":{"strongVerifier":false}}').status).toBe(0)
-    const input = run('report', id, '--verification-input', '--host', 'codex')
-    expect(input.status, input.stderr).toBe(0)
-    const batch = JSON.parse(input.stdout)
-    expect(batch).toMatchObject({
-      model: 'gpt-6.2-sol', scope: 'all', excluded: { unknownAttribution: 0, modelOverlap: 1 },
-    })
-    expect(batch.candidates.map((candidate: { category: string }) => candidate.category)).toEqual(categories.slice(0, 3))
-    expect(batch.candidates[0]).toMatchObject({ evidenceKind: 'proof', code: '  return  save(task)' })
-    const decisions = batch.candidates.map(({ findingId, fingerprint }: { findingId: string; fingerprint: string }) =>
-      ({ findingId, fingerprint, outcome: 'confirmed', reason: 'The pinned source supports the finding.' }))
-    write(id, 'verification.json', JSON.stringify({ model: 'gpt-6-luna', decisions }))
-    expect(run('report', id).stderr).toContain('pinned stronger verifier model')
-    write(id, 'verification.json', JSON.stringify({ model: batch.model, decisions }))
-    step('report', id)
-    step('check', 'review', id)
-    const review = JSON.parse(artifact(id, 'review.json'))
-    expect(review.verification).toMatchObject({ checked: 3, model: batch.model, scope: 'all' })
-    expect(review.verdict.counts.Blocker).toBe(1)
-    expect(artifact(id, 'report.md')).toContain('Stronger verification: 3/4 findings checked on gpt-6.2-sol')
-    rmSync(join(repo, '.review', 'pr-7', 'runs', id.split('-')[1], 'verification.json'))
-    write(id, 'report-prose.json', prose(true))
-    step('report', id)
-    expect(JSON.parse(artifact(id, 'review.json')).verification).toMatchObject({
-      model: null, checked: 0, excluded: { unknownAttribution: 0, modelOverlap: 4 },
-    })
-    expect(artifact(id, 'report.md')).toContain('Stronger verification: skipped (no finding had an independent stronger model)')
-  })
 
   it('verifies with the settings the run saved at start, and an older run with the current settings', () => {
     const head = taskCommit(12)
@@ -3501,7 +3111,8 @@ esac`)
       ...review, findings: review.findings.map((f: object) => ({ ...f, sourceStages: ['handoff'] })),
     }))
     expect(run('check', 'review', 'bad-stage.json').status).not.toBe(0)
-    expect(reviewSchema.$defs.finding.properties.sourceStages.items.enum).toEqual([...FINDING_STAGES])
+    // The schema also takes lenses, a stage of the removed Ultra level, so older reviews still check.
+    expect(reviewSchema.$defs.finding.properties.sourceStages.items.enum.filter((s: string) => s !== 'lenses')).toEqual([...FINDING_STAGES])
   })
 
   it('says when verification never ran and still counts unattributed claims', () => {
@@ -4700,7 +4311,7 @@ describe('a Lite review, through the bundle', () => {
     expect(json(run('finding', 'status', '7-2', '--json'))).toMatchObject({ findings: [{ findingId: earlier.findingId, status: 'still there' }], resolved: [] })
   })
 
-  it('takes --quick as Lite with a note, and names Ultra when a risk path selects Deep', () => {
+  it('takes --quick as Lite with a note, and picks Deep for a risk path', () => {
     taskCommit(10)
     const setPr = mockPr()
     const head = taskCommit(12)
@@ -4709,7 +4320,7 @@ describe('a Lite review, through the bundle', () => {
     expect(quick.status, quick.stderr).toBe(0)
     expect(quick.stderr).toContain('--quick is deprecated and now runs a Lite review; use --lite.')
     expect(quick.stdout).toContain('Review level: lite (--lite override')
-    expect(run('run', 'start', '7', '--lite', '--deep', '--replace').stderr).toContain('choose one of --lite, --standard, --deep, --ultra')
+    expect(run('run', 'start', '7', '--lite', '--deep', '--replace').stderr).toContain('choose one of --lite, --standard, --deep')
 
     mkdirSync(join(repo, 'src', 'auth'), { recursive: true })
     writeFileSync(join(repo, 'src', 'auth', 'session.ts'), 'export const session = 1\n')
@@ -4719,35 +4330,7 @@ describe('a Lite review, through the bundle', () => {
     const deep = run('run', 'start', '7', '--replace')
     expect(deep.status, deep.stderr).toBe(0)
     expect(deep.stdout).toContain('Review level: deep (risk path src/auth/session.ts; 2 change regions in 2 files, 1 non-trivial line)')
-    expect(deep.stdout).toContain('Ultra is available with --ultra')
-    const settings = (mutation: boolean) => invoke(['settings', 'set', '--json'], JSON.stringify({ stages: { mutation, secondExplain: mutation } }))
-    expect(settings(true).status).toBe(0)
-    const ultra = run('run', 'start', '7', '--ultra', '--replace')
-    expect(ultra.status, ultra.stderr).toBe(0)
-    expect(ultra.stdout).toContain('Review level: ultra (--ultra override (automatic: deep, risk path src/auth/session.ts; 2 change regions in 2 files, 1 non-trivial line))')
-    expect(ultra.stdout).not.toContain('Ultra is available')
-    expect(ultra.stdout).toMatch(/Confirmation required: Ultra always requires confirmation\. Lite estimate: ~/)
-    expect(ultra.stdout).toContain('Mutation check: enabled.')
-    expect(ultra.stdout).toContain('Second explainer: enabled with a distinct model.')
-    expect(settings(false).status).toBe(0)
-
-    const id = '7-3'
-    expect(JSON.parse(run('status', id, '--json').stdout).runs[0]).toMatchObject({
-      activity: 'waiting', waitingFor: 'confirmation', next: { ready: [] }, mutationCheck: { run: true },
-      stages: expect.arrayContaining([expect.objectContaining({ stage: 'second-explain', state: 'pending' })]),
-    })
-    expect(JSON.parse(run('next', id, '--json').stdout)).toMatchObject({ waitingFor: 'confirmation', ready: [] })
-    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'waiting', waitingFor: 'confirmation', ready: [] })
-    const premature = run('stage', 'begin', id, 'explain')
-    expect(premature.status).toBe(1)
-    expect(premature.stderr).toContain('waiting for confirmation')
-    const prematureCheck = run('revert-check', id)
-    expect(prematureCheck.status).toBe(1)
-    expect(prematureCheck.stderr).toContain('awaiting Ultra confirmation')
-
-    // Nothing gives the confirmation until #161 (#158): it can only be cancelled.
-    step('run', 'cancel', id)
-    expect(JSON.parse(run('work', id, '--host', 'claude').stdout)).toMatchObject({ status: 'abandoned', disposition: 'cancelled' })
+    expect(deep.stdout).not.toContain('--ultra')
   })
 })
 
@@ -4765,110 +4348,8 @@ describe('work and submit, through the bundle', () => {
   const stageOf = (id: string, stage: string) =>
     JSON.parse(run('status', id, '--json').stdout).runs[0].stages.find((s: { stage: string }) => s.stage === stage)
 
-  it('refuses a submit for a second explainer the run did not schedule', () => {
-    const r = seed({ level: 'standard' })
-    meta(r)
-    const result = submit(r.id, 'second-explain', 'unused', '--no-claim')
-    expect(result.status).toBe(1)
-    expect(result.stderr).toContain('reviewkit submit refused: second-explain is skipped')
-    expect(result.stderr).not.toContain('TypeError')
-  })
 
-  it('runs only the pinned Ultra lenses and reports them once completed', () => {
-    const head = taskCommit(1)
-    const r = seed({
-      head, base: head, level: 'ultra', skip: { explain: 'fixture', audit: 'fixture', execute: 'fixture', nearby: 'fixture', handoff: 'fixture' },
-      config: {
-        schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true,
-        stages: { ...DEFAULT_SETTINGS.stages, securityLens: true, migrationsLens: true }, models: DEFAULT_SETTINGS.models,
-      },
-    })
-    meta(r)
-    intent(r.id)
-    expect(invoke(['settings', 'set', '--json'], JSON.stringify({
-      stages: { securityLens: false, dataLens: true, migrationsLens: false },
-    })).status).toBe(0)
-    expect(work(r.id, '--stage', 'report').stderr).toContain('needs plan, lenses done or skipped first')
-    const plan = json(work(r.id))
-    expect(plan.began).toBe('plan')
-    write(r.id, 'plan.md', 'Plan')
-    const lenses = json(submit(r.id, 'plan', plan.attempt, '--host', 'claude'))
-    expect(lenses).toMatchObject({ began: 'lenses', spec: { lenses: ['Security', 'Migrations'], output: { files: ['lenses.md'] } } })
 
-    write(r.id, 'lenses.md', '## Data\nOut of scope.\n')
-    expect(submit(r.id, 'lenses', lenses.attempt, '--no-claim').stderr).toContain('Security, Migrations')
-    write(r.id, 'lenses.md', '## Security\nNo concern.\n\n## Migrations\n\n')
-    expect(submit(r.id, 'lenses', lenses.attempt, '--no-claim').stderr).toContain('scope note under "## Migrations"')
-    expect(stageOf(r.id, 'lenses').state).toBe('running')
-    write(r.id, 'lenses.md', '## Security\nNo changed access boundary.\n\n## Migrations\nNo migration change.\n')
-    const report = json(submit(r.id, 'lenses', lenses.attempt, '--model', 'opus', '--host', 'claude'))
-    expect(report.began).toBe('report')
-    expect(report.spec.inputs.some((file: string) => file.endsWith('/lenses.md'))).toBe(true)
-    write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 1), 1) }))
-    step('report', r.id)
-    expect(artifact(r.id, 'report.md')).toContain('Ultra lenses: Security, Migrations')
-  })
-
-  it('runs an independent second explainer on Ultra and renders its questions outside the verdict', () => {
-    const head = taskCommit(1)
-    const r = seed({
-      head, base: head, level: 'ultra', skip: { execute: 'fixture', nearby: 'fixture', handoff: 'fixture' },
-      config: {
-        schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true,
-        stages: { ...DEFAULT_SETTINGS.stages, secondExplain: true }, models: DEFAULT_SETTINGS.models,
-      },
-    })
-    meta(r)
-    intent(r.id)
-    expect(invoke(['settings', 'set', '--json'], JSON.stringify({
-      subagents: false, stages: { secondExplain: false }, models: { claude: { explain: 'opus', explainDeep: 'sonnet' } },
-    })).status).toBe(0)
-    const primary = json(work(r.id))
-    expect(primary).toMatchObject({ began: 'explain', spec: { execution: { mode: 'subagent', model: 'opus' } } })
-    expect(primary.ready).not.toContain('second-explain')
-    write(r.id, 'explain.md', '## What the diff does\nSaves a task.\n')
-    const second = json(submit(r.id, 'explain', primary.attempt, '--model', 'claude-opus-4-5', '--host', 'claude'))
-    expect(second).toMatchObject({ began: 'second-explain', spec: {
-      execution: { mode: 'subagent', model: 'sonnet' }, previousRun: null, previousWorkspace: null,
-      output: { files: ['second-explain.md'] },
-    } })
-    expect(second.spec).not.toHaveProperty('evidence')
-    expect(second.spec).not.toHaveProperty('baselineFindings')
-    expect(second.spec.inputs.map((input: string) => input.split('/').at(-1))).not.toContain('explain.md')
-    expect(stageOf(r.id, 'second-explain').state).toBe('running')
-    write(r.id, 'second-explain.md', '## What the diff does\nSaves a task after a retry.\n')
-    expect(submit(r.id, 'second-explain', second.attempt, '--model', 'opus', '--no-claim').stderr).toContain('pinned alternate model')
-    expect(submit(r.id, 'second-explain', second.attempt, '--no-claim').stderr).toContain('pinned alternate model')
-    expect(stageOf(r.id, 'second-explain').state).toBe('running')
-    expect(json(submit(r.id, 'second-explain', second.attempt, '--model', 'claude-sonnet-4-5', '--no-claim')).submitted).toBe('second-explain')
-    expect(artifact(r.id, 'explain.md')).toBe('## What the diff does\nSaves a task.\n')
-
-    const prose = { summary: summary(sourceLink(head, 1), 1) }
-    write(r.id, 'report-prose.json', JSON.stringify(prose))
-    expect(run('report', r.id).stderr).toContain('supply explainerDisagreements')
-    const question = 'Does saving retry after a timeout or return immediately?'
-    write(r.id, 'report-prose.json', JSON.stringify({ ...prose, explainerDisagreements: [question] }))
-    step('report', r.id)
-    expect(artifact(r.id, 'report.md')).toContain('Second explainer: ran on claude-sonnet-4-5')
-    expect(artifact(r.id, 'report.md')).toContain(`## Explainer disagreements\n- ${question}`)
-    expect(JSON.parse(artifact(r.id, 'review.json'))).toMatchObject({ verdict: { blocking: false }, findings: [] })
-  })
-
-  it.each([undefined, 'claude-sonnet-4-5'])('skips the second explainer after an unproven or overlapping primary model (%s)', (model) => {
-    const r = seed({
-      level: 'ultra', config: {
-        schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1, subagents: true,
-        stages: { ...DEFAULT_SETTINGS.stages, secondExplain: true }, models: DEFAULT_SETTINGS.models,
-      },
-    })
-    meta(r)
-    const primary = json(work(r.id))
-    write(r.id, 'explain.md', '## What the diff does\nSaves a task.\n')
-    expect(json(submit(r.id, 'explain', primary.attempt, '--host', 'claude', ...(model ? ['--model', model] : []))).began).toBe('plan')
-    expect(stageOf(r.id, 'second-explain')).toMatchObject({
-      state: 'skipped', reason: model ? 'the primary actually used the alternate model' : 'the primary explanation has no recorded model',
-    })
-  })
 
   it("skips a Standard run's execute when the audit lists no untested high-risk case, and runs it otherwise", () => {
     const go = (level: string, audit: string) => {
@@ -5356,7 +4837,7 @@ describe('work and submit: what a plain claim leaves alone', () => {
     write(r.id, 'plan.md')
     const audit = json(run('submit', r.id, 'plan', '--attempt', plan.attempt, '--host', 'claude'))
     expect(audit.began).toBe('audit')
-    // A headless resume hands the run to a new launch, under a new session (resumeHeadlessRun).
+    // A new launch takes the run over, under a new session (as `run drive --take-over` does).
     const { db, repoId } = openState()
     const key = getRun(db, repoId, r.id)!.key
     db.prepare('UPDATE runs SET coordinator_session = ? WHERE key = ?').run(successor, key)
@@ -5465,29 +4946,6 @@ describe('work and submit: races, stale workers and setup', () => {
   })
 })
 
-it('summarizes only a pinned mutation result in the Ultra report header', () => {
-  const head = taskCommit(1)
-  const base = 'b'.repeat(40)
-  const { id } = seed({
-    head, base, level: 'ultra',
-    config: {
-      schema: 1, version: '0.2.0', host: 'codex', diffBytes: 1, subagents: true,
-      stages: { ...DEFAULT_SETTINGS.stages, mutation: true }, models: DEFAULT_SETTINGS.models,
-    },
-  })
-  intent(id)
-  write(id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 1), 1) }))
-  const result = {
-    base, head, applicable: true, ran: 2, skippedByCap: 3, skippedByTime: 1,
-    verdicts: [{ verdict: 'survived' }, { verdict: 'timed-out' }],
-  }
-  write(id, 'mutation-check.json', JSON.stringify(result))
-  step('report', id)
-  expect(artifact(id, 'report.md')).toContain('Mutation check: 2 ran, 1 survived, 3 skipped by count limit, 1 skipped by time limit')
-  write(id, 'mutation-check.json', JSON.stringify({ ...result, head: base }))
-  step('report', id)
-  expect(artifact(id, 'report.md')).toContain('Mutation check: results unavailable')
-})
 
 describe('reviewer focus and manual testing (#114)', () => {
   const manualCheck = {

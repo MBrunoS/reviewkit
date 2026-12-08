@@ -24,7 +24,7 @@ export const RISKS = ['H', 'M', 'L'] as const
  * `report` is a claim the report raised itself. The scope finding is always
  * run start's (`setup`) and is not listed here.
  */
-export const FINDING_STAGES = ['plan', 'audit', 'explain', 'nearby', 'execute', 'lenses', 'report'] as const
+export const FINDING_STAGES = ['plan', 'audit', 'explain', 'nearby', 'execute', 'report'] as const
 export type FindingStage = (typeof FINDING_STAGES)[number]
 
 /** The keys of a `finding add` object, all required; any other key is refused. The stage skills spell them out (#86). */

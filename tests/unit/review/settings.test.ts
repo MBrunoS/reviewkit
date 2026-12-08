@@ -28,10 +28,9 @@ describe('configDir', () => {
 })
 
 describe('loadSettings', () => {
-  it('loads defaults with mutation disabled when there is no file', () => {
+  it('loads defaults when there is no file', () => {
     const settings = loadSettings({ REVIEWKIT_CONFIG_DIR: tmp() })
     expect(settings).toEqual(DEFAULT_SETTINGS)
-    expect(settings.stages.mutation).toBe(false)
   })
 
   it('merges a partial file over the defaults', () => {
@@ -73,10 +72,10 @@ describe('effectiveStages', () => {
     expect(effectiveStages(DEFAULT_SETTINGS, true).handoff).toEqual({ run: true })
   })
 
-  it('requires the revert check when mutation is enabled', () => {
-    const settings = mergeSettings({ stages: { mutation: true, revertCheck: false } })
-    expect(effectiveStages(settings, true).mutation).toEqual({ run: false, reason: 'requires the revert check' })
-    expect(effectiveStages(mergeSettings({ stages: { mutation: true } }), false).mutation).toEqual({ run: true })
+  it('ignores the settings of removed Ultra options in an existing file, and refuses them in a patch', () => {
+    const old = { stages: { mutation: true, secondExplain: true }, models: { claude: { verifyUltra: 'sonnet' } }, budget: { tokens: { ultra: 5_000_000 } } }
+    expect(mergeSettings(old, false)).toEqual(DEFAULT_SETTINGS)
+    expect(() => mergeSettings({ stages: { mutation: true } })).toThrow('invalid stage setting: mutation')
   })
 
   it('reports the reviewer turning a stage off', () => {
@@ -108,9 +107,8 @@ describe('budget settings', () => {
   })
 
   it('resolves per-level limits over the shared ones', () => {
-    const s = mergeSettings({ budget: { limits: { leads: 3, deep: { leads: 5 }, ultra: { leads: 8, probes: 10 } } } })
-    expect(limitsFor(s.budget, 'deep')).toMatchObject({ leads: 5, probes: 6, additionalFiles: 5 })
-    expect(limitsFor(s.budget, 'ultra')).toMatchObject({ leads: 8, probes: 10 })
+    const s = mergeSettings({ budget: { limits: { leads: 3, deep: { leads: 5, probes: 10 } } } })
+    expect(limitsFor(s.budget, 'deep')).toMatchObject({ leads: 5, probes: 10, additionalFiles: 5 })
     // A shared limit the reviewer set beats Standard's built-in default for it (#86); Standard's own setting beats both; Lite's default stays.
     expect(limitsFor(s.budget, 'standard')).toMatchObject({ leads: 3, additionalFiles: 3, probes: 6 })
     expect(limitsFor(mergeSettings({ budget: { limits: { leads: 3, standard: { leads: null } } } }).budget, 'standard')).toMatchObject({ leads: 3, additionalFiles: 3 })
@@ -136,7 +134,7 @@ describe('budget settings', () => {
     expect(s.budget.tokens).toEqual({ lite: 300_000, standard: 900_000 })
     expect(s.budget.limits.lite).toEqual({ additionalFiles: 2, leads: 1 })
     expect(mergeSettings({ budget: { tokens: { quick: 300_000, lite: 100_000 } } }).budget.tokens).toEqual({ lite: 100_000 })
-    expect(mergeSettings({ budget: { tokens: { ultra: 5_000_000 } } }).budget.tokens).toEqual({ lite: 200_000, ultra: 5_000_000 })
+    expect(mergeSettings({ budget: { tokens: { deep: 5_000_000 } } }).budget.tokens).toEqual({ lite: 200_000, deep: 5_000_000 })
   })
 
   it('merges per-level token budgets and limits, and clears a budget with null', () => {

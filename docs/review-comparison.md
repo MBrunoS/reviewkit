@@ -10,8 +10,6 @@ reviewkit compare 42-1 42-2 --json
 
 `compare` covers finished reviews and completed drafts (including headless Phase A drafts). It shows each run's PR and revisions, scope, level, mode, phase, ReviewKit version, and recorded settings and models; any of these can explain a difference. For a controlled comparison, review the same PR, base and head, and change one setting at a time. Settings are captured at run start.
 
-To measure Ultra's second explainer, compare full Deep and Ultra reviews of the same revision with `stages.secondExplain` on and the other Ultra additions off. Check the two explanation stages used different models, and read the reports for disagreements: they are reviewer notes, so finding counts miss them.
-
 ## Usage and timing
 
 `reviewkit status <run> --verbose --record` saves calls and tokens (uncached input, cache writes, cache reads, output) by stage, host and model. Finishing a review runs it for the report footer. Run it again to capture late entries. The record survives workspace trim and deleted host logs. `compare` collects usage itself when there is no usable record.
@@ -31,7 +29,7 @@ A run also records **spans** in `run_timings`:
 | `script/render`, `script/checks` | `submit`'s work inside a stage: rendering and checking the output |
 | `script/usage` | Reading host logs for usage, at the budget checkpoint and at closeout |
 | `revert-check` | The revert check, with steps `install`, `head`, `reverted` |
-| `mutation` | Ultra's mutation check |
+| `mutation` | The mutation check (removed; older runs only) |
 | `prepare` | `reviewkit prepare`, with its `install` step |
 | `session` | A headless session, launch to exit; `firstWorkMs` is launch to its first stage |
 
@@ -115,7 +113,7 @@ reviewkit status --json          # lite, and each run's routing, liteSuggestion 
 | Lite misses | Blockers and Should fixes among them |
 | Fast approval | Recorded fast-approval verdicts, and misses on lines ready Lite runs covered |
 
-An **escalation** is a full Standard, Deep or Ultra run when the target's newest finished run is Lite, on the same head or (with a level flag) a head that only adds commits. A rebase, or routing picking a deeper level by itself, isn't one. Covered lines move with the diff to the later head; changed lines drop out. A miss means the deeper review raised it, not that it was right. Runs from before routing was recorded are left out.
+An **escalation** is a full Standard or Deep run when the target's newest finished run is Lite, on the same head or (with a level flag) a head that only adds commits. A rebase, or routing picking a deeper level by itself, isn't one. Covered lines move with the diff to the later head; changed lines drop out. A miss means the deeper review raised it, not that it was right. Runs from before routing was recorded are left out.
 
 ## Optional API-equivalent estimate
 

@@ -46,7 +46,7 @@ import { projectConfigOf, getRun, stagesOf, type Run } from './run-records'
 import { Refused } from './run-lifecycle'
 
 /** Stages that work before the PR's tests are read. */
-export const BLIND_STAGES: readonly Stage[] = ['plan', 'explain', 'second-explain']
+export const BLIND_STAGES: readonly Stage[] = ['plan', 'explain']
 export const UNCHECKED_REASONS = ['limit', 'budget', 'blocked', 'headless'] as const
 export type Revision = 'head' | 'base' | 'mergeBase'
 export const REVERT_PASSES = ['head', 'reverted'] as const

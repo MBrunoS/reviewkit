@@ -95,19 +95,10 @@ const STAGE_LABELS: Record<keyof Choices['settings']['stages'], string> = {
   nearby: 'Nearby bugs',
   verifyFindings: 'Verify findings',
   revertCheck: 'Revert check',
-  mutation: 'Mutation check',
-  secondExplain: 'Second explainer',
-  higherLimits: 'Higher investigation limits',
-  fullCallChains: 'Full call chains',
-  mediumRiskVariants: 'Medium-risk variants',
-  strongVerifier: 'Stronger verifier',
-  securityLens: 'Security lens',
-  dataLens: 'Data lens',
-  migrationsLens: 'Migrations lens',
   execute: 'Execute',
   handoff: 'Hand-off',
 }
-const ROLE_LABELS = { explain: 'explain', explainDeep: 'deep explain', nearby: 'nearby', verify: 'verify', verifyUltra: 'Ultra verify' } as const
+const ROLE_LABELS = { explain: 'explain', explainDeep: 'deep explain', nearby: 'nearby', verify: 'verify' } as const
 
 async function ask(start: Choices): Promise<Choices> {
   const targets = bail(await p.multiselect({
@@ -126,15 +117,6 @@ async function ask(start: Choices): Promise<Choices> {
       { value: 'nearby', label: STAGE_LABELS.nearby, hint: 'finds pre-existing bugs near the change and drafts issues' },
       { value: 'verifyFindings', label: STAGE_LABELS.verifyFindings, hint: 'a second model checks unproven claims' },
       { value: 'revertCheck', label: STAGE_LABELS.revertCheck, hint: 'do the PR’s tests fail without its change? 1–3 min' },
-      { value: 'mutation', label: STAGE_LABELS.mutation, hint: 'tests small changes to added code in Ultra, after the revert check' },
-      { value: 'secondExplain', label: STAGE_LABELS.secondExplain, hint: 'compares two independent model explanations in Ultra' },
-      { value: 'higherLimits', label: STAGE_LABELS.higherLimits, hint: 'optional at Ultra' },
-      { value: 'fullCallChains', label: STAGE_LABELS.fullCallChains, hint: 'optional at Ultra' },
-      { value: 'mediumRiskVariants', label: STAGE_LABELS.mediumRiskVariants, hint: 'optional at Ultra' },
-      { value: 'strongVerifier', label: STAGE_LABELS.strongVerifier, hint: 'optional at Ultra' },
-      { value: 'securityLens', label: STAGE_LABELS.securityLens, hint: 'optional at Ultra' },
-      { value: 'dataLens', label: STAGE_LABELS.dataLens, hint: 'optional at Ultra' },
-      { value: 'migrationsLens', label: STAGE_LABELS.migrationsLens, hint: 'optional at Ultra' },
       { value: 'execute', label: STAGE_LABELS.execute, hint: 'probes untested cases on the PR running locally*' },
       { value: 'handoff', label: STAGE_LABELS.handoff, hint: 'leaves the app running with a checklist for you*' },
     ],
@@ -153,7 +135,7 @@ async function ask(start: Choices): Promise<Choices> {
   const models = structuredClone(start.settings.models)
   const hosts = targets as ('claude' | 'codex')[]
   if (subagents) {
-    p.note(hosts.map((host) => `${host === 'claude' ? 'Claude Code' : 'Codex'}: ${(['explain', 'explainDeep', 'nearby', 'verify', 'verifyUltra'] as const).map((role) => `${ROLE_LABELS[role]} ${models[host][role]}`).join(', ')}`).join('\n'), 'Models')
+    p.note(hosts.map((host) => `${host === 'claude' ? 'Claude Code' : 'Codex'}: ${(['explain', 'explainDeep', 'nearby', 'verify'] as const).map((role) => `${ROLE_LABELS[role]} ${models[host][role]}`).join(', ')}`).join('\n'), 'Models')
   }
   const changeModels = subagents && bail(await p.confirm({
     message: 'Change these models? You can also change them later with /review settings.',
@@ -161,8 +143,8 @@ async function ask(start: Choices): Promise<Choices> {
   }))
   if (changeModels) {
     for (const host of targets as ('claude' | 'codex')[]) {
-      for (const role of ['explain', 'explainDeep', 'nearby', 'verify', 'verifyUltra'] as const) {
-        const verifier = role === 'verify' || role === 'verifyUltra'
+      for (const role of ['explain', 'explainDeep', 'nearby', 'verify'] as const) {
+        const verifier = role === 'verify'
         const model = bail(await p.text({
           message: `${host === 'claude' ? 'Claude Code' : 'Codex'} model for ${ROLE_LABELS[role]}`, initialValue: models[host][role],
           validate: (v) => v?.trim() && (!verifier || knownModel(v))
@@ -195,15 +177,6 @@ async function ask(start: Choices): Promise<Choices> {
         nearby: stages.includes('nearby'),
         verifyFindings: stages.includes('verifyFindings'),
         revertCheck: stages.includes('revertCheck'),
-        mutation: stages.includes('mutation'),
-        secondExplain: stages.includes('secondExplain'),
-        higherLimits: stages.includes('higherLimits'),
-        fullCallChains: stages.includes('fullCallChains'),
-        mediumRiskVariants: stages.includes('mediumRiskVariants'),
-        strongVerifier: stages.includes('strongVerifier'),
-        securityLens: stages.includes('securityLens'),
-        dataLens: stages.includes('dataLens'),
-        migrationsLens: stages.includes('migrationsLens'),
         execute: stages.includes('execute'),
         handoff: stages.includes('handoff'),
       },
@@ -231,7 +204,7 @@ async function main() {
   if (interactive) {
     const summary = [
       `Agents:    ${[choices.claude && 'Claude Code', choices.codex && 'Codex'].filter(Boolean).join(', ')}`,
-      `Commands:  ${[choices.claude && '/review (Claude Code)', choices.codex && '$review (Codex)'].filter(Boolean).join(', ')}, to start a PR review; reviewkit review <N> --headless runs one`,
+      'Reviews:   start in reviewkit, the terminal UI',
       `Stages:    plan, explain, audit, report${(Object.entries(choices.settings.stages) as [keyof typeof STAGE_LABELS, boolean][]).filter(([, on]) => on).map(([k]) => `, ${STAGE_LABELS[k].toLowerCase()}`).join('')}`,
       `Subagents: ${choices.settings.subagents ? 'yes' : 'no, everything in the main session'}`,
       `Skill:     ${choices.agentSkill ? 'reviewkit, for discussing a review in your agent' : 'no reviewkit skill (reviewkit guide agent instead)'}`,
@@ -250,22 +223,20 @@ async function main() {
   const ghReady = checkGh()
   if (!(process.env.PATH ?? '').split(':').includes(choices.binDir)) {
     const dir = choices.binDir.startsWith(env.home + '/') ? '$HOME' + choices.binDir.slice(env.home.length) : choices.binDir
-    p.log.warn(`${tilde(choices.binDir)} is not on your PATH, so \`reviewkit\` won't run from your terminal yet. /review works either way. Add this to your shell profile:\n  export PATH="${dir}:$PATH"`)
+    p.log.warn(`${tilde(choices.binDir)} is not on your PATH, so \`reviewkit\` won't run from your terminal yet. Add this to your shell profile:\n  export PATH="${dir}:$PATH"`)
   }
   if (dryRun) {
     p.outro('Run it again without --dry-run to install.')
     return
   }
-  const entry = [choices.claude && '/review', choices.codex && '$review'].filter(Boolean) as string[]
-  const pad = (command: string) => command.padEnd(Math.max('reviewkit init'.length, ...entry.map((e) => `${e} <N>`.length)) + 4)
+  const pad = (command: string) => command.padEnd('reviewkit init'.length + 4)
   p.note([
     ...(ghReady ? [] : ['gh auth login', '']),
     'In a JavaScript or TypeScript repository on GitHub:',
     `  ${pad('reviewkit init')}set ReviewKit up for the repository (optional, once)`,
-    `  ${pad(`${entry[0]} <N>`)}review pull request N, in your agent`,
-    ...(entry.length > 1 ? [`  (in Codex, ${entry[1]} in place of ${entry[0]})`] : []),
+    `  ${pad('reviewkit')}start, follow and finish reviews in the terminal UI`,
     '',
-    `Also: ${entry[0]} settings | cost <N> | clean, and reviewkit help in a terminal.`,
+    'Then press a on a finished review to discuss it with your agent. Also: reviewkit help.',
   ].join('\n'), 'Next')
   p.outro('ReviewKit is installed. Start a new agent session so it picks up the skills.')
 }

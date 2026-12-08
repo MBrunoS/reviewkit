@@ -34,7 +34,7 @@ Only when you ask:
 | File an issue draft | `reviewkit issue <run> <draft>`, the same way |
 | Record a filing or dismissal, or undo one | `reviewkit finding file`, `reviewkit finding dismiss`, `reviewkit finding reopen` |
 | Record a manual check | `reviewkit manual <run> <check-id> --result pass\|fail\|skip --note "<what you saw>"` |
-| "I fixed it, check again" | A new review: `reviewkit review <N> --headless` in the background or with a long timeout (`--resume <run>` continues one), or it asks you to start one |
+| "I fixed it, check again" | A new review: `reviewkit run start <N>` then `reviewkit run drive <run>` in the background or with a long timeout (`run drive` again continues one), or it asks you to start one |
 
 It never drives the review lifecycle (runs, stages, findings, budgets), never edits `.review/`, and never posts or files except through `post` and `issue`.
 

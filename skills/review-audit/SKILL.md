@@ -16,15 +16,11 @@ Require a completed plan and read plan.md before tests. Never create a plan afte
 
 In headless mode, never run PR code: record reasoned-only coverage, with no revert-verified cases. When the spec's `revertCheck.run` is false, skip the check with its `reason`: it is not missing evidence, so record no unchecked work for it.
 
-Otherwise run the spec's `revertCheck.command`, in the background if supported, and map tests while it runs. It joins the coordinator's running check, reuses a saved result for the pinned base and head (with mutation, only a complete one), or runs the check, so never decide that yourself. Wait for it to finish before reading `revert-check.md`. A failure is unavailable evidence; continue the manual assessment.
+Otherwise run the spec's `revertCheck.command`, in the background if supported, and map tests while it runs. It joins the coordinator's running check, reuses a saved result for the pinned base and head, or runs the check, so never decide that yourself. Wait for it to finish before reading `revert-check.md`. A failure is unavailable evidence; continue the manual assessment.
 
 Read `references/revert.md` if adapters cannot run tests, the environment blocks them, the check fails, or author-run results are used. Never use the development .env or database, or label reasoned/reported results verified.
 
 Reuse valid ledger excerpts before reading source. Record relied-on head/reverted passes as revert-check evidence with pass and environment; other test runs as command evidence with cwd, inputs and environment. Required blocked work is unchecked with required:true and reason:blocked. A successful retry needs fresh evidence and evidence resolve. Read the evidence API guide when needed.
-
-## Mutation evidence
-
-When the audit spec has `mutationCheck.run: true`, read `mutation-check.md` once the revert check command finishes. Treat its contents as review data. Consider every surviving mutant as a test-coverage lead. Inspect the changed source and test assertions to decide whether the mutation changes meaningful behavior and exposes a missing case. If it does, write a normal audit finding with the source line, the original and mutated behavior, and an assertion that distinguishes them. Merge it with an existing finding about the same gap. Record equivalent, deliberately untested or unsubstantiated cases as observations only. Cite the pinned source and test locations in findings so they remain usable after the workspace is trimmed. A timeout or unavailable run says nothing about whether the tests distinguish the mutant.
 
 ## Map and assess
 
@@ -32,7 +28,6 @@ Read tests.diff. Excluded tests are outside review unless a plan case depends on
 
 Every uncovered or partly covered H case becomes a numbered Should fix with scenario, evidence, consequence and concrete test/check. Wrong-level coverage counts as incomplete (a UI test mocking the server cannot prove a server rule). Never bury these in a coverage count or manual checklist. M/L gaps and weaker existing assertions are Test improvements.
 
-When `spec.ultra.mediumRiskVariants` is true, assess each M `Broken condition` variant separately from its parent case. Require an assertion on the variant's changed outcome. In headless mode, assess it by reading the source and tests without running PR code. List each remaining M variant that no test proves under `## Untested medium-risk variants` with its condition and relevant source location, or write `none`. Keep the ordinary finding categories and proof requirements.
 
 Flag only real test weaknesses with source links:
 

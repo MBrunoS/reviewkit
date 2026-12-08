@@ -8,7 +8,7 @@
  */
 import { parseRunIdOf, runIdOf } from './target'
 import { TURNED_OFF } from './skip-reasons'
-export const STAGES = ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby', 'lenses', 'report', 'handoff', 'finish'] as const
+export const STAGES = ['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const
 export type Stage = (typeof STAGES)[number]
 export type StageState = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
 export type RunState = 'active' | 'finished' | 'abandoned' | 'interrupted' | 'preparing'
@@ -29,12 +29,10 @@ export interface StageRow {
 export const PREREQUISITES: Record<Stage, readonly Stage[]> = {
   plan: [],
   explain: [],
-  'second-explain': ['explain'],
   audit: ['plan'],
   execute: ['plan', 'audit'],
   nearby: ['explain', 'audit', 'execute'],
-  lenses: ['explain', 'audit'],
-  report: ['plan', 'explain', 'second-explain', 'audit', 'execute', 'nearby', 'lenses'],
+  report: ['plan', 'explain', 'audit', 'execute', 'nearby'],
   handoff: ['report'],
   finish: ['report', 'handoff'],
 }
@@ -43,11 +41,9 @@ export const PREREQUISITES: Record<Stage, readonly Stage[]> = {
 export const OUTPUT: Partial<Record<Stage, string>> = {
   plan: 'plan.md',
   explain: 'explain.md',
-  'second-explain': 'second-explain.md',
   audit: 'audit.md',
   execute: 'execute.md',
   nearby: 'nearby.md',
-  lenses: 'lenses.md',
   report: 'report.md',
 }
 
@@ -80,9 +76,6 @@ export function hasParaphrase(text: string): boolean {
 export const REQUIRED: readonly Stage[] = ['plan', 'report', 'finish']
 
 export const isStage = (name: string): name is Stage => (STAGES as readonly string[]).includes(name)
-/** Opt-in stages are absent on older runs and when not configured. */
-export const isOptInStage = (stage: Stage): boolean => stage === 'second-explain' || stage === 'lenses'
-const defaultState = (stage: Stage): StageState => isOptInStage(stage) ? 'skipped' : 'pending'
 const satisfied = (s: StageState | undefined) => s === 'done' || s === 'skipped'
 
 /**
@@ -94,7 +87,7 @@ export function refusal(run: RunState, stages: StageRow[], action: StageAction, 
   if (run === 'abandoned') return 'this run was abandoned'
   if (run === 'preparing') return 'this run is still preparing its workspace'
   if (run === 'interrupted') return 'this run was interrupted; resume it before continuing'
-  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state ?? defaultState(s)
+  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state ?? 'pending'
   const current = state(stage)
   switch (action) {
     case 'begin': {
@@ -118,7 +111,7 @@ export const AFTER: Record<StageAction, StageState> = { begin: 'running', done: 
 
 /** The stages that may begin now, in review order. Empty with `done: true` once every stage is done or skipped. */
 export function nextStages(run: RunState, stages: StageRow[]): { ready: Stage[]; running: Stage[]; done: boolean } {
-  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state ?? defaultState(s)
+  const state = (s: Stage) => stages.find((row) => row.stage === s)?.state ?? 'pending'
   const done = STAGES.every((s) => satisfied(state(s)))
   if (run !== 'active') return { ready: [], running: [], done }
   return {
@@ -159,14 +152,11 @@ type StageSettings = Record<(typeof SETTING_STAGES)[number], { run: boolean; rea
  * `Skipped:` line gives. `settings` is `effectiveStages` from settings.ts: the
  * reviewer's choices limited by what the project supports. A stage the plan
  * doesn't have is skipped with its reason; when the plan follows the settings,
- * a stage they turn off is skipped with theirs first. Opt-in stages are left
- * out: a run gets them as pending rows only when its settings enable them.
- */
+ * a stage they turn off is skipped with theirs first. */
 export function plannedSkips(plan: StagePlan, settings: StageSettings): Partial<Record<Stage, string>> {
   const skips: Partial<Record<Stage, string>> = {}
   const order = plan.followsStageSettings ? [...new Set<Stage>([...SETTING_STAGES, ...STAGES])] : STAGES
   for (const stage of order) {
-    if (isOptInStage(stage)) continue
     const setting = plan.followsStageSettings && (SETTING_STAGES as readonly Stage[]).includes(stage) ? settings[stage as keyof StageSettings] : undefined
     if (setting && !setting.run) skips[stage] = setting.reason ?? TURNED_OFF
     else if (!plan.stages.includes(stage)) skips[stage] = plan.absentReason

@@ -398,7 +398,7 @@ describe('usage, the yield, rules, stages and Lite tabs', () => {
     expect(stages).toContain('\n  skipped: budget: review budget spent at 412k (6-2)\n')
 
     // Lite: the routing and misses --verbose prints.
-    expect(summary).toContain('  routed: lite 1 (100%), standard 0 (0%), deep 0 (0%), ultra 0 (0%)')
+    expect(summary).toContain('  routed: lite 1 (100%), standard 0 (0%), deep 0 (0%)')
     expect(lite).toMatch(/\nRouted: 1 \(50%\)\n {2}lite: 1 \(100%\)\n {2}standard: 0 \(0%\)\n/)
     expect(summary).toContain('Lite reviews: 1, 1 suggesting a deeper level. Followed by a full, deeper review: 1 (1 suggested by Lite, 1 on the same head).')
     expect(lite).toContain('\nLite reviews: 1\n  suggested deeper: 1 (100%)\n  followed deeper: 1 (100%) · 1 deeper review · 1 as suggested · 1 same head\n')

@@ -92,7 +92,7 @@ describe('previewing a start', () => {
     expect(found.label).toMatch(/^uncommitted changes \(snapshot [0-9a-f]{12}\)$/)
     expect(found.change).toEqual({ files: 2, lines: 5, excluded: 0 })
     expect(found.route).toMatchObject({ level: 'lite' })
-    expect(found.estimates.map((e) => e.level)).toEqual(['lite', 'standard', 'deep', 'ultra'])
+    expect(found.estimates.map((e) => e.level)).toEqual(['lite', 'standard', 'deep'])
 
     // run start snapshots the same changes into the same commit.
     const started = runStart('--uncommitted')

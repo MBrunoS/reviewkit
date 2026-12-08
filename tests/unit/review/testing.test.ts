@@ -48,7 +48,7 @@ const plannedSkips = (level: string, effective: Effective) => planned(resolvePro
 
 describe('sequencing', () => {
   const rows = (skip: Partial<Record<Stage, string>>, states: Partial<Record<Stage, StageState>> = {}): StageRow[] =>
-    STAGES.filter((stage) => stage !== 'second-explain' && stage !== 'lenses')
+    STAGES
       .map((stage) => ({ stage, state: states[stage] ?? (skip[stage] ? 'skipped' : 'pending') }))
   /** Each stage that becomes ready, in order, when every ready stage is done one at a time. */
   const walk = (skip: Partial<Record<Stage, string>>): Stage[][] => {
@@ -93,7 +93,6 @@ describe('sequencing', () => {
     const startsAt = startLevels('testing')
     expect(startsAt).toEqual(['standard', 'deep'])
     expect(testingOptionProblem({ level: 'lite', startsAt })).toBe("reviewkit run start: --qa runs at Standard, or Deep with --deep; --lite doesn't apply")
-    expect(testingOptionProblem({ level: 'ultra', startsAt })).toMatch(/--ultra doesn't apply/)
     expect(testingOptionProblem({ sinceLast: true, startsAt })).toMatch(/drop --since-last/)
     expect(testingOptionProblem({ uncommitted: true, startsAt })).toMatch(/needs --intent/)
     expect(testingOptionProblem({ level: 'deep', uncommitted: true, intent: 'Save tasks', startsAt })).toBeUndefined()
@@ -417,9 +416,9 @@ describe('the CLI', () => {
     expect(existsSync(join(repo, 'gh-called'))).toBe(false)
   })
 
-  it('refuses Lite, Ultra, --since-last and uncommitted work without an intent', () => {
+  it('refuses Lite, --since-last and uncommitted work without an intent', () => {
     runsApp()
-    for (const args of [['7', flag, '--lite'], ['7', flag, '--ultra'], ['7', flag, '--since-last'], ['--uncommitted', flag]]) {
+    for (const args of [['7', flag, '--lite'], ['7', flag, '--since-last'], ['--uncommitted', flag]]) {
       const result = invoke(['run', 'start', ...args])
       expect(result.status, args.join(' ')).toBe(2)
     }

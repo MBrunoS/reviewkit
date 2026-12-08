@@ -26,7 +26,7 @@ describe('review depth', () => {
     expect(chooseDepth(at(4, 1), ['src/view.ts'], []).level).toBe('standard')
     expect(chooseDepth(at(15), ['src/view.ts'], []).level).toBe('standard')
     expect(chooseDepth(at(16, 4), ['src/view.ts'], [])).toMatchObject({ level: 'deep', risk: false, reason: '16 change regions in 4 files, 32 non-trivial lines' })
-    for (const level of ['lite', 'standard', 'deep', 'ultra'] as const) {
+    for (const level of ['lite', 'standard', 'deep'] as const) {
       expect(chooseDepth(at(2), ['src/auth/a.ts'], [], level)).toMatchObject({ level, reason: expect.stringMatching(new RegExp(`^--${level} override \\(automatic: deep, risk path`)) })
     }
   })
@@ -64,18 +64,18 @@ describe('review depth', () => {
     const warnings: string[] = []
     const warn = (message: string) => warnings.push(message)
     expect(levelOverride({}, warn)).toEqual({})
-    expect(levelOverride({ ultra: true }, warn)).toEqual({ level: 'ultra' })
+    expect(levelOverride({ deep: true }, warn)).toEqual({ level: 'deep' })
     expect(levelOverride({ quick: true }, warn)).toEqual({ level: 'lite' })
     expect(warnings).toEqual([expect.stringContaining('--quick is deprecated')])
-    expect(levelOverride({ lite: true, deep: true }, warn).error).toMatch(/choose one of --lite, --standard, --deep, --ultra/)
+    expect(levelOverride({ lite: true, deep: true }, warn).error).toMatch(/choose one of --lite, --standard, --deep$/)
     expect(levelOverride({ quick: true, lite: true }, warn).error).toBeDefined()
   })
 
-  it('has one layout per level: Lite one pass, Standard inline, Deep and Ultra in subagents at any size', () => {
+  it('has one layout per level: Lite one pass, Standard inline, Deep in subagents at any size', () => {
     const on = { subagents: true, host: 'claude' as const }
     expect(explanationLayout('lite', on)).toEqual({ inline: true, reason: 'Lite is one pass' })
     expect(explanationLayout('standard', on)).toEqual({ inline: true, reason: expect.stringContaining('before plan') })
-    for (const level of ['deep', 'ultra'] as const) {
+    for (const level of ['deep'] as const) {
       expect(explanationLayout(level, on)).toEqual({ inline: false })
       expect(explanationLayout(level, { ...on, headless: true })).toEqual({ inline: false })
       expect(explanationLayout(level, { ...on, subagents: false })).toEqual({ inline: true, reason: 'subagents are off in settings' })

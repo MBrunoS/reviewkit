@@ -9,7 +9,7 @@ A review describes one pull request, commit, commit range or uncommitted change 
 | `subject` | Repository (`owner/name`), base and head SHA, optional `origin` (default `https://github.com`). From v0.6, `kind` (`pullRequest`, `commit`, `range` or `uncommitted`); `pullRequest`, the number, only for PRs |
 | `phase` | `draft` before the run is finished, `final` after |
 | `mode`, `confirmedBy` | Interactive or headless, and who confirmed manual results. A headless run finished without a person keeps `mode: headless` and has no `confirmedBy` |
-| `level` | v0.5: `lite`, `standard`, `deep` or `ultra` (`quick` on older runs) |
+| `level` | v0.5: `lite`, `standard` or `deep` (`quick` and `ultra` on older runs) |
 | `supersedes` | ID of the review an incremental review builds on |
 | `verdict` | Whether a Blocker exists, counts by category, highest risk, tool, version and models. From v0.3, disputed findings aren't counted |
 | `findings` | Structured findings, including those shown under **Also noted** |

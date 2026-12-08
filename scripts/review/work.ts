@@ -45,7 +45,7 @@ import { openRun } from './run-context'
 import { kindOf, prOf } from './target'
 import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow } from './runs'
 import { completeStage, guardPinned, runDetails } from './stage'
-import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, nearbyNotNeeded, runsInSubagent, secondExplainBlocker, specContext, type SpecContext } from './stage-spec'
+import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, nearbyNotNeeded, runsInSubagent, specContext, type SpecContext } from './stage-spec'
 import { transaction, type Db } from './db'
 import { getRun, launched, stagesOf, type Run } from './run-records'
 import { assertCoordinator, coordinatorWait, checkStep, Refused, stageStep } from './run-lifecycle'
@@ -191,7 +191,6 @@ function closed(db: Db, run: Run, session: string | undefined): WorkResult | und
  * write lock. Throws `Refused` when the stage's spec can't be built.
  */
 function prepare(db: Db, repo: number, run: Run, stage: Stage, host: Host, running = false, ctx = specContext(db, run)) {
-  if (stage === 'second-explain') return buildSpec(db, repo, run, stage, host, { ctx, running })
   const ledger = listEvidence(db, repo, run, stage, repoGit(run.root))
   return buildSpec(db, repo, run, stage, host, { ledger: { items: ledger.items, withheld: ledger.withheld }, ctx, running })
 }
@@ -321,7 +320,7 @@ function selectStage(db: Db, repo: number, id: string, { host, session, wanted, 
     // Standard's execute runs on demand: skipped, with its reason, when the audit left nothing for it.
     // Nearby is skipped the same way when the CLI found no lead for it, rather than spending an agent turn on one line.
     const notNeeded = wanted === undefined
-      ? stage === 'second-explain' ? secondExplainBlocker(run, host, ctx.stages) : executeOnDemand(run, stage) ?? nearbyNotNeeded(run, stage, ctx.stages)
+      ? executeOnDemand(run, stage) ?? nearbyNotNeeded(run, stage, ctx.stages)
       : null
     if (notNeeded) {
       try { stageStep(db, run.key, 'skip', stage, notNeeded, { session }) } catch (error) { skip(stage, error) }

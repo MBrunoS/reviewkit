@@ -151,7 +151,7 @@ export function reviewProblems(input: unknown): string[] {
   if (currentSpec(input.specVersion) && input.verification) {
     const { model, notRun, excluded } = input.verification
     const allFindings = input.verification.scope === 'all'
-    if (allFindings && !profile.verifiesEveryFinding) problems.push('verification scope all requires Ultra')
+    if (allFindings) problems.push('verification scope all is no longer supported')
     const checked = findings.filter((f) => 'path' in f && f.verification)
     const refuted = checked.filter((f) => 'path' in f && f.verification?.outcome === 'disputed')
     if (input.verification.checked !== checked.length || input.verification.refuted !== refuted.length) {
@@ -200,10 +200,8 @@ export function reviewProblems(input: unknown): string[] {
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
     const verification = f.verification
     if (currentSpec(input.specVersion) && verification) {
-      if (!profile.verifiesEveryFinding || input.verification?.scope !== 'all') {
-        if (f.category !== 'Should fix') problems.push(`${f.findingId}: only Should fix findings can have verification`)
-        if (f.evidence.kind !== 'claim') problems.push(`${f.findingId}: only claim evidence can have verification`)
-      }
+      if (f.category !== 'Should fix') problems.push(`${f.findingId}: only Should fix findings can have verification`)
+      if (f.evidence.kind !== 'claim') problems.push(`${f.findingId}: only claim evidence can have verification`)
       if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`)
       else if (f.sourceModels.some((source) => modelName(source) === modelName(verification.model))) {
         problems.push(`${f.findingId}: the verifier model must differ from the source models`)

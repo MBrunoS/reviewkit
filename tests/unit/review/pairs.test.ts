@@ -139,11 +139,11 @@ describe('runPairs', () => {
     // The next push carries the lead forward, and it is filed there, not at h1.
     const next = review({ head: 'h2', base: 'h1', level: 'deep', incremental: true, previous: deep.run.id }, [[lead, ['nearby']]], [['audit', 100]])
     recordDecision(db, next.run, [next.ids[0]], 'filed')
-    // A head reviewed by a version without the dataLens setting, then by one that has it off: a repeat.
+    // A head reviewed by a version without the nearby setting, then by one that has it off: a repeat.
     const old = config()
-    delete (old.stages as Record<string, unknown>).dataLens
+    delete (old.stages as Record<string, unknown>).nearby
     review({ pr: 43, head: 'h5', level: 'deep', config: old }, [], [['audit', 1]])
-    review({ pr: 43, head: 'h5', level: 'deep', config: config({ dataLens: false }) }, [], [['audit', 1]])
+    review({ pr: 43, head: 'h5', level: 'deep', config: config({ nearby: false }) }, [], [['audit', 1]])
     const result = runPairs(statsExport(db, { repo }).runs)
     const levels = result.pairs.find((p) => p.a.run === standard.run.id)!
     expect(levels).toMatchObject({ varies: 'level standard→deep', onlyB: { findings: 1, accepted: 1 }, b: { accepted: 1 } })

@@ -33,13 +33,11 @@ export function scaleFactor(level: StoredLevel, sampleInput: number, sampleDiffB
 }
 
 /**
- * A level that always confirms (Ultra) always asks. Others ask for a review
- * twice the usual cost or, with nothing to compare, a big diff.
+ * Ask for a review twice the usual cost or, with nothing to compare, a big diff.
  */
 export function confirmation(inputTokens: number, level: StoredLevel, diffBytes: number, history: UsageSample[]) {
   const usual = compareToUsual(inputTokens, level, history)
   const size = sizeNote(diffBytes, history)
-  if (levelTraits(level).alwaysConfirms) return { usual: usual?.text ?? null, size, confirm: true, why: `${levelName(level)} always requires confirmation` }
   const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES
   const why = !confirm ? null : usual ? `${usual.text}${size ? `, because it's ${size}` : ''}` : `${size}, with no past ${levelName(level)} review here to compare`
   return { usual: usual?.text ?? null, size, confirm, why }
@@ -121,8 +119,6 @@ export interface ReviewEstimate {
 }
 
 export interface EstimateInput {
-  secondExplain?: boolean
-  lenses?: boolean
   level: StoredLevel
   incremental: boolean
   diffBytes: number
@@ -149,9 +145,9 @@ const runStage = (stage: Stage) => (RUN_STAGES as readonly string[]).includes(st
 const routed = (stage: Stage) => stage === 'explain' || stage === 'nearby'
 
 /** The stages a run with these skips will spend tokens in, in usage order. */
-export function stagesToEstimate(skip: EstimateInput['skip'], secondExplain = false, lenses = false): Stage[] {
+export function stagesToEstimate(skip: EstimateInput['skip']): Stage[] {
   const skipped = new Set(Array.isArray(skip) ? skip : Object.keys(skip))
-  return STAGES.filter((stage) => !skipped.has(stage) && (stage !== 'second-explain' || secondExplain) && (stage !== 'lenses' || lenses))
+  return STAGES.filter((stage) => !skipped.has(stage))
 }
 
 export function estimateReview(input: EstimateInput): ReviewEstimate {
@@ -159,7 +155,7 @@ export function estimateReview(input: EstimateInput): ReviewEstimate {
   const skipped = (Array.isArray(input.skip) ? input.skip : Object.keys(input.skip)).filter((stage) => runStage(stage as Stage))
   // Full and incremental reviews cost differently: never mix their samples.
   const comparable = stageHistory.filter((sample) => sample.level === level && sample.incremental === incremental)
-  const stages = stagesToEstimate(skipped, input.secondExplain, input.lenses).map((stage): StageEstimate => {
+  const stages = stagesToEstimate(skipped).map((stage): StageEstimate => {
     const candidates = comparable
       .filter((sample) => !runStage(stage) || (sample.done.includes(stage) && sample.rows.some((row) => row.stage === stage)))
       .filter((sample) => !routed(stage) || sample.explainInline === explainInline)

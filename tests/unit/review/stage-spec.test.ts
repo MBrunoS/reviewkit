@@ -4,7 +4,7 @@ import { STAGES } from '../../../scripts/review/runs'
 import { CATEGORIES, FINDING_FIELDS, FINDING_STAGES, RISKS } from '../../../scripts/review/findings'
 import { FINDING_PROSE_FIELDS, PROSE_FIELDS } from '../../../scripts/review/report'
 import { REMOVED_VERDICTS } from '../../../scripts/review/check-report'
-import { limitsFor, mergeSettings, secondExplainStage } from '../../../scripts/review/settings'
+import { mergeSettings } from '../../../scripts/review/settings'
 import { mergeConfig } from '../../../scripts/review/config'
 import { classifyPath, testPatterns } from '../../../scripts/review/paths'
 import { STANDARD_FREE_SEARCHES, stageSpec } from '../../../scripts/review/stage-spec'
@@ -61,75 +61,13 @@ it('keeps the Lite skill short', () => {
   expect(words).toBeLessThan(1500)
 })
 
-it('gives Ultra the Deep explainer and effort', () => {
-  const spec = stageSpec({ ...run, level: 'ultra' }, 'explain', 'codex', mergeSettings({}), root)
-  expect(spec.execution).toMatchObject({ mode: 'subagent', model: mergeSettings({}).models.codex.explainDeep, reasoningEffort: 'medium' })
-})
-
-it('restricts the focused lens pass and trivial skip to configured Ultra lenses', () => {
-  const settings = mergeSettings({ stages: { dataLens: true } })
-  const config = { schema: 1 as const, version: '0.2.0', host: 'codex' as const, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
-  const ultra = { ...run, level: 'ultra', config }
-  const lenses = stageSpec(ultra, 'lenses', 'codex', settings, root)
-  expect(lenses).toMatchObject({ lenses: ['Data'], execution: { mode: 'inline' } })
-  expect(lenses.inputs.map((input) => input.split('/').at(-1))).not.toContain('tests.diff')
-  const skip = (candidate: Run) => stageSpec(candidate, 'plan', 'codex', settings, root, true).instructions.find((line) => line.includes('--reason trivial'))
-  expect(skip(ultra)).toMatch(/\blenses\b/)
-  expect(skip({ ...ultra, level: 'deep' })).not.toMatch(/\blenses\b/)
-  expect(skip({ ...ultra, config: undefined })).not.toMatch(/\blenses\b/)
-})
-
-it('applies the pinned Ultra additions only at the stages that use them', () => {
-  const settings = mergeSettings({ stages: { higherLimits: true, fullCallChains: true, mediumRiskVariants: true, strongVerifier: true }, budget: { limits: { ultra: { probes: 7 } } } })
-  const config = { schema: 1 as const, version: '0.2.0', host: 'codex' as const, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models, budget: { limits: { ...settings.budget.limits, ...limitsFor(settings.budget, 'ultra', true) }, tokens: null, headless: 'skip-optional' as const } }
-  const ultra: Run = { ...run, level: 'ultra', config }
-  const spec = (stage: (typeof STAGES)[number], review = ultra) => stageSpec(review, stage, 'codex', mergeSettings({}), root)
-  expect(spec('explain')).toMatchObject({ ultra: { fullCallChains: true }, budget: { limits: { additionalFiles: 10 } } })
-  expect(spec('nearby').budget.limits).toEqual({ leads: 4 })
-  expect(spec('execute')).toMatchObject({ ultra: { mediumRiskVariants: true }, budget: { limits: { probes: 7 } } })
-  expect(spec('plan').ultra).toEqual({ mediumRiskVariants: true })
-  expect(spec('audit').ultra).toEqual({ mediumRiskVariants: true })
-  expect(spec('report').verification).toMatchObject({ allFindings: true, models: [settings.models.codex.verifyUltra], reasoningEffort: 'high' })
-  expect(spec('report', { ...ultra, mode: 'headless' }).verification).not.toHaveProperty('allFindings')
-  expect(spec('explain', { ...ultra, level: 'deep' })).not.toHaveProperty('ultra')
-})
-
-it('only gives the mutation check to audits of eligible Ultra runs', () => {
-  const settings = mergeSettings({ stages: { mutation: true } })
-  const config = { schema: 1 as const, version: '0.2.0', host: null, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
-  const ultra = { ...run, level: 'ultra', config }
-  for (const host of ['claude', 'codex'] as const) {
-    const audit = (candidate: Run) => stageSpec(candidate, 'audit', host, mergeSettings({}), root)
-    expect(audit(ultra).mutationCheck).toEqual({ run: true })
-    expect(audit({ ...ultra, config: undefined }).mutationCheck).toMatchObject({ run: false })
-    expect(audit({ ...ultra, mode: 'headless' }).mutationCheck).toMatchObject({ run: false, reason: expect.stringContaining('headless') })
-    expect(audit({ ...ultra, target: 'uncommitted-0123456789ab' }).mutationCheck).toMatchObject({ run: false, reason: expect.stringContaining('uncommitted') })
-    expect(audit({ ...ultra, level: 'deep' })).not.toHaveProperty('mutationCheck')
-    expect(stageSpec(ultra, 'plan', host, settings, root)).not.toHaveProperty('mutationCheck')
-  }
-})
-
-it('enables the second explainer only for Ultra with subagents and distinct models', () => {
-  const settings = mergeSettings({ stages: { secondExplain: true } })
-  const config = { schema: 1 as const, version: '0.2.0', host: 'claude' as const, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
-  const ultra = { ...run, level: 'ultra', config }
-  expect(secondExplainStage({ ...ultra, config: undefined })).toEqual({ run: false })
-  expect(secondExplainStage({ ...ultra, level: 'deep' })).toEqual({ run: false })
-  expect(secondExplainStage({ ...ultra, config: { ...config, subagents: false } })).toMatchObject({ run: false })
-  expect(secondExplainStage(ultra)).toEqual({ run: true })
-  expect(secondExplainStage({ ...ultra, mode: 'headless' })).toEqual({ run: true })
-  expect(secondExplainStage({ ...ultra, mode: 'headless' }, 'codex')).toMatchObject({ run: false, reason: expect.stringContaining('headless Codex') })
-  const overlapping = mergeSettings({ models: { claude: { explain: 'claude-opus-4-5' } } }).models
-  expect(secondExplainStage({ ...ultra, config: { ...config, models: overlapping } })).toMatchObject({ run: false, reason: expect.stringContaining('distinct') })
-})
-
-it('routes by level: Standard inline, Deep and Ultra in subagents, with the reason for each inline stage', () => {
+it('routes by level: Standard inline, Deep in subagents, with the reason for each inline stage', () => {
   for (const stage of ['explain', 'nearby'] as const) {
     for (const host of ['claude', 'codex'] as const) {
       const spec = (over: Partial<Run>, settings = mergeSettings({})) => stageSpec({ ...run, ...over }, stage, host, settings, root)
       expect(spec({ level: 'quick' }).execution.mode).toBe('inline')
       expect(spec({}).execution).toEqual({ mode: 'inline', model: 'inherit', reason: 'Standard runs explain inline, before plan' })
-      for (const level of ['deep', 'ultra']) {
+      for (const level of ['deep']) {
         expect(spec({ level }).execution.mode).toBe('subagent')
         expect(spec({ level }).execution).not.toHaveProperty('reason')
         expect(spec({ level }, mergeSettings({ subagents: false })).execution).toEqual({ mode: 'inline', model: 'inherit', reason: 'subagents are off in settings' })
@@ -253,7 +191,7 @@ it('targets Standard explanation at what signals flag, and says whether the para
   const explain = (over: Partial<Run>, settings = mergeSettings({})) => stageSpec({ ...run, ...over }, 'explain', 'claude', settings, root)
   expect(explain({})).toMatchObject({ explainScope: 'targeted', paraphrase: { blind: true } })
   expect(explain({}).instructions.join(' ')).toContain('explainScope is targeted (Standard)')
-  for (const level of ['deep', 'ultra']) {
+  for (const level of ['deep']) {
     expect(explain({ level }).explainScope).toBe('full')
     expect(explain({ level }).instructions.join(' ')).not.toContain('explainScope is targeted')
   }
@@ -308,7 +246,8 @@ it('gives the stages that record findings and prose their exact shapes, so none 
     expect(text).toMatch(/blob\/<40-character commit>/)
   }
   const report = skill('review-report')
-  for (const field of [...PROSE_FIELDS, ...FINDING_PROSE_FIELDS]) expect(report, field).toContain(`\`${field}\``)
+  // explainerDisagreements is read from old reviews only: nothing writes it now.
+  for (const field of [...PROSE_FIELDS, ...FINDING_PROSE_FIELDS].filter((f) => f !== 'explainerDisagreements')) expect(report, field).toContain(`\`${field}\``)
   for (const stage of FINDING_STAGES) expect(report, stage).toContain(`\`${stage}\``)
   for (const verdict of REMOVED_VERDICTS) expect(report, verdict).toContain(verdict)
   // The example parses and uses only fields the renderer knows.
@@ -322,7 +261,7 @@ it('gives the stages that record findings and prose their exact shapes, so none 
 })
 
 it('tells stages using the ledger to record their evidence in one batched call (#86)', () => {
-  for (const stage of SPEC_STAGES.filter((stage) => stage !== 'second-explain')) {
+  for (const stage of SPEC_STAGES) {
     const text = stageSpec(run, stage, 'claude', mergeSettings({}), root).instructions.join(' ')
     expect(text, stage).toContain(`pipe a JSON array of evidence objects, each with "stage": "${stage}"`)
     expect(text, stage).toContain('A refused item rejects the whole batch')
@@ -340,7 +279,7 @@ it('counts searches and listings toward the leads budget at Standard only (#86)'
     expect(text, stage).toContain('a search or listing past the diff and the context files (git grep, git ls-tree, Grep, Glob) is a lead, and counts toward budget.limits.leads')
     expect(text, stage).toContain(`The first ${STANDARD_FREE_SEARCHES} in this stage are free`)
     expect(text, stage).toContain(`under "## Needs Deep" in ${stage}.md`)
-    for (const level of ['deep', 'ultra', 'lite']) {
+    for (const level of ['deep', 'lite']) {
       expect(stageSpec({ ...run, level }, stage, 'claude', mergeSettings({}), root).instructions.join(' '), `${level} ${stage}`).not.toContain('Searches count at Standard')
     }
   }

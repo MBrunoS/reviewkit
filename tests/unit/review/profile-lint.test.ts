@@ -253,7 +253,7 @@ const ALLOWED: { file: string; rule: Rule; code: string; why: string }[] = [
   { file: 'scripts/review/depth.ts', rule: 'level literal', code: "set[0] === 'quick'", why: 'the level flags: --quick warns, and maps to Lite' },
   { file: 'scripts/review/depth.ts', rule: 'list of levels or purposes', code: 'LEVEL_FLAGS.filter((flag) => values[flag] === true)', why: 'the level flags given' },
   { file: 'scripts/review/depth.ts', rule: 'list of levels or purposes', code: "LEVEL_FLAGS.filter((f) => f !== 'quick')", why: 'the level flags --help names' },
-  { file: 'scripts/review/cli.ts', rule: 'map keyed by level or purpose', code: '{ lite: flag, standard: flag, deep: flag, ultra: flag, quick: flag }', why: 'the level flags parseArgs accepts' },
+  { file: 'scripts/review/cli.ts', rule: 'map keyed by level or purpose', code: '{ lite: flag, standard: flag, deep: flag, quick: flag }', why: 'the level flags parseArgs accepts' },
   // Decoding stored settings: `quick` keys from before Lite load as `lite`, and a settings file names only levels.
   { file: 'scripts/review/settings.ts', rule: 'level literal', code: "key !== 'quick'", why: 'settings files from before Lite' },
   { file: 'scripts/review/settings.ts', rule: 'level literal', code: "key === 'quick'", why: 'settings files from before Lite' },
@@ -265,7 +265,6 @@ const ALLOWED: { file: string; rule: Rule; code: string; why: string }[] = [
   { file: 'scripts/review/settings.ts', rule: 'map keyed by level or purpose', code: '{ additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } }', why: "the default per-level limits, which the user's settings override" },
   { file: 'scripts/review/stage-spec.ts', rule: 'indexed by level', code: 'settings.budget.tokens[run.level as BudgetLevel]', why: "the user's per-level token budget" },
   // Two levels compared: the level routing would have picked and the run's.
-  { file: 'scripts/review/auth-path.ts', rule: 'list of levels or purposes', code: 'CREDIT_PLANS.has(path.plan.toLowerCase())', why: "Claude's plan names (max, ultra, team), not a review level: which plans get monthly API credits (#161)" },
   { file: 'scripts/review/fast-approval.ts', rule: 'level compared', code: 'run.config.routing.automatic !== run.level', why: 'routed automatically to the level it runs at' },
   // Counting by level in stats: one bucket per level, not a decision.
   { file: 'scripts/review/lite-misses.ts', rule: 'indexed by level', code: 'counts[run.level as ReviewLevel]', why: 'stats count runs per level' },
@@ -332,7 +331,7 @@ describe('mutations: a branch brought back outside the profiles fails the check'
   }
 
   it.each([
-    ['a level compared to a literal', 'scripts/review/stage.ts', "run.level === 'ultra' ? { mutationCheck", 'profileOf(run).additions ? { mutationCheck'],
+    ['a level compared to a literal', 'scripts/review/stage.ts', "export const deep = (run: Run) => run.level === 'deep' ? 1 : 0"],
     ['a purpose compared to its value', 'scripts/review/run-lifecycle.ts', "run.config?.purpose !== 'testing') completeReview", 'countsAsReview(run)) completeReview'],
     ['a purpose compared to the constant', 'scripts/review/findings.ts', 'if (run.config?.purpose === TESTING_PURPOSE) throw', 'if (!profile.codeFindings) throw'],
     ['a stored level compared in history', 'scripts/review/lite-misses.ts', "newest.level !== 'lite'", '!levelTraits(newest.level).recordsCoverage'],
@@ -344,12 +343,12 @@ describe('mutations: a branch brought back outside the profiles fails the check'
     ['a switch on the level', 'scripts/review/revert-job.ts', "export function off(run: Run) { switch (run.level) { case 'lite': return 'no' } }"],
     ['a retired helper called again', 'scripts/review/stage-spec.ts', "deepWorkflow(run.level) ? 'explainDeep' : 'explain'", 'profile.explainer.role'],
     ['isTestingRun brought back', 'scripts/review/lifecycle.ts', 'if (isTestingRun(run)) return', 'if (!countsAsReview(run)) return'],
-    ['a helper given the run\'s level and a level\'s name', 'scripts/review/report.ts', "enabledLenses(run.level, 'ultra')", 'enabledLenses(run)'],
+    ['a helper given the run\'s level and a level\'s name', 'scripts/review/report.ts', "export const lensesOf = (run: Run) => enabledLenses(run.level, 'deep')"],
     ['a testing flag', 'scripts/review/stage.ts', 'export const status = (testing: boolean) => testing'],
     ['a testing flag in an object', 'scripts/review/report.ts', 'const options = { testing: profile.codeFindings === false }'],
     ['a purpose check in the TUI', 'scripts/tui/model.ts', "review.purpose === 'testing' ? 'cases' : 'findings'", 'reviewReportProfile(review).view.layout'],
     ['a level check in a TUI screen', 'scripts/tui/screens/RunPicker.tsx', "export const deep = (run: { level: string }) => run.level === 'deep'"],
-    ['a level as a template literal', 'scripts/review/estimate.ts', 'export const ultra = (level: string) => level === `ultra`'],
+    ['a level as a template literal', 'scripts/review/estimate.ts', 'export const deep = (level: string) => level === `deep`'],
     ['a level picked from the list of levels', 'scripts/review/stage.ts', 'export const deep = (run: Run) => run.level === LEVELS[2]'],
     ['a level held by a constant', 'scripts/review/stage.ts', "const DEEP = 'deep'\nexport const deep = (run: Run) => run.level === DEEP"],
     ['a level compared to a computed string', 'scripts/review/stage.ts', 'export const deep = (run: Run, d: string) => run.level === `${d}ep`'],

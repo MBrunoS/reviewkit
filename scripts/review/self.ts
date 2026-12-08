@@ -1,7 +1,6 @@
 /**
  * Running this CLI again in a child process: the TUI's doctor, start preview,
- * run commands and token measurement (scripts/tui), and the mutation check's
- * timed test runs (mutation-check.ts). The program is always
+ * run commands and token measurement (scripts/tui). The program is always
  * `process.execPath`; selfArgs gives what follows it.
  *
  * Under Node that is Node's flags and the CLI bundle, then the command. In an

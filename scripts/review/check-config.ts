@@ -57,7 +57,7 @@ export function validateShape(raw: unknown): string[] {
       errors.push(`${where} is not a valid regex: ${(e as Error).message}`)
     }
   }
-  const known = new Set(['$schema', 'paths', 'exclude', 'neverTrivial', 'trivialCheckbox', 'signals', 'mobileRoot', 'revert', 'mutation'])
+  const known = new Set(['$schema', 'paths', 'exclude', 'neverTrivial', 'trivialCheckbox', 'signals', 'mobileRoot', 'revert'])
   for (const k of Object.keys(c)) if (!known.has(k)) errors.push(`unknown field "${k}"`)
   if (c.paths !== undefined) {
     if (typeof c.paths !== 'object' || c.paths === null) errors.push('paths must be an object')
@@ -92,7 +92,7 @@ export function validateShape(raw: unknown): string[] {
       })
   }
   if (c.mobileRoot !== undefined && typeof c.mobileRoot !== 'string') errors.push('mobileRoot must be a string')
-  for (const kind of ['revert', 'mutation'] as const) {
+  for (const kind of ['revert'] as const) {
     const section = c[kind]
     if (section === undefined) continue
     if (typeof section !== 'object' || section === null || Array.isArray(section)) {
@@ -164,7 +164,7 @@ export function inspect(files: string[], cfg: ReviewConfig, raw: Record<string, 
     for (const s of raw.signals ?? [])
       if (s.unlessFiles && !files.some((f) => new RegExp(s.unlessFiles).test(f))) warnings.push(`signal "${s.title}": unlessFiles ${JSON.stringify(s.unlessFiles)} matches no file, so its note always shows`)
     if (raw.mobileRoot && !files.some((f) => f.startsWith(raw.mobileRoot))) warnings.push(`mobileRoot "${raw.mobileRoot}" has no files`)
-    for (const kind of ['revert', 'mutation'] as const) {
+    for (const kind of ['revert'] as const) {
       for (const v of raw[kind]?.runners ?? []) {
         if (v.config && !files.includes(v.config)) warnings.push(`${kind}.runners: ${v.config} does not exist`)
         if (!files.some((f) => new RegExp(v.match).test(f))) warnings.push(`${kind}.runners pattern ${JSON.stringify(v.match)} matches no file`)

@@ -112,7 +112,7 @@ function seed(db: Db): void {
   saveReviewRecord(db, lite.key, { markdown: '# Lite', review: { findings: [], verdict: { fastApproval: { outcome: 'closer-look', reasons: ['uncovered-change'] } } } } as never)
   usage(lite, 'lite', 1_000, 40_000)
   const escalation = start({
-    repo: repoA, pr: 1, head: sha('1'), level: 'standard', skip: { nearby: 'Standard: runs at Deep and Ultra' },
+    repo: repoA, pr: 1, head: sha('1'), level: 'standard', skip: { nearby: 'Standard: runs at Deep' },
     config: baseConfig({ routing: { source: 'override', automatic: 'lite', reason: '--standard override' }, escalates: { run: lite.id, head: sha('1'), covered: coverage } }),
   })
   const missed = addFinding(db, repoA, escalation.id, finding({ category: 'Blocker', risk: 'H', startLine: 5, endLine: 6 }))
@@ -126,7 +126,7 @@ function seed(db: Db): void {
   usage(qa1, 'standard', 1_000, 9)
   start({ repo: repoA, pr: 1, head: sha('2'), level: 'deep', skip: QA_SKIPS, config: baseConfig({ purpose: 'testing' }) })
 
-  // PR 2: Deep with findings, a newer QA run, then an incremental Ultra review on top of the Deep one.
+  // PR 2: Deep with findings, a newer QA run, then an incremental Deep review on top of the first one.
   const deep = start({ repo: repoA, pr: 2, head: sha('3'), level: 'deep', config: baseConfig() })
   const kept = addFinding(db, repoA, deep.id, finding({ rule: 'kept' }))
   const fixed = addFinding(db, repoA, deep.id, finding({ rule: 'fixed', category: 'Blocker', risk: 'H' }))
@@ -140,21 +140,18 @@ function seed(db: Db): void {
   const qa2 = start({ repo: repoA, pr: 2, head: sha('4'), level: 'deep', skip: QA_SKIPS, config: baseConfig({ purpose: 'testing' }) })
   finish(qa2)
   usage(qa2, 'deep', 8_000, 7)
-  const ultra = start({
-    repo: repoA, pr: 2, head: sha('5'), level: 'ultra', incremental: true, previous: deep.id,
-    config: baseConfig({ stages: { nearby: true, verifyFindings: true, revertCheck: true, execute: true, handoff: true, secondExplain: true, securityLens: true, mutation: true } }),
-  })
-  addFinding(db, repoA, ultra.id, { ...kept, quote: kept.quote })
-  addFinding(db, repoA, ultra.id, finding({ rule: 'new in ultra' }))
+  const again = start({ repo: repoA, pr: 2, head: sha('5'), level: 'deep', incremental: true, previous: deep.id, config: baseConfig() })
+  addFinding(db, repoA, again.id, { ...kept, quote: kept.quote })
+  addFinding(db, repoA, again.id, finding({ rule: 'new in the incremental review' }))
   void fixed
-  finish(ultra)
-  usage(ultra, 'ultra', 2_000, 2_000_000)
+  finish(again)
+  usage(again, 'deep', 2_000, 2_000_000)
 
   // PR 3: only QA runs finished, and an interactive code review and QA run left active on their reports.
   finish(start({ repo: repoA, pr: 3, head: sha('6'), level: 'standard', skip: QA_SKIPS, config: baseConfig({ purpose: 'testing' }) }))
   const qa3 = finish(start({ repo: repoA, pr: 3, head: sha('7'), level: 'deep', skip: QA_SKIPS, config: baseConfig({ purpose: 'testing' }) }))
   usage(qa3, 'deep', 3_000, 5)
-  advance(start({ repo: repoA, pr: 3, head: sha('8'), level: 'standard', skip: { nearby: 'Standard: runs at Deep and Ultra' }, config: baseConfig() }), 'audit')
+  advance(start({ repo: repoA, pr: 3, head: sha('8'), level: 'standard', skip: { nearby: 'Standard: runs at Deep' }, config: baseConfig() }), 'audit')
   advance(start({ repo: repoA, pr: 3, head: sha('9'), level: 'standard', skip: QA_SKIPS, config: baseConfig({ purpose: 'testing' }) }), 'execute')
 
   // PR 4: a Quick run from before settings were recorded, and a Deep review after it.
@@ -172,7 +169,7 @@ function seed(db: Db): void {
   finish(start({ repo: repoA, pr: local, target: 'local-cccccccccc', head: sha('c'), level: 'standard', skip: QA_SKIPS, config: baseConfig({ purpose: 'testing' }) }))
 
   // Repository B: a headless Standard review, and a QA run that is the PR's newest.
-  const headless = start({ repo: repoB, pr: 7, head: sha('d'), level: 'standard', mode: 'headless', skip: { nearby: 'Standard: runs at Deep and Ultra', execute: 'headless review does not run PR code', handoff: 'headless Phase A' }, config: baseConfig() })
+  const headless = start({ repo: repoB, pr: 7, head: sha('d'), level: 'standard', mode: 'headless', skip: { nearby: 'Standard: runs at Deep', execute: 'headless review does not run PR code', handoff: 'headless Phase A' }, config: baseConfig() })
   addFinding(db, repoB, headless.id, finding({ category: 'Blocker', risk: 'H' }))
   db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE key = ?').run(headless.key)
   finish(headless)
@@ -253,7 +250,7 @@ function queries(db: Db): Record<string, unknown> {
       perRun: Object.fromEntries(finished.map((run) => [run.id + (run.pr < 0 ? ` (${run.target})` : ` (PR ${run.pr})`), {
         ledger: ledger(db, run), baseline: baselineFindings(db, run), status: runStatus(db, run),
       }])),
-      estimates: Object.fromEntries(['lite', 'standard', 'deep', 'ultra', 'quick'].map((level) => [level, estimateReview({
+      estimates: Object.fromEntries(['lite', 'standard', 'deep', 'quick'].map((level) => [level, estimateReview({
         level: level as never, incremental: false, diffBytes: 5_000, explainInline: false, skip: {},
         history: usageHistory(db, repo), stageHistory: stageHistory(db, repo), now: new Date(NOW),
       })])),

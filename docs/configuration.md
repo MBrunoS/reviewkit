@@ -17,9 +17,7 @@ There are two layers, and no setting lives in both: **your settings** (personal)
   "subagents": true,
   "liteFastApproval": false,
   "stages": {
-    "nearby": true, "verifyFindings": true, "revertCheck": true, "mutation": false, "secondExplain": false,
-    "higherLimits": false, "fullCallChains": false, "mediumRiskVariants": false, "strongVerifier": false,
-    "securityLens": false, "dataLens": false, "migrationsLens": false, "execute": true, "handoff": true
+    "nearby": true, "verifyFindings": true, "revertCheck": true, "execute": true, "handoff": true
   }
 }
 ```
@@ -32,17 +30,10 @@ These are the defaults (`DEFAULT_SETTINGS` in `scripts/review/settings.ts`). `mo
 | `stages.nearby` | No search for pre-existing bugs |
 | `stages.verifyFindings` | Unproven findings aren't independently checked |
 | `stages.revertCheck` | No revert check |
-| `stages.mutation` | No diff-scoped mutation at Ultra (default off). Needs the revert check |
-| `stages.secondExplain` | No second Ultra explanation (default off). Needs subagents and different `explainDeep` and `explain` models |
-| `stages.higherLimits` | Normal limits at Ultra (default off). On: 10 files, 4 leads, 12 probes |
-| `stages.fullCallChains` | Normal explainer scope (default off). On: Ultra traces full call chains |
-| `stages.mediumRiskVariants` | Broken-condition variants for high-risk cases only (default off) |
-| `stages.strongVerifier` | Normal verifier (default off). On: Ultra uses `models.<host>.verifyUltra` |
-| `stages.securityLens`, `stages.dataLens`, `stages.migrationsLens` | No focused pass of that kind at Ultra (each default off) |
 | `stages.execute`, `stages.handoff` | No running-app probes, or no hand-off. Manual checks are still written |
 | `liteFastApproval` | No quick-approval line on auto-routed Lite reviews (default off) ([the header](the-report.md#the-header)) |
 
-- **Reviews at once on a plan:** `planReviews` (default 3, at least 1) is how many reviews ReviewKit may run at once on one host while that host bills your plan. At the limit, the TUI lists them and asks before starting another; it never refuses. Only reviews ReviewKit runs (`run drive`, `review --headless`) count, in every repository; an API key or a cloud provider has no limit ([Who pays for a review](../README.md#who-pays-for-a-review)).
+- **Reviews at once on a plan:** `planReviews` (default 3, at least 1) is how many reviews ReviewKit may run at once on one host while that host bills your plan. At the limit, the TUI lists them and asks before starting another; it never refuses. Only reviews ReviewKit runs (`run drive`) count, in every repository; an API key or a cloud provider has no limit ([Who pays for a review](../README.md#who-pays-for-a-review)).
 
 Plan, explain, audit and the report always run.
 
@@ -50,21 +41,20 @@ Plan, explain, audit and the report always run.
 - **Review records** live in a separate data folder ([The database](architecture.md#the-database)).
 - **Changing it:** ask `review settings`, edit the file, use `s` in `reviewkit ui` ([tui.md](tui.md#settings-and-doctor)), or pipe a patch into `reviewkit settings set --json`. A `null` value clears a setting.
 - **What's in force here:** `reviewkit settings` prints what a review here will run, and why each stage that's off is off.
-- **Models:** each host has five model settings. `inherit` uses the session's model for explain and nearby. Lite has no explainer and no verifier. Where each stage runs: [How it works](how-it-works.md#models-and-parallelism).
+- **Models:** each host has four model settings. `inherit` uses the session's model for explain and nearby. Lite has no explainer and no verifier. Where each stage runs: [How it works](how-it-works.md#models-and-parallelism).
 
   | Setting | Used for | Claude | Codex |
   | --- | --- | --- | --- |
-  | `explain` | Ultra's second explainer | `sonnet` | `gpt-6-luna` |
-  | `explainDeep` | The explainer at Deep and Ultra | `opus` | `gpt-6.1-sol` |
+  | `explain` | A candidate model for the finding verifier | `sonnet` | `gpt-6-luna` |
+  | `explainDeep` | The explainer at Deep | `opus` | `gpt-6.1-sol` |
   | `nearby` | The nearby search | `haiku` | `gpt-6-luna` |
   | `verify` | The finding verifier | `haiku` | `gpt-6-luna` |
-  | `verifyUltra` | Ultra's stronger verifier (`stages.strongVerifier`) | `sonnet` | `gpt-6.2-sol` |
 
 - **Rates:** `rates` is the absolute path of a rates file in the `compare --rates` format ([Compare review runs](review-comparison.md)). When set, `run start` adds an API-equivalent amount to its estimate. A file that doesn't parse is reported and ignored.
 
 ```bash
 printf '%s' '{"stages":{"verifyFindings":false}}' | reviewkit settings set --json
-printf '%s' '{"stages":{"secondExplain":true}}' | reviewkit settings set --json
+printf '%s' '{"stages":{"nearby":false}}' | reviewkit settings set --json
 printf '%s' '{"rates":"/home/me/reviewkit-rates.json"}' | reviewkit settings set --json
 ```
 
@@ -90,7 +80,7 @@ reviewkit cleanup --retention --dry-run
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `budget.tokens.lite` | 200000 | Soft input-token budget for a Lite review |
-| `budget.tokens.standard`, `.deep`, `.ultra` | unset | Soft input-token budget at that level. Unset: no budget, no mid-review measurement |
+| `budget.tokens.standard`, `.deep` | unset | Soft input-token budget at that level. Unset: no budget, no mid-review measurement |
 | `budget.limits.<level>` | `lite`: `{ "additionalFiles": 2 }`, `standard`: `{ "additionalFiles": 3, "leads": 1 }` | Per-level overrides of the limits below |
 | `budget.limits.additionalFiles` | 5 | Extra non-test files a stage may open |
 | `budget.limits.leads` | 2 | Leads investigated |
@@ -101,7 +91,7 @@ reviewkit cleanup --retention --dry-run
 | `budget.limits.callersChars` | 8000 | Characters of caller entries |
 | `budget.limits.callerCandidates` | 40 | Symbol/caller pairs, changed callers first |
 | `budget.limits.commentsChars` | 12000 | Characters of PR comments in `comments.md` |
-| `budget.headless` | `skip-optional` | When a headless review's budget runs out: `skip-optional` skips nearby and execute; `continue` records the overrun |
+| `budget.headless` | `skip-optional` | Only for headless runs left by an older ReviewKit, when their budget runs out: `skip-optional` skips nearby and execute; `continue` records the overrun |
 
 A limit of `0` means no optional work or context of that kind. Only Lite has a token budget by default: measure with `reviewkit compare` before setting one for another level.
 
@@ -145,7 +135,6 @@ Every field is optional. Regexes are JSON strings, so a backslash is written twi
 | `trivialCheckbox` | Regex for the [PR template](pr-template.md)'s "trivial change" box. `""` turns the trivial fast path off |
 | `mobileRoot` | The mobile app's folder (`"apps/mobile/"`). Turns on iOS/Android platform requirements |
 | `revert.runners` | Test runner overrides for the revert check ([Revert check runners](#revert-check-runners)) |
-| `mutation.runners` | Runner overrides for the mutation pass, same format |
 
 ### Revert check runners
 
