@@ -123,8 +123,9 @@ export function releaseHeadlessClaim(db: Db, key: number, session: string | unde
  * its lease and runs its agent sessions. Takes a run `run start` set up that
  * nobody works on, or one an earlier drive left interrupted (or whose lease
  * ran out). Records the host as the run's driver, which makes its sessions
- * unattended (`launched`), and skips execute and hand-off, which a launched
- * session can't do yet. An estimate waiting for confirmation is confirmed
+ * unattended (`launched`), and skips execute, which a launched session
+ * can't do yet. Its hand-off is left pending: `driveRun` records it once the
+ * report is done (`handOffDrive`, #185). An estimate waiting for confirmation is confirmed
  * only with `confirm`: the person running the command, or the TUI that
  * asked them. A run already under way in a person's own session is taken
  * only with `takeOver`.
@@ -172,12 +173,34 @@ export function claimDrive(db: Db, repo: number, id: string, host: Host, session
       waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL,
       disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`)
       .run(Date.now() + HEADLESS_LEASE_MS, session, JSON.stringify(config), run.key)
-    for (const stage of ['execute', 'handoff'] as const) {
-      if (stagesOf(db, run.key).find((row) => row.stage === stage)?.state === 'pending') {
-        stageStep(db, run.key, 'skip', stage, DRIVEN_NO_PR_CODE, { session })
-      }
+    if (stagesOf(db, run.key).find((row) => row.stage === 'execute')?.state === 'pending') {
+      stageStep(db, run.key, 'skip', 'execute', DRIVEN_NO_PR_CODE, { session })
     }
     return runByKey(db, run.key)!
+  })
+}
+
+/**
+ * Record a driven run's hand-off as begun and done, under the launcher's own
+ * claim, once its report is done (#185): no agent runs it. The report already
+ * wrote the manual checks and their `checklist.md` (or there are none), and
+ * the person records results in the TUI or with `reviewkit manual`. Changes
+ * nothing for a hand-off already done, skipped (by the plan or settings) or
+ * running, or a run with none. Throws `Refused` when the claim isn't this
+ * launcher's any more or the report isn't done.
+ */
+export function handOffDrive(db: Db, key: number, session: string): void {
+  transaction(db, () => {
+    const run = runByKey(db, key)
+    if (run?.state !== 'active' || run.headlessLeaseUntil === undefined || run.headlessLeaseUntil <= Date.now() || run.coordinatorSession !== session) {
+      throw new Refused(`run ${run?.id ?? key} lost its launcher's claim`)
+    }
+    const stages = stagesOf(db, key)
+    if (!stages.some((row) => row.stage === 'report' && row.state === 'done')) throw new Refused(`run ${run.id} ended without completing the report`)
+    const handoff = stages.find((row) => row.stage === 'handoff')
+    if (handoff?.state !== 'pending' && handoff?.state !== 'failed') return
+    stageStep(db, key, 'begin', 'handoff', undefined, { session })
+    stageStep(db, key, 'done', 'handoff', undefined, { session })
   })
 }
 

@@ -108,7 +108,7 @@ When a run you watched on Stages finishes, the review opens its report on the fi
 
 Shows what `reviewkit status <run>` would, live:
 
-- each stage's state (pending, running, done, skipped with reason, failed) and time;
+- each stage's state (pending, running, done, skipped with reason, failed) and time. In a run ReviewKit runs, the hand-off is done in seconds once the report is: its manual checks wait on the report's Manual checks tab;
 - where the run is, with setup and script time ([Where the time goes](review-comparison.md#where-the-time-goes));
 - input tokens from the host logs against the run's soft budget ([Budgets](budgets.md));
 - the [revert check](revert-check.md);

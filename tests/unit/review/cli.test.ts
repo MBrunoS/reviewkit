@@ -775,7 +775,7 @@ if [ -n "${'${REVIEWKIT_TEST_SUBMIT:-}'}" ]; then
   "$cli" submit "$run" report --attempt "$attempt" --host "${host}" > "$REVIEWKIT_TEST_SUBMIT"
 else
 "$cli" stage begin "$run" report
-printf '{"trivial":"Trivial: fixture"}\n' > report-prose.json
+if [ -n "${'${REVIEWKIT_TEST_PROSE:-}'}" ]; then cp "$REVIEWKIT_TEST_PROSE" report-prose.json; else printf '{"trivial":"Trivial: fixture"}\n' > report-prose.json; fi
 "$cli" report "$run"
 "$cli" stage done "$run" report
 fi
@@ -852,11 +852,38 @@ ${commands}
     expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '1', 'agent.log'))).toBe(true)
     const status = JSON.parse(run('status', '7-1', '--json').stdout)
     expect(status.runs).toEqual([expect.objectContaining({ run: '7-1', mode: 'interactive', finishedAt: expect.any(String), next: expect.objectContaining({ done: true }) })])
-    // A review, not an advisory draft: the person's own, with execute and hand-off left to them.
+    // A review, not an advisory draft: the person's own, with execute left to them. The launcher recorded the hand-off done (#185).
     expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ mode: 'interactive', phase: 'final' })
-    expect(JSON.parse(artifact('7-1', 'review.json')).coverage.skipped).toEqual(expect.arrayContaining([{ stage: 'handoff', reason: 'a review ReviewKit runs does not run PR code yet' }]))
+    const skipped = JSON.parse(artifact('7-1', 'review.json')).coverage.skipped as { stage: string }[]
+    expect(skipped.map(({ stage }) => stage)).toContain('execute')
+    expect(skipped.map(({ stage }) => stage)).not.toContain('handoff')
+    expect(status.runs[0].stages).toEqual(expect.arrayContaining([expect.objectContaining({ stage: 'handoff', state: 'done' })]))
     // Finished: nothing to drive again.
     expect(run('run', 'drive', '7-1').stderr).toContain('run 7-1 is finished: there is nothing to drive')
+  })
+
+  it('records the hand-off done after the report and ends with the manual checks waiting for you, as closeout says them (#185)', () => {
+    prepare('claude')
+    const check = {
+      id: 'M1', title: 'Offline retry', risk: 'H', kind: 'web', startingState: 'Signed in.', steps: ['Save offline'], expected: 'One task.',
+      breakCondition: { notApplicable: 'No other path.' },
+    }
+    env.REVIEWKIT_TEST_PROSE = join(repo, 'prose.json')
+    writeFileSync(env.REVIEWKIT_TEST_PROSE, JSON.stringify({ trivial: 'Trivial: fixture', manualChecks: [check] }))
+    expect(run('run', 'start', '7', '--standard', '--host', 'claude').status).toBe(0)
+    const result = run('run', 'drive', '7-1')
+    expect(result.status, result.stderr).toBe(0)
+    const waiting = 'Waiting for you: 1 manual check (M1). `reviewkit manual 7-1` does it; the run doesn\'t wait for them.'
+    expect(result.stdout.trim().split('\n')).toEqual(['run 7-1: finished (delivered)', expect.stringMatching(/report\.md$/), waiting])
+    // The same line closeout prints; the hand-off is done, with nothing left undone, and the checklist is the report's.
+    expect(run('closeout', '7-1').stdout).toContain(waiting)
+    const status = JSON.parse(run('status', '7-1', '--json').stdout).runs[0]
+    expect(status.stages.find((s: { stage: string }) => s.stage === 'handoff')).toMatchObject({ state: 'done' })
+    expect(JSON.parse(artifact('7-1', 'review.json')).coverage.skipped.map(({ stage }: { stage: string }) => stage)).not.toContain('handoff')
+    expect(artifact('7-1', 'checklist.md')).toContain('Offline retry')
+    // The person records the result on the finished run; nothing waits any more.
+    expect(run('manual', '7-1', 'M1', '--result', 'pass').status).toBe(0)
+    expect(run('closeout', '7-1').stdout).not.toContain('Waiting for you')
   })
 
   it('runs the revert check itself once the repository allowed it, with none of the secrets in its environment (#185)', () => {

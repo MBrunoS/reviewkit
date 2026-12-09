@@ -120,15 +120,23 @@ const quote = (path: string) => JSON.stringify(path)
 /** Why work never hands out finish (#158): no session closes a run out. */
 export const FINISH_HELD = 'finish is not a session\'s stage: delivery finishes the run, or `reviewkit run finish <run>` does'
 
+/** Why work never hands out a driven run's hand-off (#185): no agent runs it. */
+export const HANDOFF_HELD = 'a review ReviewKit runs has no hand-off session: its launcher records the hand-off once the report is done'
+
+/** Whether `run drive` runs this interactive run, and so records its hand-off itself (#185). */
+const driven = (run: Partial<Pick<Run, 'mode' | 'config'>>): boolean => run.mode === 'interactive' && run.config?.driver !== undefined
+
 /**
  * Where a run stands for claiming, from its stages. Pure. `claimable` are the
- * pending stages a plain claim takes; finish and failed stages are `held`.
+ * pending stages a plain claim takes; finish, a driven run's hand-off and
+ * failed stages are `held`.
  */
-export function standing(run: Pick<Run, 'state'>, stages: StageRow[]): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
+export function standing(run: Pick<Run, 'state'> & Partial<Pick<Run, 'mode' | 'config'>>, stages: StageRow[]): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
   const next = nextStages(run.state, stages)
   const row = (stage: Stage) => stages.find((s) => s.stage === stage)!
   const held: Held[] = next.ready.flatMap((stage): Held[] =>
     stage === 'finish' ? [{ stage, reason: FINISH_HELD }]
+      : stage === 'handoff' && driven(run) ? [{ stage, reason: HANDOFF_HELD }]
       : row(stage).state === 'failed' ? [{ stage, reason: `failed: ${row(stage).reason ?? 'no reason recorded'}. Claim it by name once the blocker is resolved` }]
       : [])
   const claimable = next.ready.filter((stage) => !held.some((h) => h.stage === stage))
@@ -248,6 +256,7 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     let spec: ReturnType<typeof buildSpec>
     try {
       if (stage === 'finish') throw new Refused(FINISH_HELD)
+      if (stage === 'handoff' && driven(run)) throw new Refused(HANDOFF_HELD)
       spec = prepare(db, repo, run, stage, host, false, ctx)
     } catch (error) {
       skip(stage, error)

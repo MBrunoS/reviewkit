@@ -16,12 +16,12 @@ Other stages describe what the diff does from the code alone and check the PR's 
 
 ## The draft and the finish
 
-- **Phase A** (`reviewkit run start <N>` then `reviewkit run drive <run>`, which the TUI starts for you) runs the stages and writes a draft `report.md` and `review.json`. The only PR code it runs is the [revert check](revert-check.md), once you allow it for the repository; no app, no hand-off.
+- **Phase A** (`reviewkit run start <N>` then `reviewkit run drive <run>`, which the TUI starts for you) runs the stages and writes a draft `report.md` and `review.json`. The only PR code it runs is the [revert check](revert-check.md), once you allow it for the repository; no app. After the report, the launcher records the hand-off done without an agent: the report's manual checks are your checklist, and `run drive` ends with how many wait for you.
 - **Finishing** writes the final report, records finding statuses and usage, and ends the run. Read the draft, then run `reviewkit run finish <run>` or press F in `reviewkit`. An unfinished draft is finished after `retention.unfinishedDays` by the next start or `reviewkit cleanup`. Manual checks, issue drafts and posting stay available on the finished run (`reviewkit manual`, `issue`, `post`).
 
 A run keeps everything in `.review/pr-<N>/runs/<seq>/`.
 
-A commit, range or uncommitted work starts from the [TUI's start wizard](tui.md#starting-a-review) or the command line: `reviewkit run start --commit <rev>` (or `--range`, `--uncommitted`), then `reviewkit run drive <run>` runs it to its report with your own Claude Code or Codex. The hand-off and QA mode don't run in such a session yet ([#161](https://github.com/MBrunoS/reviewkit/issues/161)).
+A commit, range or uncommitted work starts from the [TUI's start wizard](tui.md#starting-a-review) or the command line: `reviewkit run start --commit <rev>` (or `--range`, `--uncommitted`), then `reviewkit run drive <run>` runs it to its report with your own Claude Code or Codex. QA mode doesn't run in such a session yet ([#161](https://github.com/MBrunoS/reviewkit/issues/161)). Its hand-off is the report's manual checks: record results in the TUI with `m` or with `reviewkit manual`.
 
 ## Review depth and budget
 

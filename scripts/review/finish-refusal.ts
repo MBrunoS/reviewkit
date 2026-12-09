@@ -26,6 +26,17 @@ export function guardFinish(run: Run, _action: StageAction): void {
 }
 
 /**
+ * A driven run's hand-off is its launcher's to record (#185): a session
+ * `run drive` launched never begins, completes or fails it. Skips stay open, as
+ * pinned stages' do: the plan's trivial claim skips it with the rest. Throws `Refused`.
+ */
+export function guardHandoff(run: Run, action: StageAction): void {
+  if (action !== 'skip' && run.mode === 'interactive' && launched(run) && process.env.REVIEWKIT_HEADLESS_RUN === run.id) {
+    throw new Refused('the launcher records the hand-off once the report is done; submit the report and stop')
+  }
+}
+
+/**
  * Why `reviewkit run finish` would refuse this run, or undefined when it may
  * finish. Read-only, so the TUI can offer finish only when it would work, and
  * say why not otherwise. finishRun checks again under the write lock.
