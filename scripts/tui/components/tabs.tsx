@@ -4,7 +4,7 @@ import {
   disputed, guideEntries, lineOf, handoff, howTested, locationOf, locationText, SECTIONS, titleOf, GROUPS,
   type Mark, type Review, type ReviewFinding,
 } from '../model'
-import { mergedTitle, raisedText, resolvedText, runDate, runSeq, runState, waitsForYou, type MergedLike } from '../model'
+import { findingLines, mergedTitle, rangeText, raisedText, resolvedText, runDate, runSeq, runState, stillThereText, waitsForYou, type MergedLike } from '../model'
 import { C, CHECK_GLYPH, GLYPH, MUTED, OUTCOME_GLYPH, riskTone, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { runLevelText } from '../history'
 import type { RunActivity, RunSummary } from '../source'
@@ -18,16 +18,16 @@ export const markText = (mark: Mark | undefined): string =>
 const decisionText = (mark: Mark): string =>
   `${markText(mark)}${mark.reason ? ` (${mark.reason})` : ''}${mark.by ? ` · via ${mark.by.via} · ${runDate(mark.by.at)}` : ''}`
 
+/**
+ * A finding's details in reading order (findingLines): What, Why, Where, Fix,
+ * then Evidence on one line, cut with an ellipsis when it doesn't fit (`c`
+ * copies it whole); then how it was verified and your decision.
+ */
 function findingDetails(finding: ReviewFinding, mark: Mark | undefined): Detail[] {
-  const at = locationOf(finding)
-  const quote = 'quote' in finding && finding.quote ? `  "${finding.quote}"` : ''
   const verification = 'verification' in finding ? finding.verification : undefined
   return [
-    ...(at ? [{ label: 'Where', text: `${locationText(at)}${quote}` }] : []),
-    { label: 'Evidence', text: `(${finding.evidence.kind}) ${finding.evidence.text}` },
-    ...(finding.what ? [{ label: 'Check', text: finding.what }] : []),
-    ...(finding.reason ? [{ label: 'Why', text: finding.reason }] : []),
-    ...(finding.fix ? [{ label: 'Fix', text: finding.fix, color: TONE.good }] : []),
+    ...findingLines(finding).map(({ label, text }): Detail => (
+      label === 'Fix' ? { label, text, color: TONE.good } : label === 'Evidence' ? { label, text, oneLine: true } : { label, text })),
     ...(verification ? [{ label: 'Verified', text: `${verification.outcome}${verification.reason ? `: ${verification.reason}` : ''}` }] : []),
     ...(mark ? [{ label: 'Decision', text: decisionText(mark) }] : []),
   ]
@@ -168,16 +168,19 @@ export const mergedId = (finding: MergedLike): string => `${finding.track}:${fin
 /** What a merged finding says in full: its details from the run that last raised it (or its snapshot), then where it came from and where it stands. */
 export function mergedDetails(finding: MergedLike): Detail[] {
   const mark = mergedMark(finding)
+  const where = rangeText(finding)
   const own: Detail[] = finding.detail ? findingDetails(finding.detail, mark) : [
-    ...(finding.path ? [{ label: 'Where', text: `${finding.path}:${finding.startLine ?? 1}${finding.quote ? `  "${finding.quote}"` : ''}` }] : []),
-    ...(finding.evidence ? [{ label: 'Evidence', text: finding.evidence }] : []),
+    ...(where ? [{ label: 'Where', text: where }] : []),
+    ...(finding.evidence ? [{ label: 'Evidence', text: finding.evidence, oneLine: true }] : []),
     { label: 'Rule', text: finding.rule },
     ...(mark ? [{ label: 'Decision', text: decisionText(mark) }] : []),
   ]
+  const still = finding.status === 'resolved' ? undefined : stillThereText(finding)
   return [
     ...own,
-    { label: 'Raised', text: raisedText(finding) },
     ...(finding.status === 'resolved' ? [{ label: 'Resolved', text: resolvedText(finding), color: TONE.good }] : []),
+    // Only when an earlier run raised it and a later one still has it: muted, and never copied.
+    ...(still ? [{ label: '', text: still, muted: true }] : []),
   ]
 }
 
@@ -198,7 +201,7 @@ export function mergedSections(findings: MergedLike[], width: number, { sources 
     const at = detail ? locationOf(detail) : finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : undefined
     const title = mergedTitle(finding)
     const label = also && detail ? `${detail.category}: ${title}` : title
-    const source = resolved ? resolvedText(finding) : raisedText(finding, true)
+    const source = resolved ? resolvedText(finding) : raisedText(finding)
     return {
       id: mergedId(finding),
       title,

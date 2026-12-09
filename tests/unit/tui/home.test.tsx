@@ -8,6 +8,7 @@ import { COMMAND_REGISTRY } from '../../../scripts/review/cli'
 import { App, type Size } from '../../../scripts/tui/app'
 import { copyText, osc52, saveCopy, type ClipboardDeps } from '../../../scripts/tui/clipboard'
 import { filterCommands } from '../../../scripts/tui/components/Palette'
+import { finishedText, notificationText, notify, notifySequence } from '../../../scripts/tui/notify'
 import { navWidth } from '../../../scripts/tui/components/Shell'
 import { HOME_ACTIONS } from '../../../scripts/tui/screens/Home'
 import type { RunSummary } from '../../../scripts/tui/source'
@@ -213,6 +214,39 @@ describe('the clipboard', () => {
     const { value, calls } = deps({ env: { TERM: 'dumb' } })
     copyText('hi', 'x.md', value)
     expect(calls.written).toEqual([])
+  })
+})
+
+describe('telling the terminal a review finished', () => {
+  const told = (env: Record<string, string | undefined>, isTTY = true) => {
+    const written: string[] = []
+    notify(finishedText('PR #12'), { write: (s) => written.push(s), isTTY, env })
+    return written
+  }
+
+  it('rings the bell and sends OSC 9, or OSC 777 to a terminal that reads that instead', () => {
+    expect(told({})).toEqual(['\u0007\u001B]9;ReviewKit: review of PR #12 finished\u0007'])
+    expect(told({ VTE_VERSION: '7600' })).toEqual(['\u0007\u001B]777;notify;ReviewKit;ReviewKit: review of PR #12 finished\u0007'])
+    expect(told({ TERM: 'foot' })[0]).toContain('\u001B]777;notify;')
+  })
+
+  it('wraps the notification for tmux, and writes nothing off a terminal or to a dumb one', () => {
+    expect(told({ TMUX: '/tmp/tmux' })).toEqual(['\u0007\u001BPtmux;\u001B\u001B]9;ReviewKit: review of PR #12 finished\u0007\u001B\\'])
+    expect(told({}, false)).toEqual([])
+    // The Linux console parses no OSC: it would draw the text into the frame, so it gets the bell alone.
+    expect(told({ TERM: 'linux' })).toEqual(['\u0007'])
+    expect(told({ TERM: 'dumb' })).toEqual([])
+  })
+
+  it('keeps control characters out of the text, so it can\'t end the sequence or start another', () => {
+    const sequence = notifySequence('a\u0007b\u001B]52;c;eA==\u0007\u009Bc\nd', {})
+    expect(sequence).toBe('\u0007\u001B]9;a b ]52;c;eA== c d\u0007')
+    expect(notificationText('x'.repeat(300))).toHaveLength(200)
+    // Cut between characters, never inside a surrogate pair.
+    const emoji = notificationText('😀'.repeat(300))
+    expect(Array.from(emoji)).toHaveLength(200)
+    expect(emoji).toBe(`${'😀'.repeat(199)}…`)
+    expect(notifySequence('a;b', { VTE_VERSION: '1' })).toBe('\u0007\u001B]777;notify;ReviewKit;a,b\u0007')
   })
 })
 

@@ -1,6 +1,6 @@
 # Finding examples and caps
 
-For the stages that write the final, copyable findings: the report and Lite. The rules are in `categories.md`, "Write findings as comments a developer can copy"; these show them applied.
+For the stages that write the final, copyable findings: the report and Lite. The rules are in `categories.md`, "Write findings as comments a developer can copy"; these show them applied. **What happens** is the `what` you write, **Why …** the `reason`, **Fix** the `fix`, and **Evidence** the finding's own `evidence`: one or two plain sentences each, and none repeats another.
 
 Example Blocker (illustrative; replace the location with the verified GitHub link):
 
@@ -16,7 +16,7 @@ Example Should fix:
 
 ```markdown
 1. **[H] Verify that retrying task creation cannot create two tasks.**
-   **What happens:** A client can retry after losing the response. The tests do not show whether that second request creates a duplicate task.
+   **What happens:** A client that loses the response retries, and it is unknown whether that second request creates a second task.
    **Evidence:** The linked creation test sends the request only once, so it cannot detect duplicates caused by retries.
    **Why ask before approving:** Duplicate tasks could cause a worker to repeat a job. This is an unverified risk, not a reproduced defect.
    **Fix:** Send the same request twice in an integration test and assert that only one task exists.

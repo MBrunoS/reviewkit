@@ -1,28 +1,5 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`run progress at 60×20 > adds the report's tabs once the run finishes, stays on Stages, and opens Findings with 1 > 60x20 finished 1`] = `
-"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
-  Findings 5   Reading guide 8   Runs 1   Stages 5/8
-  ────────────────────────────────────────━━━━━━━━━━──────
-  ✓ Finished in 2m 05s
-  Tokens  ~850k input tokens · no token budget
-
-  Revert  not run · no result in the workspace
-
-
-  › ✓ Plan        30s
-    ✓ Explain     30s
-    ✓ Audit       30s
-    - Execute          off
-    - Nearby           Standard: runs at Deep
-    ✓ Report      30s
-    - Handoff          off
-    ✓ Finish       5s
-
-
- DONE  ↑/↓ move · ←/→ tabs · r history · ? help · q quit"
-`;
-
 exports[`run progress at 60×20 > draws each stage state: pending, running, done, skipped with its reason, and failed > 60x20 auditing 1`] = `
 "◆ reviewkit  review  ›  PR #7 · standard
   Runs 1   Stages 2/8
@@ -92,6 +69,29 @@ exports[`run progress at 60×20 > draws each stage state: pending, running, done
  LIVE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit"
 `;
 
+exports[`run progress at 60×20 > opens the report on Findings once the run you watch finishes, and tells the terminal once > 60x20 finished 1`] = `
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks
+  Findings 5   Reading guide 8   Runs 1   Stages
+  ━━━━━━━━━━──────────────────────────────────────────────
+  ✗ Request changes · 1 blocker · 2 should fix
+    2 also noted · risk H
+
+  ● Blockers 1
+  › ▸  H  Tenant check is skipped on the retry path
+
+  ● Should fix 2
+    ▸  H  A retry can save twice
+    ▸  M  Timeout error is swallowed
+
+  ● Also noted 2
+    ▸  L  Test improvement: The retry test never times ou…
+    ▸  L  Follow-up: Retry log line has no request id
+
+
+
+ BROWSE  d dismiss · c copy · ? help · q quit            1/5"
+`;
+
 exports[`run progress at 60×20 > shows a budget checkpoint read-only, with the commands that answer it > 60x20 checkpoint 1`] = `
 "◆ reviewkit  review  ›  PR #7 · deep
   Runs 1   Stages 3/8
@@ -113,39 +113,6 @@ exports[`run progress at 60×20 > shows a budget checkpoint read-only, with the 
     · Execute          ready to begin
     · Nearby           after execute
  LIVE  ↑/↓ move · ←/→ tabs · c copy · ? help · q quit"
-`;
-
-exports[`run progress at 100×30 > adds the report's tabs once the run finishes, stays on Stages, and opens Findings with 1 > 100x30 finished 1`] = `
-"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
-  ⌂ │  Findings 5   Reading guide 8   Runs 1   Stages 5/8
-▌ ▤ │  ────────────────────────────────────────━━━━━━━━━━─────────────────────────────────────────
-  ↺ │  ✓ Finished in 2m 05s
-  ∑ │  Tokens  ~850k input tokens · no token budget
-  ⚙ │
-    │  Revert  not run · no result in the workspace
-    │
-    │
-    │  › ✓ Plan    done        30s
-    │    ✓ Explain done        30s
-    │    ✓ Audit   done        30s
-    │    - Execute skipped                   off
-    │    - Nearby  skipped                   Standard: runs at Deep
-    │    ✓ Report  done        30s
-    │    - Handoff skipped                   off
-    │    ✓ Finish  done         5s
-    │
-    │
-    │
-    │
-    │  Plan                                                                                   done
-    │  ───────────────────────────────────────────────────────────────────────────────────────────
-    │  State     ✓ done
-    │  Started   10:00:00 · ended 10:00:30
-    │  Took      30s
-    │  Tokens    none attributed to this stage in the host logs
-    │
-    │
- DONE  ↑/↓ move · ←/→ tabs · r history · esc sidebar · ? help · q quit"
 `;
 
 exports[`run progress at 100×30 > draws each stage state: pending, running, done, skipped with its reason, and failed > 100x30 auditing 1`] = `
@@ -245,6 +212,39 @@ exports[`run progress at 100×30 > draws each stage state: pending, running, don
     │
     │
  LIVE  ↑/↓ move · ←/→ tabs · c copy · x cancel · ? help · q quit"
+`;
+
+exports[`run progress at 100×30 > opens the report on Findings once the run you watch finishes, and tells the terminal once > 100x30 finished 1`] = `
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                    ✗ Request changes   risk H
+  ⌂ │  Findings 5   Reading guide 8   Runs 1   Stages
+▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
+  ↺ │  ● Blockers 1
+  ∑ │  ›  H  Tenant check is skipped on the retry path  src/api/tasks.ts:41
+  ⚙ │
+    │  ● Should fix 2
+    │     H  A retry can save twice  src/task.ts:12
+    │     M  Timeout error is swallowed  src/task.ts:30
+    │
+    │  ● Also noted 2
+    │     L  Test improvement: The retry test never times out twice  tests/task.test.ts:18
+    │     L  Follow-up: Retry log line has no request id  src/log.ts:7
+    │
+    │
+    │
+    │
+    │
+    │  Tenant check is skipped on the retry path
+    │  ───────────────────────────────────────────────────────────────────────────────────────────
+    │  What     Save again after a timeout.
+    │  Why      The reviewer must verify deduplication.
+    │  Where    src/api/tasks.ts:41
+    │  Fix      Call assertTenant() before the retry branch, and add a test with two tenants.
+    │  Evidence Reproduced: tenant B read tenant A task after a forced timeout (pnpm vitest run t…
+    │
+    │
+    │
+    │
+ BROWSE  d dismiss · c copy · f file issue · p post · ? help · q quit                            1/5"
 `;
 
 exports[`run progress at 100×30 > shows a budget checkpoint read-only, with the commands that answer it > 100x30 checkpoint 1`] = `

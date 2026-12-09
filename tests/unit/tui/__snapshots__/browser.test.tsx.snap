@@ -170,14 +170,14 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
 
   ● Should fix 2
   › ▾  H  A retry can save twice
-      Where    src/task.ts:12 "save(task)"
-      Evidence (claim) Two retries may save two tasks.
-      Check    Save again after a timeout.
+      What     Save again after a timeout.
       Why      The reviewer must verify deduplication.
+      Where    src/task.ts:12
       Fix      Deduplicate requests with a stable key.
-      Raised   run 1 · aaaaaaa
+      Evidence Two retries may save two tasks. (claim)
     ▸  M  Timeout error is swallowed
 
+  ● Also noted 2
  BROWSE  d dismiss · c copy · ? help · q quit            2/5"
 `;
 
@@ -300,6 +300,8 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
 "◆ reviewkit  review  ›  PR #7 · standard · Save tasks
   Findings 5   Reading guide 8   Runs 1   Stages
   ━━━━━━━━━━──────────────────────────────────────────────
+  ✗ Request changes · 1 blocker · 2 should fix
+    2 also noted · risk H
 
   ● Blockers 1
     ▸  H  Tenant check is skipped on the retry path
@@ -307,15 +309,13 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
   ● Should fix 2
     ▸  H  A retry can save twice
   › ▾  M  Timeout error is swallowed
-      Where    src/task.ts:30 "catch {}"
-      Evidence (claim) catch {} drops the TimeoutError, so
-               a second timeout reports success to the
-               caller.
-      Check    Save again after a timeout.
+      What     Save again after a timeout.
       Why      The reviewer must verify deduplication.
+      Where    src/task.ts:30
       Fix      Rethrow after the second attempt and return
                504.
-      Raised   run 1 · aaaaaaa
+      Evidence catch {} drops the TimeoutError, so a seco…
+
  BROWSE  d dismiss · c copy · ? help · q quit            3/5"
 `;
 
@@ -472,12 +472,12 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │
     │  A retry can save twice
     │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    │  Where    src/task.ts:12 "save(task)"
-    │  Evidence (claim) Two retries may save two tasks.
-    │  Check    Save again after a timeout.
+    │  What     Save again after a timeout.
     │  Why      The reviewer must verify deduplication.
+    │  Where    src/task.ts:12
     │  Fix      Deduplicate requests with a stable key.
-    │  Raised   run 1 · aaaaaaa
+    │  Evidence Two retries may save two tasks. (claim)
+    │
     │
     │
     │
@@ -505,13 +505,13 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │
     │  Tenant check is skipped on the retry path
     │  ───────────────────────────────────────────────────────────────────────────────────────────
-    │  Where    src/api/tasks.ts:41 "if (timedOut) return save(task)"
-    │  Evidence (proof) Reproduced: tenant B read tenant A task after a forced timeout (pnpm
-    │           vitest run tests/tenant.test.ts).
-    │  Check    Save again after a timeout.
+    │  What     Save again after a timeout.
     │  Why      The reviewer must verify deduplication.
+    │  Where    src/api/tasks.ts:41
     │  Fix      Call assertTenant() before the retry branch, and add a test with two tenants.
-    │  Raised   run 1 · aaaaaaa
+    │  Evidence Reproduced: tenant B read tenant A task after a forced timeout (pnpm vitest run t…
+    │
+    │
     │
     │
  BROWSE  d dismiss · c copy · f file issue · p post · ? help · q quit                            1/1"
@@ -637,13 +637,13 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │
     │  Tenant check is skipped on the retry path
     │  ───────────────────────────────────────────────────────────────────────────────────────────
-    │  Where    src/api/tasks.ts:41 "if (timedOut) return save(task)"
-    │  Evidence (proof) Reproduced: tenant B read tenant A task after a forced timeout (pnpm
-    │           vitest run tests/tenant.test.ts).
-    │  Check    Save again after a timeout.
+    │  What     Save again after a timeout.
     │  Why      The reviewer must verify deduplication.
+    │  Where    src/api/tasks.ts:41
     │  Fix      Call assertTenant() before the retry branch, and add a test with two tenants.
-    │  Raised   run 1 · aaaaaaa
+    │  Evidence Reproduced: tenant B read tenant A task after a forced timeout (pnpm vitest run t…
+    │
+    │
     │
     │
  BROWSE  d dismiss · c copy · f file issue · p post · ? help · q quit                            1/5"
@@ -670,12 +670,12 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │
     │  A retry can save twice
     │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-    │  Where    src/task.ts:12 "save(task)"
-    │  Evidence (claim) Two retries may save two tasks.
-    │  Check    Save again after a timeout.
+    │  What     Save again after a timeout.
     │  Why      The reviewer must verify deduplication.
+    │  Where    src/task.ts:12
     │  Fix      Deduplicate requests with a stable key.
-    │  Raised   run 1 · aaaaaaa
+    │  Evidence Two retries may save two tasks. (claim)
+    │
     │
     │
     │
