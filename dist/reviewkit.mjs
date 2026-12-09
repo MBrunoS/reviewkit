@@ -10385,7 +10385,7 @@ function runDetails(db, run3, stages) {
     finishedAt: run3.finishedAt
   };
 }
-var toRun, launched, leaseExpired, sha256, workspaceFrom;
+var toRun, launched, launcherHandoff, HANDOFF_HELD, leaseExpired, sha256, workspaceFrom;
 var init_run_records = __esm({
   "scripts/review/run-records.ts"() {
     "use strict";
@@ -10425,6 +10425,8 @@ var init_run_records = __esm({
       workspace: workspaceOf(r2.target ?? prKey(r2.pr), r2.seq)
     });
     launched = (run3) => run3.mode === "headless" || run3.config?.driver !== void 0;
+    launcherHandoff = (run3) => run3.mode === "interactive" && run3.config?.driver !== void 0;
+    HANDOFF_HELD = "a review ReviewKit runs has no hand-off session: its launcher records the hand-off once the report is done";
     leaseExpired = (run3) => run3.headlessLeaseUntil !== void 0 && run3.headlessLeaseUntil <= Date.now();
     sha256 = (path2) => createHash2("sha256").update(readFileSync4(path2)).digest("hex");
     workspaceFrom = (run3, root) => run3.root === root ? run3.workspace : join6(run3.root, run3.workspace);
@@ -10804,8 +10806,9 @@ function handOffDrive(db, key, session) {
     if (!stages.some((row) => row.stage === "report" && row.state === "done")) throw new Refused(`run ${run3.id} ended without completing the report`);
     const handoff = stages.find((row) => row.stage === "handoff");
     if (handoff?.state !== "pending" && handoff?.state !== "failed") return;
-    stageStep(db, key, "begin", "handoff", void 0, { session });
-    stageStep(db, key, "done", "handoff", void 0, { session });
+    const at3 = stages.find((row) => row.stage === "report")?.endedAt ?? void 0;
+    stageStep(db, key, "begin", "handoff", void 0, { session, ...at3 ? { at: at3 } : {} });
+    stageStep(db, key, "done", "handoff", void 0, { session, ...at3 ? { at: at3 } : {} });
   });
 }
 function releaseDrive(db, key, session) {
@@ -11032,13 +11035,14 @@ function checkStep(db, key, action, stage, { session, attempt } = {}) {
   }
   return { run: run3, stages };
 }
-function stageStep(db, key, action, stage, reason, { beforeDone, model, session, attempt, claimedBy, bound, inlineReason } = {}) {
+function stageStep(db, key, action, stage, reason, { beforeDone, model, session, attempt, claimedBy, bound, inlineReason, at: stamp } = {}) {
   return transaction(db, () => {
     const { run: run3, stages } = checkStep(db, key, action, stage, { session, attempt });
     if (action === "skip" && stages.find((s) => s.stage === stage).state === "skipped") return run3;
     if (action === "done") beforeDone?.(run3);
     const state = AFTER[action];
-    const at3 = now();
+    const current = now();
+    const at3 = stamp !== void 0 && stamp < current ? stamp : current;
     const begin = action === "begin";
     const attemptId = begin ? attempt ?? randomUUID() : null;
     db.prepare(
@@ -12443,10 +12447,10 @@ function guardFinish(run3, _action) {
     throw new Refused(`a launched session stops after the report; \`reviewkit run finish ${run3.id}\` finishes the ${run3.mode === "headless" ? "draft" : "review"}`);
   }
 }
-function guardHandoff(run3, action) {
-  if (action !== "skip" && run3.mode === "interactive" && launched(run3) && process.env.REVIEWKIT_HEADLESS_RUN === run3.id) {
-    throw new Refused("the launcher records the hand-off once the report is done; submit the report and stop");
-  }
+function guardHandoff(db, run3, action) {
+  if (!launcherHandoff(run3)) return;
+  if (action === "skip" && !reportDone(db, run3.key)) return;
+  throw new Refused(`${HANDOFF_HELD}; submit the report and stop`);
 }
 function finishRefusal(db, run3) {
   return deliveryBlocker(db, run3);
@@ -20559,7 +20563,7 @@ function main13({ positionals, values: values2 }) {
   }
   if (stages.includes("handoff")) {
     try {
-      guardHandoff(run3, action);
+      guardHandoff(db, run3, action);
     } catch (error) {
       refuse(error.message);
     }
@@ -21902,7 +21906,7 @@ import { join as join31 } from "node:path";
 function standing(run3, stages) {
   const next2 = nextStages(run3.state, stages);
   const row = (stage) => stages.find((s) => s.stage === stage);
-  const held = next2.ready.flatMap((stage) => stage === "finish" ? [{ stage, reason: FINISH_HELD }] : stage === "handoff" && driven(run3) ? [{ stage, reason: HANDOFF_HELD }] : row(stage).state === "failed" ? [{ stage, reason: `failed: ${row(stage).reason ?? "no reason recorded"}. Claim it by name once the blocker is resolved` }] : []);
+  const held = next2.ready.flatMap((stage) => stage === "finish" ? [{ stage, reason: FINISH_HELD }] : stage === "handoff" && launcherHandoff(run3) ? [{ stage, reason: HANDOFF_HELD }] : row(stage).state === "failed" ? [{ stage, reason: `failed: ${row(stage).reason ?? "no reason recorded"}. Claim it by name once the blocker is resolved` }] : []);
   const claimable = next2.ready.filter((stage) => !held.some((h2) => h2.stage === stage));
   const status2 = run3.state !== "active" ? run3.state : next2.done ? "done" : claimable.length ? "available" : next2.running.length ? "running" : held.length ? "held" : "done";
   return { status: status2, ready: next2.ready, running: next2.running, claimable, held };
@@ -21991,7 +21995,7 @@ function claim(db, repo, _root, id, options) {
     let spec2;
     try {
       if (stage === "finish") throw new Refused(FINISH_HELD);
-      if (stage === "handoff" && driven(run3)) throw new Refused(HANDOFF_HELD);
+      if (stage === "handoff" && launcherHandoff(run3)) throw new Refused(HANDOFF_HELD);
       spec2 = prepare(db, repo, run3, stage, host, false, ctx);
     } catch (error) {
       skip(stage, error);
@@ -22031,7 +22035,7 @@ function selectStage(db, repo, id, { host, session, wanted, taken = /* @__PURE__
         result: {
           ...base,
           status: status2,
-          message: status2 === "running" ? `wait for ${where.running.join(", ")}` : status2 === "held" ? "every ready stage needs claiming by name: see held" : "every stage is settled"
+          message: status2 === "running" ? `wait for ${where.running.join(", ")}` : status2 === "held" && where.held.some((h2) => h2.reason === HANDOFF_HELD) ? `${HANDOFF_HELD}; nothing is left for a session` : status2 === "held" ? "every ready stage needs claiming by name: see held" : "every stage is settled"
         }
       };
     }
@@ -22271,7 +22275,7 @@ function submit({ positionals, values: values2 }) {
     db.close();
   }
 }
-var quote2, FINISH_HELD, HANDOFF_HELD, driven, sessionOf, SUBAGENT_STAGES, LAUNCHING;
+var quote2, FINISH_HELD, sessionOf, SUBAGENT_STAGES, LAUNCHING;
 var init_work = __esm({
   "scripts/review/work.ts"() {
     "use strict";
@@ -22296,8 +22300,6 @@ var init_work = __esm({
     init_timings();
     quote2 = (path2) => JSON.stringify(path2);
     FINISH_HELD = "finish is not a session's stage: delivery finishes the run, or `reviewkit run finish <run>` does";
-    HANDOFF_HELD = "a review ReviewKit runs has no hand-off session: its launcher records the hand-off once the report is done";
-    driven = (run3) => run3.mode === "interactive" && run3.config?.driver !== void 0;
     sessionOf = () => sessionArg();
     SUBAGENT_STAGES = ["explain", "nearby"];
     LAUNCHING = ["claimed", "available", "running", "held"];
@@ -22851,9 +22853,9 @@ async function drive({ positionals, values: values2 }) {
       const result = await driveRun(db, repo, database, id, host, signal, { confirm: values2.confirm === true, takeOver: values2["take-over"] === true });
       const said = result.status === "waiting" ? "delivered, waiting for you" : result.status === "budget" ? "budget spent, waiting for your decision" : result.status;
       const then = result.status === "budget" ? `Raise it with \`reviewkit budget ${id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${id} --finish\`; then \`reviewkit run drive ${id}\` runs it on. In the TUI, R asks.` : result.report;
-      const after = result.status === "budget" || values2.json ? void 0 : getRun(db, repo, id);
+      const after = result.status === "budget" ? void 0 : getRun(db, repo, id);
       const waiting = after && waitingLineOf(db, after);
-      console.log(values2.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ""}`, then, ...waiting ? [waiting] : []].join("\n"));
+      console.log(values2.json ? JSON.stringify({ ...result, ...waiting ? { waiting } : {} }) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ""}`, then, ...waiting ? [waiting] : []].join("\n"));
     } catch (error) {
       if (error instanceof Refused) throw new Error(`reviewkit run drive refused: ${error.message}`);
       throw new Error(`reviewkit run drive: ${error.message}

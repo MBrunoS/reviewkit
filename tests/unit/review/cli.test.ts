@@ -845,6 +845,8 @@ ${commands}
     const result = run('run', 'drive', '7-1', '--json')
     expect(result.status, result.stderr).toBe(0)
     expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', status: 'finished', report: expect.stringMatching(/report\.md$/) })
+    // No manual check waits: nothing to say.
+    expect(JSON.parse(result.stdout)).not.toHaveProperty('waiting')
     // One session per Standard stage, each pinned, as a headless launch; the agent bound this checkout's CLI.
     expect(stagesLaunched()).toEqual(['explain,plan', 'audit', 'report'])
     expect(cliBindings()).toEqual([env.REVIEWKIT_TEST_CLI])
@@ -862,7 +864,7 @@ ${commands}
     expect(run('run', 'drive', '7-1').stderr).toContain('run 7-1 is finished: there is nothing to drive')
   })
 
-  it('records the hand-off done after the report and ends with the manual checks waiting for you, as closeout says them (#185)', () => {
+  it.each([false, true])('records the hand-off done after the report and ends with the manual checks waiting for you, as closeout says them (json: %s, #185)', (json) => {
     prepare('claude')
     const check = {
       id: 'M1', title: 'Offline retry', risk: 'H', kind: 'web', startingState: 'Signed in.', steps: ['Save offline'], expected: 'One task.',
@@ -871,10 +873,11 @@ ${commands}
     env.REVIEWKIT_TEST_PROSE = join(repo, 'prose.json')
     writeFileSync(env.REVIEWKIT_TEST_PROSE, JSON.stringify({ trivial: 'Trivial: fixture', manualChecks: [check] }))
     expect(run('run', 'start', '7', '--standard', '--host', 'claude').status).toBe(0)
-    const result = run('run', 'drive', '7-1')
+    const result = run('run', 'drive', '7-1', ...(json ? ['--json'] : []))
     expect(result.status, result.stderr).toBe(0)
     const waiting = 'Waiting for you: 1 manual check (M1). `reviewkit manual 7-1` does it; the run doesn\'t wait for them.'
-    expect(result.stdout.trim().split('\n')).toEqual(['run 7-1: finished (delivered)', expect.stringMatching(/report\.md$/), waiting])
+    if (json) expect(JSON.parse(result.stdout)).toMatchObject({ run: '7-1', status: 'finished', waiting })
+    else expect(result.stdout.trim().split('\n')).toEqual(['run 7-1: finished (delivered)', expect.stringMatching(/report\.md$/), waiting])
     // The same line closeout prints; the hand-off is done, with nothing left undone, and the checklist is the report's.
     expect(run('closeout', '7-1').stdout).toContain(waiting)
     const status = JSON.parse(run('status', '7-1', '--json').stdout).runs[0]
@@ -884,6 +887,38 @@ ${commands}
     // The person records the result on the finished run; nothing waits any more.
     expect(run('manual', '7-1', 'M1', '--result', 'pass').status).toBe(0)
     expect(run('closeout', '7-1').stdout).not.toContain('Waiting for you')
+  })
+
+  it("refuses a driven run's hand-off to work and to stage, in its launched session or not, and lets the person's own review keep it (#185)", () => {
+    const config = { schema: 1, version: 'test', host: 'claude', diffBytes: 10, subagents: true, stages: { ...DEFAULT_SETTINGS.stages }, models: DEFAULT_SETTINGS.models }
+    const driven = seed({ config: { ...config, driver: 'claude' } as never, skip: { execute: 'off', nearby: 'off' } })
+    const own = seed({ pr: 8, config: config as never, skip: { execute: 'off', nearby: 'off' } })
+    for (const r of [driven, own]) writeFileSync(join(repo, r.workspace, 'meta.json'), JSON.stringify({ run: r.id, head: 'h', base: 'b', diffBytes: 10 }))
+    const { db } = openState()
+    try {
+      for (const r of [driven, own]) {
+        for (const stage of ['plan', 'explain', 'audit', 'report'] as const) {
+          stageStep(db, r.key, 'begin', stage)
+          stageStep(db, r.key, 'done', stage)
+        }
+      }
+    } finally { db.close() }
+    // Inside the session `run drive` launched for it.
+    env.REVIEWKIT_HEADLESS_RUN = driven.id
+    const begin = run('stage', 'begin', driven.id, 'handoff')
+    expect(begin.status).toBe(1)
+    expect(begin.stderr).toContain('its launcher records the hand-off once the report is done; submit the report and stop')
+    // After the report, not even a skip.
+    expect(run('stage', 'skip', driven.id, 'handoff', '--reason', 'trivial').stderr).toContain('its launcher records the hand-off')
+    delete env.REVIEWKIT_HEADLESS_RUN
+    const work = run('work', driven.id, '--host', 'claude', '--stage', 'handoff')
+    expect(work.status).toBe(1)
+    expect(work.stderr).toContain('a review ReviewKit runs has no hand-off session')
+    // A plain claim says why nothing is left, not to claim it by name.
+    const plain = JSON.parse(run('work', driven.id, '--host', 'claude').stdout)
+    expect(plain).toMatchObject({ status: 'held', message: expect.stringContaining('its launcher records the hand-off once the report is done; nothing is left for a session') })
+    // The person's own review hands its hand-off out as before.
+    expect(JSON.parse(run('work', own.id, '--host', 'claude', '--stage', 'handoff').stdout)).toMatchObject({ status: 'claimed', began: 'handoff' })
   })
 
   it('runs the revert check itself once the repository allowed it, with none of the secrets in its environment (#185)', () => {

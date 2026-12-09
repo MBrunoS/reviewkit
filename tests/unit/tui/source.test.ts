@@ -462,6 +462,9 @@ describe('a driven run the launcher handed off, as the source reads it (#185)', 
       releaseDrive(again, run.key, 'drive-1')
       const handoff = again.prepare("SELECT state, ended_at FROM stages WHERE run = ? AND stage = 'handoff'").get(run.key) as { state: string; ended_at: string }
       expect(handoff.state).toBe('done')
+      // An instant at the report's end: the delivery is the report's.
+      const report = again.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report'").get(run.key) as { ended_at: string }
+      expect(handoff.ended_at).toBe(report.ended_at)
       expect(read()[0]).toMatchObject({ id: run.id, deliveredAt: handoff.ended_at })
       const progress = progressOf(again, getRun(again, run.repo, run.id)!, null, true)
       expect(progress.stages.find((s) => s.stage === 'handoff')).toMatchObject({ state: 'done' })

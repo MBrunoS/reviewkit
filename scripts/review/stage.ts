@@ -78,7 +78,7 @@ export function main({ positionals, values }: Args): void {
     try { guardFinish(run, action as StageAction) } catch (error) { refuse((error as Error).message) }
   }
   if (stages.includes('handoff')) {
-    try { guardHandoff(run, action as StageAction) } catch (error) { refuse((error as Error).message) }
+    try { guardHandoff(db, run, action as StageAction) } catch (error) { refuse((error as Error).message) }
   }
   try { for (const stage of stages) guardPinned(run, stage, action as StageAction) } catch (error) { refuse((error as Error).message) }
   let after = run

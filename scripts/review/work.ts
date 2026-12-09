@@ -47,7 +47,7 @@ import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow }
 import { completeStage, guardPinned, runDetails } from './stage'
 import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, nearbyNotNeeded, runsInSubagent, specContext, type SpecContext } from './stage-spec'
 import { transaction, type Db } from './db'
-import { getRun, launched, stagesOf, type Run } from './run-records'
+import { getRun, HANDOFF_HELD, launched, launcherHandoff, stagesOf, type Run } from './run-records'
 import { assertCoordinator, coordinatorWait, checkStep, Refused, stageStep } from './run-lifecycle'
 import type { Host } from './settings'
 import { knownModel } from './verification'
@@ -121,10 +121,7 @@ const quote = (path: string) => JSON.stringify(path)
 export const FINISH_HELD = 'finish is not a session\'s stage: delivery finishes the run, or `reviewkit run finish <run>` does'
 
 /** Why work never hands out a driven run's hand-off (#185): no agent runs it. */
-export const HANDOFF_HELD = 'a review ReviewKit runs has no hand-off session: its launcher records the hand-off once the report is done'
-
-/** Whether `run drive` runs this interactive run, and so records its hand-off itself (#185). */
-const driven = (run: Partial<Pick<Run, 'mode' | 'config'>>): boolean => run.mode === 'interactive' && run.config?.driver !== undefined
+export { HANDOFF_HELD }
 
 /**
  * Where a run stands for claiming, from its stages. Pure. `claimable` are the
@@ -136,7 +133,7 @@ export function standing(run: Pick<Run, 'state'> & Partial<Pick<Run, 'mode' | 'c
   const row = (stage: Stage) => stages.find((s) => s.stage === stage)!
   const held: Held[] = next.ready.flatMap((stage): Held[] =>
     stage === 'finish' ? [{ stage, reason: FINISH_HELD }]
-      : stage === 'handoff' && driven(run) ? [{ stage, reason: HANDOFF_HELD }]
+      : stage === 'handoff' && launcherHandoff(run) ? [{ stage, reason: HANDOFF_HELD }]
       : row(stage).state === 'failed' ? [{ stage, reason: `failed: ${row(stage).reason ?? 'no reason recorded'}. Claim it by name once the blocker is resolved` }]
       : [])
   const claimable = next.ready.filter((stage) => !held.some((h) => h.stage === stage))
@@ -256,7 +253,7 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     let spec: ReturnType<typeof buildSpec>
     try {
       if (stage === 'finish') throw new Refused(FINISH_HELD)
-      if (stage === 'handoff' && driven(run)) throw new Refused(HANDOFF_HELD)
+      if (stage === 'handoff' && launcherHandoff(run)) throw new Refused(HANDOFF_HELD)
       spec = prepare(db, repo, run, stage, host, false, ctx)
     } catch (error) {
       skip(stage, error)
@@ -313,7 +310,9 @@ function selectStage(db: Db, repo: number, id: string, { host, session, wanted, 
       return {
         result: {
           ...base, status,
-          message: status === 'running' ? `wait for ${where.running.join(', ')}` : status === 'held' ? 'every ready stage needs claiming by name: see held' : 'every stage is settled',
+          message: status === 'running' ? `wait for ${where.running.join(', ')}`
+            : status === 'held' && where.held.some((h) => h.reason === HANDOFF_HELD) ? `${HANDOFF_HELD}; nothing is left for a session`
+            : status === 'held' ? 'every ready stage needs claiming by name: see held' : 'every stage is settled',
         },
       }
     }

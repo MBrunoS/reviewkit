@@ -184,8 +184,9 @@ export function claimDrive(db: Db, repo: number, id: string, host: Host, session
  * Record a driven run's hand-off as begun and done, under the launcher's own
  * claim, once its report is done (#185): no agent runs it. The report already
  * wrote the manual checks and their `checklist.md` (or there are none), and
- * the person records results in the TUI or with `reviewkit manual`. Changes
- * nothing for a hand-off already done, skipped (by the plan or settings) or
+ * the person records results in the TUI or with `reviewkit manual`. It is
+ * stamped begun and done at the report's end, however late the launcher
+ * records it. Changes nothing for a hand-off already done, skipped (by the plan or settings) or
  * running, or a run with none. Throws `Refused` when the claim isn't this
  * launcher's any more or the report isn't done.
  */
@@ -199,8 +200,11 @@ export function handOffDrive(db: Db, key: number, session: string): void {
     if (!stages.some((row) => row.stage === 'report' && row.state === 'done')) throw new Refused(`run ${run.id} ended without completing the report`)
     const handoff = stages.find((row) => row.stage === 'handoff')
     if (handoff?.state !== 'pending' && handoff?.state !== 'failed') return
-    stageStep(db, key, 'begin', 'handoff', undefined, { session })
-    stageStep(db, key, 'done', 'handoff', undefined, { session })
+    // An instant right after the report, whenever the launcher gets here: a re-drive days later
+    // must not move the delivery, the run's elapsed time or its last activity.
+    const at = stages.find((row) => row.stage === 'report')?.endedAt ?? undefined
+    stageStep(db, key, 'begin', 'handoff', undefined, { session, ...(at ? { at } : {}) })
+    stageStep(db, key, 'done', 'handoff', undefined, { session, ...(at ? { at } : {}) })
   })
 }
 
@@ -517,6 +521,11 @@ export interface StepOptions {
   claimedBy?: string
   /** For begin: done and fail must then name the attempt. Set by `work`, whose callers always hold it. */
   bound?: boolean
+  /**
+   * When the step happened, if not now: a driven run's hand-off is stamped at its report's end (`handOffDrive`, #185),
+   * so a late re-drive doesn't move the delivery. Never later than now.
+   */
+  at?: string
 }
 
 /**
@@ -558,14 +567,15 @@ export function checkStep(db: Db, key: number, action: StageAction, stage: Stage
  */
 export function stageStep(
   db: Db, key: number, action: StageAction, stage: Stage, reason?: string,
-  { beforeDone, model, session, attempt, claimedBy, bound, inlineReason }: StepOptions = {},
+  { beforeDone, model, session, attempt, claimedBy, bound, inlineReason, at: stamp }: StepOptions = {},
 ): Run {
   return transaction(db, () => {
     const { run, stages } = checkStep(db, key, action, stage, { session, attempt })
     if (action === 'skip' && stages.find((s) => s.stage === stage)!.state === 'skipped') return run // keeps its first reason
     if (action === 'done') beforeDone?.(run)
     const state = AFTER[action]
-    const at = now()
+    const current = now()
+    const at = stamp !== undefined && stamp < current ? stamp : current
     const begin = action === 'begin'
     const attemptId = begin ? attempt ?? randomUUID() : null
     db.prepare(

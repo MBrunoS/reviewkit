@@ -832,9 +832,10 @@ export async function drive({ positionals, values }: Args): Promise<void> {
         ? `Raise it with \`reviewkit budget ${id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${id} --finish\`; then \`reviewkit run drive ${id}\` runs it on. In the TUI, R asks.`
         : result.report
       // What the delivered review still asks of the person, as closeout says it: its manual checks above all (#185).
-      const after = result.status === 'budget' || values.json ? undefined : getRun(db, repo, id)
+      // `--json` carries it as `waiting`, so a script doesn't lose it.
+      const after = result.status === 'budget' ? undefined : getRun(db, repo, id)
       const waiting = after && waitingLineOf(db, after)
-      console.log(values.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ''}`, then, ...(waiting ? [waiting] : [])].join('\n'))
+      console.log(values.json ? JSON.stringify({ ...result, ...(waiting ? { waiting } : {}) }) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ''}`, then, ...(waiting ? [waiting] : [])].join('\n'))
     } catch (error) {
       if (error instanceof Refused) throw new Error(`reviewkit run drive refused: ${error.message}`)
       // The run is interrupted, not lost: the same command picks it up again.

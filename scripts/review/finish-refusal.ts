@@ -10,7 +10,7 @@ import { checkResults } from './manual'
 import { actionsOf } from './actions'
 import type { StageAction } from './runs'
 import type { Db } from './db'
-import { launched, leaseExpired, reportDone, stagesOf, type Run } from './run-records'
+import { HANDOFF_HELD, launched, launcherHandoff, leaseExpired, reportDone, stagesOf, type Run } from './run-records'
 import { Refused } from './run-lifecycle'
 
 /**
@@ -26,14 +26,15 @@ export function guardFinish(run: Run, _action: StageAction): void {
 }
 
 /**
- * A driven run's hand-off is its launcher's to record (#185): a session
- * `run drive` launched never begins, completes or fails it. Skips stay open, as
- * pinned stages' do: the plan's trivial claim skips it with the rest. Throws `Refused`.
+ * A driven run's hand-off is its launcher's to record (#185), by the rule
+ * work holds it by (`launcherHandoff`): no `stage` command begins, completes
+ * or fails it. Only a skip before the report is done stays open: the plan's
+ * trivial claim skips it with the rest. Throws `Refused`.
  */
-export function guardHandoff(run: Run, action: StageAction): void {
-  if (action !== 'skip' && run.mode === 'interactive' && launched(run) && process.env.REVIEWKIT_HEADLESS_RUN === run.id) {
-    throw new Refused('the launcher records the hand-off once the report is done; submit the report and stop')
-  }
+export function guardHandoff(db: Db, run: Run, action: StageAction): void {
+  if (!launcherHandoff(run)) return
+  if (action === 'skip' && !reportDone(db, run.key)) return
+  throw new Refused(`${HANDOFF_HELD}; submit the report and stop`)
 }
 
 /**
