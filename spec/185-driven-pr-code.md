@@ -153,7 +153,7 @@ Uncommitted work is snapshotted into a commit (`run-start.ts:18`, `start-workspa
 - **(B) A one-time acknowledgement per repository.** The first driven review in a repository asks once.
   - **Where it asks:** in the wizard and in `run start`. For runs started before the upgrade and resumed later, `R` asks before it drives, and `run drive` asks when stdin is a terminal.
   - **Without it:** the revert check and execute are skipped with `PR_CODE_NOT_ACKNOWLEDGED`, a reason that says how to give it. This also covers a non-interactive `run drive`.
-  - **Where it is stored:** as a timestamp on the `repos` row in the state database (`db.ts:34-38`). That is state, not a setting, but it needs a schema migration.
+  - **Where it is stored:** in `pr-code.json` in the config folder, keyed by the repository's `repoKey` (its `origin`), not on the `repos` row. Codex sessions get the state database's folder as a writable `--add-dir`, so a prompt-injected session could set a column there, and a repo row's key can be rewritten. No driven session can write the config folder or the repository's git config. That is state, not a setting, and needs no migration.
 
 **My recommendation is B**, because existing users flip silently under A. This is the owner's call.
 
@@ -168,6 +168,8 @@ Uncommitted work is snapshotted into a commit (`run-start.ts:18`, `start-workspa
 - **The launcher's app install runs install scripts unsandboxed even when no revert check ran:** QA, uncommitted work, and `revertCheck` off.
 - **The app in execute** can read the same files. On Codex, with network on, it can use them.
 - **The state database folder is writable by execute,** because the agent records stages there (`headless.ts:185`). PR code can rewrite every repository's rows.
+- **The acknowledgement is only as safe as the config folder.** A session can't write it, but PR code the person allowed runs as them and can: a check allowed in one repository could allow every other repository, as it could already edit `settings.json` or shell profiles. A data folder set inside the config folder (`REVIEWKIT_DATA_DIR`) would also hand it to Codex sessions.
+- **A `run drive` killed outright (SIGKILL, OOM)** can't stop its sessions or its check. The next `run drive` waits for a check left running up to the ceiling from its start, then kills it; an agent session it left runs on past its lease until it ends by itself.
 - **Daemons that call `setsid`** escape the launcher's process-group cleanup, and could leave a forged `app.pids` behind for a later `cleanup` or `purge` to honour.
 - **A Claude execute session keeps the agent's API key** in its environment, so the app it starts inherits it.
 - **Prompt injection** through the app's responses can steer the execute agent, within the sandbox.

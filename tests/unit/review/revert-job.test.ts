@@ -113,7 +113,7 @@ describe('the workspace', () => {
 
   it('takes the lock once, names the live holder, and supersedes an owner that died or released it', async () => {
     expect(acquireLock(ws, pinned)).toEqual({ acquired: true })
-    expect(liveJob(ws)).toEqual({ pid: process.pid })
+    expect(liveJob(ws)).toEqual({ pid: process.pid, startedAt: expect.any(String) })
     expect(JSON.parse(readFileSync(join(lockDir(), '1'), 'utf8'))).toMatchObject({ pid: process.pid, ...pinned })
     expect(acquireLock(ws, pinned)).toEqual({ pid: process.pid })
 

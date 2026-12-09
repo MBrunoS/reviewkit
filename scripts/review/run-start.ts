@@ -130,7 +130,7 @@ export function main(args: Args): void {
   try {
     const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, host, exclude, startedAt, ...(testing ? { testing } : {}), ...(post ? { post } : {}) })
     // On a terminal, ask once per repository before `run drive` runs the PR's code (#185).
-    if ('started' in result) askPrCode(db, repo, root, !testing && result.started.mode === 'interactive' && runsPrCode(result.started))
+    if ('started' in result) askPrCode(root, !testing && result.started.mode === 'interactive' && runsPrCode(result.started))
     if (!('active' in result)) return
     const { active } = result
     const label = describeTarget(active.target)

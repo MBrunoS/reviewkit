@@ -47,7 +47,7 @@ import { getRun, runsOf } from './run-records'
 import { claimPrCleanup, releasePrCleanup } from './run-lifecycle'
 import { deleteFinishedRun, deletePrs, recordedPrs, retentionCandidates } from './history'
 import { isTargetKey, prKey, prOf } from './target'
-import { processGroupOf } from './process-group'
+import { ancestorsOf, processGroupOf } from './process-group'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the head out to run it: `<tmp>/<prefix><N>`, N the PR number or target key. */
@@ -187,16 +187,17 @@ const deleteRef = (root: string, name: string) => git(['update-ref', '-d', `refs
 /**
  * Stop each process listed in an `app.pids` file, with its children, then delete the file.
  * The file sits in a workspace that PR code can write (#185), so a pid that would reach
- * every process the user owns (0, 1, -1) or ReviewKit itself (its own pid or process group)
- * is never signalled. Another process of the user's that a forged file names still is.
+ * every process the user owns (0, 1, -1), ReviewKit itself (its own pid or process group)
+ * or what started it (the shell, the TUI or an agent: its ancestors) is never signalled.
+ * Another process of the user's that a forged file names still is.
  */
 export function stopPids(file: string, log = console.log): void {
   if (!existsSync(file)) return
-  const own = new Set([process.pid, processGroupOf(process.pid)])
+  const own = new Set([process.pid, processGroupOf(process.pid), ...ancestorsOf(process.pid)])
   const listed = readFileSync(file, 'utf8').split('\n').map((text) => text.trim()).filter((text) => /^-?\d+$/.test(text)).map(Number)
   const pids = listed.filter((pid) => {
     if (pid > 1 && !own.has(pid)) return true
-    log(`ignored app process ${pid}: ${pid > 1 ? 'it is ReviewKit itself' : 'not a single process'}`)
+    log(`ignored app process ${pid}: ${pid > 1 ? 'it is ReviewKit itself or started it' : 'not a single process'}`)
     return false
   })
   for (const pid of pids) {

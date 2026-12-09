@@ -106,7 +106,7 @@ export function pidAlive(pid: number): boolean {
  * reused later can't make a finished check look like it still runs. The
  * directory goes away with the run's workspace.
  */
-interface Owner { generation: number; pid: number; released: boolean }
+interface Owner { generation: number; pid: number; released: boolean; startedAt?: string }
 
 /** The newest generation in the lock directory and its owner, or undefined when none was published. */
 function newestOwner(dir: string): Owner | undefined {
@@ -119,20 +119,21 @@ function newestOwner(dir: string): Owner | undefined {
   const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number))
   if (generation === 0) return undefined
   let pid = 0
+  let startedAt: string | undefined
   try {
-    pid = (JSON.parse(readFileSync(join(dir, String(generation)), 'utf8')) as { pid: number }).pid
+    ({ pid, startedAt } = JSON.parse(readFileSync(join(dir, String(generation)), 'utf8')) as { pid: number; startedAt?: string })
   } catch {
     // A generation is published whole, so one that can't be read names no live owner.
   }
-  return { generation, pid, released: names.includes(`${generation}.released`) }
+  return { generation, pid, released: names.includes(`${generation}.released`), ...(typeof startedAt === 'string' ? { startedAt } : {}) }
 }
 
 const live = (owner: Owner | undefined): boolean => owner !== undefined && !owner.released && pidAlive(owner.pid)
 
 /** The live check holding the workspace's lock, or undefined. A lock left by a process that died or released it doesn't count. */
-export function liveJob(ws: string): { pid: number } | undefined {
+export function liveJob(ws: string): { pid: number; startedAt?: string } | undefined {
   const owner = newestOwner(join(ws, REVERT_LOCK))
-  return owner && live(owner) ? { pid: owner.pid } : undefined
+  return owner && live(owner) ? { pid: owner.pid, ...(owner.startedAt ? { startedAt: owner.startedAt } : {}) } : undefined
 }
 
 /**

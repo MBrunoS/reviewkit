@@ -4,7 +4,7 @@
 // for real, `run drive` is stubbed (it would launch an agent), and the run's Stages follow.
 // The preview runs as the TUI runs it, in a child process from dist/ (`pnpm build` first).
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
@@ -16,6 +16,7 @@ import { openStarter, type Starter } from '../../../scripts/tui/start-preview'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
 import { codeReview, flat, INJECTED, paneLines, paneText, PAYLOADS } from './fixtures'
 import { openDb } from '../../../scripts/review/db'
+import { prCodeAcknowledged } from '../../../scripts/review/pr-code-consent'
 import { seedActive, seedRun } from './seed'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
@@ -304,10 +305,7 @@ describe('the start wizard', () => {
     // Any other key leaves it unstarted.
     expect(await view.press('x')).toContain('Not started: nothing was set up.')
     expect(started).toEqual([])
-    const acknowledged = () => {
-      const db = openDb(join(dir, 'state.db'))
-      try { return (db.prepare('SELECT pr_code_acknowledged_at AS at FROM repos').get() as { at: string | null }).at !== null } finally { db.close() }
-    }
+    const acknowledged = () => prCodeAcknowledged(repo.root)
     // n starts it without recording an answer.
     await view.press(KEY.enter)
     await view.press('n')
@@ -325,6 +323,40 @@ describe('the start wizard', () => {
     await view.press(KEY.enter)
     await view.until(() => started.length === 3)
     view.close()
+  }, 60_000)
+
+  it('never asks for a review that runs no PR code: at Lite, or with the revert check off in the settings (#185)', async () => {
+    prWork()
+    const started: string[][] = []
+    const starter: Starter = { ...openStarter(repo.root), bill: undefined, hosts: () => ['claude'], start: async (argv) => { started.push(argv); throw new Error('stubbed') } }
+    const startAt = async (view: ReturnType<typeof open>, downs: string[]) => {
+      await view.until('A pull request (found)')
+      await view.press(KEY.enter)
+      await view.until('Which pull request?')
+      await view.press(KEY.enter)
+      await view.until('Code review, or QA?')
+      await view.press(KEY.enter)
+      await view.until((now) => now.includes('Automatic →') && !now.includes('Working out'))
+      await view.press(...downs, KEY.enter)
+      await view.until('Start the review')
+      await view.press(KEY.enter)
+    }
+    // Lite, the row after Automatic.
+    const lite = open(size, { starter, asks: true })
+    await startAt(lite, ['j'])
+    await lite.until(() => started.length === 1)
+    expect(lite.frame()).not.toContain('Allow? y yes')
+    lite.close()
+    // Deep, with the revert check turned off.
+    mkdirSync(join(dir, 'config'), { recursive: true })
+    writeFileSync(join(dir, 'config', 'settings.json'), JSON.stringify({ stages: { revertCheck: false } }))
+    const off = open(size, { starter, asks: true })
+    await startAt(off, ['j', 'j', 'j'])
+    await off.until(() => started.length === 2)
+    expect(off.frame()).not.toContain('Allow? y yes')
+    expect(started[0]).toContain('--lite')
+    expect(prCodeAcknowledged(repo.root)).toBe(false)
+    off.close()
   }, 60_000)
 
   it('asks for a PR, a commit or a range and refuses what can\'t go in the command', async () => {

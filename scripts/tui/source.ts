@@ -18,7 +18,8 @@ import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings, planReviews } from '../review/settings'
 import { closeoutLeft, finishRefusal, openTasks, tasksText } from '../review/finish-refusal'
-import { acknowledgePrCode, openRepoDb, prCodeAcknowledged, type Db } from '../review/db'
+import { openRepoDb, type Db } from '../review/db'
+import { acknowledgePrCode, prCodeAcknowledged } from '../review/pr-code-consent'
 import { activeRuns, getRun, launched, launchedRuns, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run, type WaitingFor } from '../review/run-records'
 import { finishedRuns } from '../review/history'
 import { isTargetKey } from '../review/target'
@@ -376,8 +377,9 @@ function profileNote(profile: RunProfile, stage: Stage): string | undefined {
 
 /**
  * The revert check: off and why, running, its saved result, or not started yet. Reads the workspace; never throws.
- * A driven run's launcher records why it ran none in the result (`skipped`, #185). A driven run from before
- * the launcher ran the check recorded no result, only `DRIVEN_NO_PR_CODE` on its execute or hand-off: it shows that.
+ * A driven run's launcher records why it ran none in the result (`skipped`, #185), before its audit. A driven run
+ * from before the launcher ran the check, active or not, has its audit done with no result, and
+ * `DRIVEN_NO_PR_CODE` on its execute or hand-off: it shows that (spec §6).
  */
 function revertOf(run: Run, stages: { stage: Stage; state: string; reason?: string | null }[], settingOn: boolean): RevertProgress {
   const off = revertOff(run, settingOn)
@@ -397,10 +399,12 @@ function revertOf(run: Run, stages: { stage: Stage; state: string; reason?: stri
     // A result being written, or a workspace already trimmed: say nothing more than the stages do.
   }
   const audit = stages.find((s) => s.stage === 'audit')?.state
-  if (run.state !== 'active' && run.state !== 'preparing') {
-    const old = audit === 'done' && stages.some((s) => (s.stage === 'execute' || s.stage === 'handoff') && s.reason === DRIVEN_NO_PR_CODE)
-    return old ? { state: 'off', text: DRIVEN_NO_PR_CODE } : { state: 'not run', text: 'no result in the workspace' }
+  // Finished or still waiting for the person (delivered, at its budget): a driven run's audit that is done
+  // without any result, launcher's or skip, is from before the launcher ran the check.
+  if (audit === 'done' && stages.some((s) => (s.stage === 'execute' || s.stage === 'handoff') && s.reason === DRIVEN_NO_PR_CODE)) {
+    return { state: 'off', text: DRIVEN_NO_PR_CODE }
   }
+  if (run.state !== 'active' && run.state !== 'preparing') return { state: 'not run', text: 'no result in the workspace' }
   if (audit === 'pending' || audit === 'failed') return { state: 'waiting', text: 'starts before the audit' }
   return { state: 'not run', text: audit === 'skipped' ? 'no audit in this run' : `the audit is ${audit ?? 'absent'}` }
 }
@@ -805,11 +809,11 @@ export function openSource(root = repoRoot()): ReviewSource {
       return driveDetached(root, run.id, join(run.root, run.workspace, DRIVE_LOG), options)
     },
     prCodeQuestion: (id) => {
-      if (prCodeAcknowledged(db, repo)) return undefined
+      if (prCodeAcknowledged(root)) return undefined
       if (id === undefined ? !settingOn : revertOff(known(id), settingOn) !== undefined) return undefined
       return prCodeQuestion(basename(root))
     },
-    allowPrCode: () => acknowledgePrCode(db, repo),
+    allowPrCode: () => acknowledgePrCode(root),
     planLoad: (host) => ({
       limit: planReviews(loadSettings()),
       running: launchedRuns(db).filter((run) => run.config?.host === host).map((run) => ({ id: run.id, where: basename(run.root) })),

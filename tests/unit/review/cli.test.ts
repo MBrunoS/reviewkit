@@ -15,7 +15,8 @@ import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecyc
 import { repoKey } from '../../../scripts/review/repo'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
-import { acknowledgePrCode, ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { acknowledgePrCode } from '../../../scripts/review/pr-code-consent'
 import { getRun, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord } from '../../../scripts/review/run-records'
 import { cancelRun, interruptStages, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { recordSpans } from '../../../scripts/review/timings'
@@ -875,8 +876,7 @@ test('saves a task', () => {
     git('add', 'test')
     publish(commit('Test the task'))
     expect(run('run', 'start', '7', '--standard', '--host', 'claude').status).toBe(0)
-    const { db, repoId } = openState()
-    try { acknowledgePrCode(db, repoId) } finally { db.close() }
+    acknowledgePrCode(repo, env)
     const result = run('run', 'drive', '7-1', '--json')
     expect(result.status, result.stderr).toBe(0)
     const check = JSON.parse(artifact('7-1', 'revert-check.json'))

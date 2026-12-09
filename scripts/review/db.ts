@@ -128,8 +128,7 @@ const WAITING_REASON_SCHEMA_VERSION = 23
 const STAGE_OUTPUTS_SCHEMA_VERSION = 24
 const RUN_TIMINGS_SCHEMA_VERSION = 25
 const RUN_ACTIONS_SCHEMA_VERSION = 26
-const PR_CODE_CONSENT_SCHEMA_VERSION = 27
-export const SCHEMA_VERSION = PR_CODE_CONSENT_SCHEMA_VERSION
+export const SCHEMA_VERSION = RUN_ACTIONS_SCHEMA_VERSION
 
 function reviewRecords(db: Db): void {
   db.exec(`
@@ -333,11 +332,6 @@ export function openDb(path: string): Db {
           );
           CREATE INDEX IF NOT EXISTS run_actions_run ON run_actions (run, kind);
         `)
-        // When a person allowed reviews ReviewKit runs to run this repository's PR code (#185). Repos from before have none: the next driven review asks.
-        // Test fixtures downgrade a current database by its version alone, so the column may be there already.
-        if (version < PR_CODE_CONSENT_SCHEMA_VERSION && !db.prepare("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'pr_code_acknowledged_at'").get()) {
-          db.exec('ALTER TABLE repos ADD COLUMN pr_code_acknowledged_at TEXT')
-        }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`)
       })
     }
@@ -355,20 +349,6 @@ export function ensureRepo(db: Db, key: string): number {
   if (found !== undefined) return found
   db.prepare('INSERT INTO repos (key, created_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING').run(key, now())
   return find()!
-}
-
-/**
- * Whether a person allowed reviews ReviewKit runs (`run drive`) to run this
- * repository's PR code: its install scripts and tests, on their machine, outside
- * any sandbox (#185). Asked once per repository; state, not a setting.
- */
-export function prCodeAcknowledged(db: Db, repo: number): boolean {
-  return (db.prepare('SELECT pr_code_acknowledged_at AS at FROM repos WHERE id = ?').get(repo) as { at: string | null } | undefined)?.at != null
-}
-
-/** Record that a person allowed it (prCodeAcknowledged). Only a yes is recorded: a no asks again next time. */
-export function acknowledgePrCode(db: Db, repo: number): void {
-  db.prepare('UPDATE repos SET pr_code_acknowledged_at = COALESCE(pr_code_acknowledged_at, ?) WHERE id = ?').run(now(), repo)
 }
 
 /**

@@ -20,15 +20,19 @@ import { makeRepo, seedActive, seedRun } from './seed'
 
 let dir: string
 let root: string
-const saved = process.env.REVIEWKIT_STATE_DB
+const saved = { db: process.env.REVIEWKIT_STATE_DB, config: process.env.REVIEWKIT_CONFIG_DIR }
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'reviewkit-tui-'))
   root = makeRepo(join(dir, 'repo'))
   process.env.REVIEWKIT_STATE_DB = join(dir, 'state.db')
+  // Settings and the PR code acknowledgement (#185): never the person's own.
+  process.env.REVIEWKIT_CONFIG_DIR = join(dir, 'config')
 })
 afterEach(() => {
-  if (saved === undefined) delete process.env.REVIEWKIT_STATE_DB
-  else process.env.REVIEWKIT_STATE_DB = saved
+  if (saved.db === undefined) delete process.env.REVIEWKIT_STATE_DB
+  else process.env.REVIEWKIT_STATE_DB = saved.db
+  if (saved.config === undefined) delete process.env.REVIEWKIT_CONFIG_DIR
+  else process.env.REVIEWKIT_CONFIG_DIR = saved.config
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -477,6 +481,18 @@ describe("a driven run's revert check, as the source reads it (#185)", () => {
       // Or the launcher's record of why it ran none.
       writeFileSync(join(root, run.workspace, 'revert-check.json'), JSON.stringify({ base: 'b', head: 'h9', applicable: false, skipped: true, reason: 'a review ReviewKit runs does not run PR code in CI' }))
       expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code in CI' })
+    } finally { db.close() }
+  })
+
+  it('shows it for an old driven run still active, delivered and waiting for the person, but not for a new one before its audit', async () => {
+    const { db, run } = await driven()
+    try {
+      db.prepare("UPDATE runs SET state = 'active', finished_at = NULL, waiting_for = 'finish' WHERE key = ?").run(run.key)
+      const read = () => progressOf(db, getRun(db, run.repo, run.id)!, null, true).revert
+      expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code yet' })
+      // A run claimed after the change records the same reason on execute and hand-off, but its audit waits for the check.
+      db.prepare("UPDATE stages SET state = 'pending', ended_at = NULL WHERE run = ? AND stage = 'audit'").run(run.key)
+      expect(read()).toEqual({ state: 'waiting', text: 'starts before the audit' })
     } finally { db.close() }
   })
 

@@ -79,7 +79,7 @@ export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace' | 
 }
 
 /** What a driven run's audit is told about the check its launcher ran before the audit (headless.ts, #185). */
-export const LAUNCHER_RAN_REVERT = 'ReviewKit ran it before this stage: result names its revert-check.md, which holds its result or why there is none'
+export const LAUNCHER_RAN_REVERT = 'ReviewKit is responsible for it: read result, its revert-check.md, which holds the result or why there is none'
 
 /**
  * The audit's revert check: off and why, the command that runs or joins it,
@@ -192,7 +192,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
       ...(run.mode === 'headless' ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : []),
       // A run ReviewKit drives (#185): its launcher runs the revert check before the audit; the session runs no PR code itself.
-      ...(launched(run) && run.mode !== 'headless' ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code yourself: no tests, no app. ReviewKit runs the revert check itself before the audit. Record other work only running PR code could do (tests beyond the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : []),
+      ...(launched(run) && run.mode !== 'headless' ? ['A review ReviewKit drives: make no external writes, ask no questions, and do not execute PR code yourself: no tests, no app. ReviewKit is responsible for the revert check: the audit reads its result, or why there is none, from revertCheck.result. Record other work only running PR code could do (tests beyond the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : []),
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
       'For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.',
       ...(stage === 'report' && profile.readsSettled ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : []),

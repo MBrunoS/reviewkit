@@ -14,7 +14,7 @@ Require a completed plan and read plan.md before tests. Never create a plan afte
 
 ## Revert evidence
 
-In headless mode, never run PR code yourself. When the spec's `revertCheck.result` is set, ReviewKit ran the check before this stage: read that file. It holds the result, or why there is none (not allowed in this repository, CI, a time-out or a failure); none is unavailable evidence, not missing evidence, so record no unchecked work for it, and with none record reasoned-only coverage. Otherwise, when the spec's `revertCheck.run` is false, skip the check with its `reason`: it is not missing evidence, so record no unchecked work for it; in headless mode coverage is then reasoned-only, with no revert-verified cases.
+In headless mode, never run PR code yourself. When the spec's `revertCheck.result` is set, ReviewKit is responsible for the check: read that file. It holds the result, or why there is none (not allowed in this repository, CI, a time-out or a failure); none is unavailable evidence, not missing evidence, so record no unchecked work for it, and with none record reasoned-only coverage. Otherwise, when the spec's `revertCheck.run` is false, skip the check with its `reason`: it is not missing evidence, so record no unchecked work for it; in headless mode coverage is then reasoned-only, with no revert-verified cases.
 
 Otherwise run the spec's `revertCheck.command`, in the background if supported, and map tests while it runs. It joins the coordinator's running check, reuses a saved result for the pinned base and head, or runs the check, so never decide that yourself. Wait for it to finish before reading `revert-check.md`. A failure is unavailable evidence; continue the manual assessment.
 

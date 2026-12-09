@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_CONFIG } from '../../../scripts/review/config'
 import { addFinding, findingsOf, type FindingInput } from '../../../scripts/review/findings'
-import { acknowledgePrCode, ensureRepo, openDb, prCodeAcknowledged, targetKeyOf, targetNumber, SCHEMA_VERSION, type Db } from '../../../scripts/review/db'
+import { ensureRepo, openDb, targetKeyOf, targetNumber, SCHEMA_VERSION, type Db } from '../../../scripts/review/db'
 import { artifactsOf, getRun, projectConfigOf, reviewRecordOf, runsOf, stagesOf, saveReviewRecord } from '../../../scripts/review/run-records'
 import { claimPrCleanup, enqueueReviews, publishHeadlessReview, Refused, renewHeadlessLease, releasePrCleanup, releaseHeadlessClaim, resumeHeadlessRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { deletePrs, lastFinished, purgeable, purgeRepo, recordUsage, runEstimateOf, saveRunEstimate, saveUsageCollection, stageHistory, usageHistory, usageOf } from '../../../scripts/review/history'
@@ -447,7 +447,7 @@ describe('schema', () => {
     db.close()
     db = openDb(path)
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-    expect(SCHEMA_VERSION).toBe(27)
+    expect(SCHEMA_VERSION).toBe(26)
     expect(getRun(db, repo, run.id)?.key).toBe(run.key)
     expect(db.prepare('SELECT COUNT(*) AS n FROM run_estimates').get()).toEqual({ n: 0 })
     expect(db.prepare('SELECT COUNT(*) AS n FROM finding_status').get()).toEqual({ n: 0 })
@@ -474,22 +474,6 @@ describe('schema', () => {
     const commit = started(startRun(db, start({ pr: n, target: key })))
     expect(commit).toMatchObject({ id: `${key}-1`, target: key, workspace: `.review/${key}/runs/1` })
     expect(runsOf(db, repo, n).map((run) => run.id)).toEqual([`${key}-1`])
-  })
-
-  it('upgrades a schema 26 database with the PR code acknowledgement, unset for every repository (#185)', () => {
-    const other = ensureRepo(db, 'example.com/o/other')
-    acknowledgePrCode(db, other)
-    db.exec('ALTER TABLE repos DROP COLUMN pr_code_acknowledged_at; PRAGMA user_version = 26;')
-    db.close()
-    db = openDb(path)
-    expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-    expect([prCodeAcknowledged(db, repo), prCodeAcknowledged(db, other)]).toEqual([false, false])
-    // Once per repository, and only for that one; a second yes keeps the first time.
-    acknowledgePrCode(db, repo)
-    const at = db.prepare('SELECT pr_code_acknowledged_at AS at FROM repos WHERE id = ?').get(repo)
-    acknowledgePrCode(db, repo)
-    expect(db.prepare('SELECT pr_code_acknowledged_at AS at FROM repos WHERE id = ?').get(repo)).toEqual(at)
-    expect([prCodeAcknowledged(db, repo), prCodeAcknowledged(db, other)]).toEqual([true, false])
   })
 
   it('refuses databases from before the supported per-user schema', () => {

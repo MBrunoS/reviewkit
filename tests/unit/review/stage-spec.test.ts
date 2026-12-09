@@ -313,14 +313,15 @@ it('gives the audit the revert check\'s command, or why it is off: settings, a h
 it('tells a driven run\'s audit where the launcher left the revert check\'s result, and never gives it the command (#185)', () => {
   const driven: Run = { ...run, config: { driver: 'claude', stages: { revertCheck: true } } as Run['config'] }
   expect(stageSpec(driven, 'audit', 'claude', mergeSettings({}), root).revertCheck).toEqual({
-    run: false, reason: expect.stringMatching(/^ReviewKit ran it before this stage/), result: join(run.root, run.workspace, 'revert-check.md'),
+    run: false, reason: expect.stringMatching(/^ReviewKit is responsible for it: read result/), result: join(run.root, run.workspace, 'revert-check.md'),
   })
   // Off stays off, with its reason.
   const off: Run = { ...driven, config: { driver: 'claude', stages: { revertCheck: false } } as Run['config'] }
   expect(stageSpec(off, 'audit', 'claude', mergeSettings({}), root).revertCheck)
     .toEqual({ run: false, reason: 'turned off in your reviewkit settings' })
   const text = stageSpec(driven, 'audit', 'claude', mergeSettings({}), root).instructions.join(' ')
-  expect(text).toContain('ReviewKit runs the revert check itself before the audit')
+  expect(text).toContain('ReviewKit is responsible for the revert check')
+  expect(text).not.toContain('Headless Phase A')
   expect(text).not.toContain('including tests and the revert check')
   expect(stageSpec({ ...run, mode: 'headless' }, 'audit', 'claude', mergeSettings({}), root).instructions.join(' ')).toContain('including tests and the revert check')
 })

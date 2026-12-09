@@ -19,6 +19,7 @@ import { PROGRESS_ACTIONS } from '../../../scripts/tui/screens/RunProgress'
 import { initialRun, openSource, type ReviewSource } from '../../../scripts/tui/source'
 import { codeReview, flat, INJECTED, paneText, PAYLOADS } from './fixtures'
 import { makeRepo, seedActive, seedRun, step } from './seed'
+import { acknowledgePrCode, prCodeAcknowledged } from '../../../scripts/review/pr-code-consent'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
 const T0 = Date.parse('2026-11-26T10:00:00.000Z')
@@ -503,8 +504,8 @@ describe('a run nothing runs', () => {
       db.prepare("UPDATE runs SET config_json = json_set(config_json, '$.driver', 'claude'), waiting_for = 'budget', waiting_reason = ?, waiting_since = ? WHERE key = ?").run(BUDGET_WAIT, new Date().toISOString(), run.key)
       db.prepare('INSERT INTO run_budgets (run, tokens, decision, used, updated_at) VALUES (?, 200000, NULL, 210000, ?)').run(run.key, new Date().toISOString())
       // Running PR code is allowed here: R asks only the budget's question (#185).
-      db.prepare('UPDATE repos SET pr_code_acknowledged_at = ?').run(new Date().toISOString())
     } finally { db.close() }
+    acknowledgePrCode(root)
     const view = watch(run, SIZES[0], 210_000)
     const drive = vi.fn(async () => 'running' as const)
     view.source.drive = drive
@@ -560,11 +561,13 @@ describe('a run nothing runs', () => {
     await settle()
     expect(drive).toHaveBeenCalledTimes(1)
     expect(question(run.id)).toBeDefined()
+    expect(prCodeAcknowledged(root)).toBe(false)
     await R()
     view.app.stdin.write('y')
     await settle()
     expect(drive).toHaveBeenCalledTimes(2)
     expect(question(run.id)).toBeUndefined()
+    expect(prCodeAcknowledged(root)).toBe(true)
     // A Lite run runs no PR code: it never asks.
     expect(question(lite.id)).toBeUndefined()
     view.close()
