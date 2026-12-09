@@ -18,8 +18,15 @@ export const TURNED_OFF = 'turned off'
 /** What headless Phase A leaves to the reviewer's finish. */
 export const HEADLESS_NO_PR_CODE = 'headless review does not run PR code'
 export const HEADLESS_PHASE_A = 'headless Phase A'
-/** Execute and hand-off in a run ReviewKit drives: a launched session runs no PR code yet (#161, #158). */
+/** Execute and hand-off in a run ReviewKit drives: a launched session runs no PR code yet (#161, #158). Old driven runs recorded it for the revert check too (#185). */
 export const DRIVEN_NO_PR_CODE = 'a review ReviewKit runs does not run PR code yet'
+/** A driven run's PR code (the revert check) in CI: the launcher never runs it there (#185). */
+export const PR_CODE_NOT_IN_CI = 'a review ReviewKit runs does not run PR code in CI'
+/**
+ * A driven run's PR code (the revert check) in a repository nobody has allowed it in yet (#185):
+ * the TUI, `run start` and `run drive` in a terminal ask once per repository.
+ */
+export const PR_CODE_NOT_ACKNOWLEDGED = "not allowed in this repository yet: answer y when the TUI, or `reviewkit run start` or `run drive` in a terminal, asks to run the PR's tests"
 /** The budget's skips (budget.ts `skipReason`) start with one of these, then the tokens used. */
 export const BUDGET_SPENT = 'review budget spent'
 export const BUDGET_FINISHED = 'reviewer finished at the review budget'
@@ -35,7 +42,8 @@ export function skipKind(reason: string | null | undefined): SkipKind {
   if (reason === EXECUTE_NOT_NEEDED) return 'on-demand'
   if (reason === NEARBY_NO_LEADS) return 'no-leads'
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return 'budget'
-  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason.startsWith('subagents are off')) return 'settings'
+  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === PR_CODE_NOT_IN_CI || reason === PR_CODE_NOT_ACKNOWLEDGED ||
+    reason.startsWith('subagents are off')) return 'settings'
   if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === DRIVEN_NO_PR_CODE) return 'headless'
   if (reason === TRIVIAL) return 'trivial'
   return 'other'

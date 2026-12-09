@@ -14,6 +14,7 @@ import { formatTokens } from '../review/usage-format'
 import { ACCENT, MUTED } from './theme'
 import type { Command } from './components/Palette'
 import { planCrowded } from './plan-load'
+import { PR_CODE_SHORT } from '../review/revert-job'
 import { useShell, type Toast } from './components/Shell'
 
 /**
@@ -81,7 +82,11 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   /** What the screen read last (a new object on each reload): finish's refusal is read again when it changes, as another process may have answered it. */
   stamp?: unknown
 }): RunCommands {
-  const [asking, setAsking] = useState<{ id: string; command: RunCommand | 'drive'; drive?: RunSummary['drive']; budget?: BudgetWait; crowded?: string }>()
+  const [asking, setAsking] = useState<{
+    id: string; command: RunCommand | 'drive'; drive?: RunSummary['drive']; budget?: BudgetWait; crowded?: string
+    /** After a yes to running it: the question before its PR code runs here for the first time (#185), and the budget answer given. */
+    consent?: string; answer?: BudgetAnswer
+  }>()
   const [busy, setBusy] = useState(false)
 
   const finishWhy = (): string | undefined => {
@@ -119,6 +124,17 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
       .catch((error: unknown) => { setToast({ text: `run drive stopped: ${(error as Error).message}`, tone: 'bad' }); onChanged() })
       .finally(() => setBusy(false))
   }
+  /** Run it, unless this repository still has to allow its PR code: then ask that first (#185). */
+  const driveOrAsk = (id: string, kind: RunSummary['drive'], budget?: BudgetAnswer) => {
+    let consent: string | undefined
+    try {
+      consent = source.prCodeQuestion?.(id)
+    } catch {
+      consent = undefined // The run's own drive then records why it ran no PR code.
+    }
+    if (consent) return setAsking({ id, command: 'drive', drive: kind, consent, ...(budget ? { answer: budget } : {}) })
+    driveIt(id, kind, budget)
+  }
   const act = (id: string, command: RunCommand) => {
     setBusy(true)
     setToast({ text: `${command === 'cancel' ? 'cancelling' : 'finishing'} run ${id}…` })
@@ -130,18 +146,33 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   const handle = (input: string, key: Key): boolean => {
     if (asking) {
       setAsking(undefined)
+      // y allows PR code here and runs it; n runs it without (its revert check records why), and asks again next time.
+      if (asking.consent) {
+        const answer = key.ctrl || key.meta ? undefined : input.toLowerCase()
+        if (answer === 'y') {
+          try {
+            source.allowPrCode?.()
+          } catch (error) {
+            setToast({ text: `run ${asking.id} left as it is: could not record your answer: ${(error as Error).message}`, tone: 'bad' })
+            return true
+          }
+        }
+        if (answer === 'y' || answer === 'n') driveIt(asking.id, asking.drive, asking.answer)
+        else setToast({ text: `run ${asking.id} left as it is` })
+        return true
+      }
       // A budget checkpoint takes c or f, not y: either answer runs it on.
       if (asking.command === 'drive' && asking.drive === 'budget') {
         const answer: BudgetAnswer | undefined = key.ctrl || key.meta ? undefined
           : input === 'c' ? { continue: raisedBudget(asking.budget ?? { tokens: 0, used: null }) }
           : input === 'f' ? 'finish' : undefined
-        if (answer && (answer === 'finish' || asking.budget)) driveIt(asking.id, asking.drive, answer)
+        if (answer && (answer === 'finish' || asking.budget)) driveOrAsk(asking.id, asking.drive, answer)
         else setToast({ text: `run ${asking.id} left as it is` })
         return true
       }
       // ctrl-y arrives as y with ctrl: only y itself confirms.
       if ((input === 'y' || input === 'Y') && !key.ctrl && !key.meta) {
-        if (asking.command === 'drive') driveIt(asking.id, asking.drive)
+        if (asking.command === 'drive') driveOrAsk(asking.id, asking.drive)
         else act(asking.id, asking.command)
       } else setToast({ text: `run ${asking.id} left as it is` })
       return true
@@ -160,6 +191,9 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   ] : []
 
   const prompt = !asking ? undefined
+    : asking.consent
+      // The keys first: the status bar is one line, and cuts the question's end on a narrow terminal.
+      ? <Text><Text color={ACCENT}>y</Text><Text color={MUTED}> allow · </Text><Text color={ACCENT}>n</Text><Text color={MUTED}> run without · other key no · </Text><Text bold>{PR_CODE_SHORT}</Text></Text>
     : asking.command === 'drive' && asking.drive === 'budget'
       ? <Text><Text bold>{`${asking.crowded ? `${asking.crowded}. ` : ''}${budgetAsk(asking.budget)}`}</Text><Text color={MUTED}> · other key no</Text></Text>
       : <Text><Text bold>{asking.command === 'cancel' ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === 'drive' ? `${asking.crowded ? `${asking.crowded}. ` : ''}${DRIVE_ASK[(asking.drive ?? 'start') as keyof typeof DRIVE_ASK](asking.id)}` : `Finish run ${asking.id}?`}</Text> <Text color={ACCENT}>y</Text><Text color={MUTED}> yes · any other key no</Text></Text>

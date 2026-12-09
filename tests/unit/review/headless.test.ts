@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentLaunch, AGENT_LOG, ciVariable, driveRun, headlessPromptLine, logTail, unattendedProblem, perStageSessions, runStages, sessionStages, stageSection } from '../../../scripts/review/headless'
+import { agentLaunch, AGENT_LOG, ciVariable, driveRun, launcherRevert, headlessPromptLine, launchAgent, logTail, unattendedProblem, perStageSessions, runRevertCheck, runStages, sessionStages, stageSection, withoutSecrets, type RevertOutcome } from '../../../scripts/review/headless'
 import { headlessLaunch } from '../../../scripts/review/attribution'
 import { pinnedStages } from '../../../scripts/review/runs'
 import { guardPinned } from '../../../scripts/review/stage'
@@ -11,6 +12,10 @@ import { toolRoot } from '../../../scripts/review/cli'
 import type { Stage } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { acknowledgePrCode } from '../../../scripts/review/pr-code-consent'
+import { pidAlive } from '../../../scripts/review/revert-job'
+import { KILL_GRACE_MS } from '../../../scripts/review/process-group'
+import { withRevertCheck } from '../../../scripts/review/work'
 import { getRun, launched, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
 import { BUDGET_WAIT, claimDrive, Refused, releaseDrive, releaseHeadlessClaim, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 import { checkpoint, continueBudget, finishBudget, type Measure } from '../../../scripts/review/budget'
@@ -658,5 +663,313 @@ describe('run drive (#161)', () => {
     writeFileSync(log, 'an earlier session\none\n\ntwo\u001b]8;;x\u0007\nthree\nfour\n')
     expect(logTail(log, from)).toBe('two / three / four')
     expect(logTail(join(dir, 'missing.log'))).toBeUndefined()
+  })
+})
+
+describe("the launcher's revert check (#185)", () => {
+  let db: Db
+  let repo: number
+  /** The variables CI services set (ciVariable), unset: this suite may itself run in CI. */
+  const CI = ['CI', 'GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'CIRCLECI', 'JENKINS_URL', 'TF_BUILD', 'TEAMCITY_VERSION', 'BITBUCKET_BUILD_NUMBER', 'CODEBUILD_BUILD_ID']
+  beforeEach(() => {
+    vi.stubEnv('REVIEWKIT_CONFIG_DIR', join(dir, 'config'))
+    for (const name of CI) vi.stubEnv(name, '')
+    db = openDb(join(dir, 'state.db'))
+    repo = ensureRepo(db, 'example.com/o/r')
+  })
+  afterEach(() => {
+    db.close()
+    vi.unstubAllEnvs()
+  })
+
+  const config = { schema: 1, version: 'test', host: null, diffBytes: 10, subagents: true, stages: { ...DEFAULT_SETTINGS.stages }, models: DEFAULT_SETTINGS.models } as RunConfig
+  const setUp = (level = 'standard'): Run => {
+    const result = startRun(db, {
+      repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h', level,
+      incremental: false, previous: null, mode: 'interactive', config, skip: { nearby: 'off in settings' },
+    })
+    if (!('started' in result)) throw new Error('expected a new run')
+    const run = result.started
+    mkdirSync(join(run.root, run.workspace), { recursive: true })
+    writeFileSync(join(run.root, run.workspace, 'meta.json'), JSON.stringify({ run: run.id, head: 'h', base: 'b', diffBytes: 10 }))
+    return run
+  }
+  const ws = (run: Run) => join(run.root, run.workspace)
+  const result = (run: Run) => JSON.parse(readFileSync(join(ws(run), 'revert-check.json'), 'utf8'))
+
+  /** A drive whose sessions complete their stages and whose check takes `ms`, recording what happened in order. */
+  const drive = async (run: Run, { ms = 50, outcome = { status: 'done' } as RevertOutcome, saves = true } = {}) => {
+    const events: string[] = []
+    const revertCheck = (driven: Run) => {
+      events.push('check started')
+      return new Promise<RevertOutcome>((done) => setTimeout(() => {
+        if (saves) writeFileSync(join(ws(driven), 'revert-check.json'), JSON.stringify({ base: 'b', head: 'h', applicable: true, summary: {} }))
+        events.push('check done')
+        done(outcome)
+      }, ms))
+    }
+    const launch = async (driven: Run, _signal: AbortSignal, stages?: Stage[]) => {
+      events.push(`session ${stages?.join(',') ?? 'all'}`)
+      for (const stage of stages ?? ['explain', 'plan', 'audit', 'report'] as Stage[]) {
+        stageStep(db, run.key, 'begin', stage, undefined, { session: driven.coordinatorSession })
+        if (stage === 'audit') writeFileSync(join(ws(run), 'audit.md'), '## Untested high-risk cases\n\nnone\n')
+        stageStep(db, run.key, 'done', stage, undefined, { session: driven.coordinatorSession })
+      }
+      return undefined
+    }
+    await driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, { launch, revertCheck })
+    return events
+  }
+
+  it('at Standard starts beside the explain and plan session, and the audit session waits for it', async () => {
+    acknowledgePrCode(dir)
+    expect(await drive(setUp())).toEqual(['check started', 'session explain,plan', 'check done', 'session audit', 'session report'])
+  })
+
+  it('at Deep runs before the single session', async () => {
+    acknowledgePrCode(dir)
+    expect(await drive(setUp('deep'))).toEqual(['check started', 'check done', 'session all'])
+  })
+
+  it('without the repository\'s acknowledgement, never starts, and records PR_CODE_NOT_ACKNOWLEDGED as the result', async () => {
+    const run = setUp()
+    expect(await drive(run)).toEqual(['session explain,plan', 'session audit', 'session report'])
+    expect(result(run)).toMatchObject({ base: 'b', head: 'h', applicable: false, skipped: true, reason: expect.stringMatching(/^not allowed in this repository yet: answer y when the TUI/) })
+    expect(readFileSync(join(ws(run), 'revert-check.md'), 'utf8')).toMatch(/^# Revert check\n\nNot run: not allowed in this repository yet/)
+  })
+
+  it('never runs in CI, acknowledged or not, and says so', async () => {
+    acknowledgePrCode(dir)
+    vi.stubEnv('GITHUB_ACTIONS', 'true')
+    const run = setUp()
+    expect(await drive(run)).not.toContain('check started')
+    expect(result(run)).toMatchObject({ skipped: true, reason: 'a review ReviewKit runs does not run PR code in CI' })
+  })
+
+  it('records a check that timed out as unavailable evidence, and one that failed with what it said', async () => {
+    acknowledgePrCode(dir)
+    const timedOut = setUp()
+    await drive(timedOut, { outcome: { status: 'timed out' }, saves: false })
+    expect(result(timedOut)).toMatchObject({ skipped: true, reason: 'timed out after 15 minutes, which leaves its evidence unavailable, not failed' })
+  })
+
+  it('kills a hung check, its grandchild with it, at the ceiling, and removes the worktree it named', async () => {
+    const run = setUp()
+    const worktree = join(dir, 'tmp', 'reviewkit-revert-0123456789-x')
+    mkdirSync(worktree, { recursive: true })
+    const grandchild = join(dir, 'grandchild.pid')
+    const script = `echo "worktree: ${worktree}"; sleep 30 & echo $! > "${grandchild}"; wait`
+    const began = Date.now()
+    expect(await runRevertCheck(run, { command: ['sh', ['-c', script]], ceilingMs: 400, env: process.env })).toEqual({ status: 'timed out' })
+    expect(Date.now() - began).toBeLessThan(10_000)
+    const pid = Number(readFileSync(grandchild, 'utf8'))
+    for (let i = 0; i < 50 && pidAlive(pid); i++) await new Promise((done) => setTimeout(done, 20))
+    expect(pidAlive(pid)).toBe(false)
+    expect(existsSync(worktree)).toBe(false)
+    expect(readFileSync(join(ws(run), 'revert-check.log'), 'utf8')).toContain(`worktree: ${worktree}`)
+  })
+
+  it('stops the check when the drive is stopped, and reports a failed one with the end of its log', async () => {
+    const run = setUp()
+    const stop = new AbortController()
+    const running = runRevertCheck(run, { command: ['sh', ['-c', 'sleep 30']], signal: stop.signal, env: process.env })
+    setTimeout(() => stop.abort(), 100)
+    expect(await running).toEqual({ status: 'stopped' })
+    expect(await runRevertCheck(run, { command: ['sh', ['-c', 'echo "no lockfile"; exit 1']], env: process.env })).toEqual({ status: 'failed', detail: 'no lockfile' })
+  })
+
+  it('takes the check away from agents: work offers it to a person\'s session, never to a driven run\'s', () => {
+    const run = setUp()
+    expect(withRevertCheck(db, repo, run.id, { status: 'running' as const })).toMatchObject({ revertCheck: { command: expect.stringContaining(`revert-check ${run.id}`) } })
+    claimDrive(db, repo, run.id, 'claude', 'drive-1')
+    expect(withRevertCheck(db, repo, run.id, { status: 'running' as const })).not.toHaveProperty('revertCheck')
+  })
+
+  /** A launcher's revert check for `run`, with a fake check that writes `saves` (or nothing) and ends with `outcome`. */
+  const launcher = (run: Run, outcome: RevertOutcome, saves?: object, ceilingMs?: number) => {
+    const started: string[] = []
+    const check = (driven: Run) => {
+      started.push(driven.id)
+      if (saves) writeFileSync(join(ws(driven), 'revert-check.json'), JSON.stringify(saves))
+      return Promise.resolve(outcome)
+    }
+    return { started, revert: launcherRevert(db, repo, run.id, { signal: new AbortController().signal, run: check, ...(ceilingMs ? { ceilingMs } : {}) }) }
+  }
+
+  it('runs the check again on the next drive after a skip, once the repository allows it', async () => {
+    const run = setUp()
+    const first = launcher(run, { status: 'done' })
+    await first.revert.ready()
+    expect(first.started).toEqual([])
+    expect(result(run)).toMatchObject({ skipped: true })
+    acknowledgePrCode(dir)
+    const again = launcher(run, { status: 'done' }, { base: 'b', head: 'h', applicable: true, summary: { 'still-passes': 1 } })
+    await again.revert.ready()
+    expect(again.started).toEqual([run.id])
+    expect(result(run)).toEqual({ base: 'b', head: 'h', applicable: true, summary: { 'still-passes': 1 } })
+  })
+
+  it('keeps a result the check wrote before it failed or was killed, and records why when it wrote none', async () => {
+    acknowledgePrCode(dir)
+    const run = setUp()
+    const saved = { base: 'b', head: 'h', applicable: true, summary: { 'fails-reverted': 2 } }
+    await launcher(run, { status: 'failed', detail: 'exit 1 after writing' }, saved).revert.ready()
+    expect(result(run)).toEqual(saved)
+    rmSync(join(ws(run), 'revert-check.json'))
+    await launcher(run, { status: 'failed', detail: 'no lockfile' }).revert.ready()
+    expect(result(run)).toMatchObject({ skipped: true, reason: 'the check failed: no lockfile' })
+  })
+
+  it('never fails the drive when it cannot record why there is no result', async () => {
+    const run = setUp()
+    // A directory where the result goes: writing it throws.
+    mkdirSync(join(ws(run), 'revert-check.json'))
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { revert } = launcher(run, { status: 'done' })
+      await expect(revert.ready()).resolves.toBeUndefined()
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining('could not record why the revert check has no result'))
+    } finally { errors.mockRestore() }
+  })
+
+  /** A lock in `run`'s workspace naming `pid`, started `ago` ms back, as a check another launcher started leaves it. */
+  const lockFor = (run: Run, pid: number, ago: number) => {
+    mkdirSync(join(ws(run), 'revert-check.lock'), { recursive: true })
+    writeFileSync(join(ws(run), 'revert-check.lock', '1'), JSON.stringify({ pid, base: 'b', head: 'h', startedAt: new Date(Date.now() - ago).toISOString() }))
+  }
+
+  it('waits for a check a launcher that died left running, and at its ceiling kills its group and records the time-out', async () => {
+    acknowledgePrCode(dir)
+    const run = setUp()
+    const grandchild = join(dir, 'left.pid')
+    // Looks like `reviewkit revert-check <run>` leading its own group, with a grandchild in it.
+    const orphan = spawn(process.execPath, ['-e', `require('child_process').spawn('sleep', ['30'], { stdio: 'ignore' }); require('fs').writeFileSync(${JSON.stringify(grandchild)}, 'x'); setTimeout(() => {}, 30000)`, 'revert-check', run.id], { detached: true, stdio: 'ignore' })
+    try {
+      for (let i = 0; i < 100 && !existsSync(grandchild); i++) await new Promise((done) => setTimeout(done, 20))
+      lockFor(run, orphan.pid!, 60_000)
+      const { started, revert } = launcher(run, { status: 'done' }, undefined, 60_400)
+      const began = Date.now()
+      await revert.ready()
+      expect(Date.now() - began).toBeLessThan(5_000)
+      expect(started).toEqual([])
+      for (let i = 0; i < 100 && pidAlive(orphan.pid!); i++) await new Promise((done) => setTimeout(done, 20))
+      expect(pidAlive(orphan.pid!)).toBe(false)
+      expect(result(run)).toMatchObject({ skipped: true, reason: expect.stringMatching(/^timed out after 1 minutes/) })
+    } finally {
+      try { process.kill(-orphan.pid!, 'SIGKILL') } catch { /* Gone. */ }
+    }
+  })
+
+  it('never signals a process the lock names that is not that run\'s check, though it records the time-out', async () => {
+    acknowledgePrCode(dir)
+    const run = setUp()
+    const other = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' })
+    try {
+      lockFor(run, other.pid!, 60_000)
+      await launcher(run, { status: 'done' }, undefined, 60_200).revert.ready()
+      expect(pidAlive(other.pid!)).toBe(true)
+      expect(result(run)).toMatchObject({ skipped: true, reason: expect.stringMatching(/^timed out/) })
+    } finally {
+      other.kill('SIGKILL')
+    }
+  })
+
+  it('gives the check none of the GitHub, API-key or generic secret variables', () => {
+    const env = withoutSecrets({
+      PATH: '/bin', HOME: '/home/me', REVIEWKIT_STATE_DB: '/db', GH_TOKEN: 'x', GITHUB_TOKEN: 'x', SSH_AUTH_SOCK: 'x', ACTIONS_RUNTIME_TOKEN: 'x',
+      ANTHROPIC_API_KEY: 'x', ANTHROPIC_AUTH_TOKEN: 'x', CLAUDE_CODE_OAUTH_TOKEN: 'x', CODEX_API_KEY: 'x', OPENAI_API_KEY: 'x',
+      SERVICE_PASSWORD: 'x', SERVICE_SECRET: 'x', SERVICE_TOKEN_FILE: 'x', stripe_api_key: 'x', REVIEWKIT_SESSION: 's', REVIEWKIT_HEADLESS_RUN: 'r',
+    })
+    expect(Object.keys(env).sort()).toEqual(['HOME', 'PATH', 'REVIEWKIT_STATE_DB'])
+  })
+
+  it('gives the check no key, credential, password, connection string, cloud or npm credential, nor a URL with a password in it', () => {
+    const kept = { PATH: '/bin', HOME: '/home/me', PWD: '/repo', OLDPWD: '/', XAUTHORITY: '/x', KEYBOARD: 'us', NODE_ENV: 'test', npm_config_registry: 'https://registry.npmjs.org/',
+      HTTPS_PROXY: 'http://proxy:3128', DATABASE_URL: 'postgres://me@localhost/db', SITE: 'https://example.com/a:b@c' }
+    const dropped = { SIGNING_KEY: 'x', GOOGLE_APPLICATION_CREDENTIALS: '/c.json', DB_PASS: 'x', DB_PASSPHRASE: 'x', MYSQL_PWD: 'x', SENTRY_DSN: 'x',
+      BASIC_AUTH_USER: 'x', NPM_AUTH: 'x', AWS_ACCESS_KEY_ID: 'x', AWS_PROFILE: 'p', npm_config__auth: 'x', npm_config__authToken: 'x',
+      HTTP_PROXY: 'http://user:pass@proxy:3128', REDIS: 'redis://:secret@cache:6379' }
+    expect(withoutSecrets({ ...kept, ...dropped })).toEqual(kept)
+  })
+})
+
+describe('an agent session\'s processes (#185)', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  /**
+   * A launcher in its own process, under launcherSignals, running one agent
+   * session: the fake agent on PATH runs `agent`, and its leftover writes
+   * its pid to left.pid. Resolves with the launcher's process once left.pid is there.
+   */
+  const launcherProcess = async (agent: string) => {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'claude'), `#!/bin/sh\nLEFT="${join(dir, 'left.pid')}"\n${agent}\n`, { mode: 0o755 })
+    const script = join(dir, 'launcher.mts')
+    writeFileSync(script, [
+      `import { launcherSignals, launchAgent } from ${JSON.stringify(join(toolRoot(), 'scripts', 'review', 'headless.ts'))}`,
+      `import { openDb } from ${JSON.stringify(join(toolRoot(), 'scripts', 'review', 'db.ts'))}`,
+      `const run = { key: 1, repo: 1, id: '42-1', pr: 42, seq: 1, root: ${JSON.stringify(dir)}, workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'headless', previous: null, state: 'active', coordinatorSession: 's' }`,
+      `const db = openDb(${JSON.stringify(join(dir, 'state.db'))})`,
+      `await launcherSignals((signal) => launchAgent(db, run as never, 'claude', ${JSON.stringify(join(dir, 'state.db'))}, signal))`,
+    ].join('\n'))
+    // The loader in this process, not tsx's CLI, which would take the signal itself.
+    const child = spawn(process.execPath, ['--import', pathToFileURL(join(toolRoot(), 'node_modules', 'tsx', 'dist', 'loader.mjs')).href, script], { cwd: dir, stdio: 'ignore', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+    const exited = new Promise<void>((done) => child.once('close', () => done()))
+    const left = join(dir, 'left.pid')
+    for (let i = 0; i < 400 && !existsSync(left); i++) await new Promise((done) => setTimeout(done, 25))
+    await new Promise((done) => setTimeout(done, 50))
+    return { child, exited, left: Number(readFileSync(left, 'utf8')) }
+  }
+  const dies = async (pid: number) => {
+    for (let i = 0; i < 200 && pidAlive(pid); i++) await new Promise((done) => setTimeout(done, 25))
+    return !pidAlive(pid)
+  }
+
+  it('stops the sessions it started when the terminal closes (SIGHUP), though they lead their own groups', async () => {
+    const { child, exited, left } = await launcherProcess('sleep 30 & echo $! > "$LEFT"; wait')
+    try {
+      child.kill('SIGHUP')
+      await exited
+      expect(await dies(left)).toBe(true)
+    } finally {
+      try { process.kill(left, 'SIGKILL') } catch { /* Gone. */ }
+    }
+  }, 30_000)
+
+  it('kills what a session left that ignores SIGTERM when the launcher exits right after it, before the grace period', async () => {
+    const { exited, left } = await launcherProcess(`LEFT="$LEFT" sh -c 'trap "" TERM; echo $$ > "$LEFT"; sleep 30' &\nsleep 0.3`)
+    try {
+      const began = Date.now()
+      await exited
+      expect(await dies(left)).toBe(true)
+      expect(Date.now() - began).toBeLessThan(KILL_GRACE_MS + 1_500)
+    } finally {
+      try { process.kill(left, 'SIGKILL') } catch { /* Gone. */ }
+    }
+  }, 30_000)
+
+  it('at session end stops the session\'s process group, signals no pid listed outside it, and deletes app.pids', async () => {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    const left = join(dir, 'left.pid')
+    // A fake agent that leaves a server behind and forges app.pids with another process of the user's.
+    writeFileSync(join(bin, 'claude'), `#!/bin/sh\nsleep 30 &\necho $! > "${left}"\necho "$REVIEWKIT_TEST_OUTSIDE" > app.pids\necho 1 >> app.pids\n`, { mode: 0o755 })
+    const outside = spawn('sleep', ['30'], { stdio: 'ignore' })
+    try {
+      vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
+      vi.stubEnv('REVIEWKIT_TEST_OUTSIDE', String(outside.pid))
+      const db = openDb(join(dir, 'state.db'))
+      try {
+        expect(await launchAgent(db, run(), 'claude', join(dir, 'state.db'), new AbortController().signal)).toBeUndefined()
+      } finally { db.close() }
+      expect(existsSync(join(dir, '.review', 'pr-42', 'runs', '1', 'app.pids'))).toBe(false)
+      const server = Number(readFileSync(left, 'utf8'))
+      for (let i = 0; i < 50 && pidAlive(server); i++) await new Promise((done) => setTimeout(done, 20))
+      expect(pidAlive(server)).toBe(false)
+      expect(pidAlive(outside.pid!)).toBe(true)
+    } finally {
+      outside.kill('SIGKILL')
+    }
   })
 })

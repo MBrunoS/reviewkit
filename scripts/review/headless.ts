@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { spawn } from 'node:child_process'
-import { closeSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { delimiter, dirname, join, resolve } from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
+import { closeSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs'
+import { basename, delimiter, dirname, join, resolve } from 'node:path'
+import { isatty } from 'node:tty'
+import { constants } from 'node:os'
 import { usageError, type Args } from './args'
-import { onPath } from './proc'
+import { gitOk, onPath } from './proc'
 import { API_KEY_VARS } from './auth-path'
 import { RUN_COMMANDS, toolRoot } from './cli'
 import { parseRunId } from './runs'
@@ -13,6 +15,7 @@ import { dbPath } from './repo'
 import { sectionBody } from './markdown'
 import type { Host } from './settings'
 import { openRepoDb, transaction, type Db } from './db'
+import { acknowledgePrCode, prCodeAcknowledged } from './pr-code-consent'
 import { getRun, reportDone, stagesOf, type Run } from './run-records'
 import { settleDelivery } from './settle'
 import { logTail } from './log-tail'
@@ -22,6 +25,15 @@ import { nextClaim, standing } from './work'
 import { budgetRowOf, checkpoint, decisionPending, describeBudget, OPTIONAL_WORK, tokensOf, type BudgetStatus, type Measure } from './budget'
 import { formatTokens } from './usage-format'
 import { recordSpans } from './timings'
+import { liveJob, PR_CODE_DECLINED, prCodeQuestion, recordRevertSkip, REVERT_LOG, revertLaunch, revertOff, savedResult, pidAlive, type Pinned } from './revert-job'
+import { specContext } from './stage-spec'
+import { PR_CODE_NOT_ACKNOWLEDGED, PR_CODE_NOT_IN_CI } from './skip-reasons'
+import { selfArgs } from './self'
+import { REVERT_WORKTREE_PREFIX } from './cleanup'
+import { KILL_GRACE_MS, processGroupOf, SESSION_ENV, signalGroup } from './process-group'
+import { actionOrigin } from './actions'
+import type { ChildProcess } from 'node:child_process'
+import { loadSettings } from './settings'
 
 const installed = (host: Host): boolean => onPath(host)
 
@@ -108,6 +120,51 @@ export function stageSection(reference: string): string {
   return section
 }
 
+/** What no launched agent gets: the launcher has fetched the inputs, so no GitHub access, and no plan token (#161). */
+const LAUNCHER_ONLY = [
+  'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'SSH_AUTH_SOCK',
+  'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY', 'GITHUB_EVENT_PATH',
+  ...PLAN_TOKENS,
+] as const
+
+/** Both hosts' API keys and gateway token: a session keeps only its own host's. */
+const HOST_KEYS: Record<Host, readonly string[]> = { claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'], codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'] }
+
+/** Codex's exclusion patterns for a session's shell, which PR code the launcher runs gets too (`withoutSecrets`). */
+export const SECRET_PATTERNS = ['*API_KEY', '*TOKEN*', '*SECRET*', '*PASSWORD*'] as const
+
+/**
+ * What PR code the launcher runs loses besides SECRET_PATTERNS: other key,
+ * credential and password spellings, connection strings, cloud and npm
+ * credentials. Wider than an agent's shell gets, where these would hide
+ * ordinary variables the agent's own reads don't need anyway.
+ */
+export const PR_CODE_SECRET_PATTERNS = [...SECRET_PATTERNS, '*_KEY', '*CREDENTIAL*', '*_PASS*', '*_PWD', '*_DSN', '*_AUTH*', 'AWS_*', 'NPM_CONFIG__AUTH*'] as const
+
+// The patterns hold only names, _ and *, so * is the one character to translate.
+const matches = (patterns: readonly string[], name: string): boolean => patterns.some((pattern) => new RegExp(`^${pattern.replaceAll('*', '.*')}$`, 'i').test(name))
+
+/** A URL with a password in it, like a proxy's or a database's: `scheme://user:pass@host`. */
+const CREDENTIAL_URL = /[a-z][\w+.-]*:\/\/[^\s/@:]*:[^\s/@]*@/i
+
+/**
+ * The environment PR code runs in when the launcher runs it (#185): the revert
+ * check now, execute sessions later. Without what no agent gets, without both
+ * hosts' API keys, without any variable `PR_CODE_SECRET_PATTERNS` matches or
+ * whose value is a URL with a password in it, and without a session's or
+ * launcher's own variables. A proxy URL with credentials goes too. GitHub's
+ * token on disk (gh's hosts.yml) is still readable: this is no sandbox.
+ */
+export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {}
+  const dropped = new Set<string>([...LAUNCHER_ONLY, ...HOST_KEYS.claude, ...HOST_KEYS.codex, ...SESSION_ENV])
+  for (const [name, value] of Object.entries(env)) {
+    if (dropped.has(name) || name.startsWith('ACTIONS_') || matches(PR_CODE_SECRET_PATTERNS, name) || CREDENTIAL_URL.test(value ?? '')) continue
+    clean[name] = value
+  }
+  return clean
+}
+
 /**
  * The agent's command line, environment and working directory for a headless
  * run, or with `stage`, for the session that runs that one stage: everything
@@ -184,7 +241,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
     // repo's rows: SQLite can't grant one repo's rows. The folder holds nothing but the database.
     '-a', 'never', 'exec', '--sandbox', 'workspace-write', '--add-dir', realpathSync(dirname(database)),
     '-c', 'sandbox_workspace_write.network_access=false',
-    '-c', 'shell_environment_policy.exclude=["*API_KEY","*TOKEN*","*SECRET*","*PASSWORD*","SSH_AUTH_SOCK"]',
+    '-c', `shell_environment_policy.exclude=${JSON.stringify([...SECRET_PATTERNS, 'SSH_AUTH_SOCK'])}`,
     prompt,
   ]
 
@@ -204,12 +261,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
     ...(host === 'claude' ? { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' } : {}),
   }
   // The launcher has fetched the inputs. The selected host still needs its own authentication.
-  for (const key of [
-    'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN', 'SSH_AUTH_SOCK',
-    'GITHUB_ENV', 'GITHUB_OUTPUT', 'GITHUB_PATH', 'GITHUB_STATE', 'GITHUB_STEP_SUMMARY', 'GITHUB_EVENT_PATH',
-    ...PLAN_TOKENS,
-    ...(host === 'claude' ? ['CODEX_API_KEY', 'OPENAI_API_KEY'] : ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']),
-  ]) delete env[key]
+  for (const key of [...LAUNCHER_ONLY, ...HOST_KEYS[host === 'claude' ? 'codex' : 'claude']]) delete env[key]
   for (const key of Object.keys(env)) {
     if (key.startsWith('ACTIONS_')) delete env[key]
   }
@@ -220,12 +272,92 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
 }
 
 /**
+ * The process groups this launcher started (#185): agent sessions and its
+ * revert check, each the leader of its own group, so a signal to the
+ * launcher's own group no longer reaches them. Each is tracked from its spawn
+ * until its group got SIGKILL, so the launcher's exit, for whatever reason
+ * short of its own SIGKILL, takes them with it (`killLaunched`), and a signal
+ * to the launcher stops them at once (`launcherSignals`). A launcher killed
+ * outright leaves them: the next drive stops a revert check it left
+ * (`launcherRevert`), and an agent session's lease has expired.
+ */
+const launched = new Map<ChildProcess, 'agent' | 'check'>()
+let exitHooked = false
+
+function track(child: ChildProcess, kind: 'agent' | 'check'): void {
+  launched.set(child, kind)
+  if (exitHooked) return
+  exitHooked = true
+  process.on('exit', () => killLaunched('SIGKILL'))
+}
+
+/** SIGKILL `child`'s group now and stop tracking it. */
+function killGroup(child: ChildProcess): void {
+  signalGroup(child, 'SIGKILL')
+  launched.delete(child)
+}
+
+/**
+ * Stop `child`'s group: SIGTERM now, SIGKILL after the grace period. Tracked
+ * until then, so a launcher that exits first still kills it on its way out:
+ * the timer doesn't hold the launcher open after its last session.
+ */
+function endGroup(child: ChildProcess): void {
+  signalGroup(child, 'SIGTERM')
+  setTimeout(() => killGroup(child), KILL_GRACE_MS).unref()
+}
+
+/**
+ * Signal every group this launcher started: on its exit, SIGKILL; on a
+ * signal to it, `signal` to the agents and SIGKILL to a revert check, which
+ * an abort kills anyway and whose blocking steps can't handle SIGTERM.
+ */
+export function killLaunched(signal: NodeJS.Signals): void {
+  for (const [child, kind] of launched) signalGroup(child, kind === 'check' ? 'SIGKILL' : signal)
+}
+
+/** How many groups this launcher started are still tracked (tests). */
+export const launchedGroups = (): number => launched.size
+
+/**
+ * Run `work` with an abort signal that SIGINT, SIGTERM or SIGHUP (the
+ * terminal closing) fires. The signal also stops every group the launcher
+ * started at once, synchronously: the TUI kills `run drive` with SIGKILL two
+ * seconds after its SIGTERM, before the abort could reach them.
+ */
+export async function launcherSignals<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController()
+  const stop = (name: NodeJS.Signals) => {
+    // A second signal while the drive winds down: kill everything and go, as the default action would.
+    if (controller.signal.aborted) {
+      killLaunched('SIGKILL')
+      process.exit(128 + constants.signals[name])
+    }
+    killLaunched('SIGTERM')
+    controller.abort()
+  }
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
+  for (const name of signals) process.on(name, stop)
+  try {
+    return await work(controller.signal)
+  } finally {
+    for (const name of signals) process.off(name, stop)
+  }
+}
+
+/**
  * Start one agent session and resolve when it exits, with its error if any.
  * Records the session's span, launch to exit, and the launcher's own part of
  * it, up to the agent's spawn (timings.ts, #152). The time from the spawn to
  * the session's first `work` shows as its first stage attempt's start.
+ *
+ * The session leads its own process group. When it exits, the launcher stops
+ * the group, which takes every process it left that didn't start a session of
+ * its own, and deletes the workspace's `app.pids` (#185): PR code can write
+ * that file, so a driven run's never outlives its session, and `cleanup` and
+ * `purge` only read ones left by interactive runs.
  */
-function launchAgent(db: Db, run: Run, host: Host, database: string, signal: AbortSignal, stages?: Stage[], log?: string): Promise<string | undefined> {
+export function launchAgent(db: Db, run: Run, host: Host, database: string, signal: AbortSignal, stages?: Stage[], log?: string): Promise<string | undefined> {
   const began = new Date().toISOString()
   const { args, env, cwd } = agentLaunch(run, host, database, stages)
   // `run drive` keeps the agent's output in the run's workspace, so why it stopped can be read back (#161).
@@ -233,12 +365,15 @@ function launchAgent(db: Db, run: Run, host: Host, database: string, signal: Abo
   const from = log === undefined ? 0 : statSync(log).size
   return new Promise((resolveLaunch) => {
     let spawned: string | null = null
-    const child = spawn(host, args, { cwd, env, signal, stdio: ['ignore', out, out] })
+    const child = spawn(host, args, { cwd, env, signal, stdio: ['ignore', out, out], detached: process.platform !== 'win32' })
+    track(child, 'agent')
     let error: Error | undefined
     child.once('spawn', () => { spawned = new Date().toISOString() })
     child.once('error', (cause) => { error = cause })
     child.once('close', (code, killedBy) => {
       if (log !== undefined) closeSync(out)
+      endGroup(child)
+      rmSync(join(run.root, run.workspace, 'app.pids'), { force: true })
       const exited = error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`)
       const said = exited && log !== undefined ? logTail(log, from) : undefined
       const failure = exited && said ? `${exited}: ${said}` : exited
@@ -256,6 +391,233 @@ function launchAgent(db: Db, run: Run, host: Host, database: string, signal: Abo
 export const AGENT_LOG = 'agent.log'
 
 export { logTail }
+
+/**
+ * The longest the launcher waits for a driven run's revert check (#185). It
+ * covers a cold install of a typical app; on it the check is killed and its
+ * result is unavailable evidence, not a failure.
+ */
+export const REVERT_CEILING_MS = 15 * 60_000
+
+/** How a revert check the launcher ran ended, and for a failure, what it printed last. */
+export interface RevertOutcome { status: 'done' | 'failed' | 'timed out' | 'stopped'; detail?: string }
+
+export interface RevertCheckOptions {
+  signal?: AbortSignal
+  ceilingMs?: number
+  /** The program and its arguments: `reviewkit revert-check <run>` unless a test replaces it. */
+  command?: [string, string[]]
+  env?: NodeJS.ProcessEnv
+}
+
+/** Run the revert check for `run` the way the launcher does (`runRevertCheck`); a test may replace it. */
+export type RunRevertCheck = (run: Run, options: { signal: AbortSignal }) => Promise<RevertOutcome>
+
+/**
+ * `reviewkit revert-check <run>`, started by the launcher (#185), with its
+ * output in the workspace's revert-check.log. The check runs its install and
+ * tests synchronously, so its own SIGTERM handler can't run while a step
+ * blocks, and a signal to it alone would leave its grandchildren running. So
+ * it leads its own process group, and on the ceiling or an abort the whole
+ * group gets SIGKILL; then the launcher removes the check's worktree, named
+ * by the `worktree:` line it printed. `cleanup` and `purge` remove any it misses.
+ */
+export function runRevertCheck(run: Pick<Run, 'id' | 'root' | 'workspace'>, { signal, ceilingMs = REVERT_CEILING_MS, command, env }: RevertCheckOptions = {}): Promise<RevertOutcome> {
+  const log = join(run.root, run.workspace, REVERT_LOG)
+  const [program, args] = command ?? [process.execPath, selfArgs(['revert-check', run.id])]
+  return new Promise((resolveCheck) => {
+    if (signal?.aborted) return resolveCheck({ status: 'stopped' })
+    const out = openSync(log, 'w')
+    let stopped: 'timed out' | 'stopped' | undefined
+    let error: Error | undefined
+    const child = spawn(program, args, { cwd: run.root, env: env ?? withoutSecrets(process.env), stdio: ['ignore', out, out], detached: process.platform !== 'win32' })
+    track(child, 'check')
+    closeSync(out)
+    const stop = (why: 'timed out' | 'stopped') => {
+      if (stopped) return
+      stopped = why
+      signalGroup(child, 'SIGKILL')
+    }
+    const timer = setTimeout(() => stop('timed out'), ceilingMs)
+    const onAbort = () => stop('stopped')
+    signal?.addEventListener('abort', onAbort, { once: true })
+    child.once('error', (cause) => { error = cause })
+    child.once('close', (code) => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+      // Whatever the check left running: a test's server, or the rest of a group the ceiling killed.
+      killGroup(child)
+      if (stopped) {
+        removeRevertWorktree(run.root, log)
+        return resolveCheck({ status: stopped })
+      }
+      if (code === 0 && !error) return resolveCheck({ status: 'done' })
+      resolveCheck({ status: 'failed', detail: error?.message ?? logTail(log) ?? `it exited with status ${code}` })
+    })
+  })
+}
+
+/** Remove the worktree a killed check named in its log, if it is one of the check's own. */
+export function removeRevertWorktree(root: string, log: string): void {
+  let text = ''
+  try { text = readFileSync(log, 'utf8') } catch { return }
+  const path = /^worktree: (.+)$/m.exec(text)?.[1]?.trim()
+  if (!path || !basename(path).startsWith(REVERT_WORKTREE_PREFIX)) return
+  if (!gitOk(['worktree', 'remove', '--force', path], { cwd: root })) rmSync(path, { recursive: true, force: true })
+  gitOk(['worktree', 'prune'], { cwd: root })
+}
+
+/**
+ * The launcher's revert check for a driven run (#185). `start` starts it when
+ * it should run now (revertLaunch): at Standard right after the claim, beside
+ * the explain and plan session, or once the plan settled a trivial claim.
+ * `ready` starts it if it hasn't, ignoring a trivial claim, and waits for it:
+ * before the audit's session, and at Deep before the single session.
+ *
+ * Nobody asked, so not in CI (`ciVariable`, from the launcher's own
+ * environment), and only in a repository a person allowed it in
+ * (`prCodeAcknowledged`): otherwise it records why in the workspace's result.
+ * One that times out or fails records that too. The check itself is shared by
+ * its lock: one already running for this workspace (from a launcher that
+ * died) is waited for, not started again.
+ */
+export function launcherRevert(db: Db, repo: number, id: string, { signal, run: runCheck = runRevertCheck, env = process.env, ceilingMs = REVERT_CEILING_MS }: {
+  signal: AbortSignal
+  run?: RunRevertCheck
+  env?: NodeJS.ProcessEnv
+  ceilingMs?: number
+}): { start: (trivialSettled?: boolean) => void; ready: () => Promise<void>; stop: () => Promise<void> } {
+  const own = new AbortController()
+  const stopped = AbortSignal.any([signal, own.signal])
+  let job: Promise<void> | undefined
+  const start = (trivialSettled = false) => {
+    if (job) return
+    const run = getRun(db, repo, id)
+    if (!run) return
+    const ws = join(run.root, run.workspace)
+    let pinned: Pinned
+    let launch: ReturnType<typeof revertLaunch>
+    try {
+      const ctx = specContext(db, run)
+      pinned = { base: ctx.meta.base, head: ctx.meta.head }
+      launch = revertLaunch({
+        run, stages: ctx.stages, settingOn: ctx.settings.stages.revertCheck, trivialCandidate: trivialSettled ? false : ctx.trivialCandidate,
+        saved: savedResult(ws, pinned), running: false, command: '',
+      })
+    } catch {
+      return // A workspace without its metadata: the audit's own spec says what it can.
+    }
+    if (!launch.start) return
+    // A failure to write the reason leaves the audit reading no result, which it reports: never fail the drive for it.
+    const record = (reason: string) => {
+      try {
+        recordRevertSkip(ws, pinned, reason)
+      } catch (error) {
+        console.error(`run ${id}: could not record why the revert check has no result: ${(error as Error).message}`)
+      }
+    }
+    const timedOut = `timed out after ${Math.round(ceilingMs / 60_000)} minutes, which leaves its evidence unavailable, not failed`
+    // A real result, which the check may write and then fail or be killed after, is never replaced.
+    const ended = (outcome: RevertOutcome) => {
+      if (outcome.status === 'stopped' || savedResult(ws, pinned)) return
+      record(outcome.status === 'timed out' ? timedOut
+        : outcome.status === 'done' ? 'the check left no result' : `the check failed: ${outcome.detail ?? 'no reason given'}`)
+    }
+    const live = liveJob(ws)
+    if (live) {
+      job = waitForLive(run, live, stopped, ceilingMs).then(ended)
+      return
+    }
+    const skip = ciVariable(env) ? PR_CODE_NOT_IN_CI : prCodeAcknowledged(run.root) ? undefined : PR_CODE_NOT_ACKNOWLEDGED
+    if (skip) {
+      record(skip)
+      return
+    }
+    job = runCheck(run, { signal: stopped }).then(ended, (error: unknown) => console.error(`run ${id}: the revert check: ${(error as Error).message}`))
+  }
+  return {
+    start,
+    ready: async () => {
+      start(true)
+      await job
+    },
+    stop: async () => {
+      own.abort()
+      await job
+    },
+  }
+}
+
+/**
+ * Wait for a check another process started (a launcher that died, #185), up
+ * to the ceiling counted from its start, or an abort. On the ceiling it is
+ * killed the way the launcher kills its own, with its group and worktree, but
+ * only if it is one: the lock that names it is in the workspace, which PR
+ * code can write, so a pid that isn't `reviewkit revert-check <run>` leading
+ * its own group, or is ReviewKit's own, is never signalled.
+ */
+export async function waitForLive(run: Pick<Run, 'id' | 'root' | 'workspace'>, live: { pid: number; startedAt?: string }, signal: AbortSignal, ceilingMs: number, pollMs = 500): Promise<RevertOutcome> {
+  const began = live.startedAt ? Date.parse(live.startedAt) : NaN
+  const until = (Number.isFinite(began) ? Math.min(began, Date.now()) : Date.now()) + ceilingMs
+  while (pidAlive(live.pid) && !signal.aborted && Date.now() < until) await new Promise((done) => setTimeout(done, pollMs))
+  if (signal.aborted) return { status: 'stopped' }
+  const log = join(run.root, run.workspace, REVERT_LOG)
+  if (!pidAlive(live.pid)) return { status: 'failed', detail: logTail(log) ?? 'it exited without a result' }
+  if (isRevertCheck(live.pid, run.id)) {
+    try { process.kill(-live.pid, 'SIGKILL') } catch { /* Gone. */ }
+    removeRevertWorktree(run.root, log)
+  }
+  return { status: 'timed out' }
+}
+
+/** Whether `pid` is `reviewkit revert-check <id>` leading its own process group, and not ReviewKit's own. */
+function isRevertCheck(pid: number, id: string): boolean {
+  if (process.platform === 'win32' || pid <= 1 || pid === process.pid || processGroupOf(pid) !== pid || pid === processGroupOf(process.pid)) return false
+  let words: string[] = []
+  try {
+    words = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')
+  } catch {
+    const ps = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    words = ps.status === 0 ? ps.stdout.trim().split(/\s+/) : []
+  }
+  const at = words.indexOf('revert-check')
+  return at >= 0 && words[at + 1] === id
+}
+
+/**
+ * Ask once on a terminal whether reviews ReviewKit runs may run this
+ * repository's PR code (#185), and record a yes. Says nothing and records
+ * nothing when stdin is no terminal, in CI, when it was given before, or when
+ * `needed` is false. A no records nothing, so the next one asks again.
+ */
+export function askPrCode(root: string, needed: boolean, env: NodeJS.ProcessEnv = process.env): void {
+  // isatty, not process.stdin.isTTY: opening process.stdin would make fd 0 non-blocking.
+  // A person's own agent running `run start` or `run drive` in a terminal is no person to ask.
+  if (!needed || !isatty(0) || ciVariable(env) || actionOrigin(env).origin === 'agent' || prCodeAcknowledged(root)) return
+  if (yes(prCodeQuestion(basename(root)))) acknowledgePrCode(root)
+  else console.error(PR_CODE_DECLINED)
+}
+
+/** A y/N question on stderr, its answer read from the terminal on stdin. Synchronous: `run start` is. */
+function yes(question: string): boolean {
+  writeSync(2, `${question} [y/N] `)
+  const buffer = Buffer.alloc(1)
+  let answer = ''
+  for (;;) {
+    let read = 0
+    try { read = readSync(0, buffer, 0, 1, null) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EAGAIN') return false
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+      continue
+    }
+    if (read === 0 || buffer[0] === 10) break
+    answer += String.fromCharCode(buffer[0])
+  }
+  return /^\s*y(?:es)?\s*$/i.test(answer)
+}
+
+/** Whether a run would run PR code when driven, so `run start` and `run drive` should ask (#185). */
+export const runsPrCode = (run: Run): boolean => revertOff(run, loadSettings().stages.revertCheck) === undefined
 
 /** `checkpoint` as the coordinator session runs it. A failure is left to the stage's own `work`, which checks again. */
 function budgetCheckpoint(db: Db, repo: number, id: string, session: string | undefined, measure?: Measure): BudgetStatus | undefined {
@@ -303,8 +665,14 @@ export function sessionStages(run: Pick<Run, 'level'>, first: Stage, rows: Pick<
  * nothing is left to claim, or when a stage comes up a second time.
  * Resolves to why it stopped early, if it did; the caller checks the report.
  */
-export async function runStages(db: Db, repo: number, run: Run, host: Host, launch: LaunchSession, signal?: AbortSignal, measure?: Measure): Promise<string | undefined> {
-  if (!perStageSessions(run)) return launch()
+export async function runStages(db: Db, repo: number, run: Run, host: Host, launch: LaunchSession, signal?: AbortSignal, measure?: Measure,
+  beforeAudit?: () => Promise<void>): Promise<string | undefined> {
+  if (!perStageSessions(run)) {
+    // Deep's single session runs the audit too: the launcher's revert check comes first (#185).
+    await beforeAudit?.()
+    if (signal?.aborted) return 'stopped'
+    return launch()
+  }
   const session = run.coordinatorSession
   const resumed = standing(run, stagesOf(db, run.key)).held.filter(({ stage }) => stage !== 'finish').map(({ stage }) => stage)
   const ran = new Set<Stage>()
@@ -326,6 +694,11 @@ export async function runStages(db: Db, repo: number, run: Run, host: Host, laun
     // A resumed stage runs alone: the interruption may have left the one beside it done.
     const stages = resumedStage ? [stage] : sessionStages(run, stage, stagesOf(db, run.key))
     stages.forEach((s) => ran.add(s))
+    // The audit reads the launcher's revert check: its session waits for it (#185).
+    if (stages.includes('audit') && beforeAudit) {
+      await beforeAudit()
+      if (signal?.aborted) return 'stopped'
+    }
     const error = await launch(stages)
     if (signal?.aborted) return error ?? 'stopped'
     const label = stages.join(' and ')
@@ -371,7 +744,11 @@ export interface DriveResult {
  * `launch` replaces the agent sessions in tests, and `measure` the read of their logs.
  */
 export async function driveRun(db: Db, repo: number, database: string, id: string, host: Host, signal: AbortSignal,
-  { confirm, takeOver, launch, measure }: { confirm?: boolean; takeOver?: boolean; launch?: (run: Run, stop: AbortSignal, stages?: Stage[]) => Promise<string | undefined>; measure?: Measure } = {}): Promise<DriveResult> {
+  { confirm, takeOver, launch, measure, revertCheck }: {
+    confirm?: boolean; takeOver?: boolean; launch?: (run: Run, stop: AbortSignal, stages?: Stage[]) => Promise<string | undefined>; measure?: Measure
+    /** Replaces the launcher's revert check (`runRevertCheck`) in tests. */
+    revertCheck?: RunRevertCheck
+  } = {}): Promise<DriveResult> {
   const session = randomUUID()
   const run = claimDrive(db, repo, id, host, session, { confirm, takeOver })
   const log = join(run.root, run.workspace, AGENT_LOG)
@@ -385,10 +762,13 @@ export async function driveRun(db: Db, repo: number, database: string, id: strin
     }
   }, HEADLESS_HEARTBEAT_MS)
   let failure = 'The launcher stopped before the report'
+  const stop = AbortSignal.any([signal, lostClaim.signal])
+  // The revert check runs beside the first session, and the audit waits for it (#185).
+  const revert = launcherRevert(db, repo, id, { signal: stop, ...(revertCheck ? { run: revertCheck } : {}) })
   try {
-    const stop = AbortSignal.any([signal, lostClaim.signal])
+    if (!reportDone(db, run.key)) revert.start()
     const error = reportDone(db, run.key) ? undefined : await runStages(db, repo, run, host,
-      (stages) => launch ? launch(run, stop, stages) : launchAgent(db, run, host, database, stop, stages, log), stop, measure)
+      (stages) => launch ? launch(run, stop, stages) : launchAgent(db, run, host, database, stop, stages, log), stop, measure, revert.ready)
     if (!reportDone(db, run.key)) {
       // Stopped at the checkpoint, in a session's `work` or at a stage boundary: the person decides, nothing is interrupted.
       if (decisionPending(db, getRun(db, repo, id) ?? run) && parkForBudget(db, run.key, session)) {
@@ -404,6 +784,8 @@ export async function driveRun(db: Db, repo: number, database: string, id: strin
     failure = (error as Error).message
     throw error
   } finally {
+    // A check still running when the drive stops early is stopped with it.
+    await revert.stop()
     clearInterval(heartbeat)
     const interrupted = lostClaim.signal.aborted || signal.aborted
     // Nothing to do once `releaseDrive` dropped the lease.
@@ -429,12 +811,15 @@ export async function drive({ positionals, values }: Args): Promise<void> {
   if (positionals.length !== 1 || !parseRunId(id) || (asked !== undefined && asked !== 'claude' && asked !== 'codex')) {
     usageError(`usage: reviewkit ${RUN_COMMANDS.drive.usage}`)
   }
-  await inRepository(async (db, repo, _root, database, signal) => {
+  await inRepository(async (db, repo, root, database, signal) => {
     const recorded = getRun(db, repo, id)?.config
     const host: Host = asked as Host | undefined ?? recorded?.driver ?? recorded?.host ?? (installed('claude') ? 'claude' : 'codex')
     requireHost(host)
     const unattended = unattendedProblem(host, process.env, 'run drive')
     if (unattended) throw new Error(unattended)
+    // On a terminal, ask once per repository before a review runs its PR code (#185). Elsewhere the check records why it didn't run.
+    const run = getRun(db, repo, id)
+    askPrCode(root, run !== undefined && run.mode === 'interactive' && (run.state === 'active' || run.state === 'interrupted') && runsPrCode(run))
     try {
       const result = await driveRun(db, repo, database, id, host, signal, { confirm: values.confirm === true, takeOver: values['take-over'] === true })
       const said = result.status === 'waiting' ? 'delivered, waiting for you' : result.status === 'budget' ? 'budget spent, waiting for your decision' : result.status
@@ -455,15 +840,9 @@ async function inRepository(work: (db: Db, repo: number, root: string, database:
   // Agents it launches write to the same database.
   const database = resolve(dbPath())
   const { db, repo } = openRepoDb(root)
-  const controller = new AbortController()
-  const stop = () => controller.abort()
-  process.once('SIGINT', stop)
-  process.once('SIGTERM', stop)
   try {
-    await work(db, repo, root, database, controller.signal)
+    await launcherSignals((signal) => work(db, repo, root, database, signal))
   } finally {
-    process.off('SIGINT', stop)
-    process.off('SIGTERM', stop)
     db.close()
   }
 }

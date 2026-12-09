@@ -465,7 +465,8 @@ export function withRevertCheck<T extends Pick<WorkResult, 'status'>>(db: Db, re
   if (!LAUNCHING.includes(result.status)) return result
   try {
     const run = getRun(db, repo, id)
-    if (!run) return result
+    // A run ReviewKit drives: its launcher runs the check, never an agent session (#185).
+    if (!run || launched(run)) return result
     const ctx = specContext(db, run)
     const launch = revertLaunchFor(run, ctx.stages, { settingOn: ctx.settings.stages.revertCheck, trivialCandidate: ctx.trivialCandidate, meta: ctx.meta }, join(toolRoot(), 'bin', 'reviewkit'))
     return launch.start ? { ...result, revertCheck: { command: launch.command } } : result
