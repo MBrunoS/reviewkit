@@ -10721,12 +10721,12 @@ function skipKind(reason) {
   if (reason === EXECUTE_NOT_NEEDED) return "on-demand";
   if (reason === NEARBY_NO_LEADS) return "no-leads";
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
-  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason.startsWith("subagents are off")) return "settings";
+  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === PR_CODE_NOT_IN_CI || reason === PR_CODE_NOT_ACKNOWLEDGED || reason.startsWith("subagents are off")) return "settings";
   if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === DRIVEN_NO_PR_CODE) return "headless";
   if (reason === TRIVIAL) return "trivial";
   return "other";
 }
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, PR_CODE_NOT_IN_CI, PR_CODE_NOT_ACKNOWLEDGED, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
@@ -10738,6 +10738,8 @@ var init_skip_reasons = __esm({
     HEADLESS_NO_PR_CODE = "headless review does not run PR code";
     HEADLESS_PHASE_A = "headless Phase A";
     DRIVEN_NO_PR_CODE = "a review ReviewKit runs does not run PR code yet";
+    PR_CODE_NOT_IN_CI = "a review ReviewKit runs does not run PR code in CI";
+    PR_CODE_NOT_ACKNOWLEDGED = "not allowed in this repository yet: answer y when the TUI, or `reviewkit run start` or `run drive` in a terminal, asks to run the PR's tests";
     BUDGET_SPENT = "review budget spent";
     BUDGET_FINISHED = "reviewer finished at the review budget";
     TRIVIAL = "trivial";
@@ -23760,7 +23762,6 @@ function revertOff(run3, settingOn) {
   const off = profileOf(run3).noRevertCheck;
   if (off) return off;
   if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
-  if (launched(run3)) return DRIVEN_NO_PR_CODE;
   if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
   if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
@@ -23789,25 +23790,27 @@ function newestOwner(dir) {
   const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number));
   if (generation === 0) return void 0;
   let pid = 0;
+  let startedAt;
   try {
-    pid = JSON.parse(readFileSync10(join13(dir, String(generation)), "utf8")).pid;
+    ({ pid, startedAt } = JSON.parse(readFileSync10(join13(dir, String(generation)), "utf8")));
   } catch {
   }
-  return { generation, pid, released: names.includes(`${generation}.released`) };
+  return { generation, pid, released: names.includes(`${generation}.released`), ...typeof startedAt === "string" ? { startedAt } : {} };
 }
 function liveJob(ws) {
   const owner = newestOwner(join13(ws, REVERT_LOCK));
-  return owner && live(owner) ? { pid: owner.pid } : void 0;
+  return owner && live(owner) ? { pid: owner.pid, ...owner.startedAt ? { startedAt: owner.startedAt } : {} } : void 0;
 }
-var REVERT_LOCK, live;
+var REVERT_LOCK, prCodeQuestion, PR_CODE_SHORT, live;
 var init_revert_job = __esm({
   "scripts/review/revert-job.ts"() {
     "use strict";
     init_target();
-    init_run_records();
     init_profiles();
     init_skip_reasons();
     REVERT_LOCK = "revert-check.lock";
+    prCodeQuestion = (repo) => `Reviews in ${repo} will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository?`;
+    PR_CODE_SHORT = "Run PR code unsandboxed on this machine? The PR's install and tests; asked once per repository.";
     live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
   }
 });
@@ -23902,6 +23905,126 @@ var init_settle = __esm({
   }
 });
 
+// scripts/review/process-group.ts
+import { spawn, spawnSync as spawnSync3 } from "node:child_process";
+import { constants as constants3 } from "node:os";
+function signalGroup(child, signal) {
+  if (child.pid === void 0) return;
+  try {
+    if (process.platform === "win32") child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch {
+  }
+}
+function waitingMessage(commands2) {
+  const names = commands2.length ? commands2 : ["a command"];
+  const several = names.length > 1;
+  const list2 = several ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return `reviewkit ui: ${list2} ${several ? "are" : "is"} still running; waiting for ${several ? "them" : "it"} to finish (ctrl-c stops ${several ? "them" : "it"})`;
+}
+function onSignal(signal) {
+  if (dying) return;
+  dying = signal;
+  stopping.push(...kept.keys());
+  for (const child of [...kept.keys(), ...running]) stopGroup(child);
+  if (!kept.size) die();
+}
+function die() {
+  for (const name of SIGNALS) process.removeListener(name, onSignal);
+  for (const live2 of [...stopping, ...running]) signalGroup(live2, "SIGKILL");
+  if (!dying) return;
+  if (process.listenerCount(dying) > 0) process.exit(128 + constants3.signals[dying]);
+  process.kill(process.pid, dying);
+}
+function keep(child, label) {
+  if (!kept.size && !dying) for (const name of SIGNALS) process.on(name, onSignal);
+  kept.set(child, label);
+  const gone = () => {
+    if (!kept.delete(child) || kept.size) return;
+    if (dying) die();
+    else for (const name of SIGNALS) process.removeListener(name, onSignal);
+  };
+  child.on("close", gone);
+  child.on("error", gone);
+}
+function spawnGroup(command, args, options, { killOnExit = true, label } = {}) {
+  const child = spawn(command, args, { ...options, detached: process.platform !== "win32" });
+  if (!killOnExit) {
+    keep(child, label ?? command);
+    return child;
+  }
+  running.add(child);
+  child.on("close", () => running.delete(child));
+  child.on("error", () => running.delete(child));
+  if (!exitHook) {
+    exitHook = true;
+    process.on("exit", () => {
+      for (const live2 of running) signalGroup(live2, "SIGKILL");
+    });
+  }
+  return child;
+}
+function stopGroup(child) {
+  signalGroup(child, "SIGTERM");
+  setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS).unref();
+}
+function runGroup(command, args, { cwd: cwd2, env: env3, signal, timeoutMs, maxBuffer = 64 * 1024 * 1024, killOnExit, label }) {
+  return new Promise((resolve4) => {
+    if (signal?.aborted) return resolve4({ code: null, stdout: "", stderr: "", stopped: "was stopped" });
+    const child = spawnGroup(command, args, { cwd: cwd2, env: env3, stdio: ["ignore", "pipe", "pipe"] }, { killOnExit, label });
+    let stdout = "";
+    let stderr = "";
+    let stopped;
+    const stop = (why) => {
+      if (stopped) return;
+      stopped = why;
+      stopGroup(child);
+    };
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (stdout.length > maxBuffer) stop("printed too much");
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < maxBuffer) stderr += chunk;
+    });
+    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
+    const onAbort = () => stop("was stopped");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    let settled2 = false;
+    const done = (code, error) => {
+      if (settled2) return;
+      settled2 = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve4({ code, stdout, stderr, ...error ? { error } : {}, ...stopped ? { stopped } : {} });
+    };
+    child.on("error", (error) => done(null, error));
+    child.on("close", (code) => done(code));
+  });
+}
+function withoutSession(env3) {
+  const clean2 = { ...env3 };
+  for (const name of SESSION_ENV) delete clean2[name];
+  return clean2;
+}
+var KILL_GRACE_MS, running, kept, exitHook, keptGroups, keptCommands, SIGNALS, dying, stopping, SESSION_ENV;
+var init_process_group = __esm({
+  "scripts/review/process-group.ts"() {
+    "use strict";
+    KILL_GRACE_MS = 2e3;
+    running = /* @__PURE__ */ new Set();
+    kept = /* @__PURE__ */ new Map();
+    exitHook = false;
+    keptGroups = () => kept.size;
+    keptCommands = () => [...new Set(kept.values())];
+    SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+    stopping = [];
+    SESSION_ENV = ["REVIEWKIT_SESSION", "REVIEWKIT_HEADLESS_RUN", "REVIEWKIT_HEADLESS_STAGE"];
+  }
+});
+
 // scripts/review/cleanup.ts
 function unfiledDrafts(drafts) {
   return Object.entries(drafts).filter(([, body]) => !/^Filed: https?:\/\/\S+/m.test(body)).map(([name]) => name).sort();
@@ -23922,6 +24045,7 @@ var init_cleanup = __esm({
     init_run_lifecycle();
     init_history();
     init_target();
+    init_process_group();
     HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
   }
 });
@@ -36598,8 +36722,8 @@ init_check_review();
 init_findings();
 init_lifecycle();
 import { spawn as spawn2 } from "node:child_process";
-import { closeSync, existsSync as existsSync17, openSync, readFileSync as readFileSync20, statSync as statSync2 } from "node:fs";
-import { basename as basename3, join as join22 } from "node:path";
+import { closeSync, existsSync as existsSync17, openSync, readFileSync as readFileSync21, statSync as statSync2 } from "node:fs";
+import { basename as basename3, join as join23 } from "node:path";
 
 // scripts/review/overview.ts
 init_lifecycle();
@@ -36733,142 +36857,57 @@ init_runs();
 init_settings();
 init_finish_refusal();
 init_db();
+
+// scripts/review/pr-code-consent.ts
+init_repo();
+init_settings();
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync17, renameSync as renameSync3, writeFileSync as writeFileSync6 } from "node:fs";
+import { join as join20 } from "node:path";
+var prCodeConsentPath = (env3 = process.env) => join20(configDir(env3), "pr-code.json");
+function allowed(env3) {
+  try {
+    const parsed = JSON.parse(readFileSync17(prCodeConsentPath(env3), "utf8"));
+    return parsed.allowed && typeof parsed.allowed === "object" ? parsed.allowed : {};
+  } catch {
+    return {};
+  }
+}
+function prCodeAcknowledged(root, env3 = process.env) {
+  return typeof allowed(env3)[repoKey(root)] === "string";
+}
+function acknowledgePrCode(root, env3 = process.env) {
+  const key = repoKey(root);
+  const current = allowed(env3);
+  if (typeof current[key] === "string") return;
+  const path = prCodeConsentPath(env3);
+  mkdirSync5(configDir(env3), { recursive: true });
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync6(temporary, JSON.stringify({ allowed: { ...current, [key]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n");
+  renameSync3(temporary, path);
+}
+
+// scripts/tui/source.ts
 init_run_records();
 init_history();
 init_target();
 init_logs();
 init_timings();
-
-// scripts/review/process-group.ts
-import { spawn } from "node:child_process";
-import { constants as constants3 } from "node:os";
-var KILL_GRACE_MS = 2e3;
-var running = /* @__PURE__ */ new Set();
-var kept = /* @__PURE__ */ new Map();
-var exitHook = false;
-function signalGroup(child, signal) {
-  if (child.pid === void 0) return;
-  try {
-    if (process.platform === "win32") child.kill(signal);
-    else process.kill(-child.pid, signal);
-  } catch {
-  }
-}
-var keptGroups = () => kept.size;
-var keptCommands = () => [...new Set(kept.values())];
-function waitingMessage(commands2) {
-  const names = commands2.length ? commands2 : ["a command"];
-  const several = names.length > 1;
-  const list2 = several ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-  return `reviewkit ui: ${list2} ${several ? "are" : "is"} still running; waiting for ${several ? "them" : "it"} to finish (ctrl-c stops ${several ? "them" : "it"})`;
-}
-var SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
-var dying;
-var stopping = [];
-function onSignal(signal) {
-  if (dying) return;
-  dying = signal;
-  stopping.push(...kept.keys());
-  for (const child of [...kept.keys(), ...running]) stopGroup(child);
-  if (!kept.size) die();
-}
-function die() {
-  for (const name of SIGNALS) process.removeListener(name, onSignal);
-  for (const live2 of [...stopping, ...running]) signalGroup(live2, "SIGKILL");
-  if (!dying) return;
-  if (process.listenerCount(dying) > 0) process.exit(128 + constants3.signals[dying]);
-  process.kill(process.pid, dying);
-}
-function keep(child, label) {
-  if (!kept.size && !dying) for (const name of SIGNALS) process.on(name, onSignal);
-  kept.set(child, label);
-  const gone = () => {
-    if (!kept.delete(child) || kept.size) return;
-    if (dying) die();
-    else for (const name of SIGNALS) process.removeListener(name, onSignal);
-  };
-  child.on("close", gone);
-  child.on("error", gone);
-}
-function spawnGroup(command, args, options, { killOnExit = true, label } = {}) {
-  const child = spawn(command, args, { ...options, detached: process.platform !== "win32" });
-  if (!killOnExit) {
-    keep(child, label ?? command);
-    return child;
-  }
-  running.add(child);
-  child.on("close", () => running.delete(child));
-  child.on("error", () => running.delete(child));
-  if (!exitHook) {
-    exitHook = true;
-    process.on("exit", () => {
-      for (const live2 of running) signalGroup(live2, "SIGKILL");
-    });
-  }
-  return child;
-}
-function stopGroup(child) {
-  signalGroup(child, "SIGTERM");
-  setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS).unref();
-}
-function runGroup(command, args, { cwd: cwd2, env: env3, signal, timeoutMs, maxBuffer = 64 * 1024 * 1024, killOnExit, label }) {
-  return new Promise((resolve4) => {
-    if (signal?.aborted) return resolve4({ code: null, stdout: "", stderr: "", stopped: "was stopped" });
-    const child = spawnGroup(command, args, { cwd: cwd2, env: env3, stdio: ["ignore", "pipe", "pipe"] }, { killOnExit, label });
-    let stdout = "";
-    let stderr = "";
-    let stopped;
-    const stop = (why) => {
-      if (stopped) return;
-      stopped = why;
-      stopGroup(child);
-    };
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-      if (stdout.length > maxBuffer) stop("printed too much");
-    });
-    child.stderr.on("data", (chunk) => {
-      if (stderr.length < maxBuffer) stderr += chunk;
-    });
-    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
-    const onAbort = () => stop("was stopped");
-    signal?.addEventListener("abort", onAbort, { once: true });
-    let settled2 = false;
-    const done = (code, error) => {
-      if (settled2) return;
-      settled2 = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      resolve4({ code, stdout, stderr, ...error ? { error } : {}, ...stopped ? { stopped } : {} });
-    };
-    child.on("error", (error) => done(null, error));
-    child.on("close", (code) => done(code));
-  });
-}
-var SESSION_ENV = ["REVIEWKIT_SESSION", "REVIEWKIT_HEADLESS_RUN", "REVIEWKIT_HEADLESS_STAGE"];
-function withoutSession(env3) {
-  const clean2 = { ...env3 };
-  for (const name of SESSION_ENV) delete clean2[name];
-  return clean2;
-}
-
-// scripts/tui/source.ts
+init_process_group();
 init_self();
 init_actions();
 init_manual();
+init_skip_reasons();
 
 // scripts/review/agent-guide.ts
 init_args();
 init_manual();
-import { spawnSync as spawnSync3 } from "node:child_process";
-import { existsSync as existsSync16, readFileSync as readFileSync18, realpathSync as realpathSync2 } from "node:fs";
-import { join as join21, relative as relative2 } from "node:path";
+import { spawnSync as spawnSync4 } from "node:child_process";
+import { existsSync as existsSync16, readFileSync as readFileSync19, realpathSync as realpathSync2 } from "node:fs";
+import { join as join22, relative as relative2 } from "node:path";
 
 // scripts/review/post.ts
-import { appendFileSync as appendFileSync2, existsSync as existsSync15, readdirSync as readdirSync3, readFileSync as readFileSync17 } from "node:fs";
-import { join as join20 } from "node:path";
+import { appendFileSync as appendFileSync2, existsSync as existsSync15, readdirSync as readdirSync3, readFileSync as readFileSync18 } from "node:fs";
+import { join as join21 } from "node:path";
 init_args();
 init_actions();
 init_check_review();
@@ -36902,9 +36941,9 @@ function reportOf(db, run3, state) {
     if (text2 === void 0) throw new Refused(`no finished report stored for run ${run3.id}`);
     return { text: text2, ...review ? { review, recordedIn: true } : {} };
   }
-  const ws = join20(run3.root, run3.workspace);
-  const legacy = join20(ws, "report.md");
-  if (existsSync15(join20(ws, "review.json")) && !(olderExport(join20(ws, "review.json")) && existsSync15(legacy))) {
+  const ws = join21(run3.root, run3.workspace);
+  const legacy = join21(ws, "report.md");
+  if (existsSync15(join21(ws, "review.json")) && !(olderExport(join21(ws, "review.json")) && existsSync15(legacy))) {
     let review;
     try {
       review = reviewOfRun(db, { ...run3, state });
@@ -36914,7 +36953,7 @@ function reportOf(db, run3, state) {
     const merged = recordedInto(db, { ...run3, state }, review);
     return { text: renderReview(merged), review: merged, recordedIn: true };
   }
-  if (existsSync15(legacy)) return { text: readFileSync17(legacy, "utf8") };
+  if (existsSync15(legacy)) return { text: readFileSync18(legacy, "utf8") };
   throw new Refused(`run ${run3.id} has no report to send`);
 }
 function runReportText(db, run3) {
@@ -36925,7 +36964,7 @@ function recordedInto(db, run3, review) {
 }
 function olderExport(file) {
   try {
-    const version = JSON.parse(readFileSync17(file, "utf8")).specVersion;
+    const version = JSON.parse(readFileSync18(file, "utf8")).specVersion;
     return version === void 0 || typeof version === "string" && !completeSpec(version);
   } catch {
     return false;
@@ -36956,9 +36995,9 @@ function repositoryOf(db, run3) {
 }
 function agentPrompt(db, run3, { root = toolRoot(), withReport = false } = {}) {
   assertHandable(db, run3);
-  const ws = join21(run3.root, run3.workspace);
+  const ws = join22(run3.root, run3.workspace);
   const file = (label, name, gone) => {
-    const path = join21(ws, name);
+    const path = join22(ws, name);
     return existsSync16(path) ? `${label}: ${shown(path)} (${shown(relative2(run3.root, path))})` : `${label}: no longer in the workspace; ${gone}`;
   };
   let checks2 = false;
@@ -36971,8 +37010,8 @@ function agentPrompt(db, run3, { root = toolRoot(), withReport = false } = {}) {
     `ReviewKit run ${run3.id}: ${describeTarget(run3.target)} in ${repositoryOf(db, run3)}, checked out at ${shown(run3.root)}.`,
     file("Report", "report.md", `\`reviewkit report ${run3.id} --show\` prints it`),
     file("Review data", "review.json", `\`reviewkit report ${run3.id} --show\` and \`reviewkit finding status ${run3.id}\` show it`),
-    ...existsSync16(join21(ws, "checklist.md")) ? [file("Manual checklist", "checklist.md", "")] : checks2 ? [`Manual checks: \`reviewkit manual ${run3.id}\` lists them`] : [],
-    `ReviewKit CLI: ${shown(join21(root, "bin", "reviewkit"))}`,
+    ...existsSync16(join22(ws, "checklist.md")) ? [file("Manual checklist", "checklist.md", "")] : checks2 ? [`Manual checks: \`reviewkit manual ${run3.id}\` lists them`] : [],
+    `ReviewKit CLI: ${shown(join22(root, "bin", "reviewkit"))}`,
     SKILL_LINE
   ];
   if (!withReport) return lines.join("\n");
@@ -36983,17 +37022,17 @@ function agentLaunch(host, prompt, cwd2) {
 }
 function launchAgent(host, prompt, cwd2, env3 = process.env) {
   const { cmd, args } = agentLaunch(host, prompt, cwd2);
-  const result = spawnSync3(cmd, args, { cwd: cwd2, stdio: "inherit", env: env3 });
+  const result = spawnSync4(cmd, args, { cwd: cwd2, stdio: "inherit", env: env3 });
   return result.error ? `could not start ${cmd}: ${result.error.message}` : void 0;
 }
 
 // scripts/review/log-tail.ts
 init_safe_text();
-import { readFileSync as readFileSync19 } from "node:fs";
+import { readFileSync as readFileSync20 } from "node:fs";
 function logTail(log, from = 0, max = 400) {
   let text2;
   try {
-    text2 = readFileSync19(log).subarray(from).toString("utf8");
+    text2 = readFileSync20(log).subarray(from).toString("utf8");
   } catch {
     return void 0;
   }
@@ -37074,20 +37113,24 @@ function profileNote(profile, stage) {
 function revertOf(run3, stages, settingOn) {
   const off = revertOff(run3, settingOn);
   if (off) return { state: "off", text: off };
-  const ws = join22(run3.root, run3.workspace);
+  const ws = join23(run3.root, run3.workspace);
   try {
     if (liveJob(ws)) return { state: "running", text: "the PR's tests, with its source reverted" };
-    const file = join22(ws, "revert-check.json");
+    const file = join23(ws, "revert-check.json");
     if (existsSync17(file)) {
-      const saved = JSON.parse(readFileSync20(file, "utf8"));
+      const saved = JSON.parse(readFileSync21(file, "utf8"));
+      if (saved.skipped === true) return { state: "off", text: saved.reason ?? "not run" };
       if (saved.applicable === false) return { state: "done", text: `not applicable: ${saved.reason ?? "no reason given"}` };
       const counts = Object.entries(saved.summary ?? {}).filter(([, n]) => typeof n === "number" && n > 0).map(([verdict, n]) => `${n} ${verdict}`);
       return { state: "done", text: counts.length ? counts.join(" \xB7 ") : "no changed test case ran" };
     }
   } catch {
   }
-  if (run3.state !== "active" && run3.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
   const audit = stages.find((s) => s.stage === "audit")?.state;
+  if (audit === "done" && stages.some((s) => (s.stage === "execute" || s.stage === "handoff") && s.reason === DRIVEN_NO_PR_CODE)) {
+    return { state: "off", text: DRIVEN_NO_PR_CODE };
+  }
+  if (run3.state !== "active" && run3.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
   if (audit === "pending" || audit === "failed") return { state: "waiting", text: "starts before the audit" };
   return { state: "not run", text: audit === "skipped" ? "no audit in this run" : `the audit is ${audit ?? "absent"}` };
 }
@@ -37174,11 +37217,11 @@ function progressOf(db, run3, measured, settingOn) {
 function reviewOfRun2(db, run3) {
   const stored = reviewRecordOf(db, run3.key)?.review;
   if (stored?.findings) return stored;
-  const file = join22(run3.root, run3.workspace, "review.json");
+  const file = join23(run3.root, run3.workspace, "review.json");
   if (!existsSync17(file)) return void 0;
   let review;
   try {
-    review = JSON.parse(readFileSync20(file, "utf8"));
+    review = JSON.parse(readFileSync21(file, "utf8"));
   } catch (error) {
     throw new Error(`reviewkit ui: run ${run3.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run3.id} --show\` prints its report`);
   }
@@ -37464,8 +37507,14 @@ function openSource(root = repoRoot()) {
     drive: async (id, { budget, ...options } = {}) => {
       const run3 = known(id);
       if (budget) await cliInChild(root, budgetArgs(run3.id, budget));
-      return driveDetached(root, run3.id, join22(run3.root, run3.workspace, DRIVE_LOG), options);
+      return driveDetached(root, run3.id, join23(run3.root, run3.workspace, DRIVE_LOG), options);
     },
+    prCodeQuestion: (id) => {
+      if (prCodeAcknowledged(root)) return void 0;
+      if (id === void 0 ? !settingOn : revertOff(known(id), settingOn) !== void 0) return void 0;
+      return prCodeQuestion(basename3(root));
+    },
+    allowPrCode: () => acknowledgePrCode(root),
     planLoad: (host) => ({
       limit: planReviews(loadSettings()),
       running: launchedRuns(db).filter((run3) => run3.config?.host === host).map((run3) => ({ id: run3.id, where: basename3(run3.root) }))
@@ -37566,6 +37615,8 @@ function safeSource(source) {
       }
     } : {},
     ...source.planLoad ? { planLoad: (host) => clean2(() => source.planLoad(host)) } : {},
+    ...source.prCodeQuestion ? { prCodeQuestion: (id) => clean2(() => source.prCodeQuestion(id)) } : {},
+    ...source.allowPrCode ? { allowPrCode: () => clean2(() => source.allowPrCode()) } : {},
     ...source.preview ? {
       preview: (request) => source.preview(request).then(
         (preview) => {
@@ -38416,7 +38467,7 @@ function commands(entries, open) {
 var import_react42 = __toESM(require_react(), 1);
 
 // scripts/tui/editor.ts
-import { spawnSync as spawnSync4 } from "node:child_process";
+import { spawnSync as spawnSync5 } from "node:child_process";
 import { existsSync as existsSync18, realpathSync as realpathSync3 } from "node:fs";
 import { basename as basename4, isAbsolute as isAbsolute3, relative as relative3, resolve as resolve3 } from "node:path";
 function editorCommand(env3, file, at3) {
@@ -38440,7 +38491,7 @@ function checkoutFile(root, path) {
 }
 function openInEditor(file, line, env3 = process.env) {
   const { command, args } = editorCommand(env3, file, line);
-  const result = spawnSync4(command, args, { stdio: "inherit", env: env3 });
+  const result = spawnSync5(command, args, { stdio: "inherit", env: env3 });
   if (result.error) return `could not run ${command}: ${result.error.message}`;
   if (result.status) return `${command} exited with ${result.status}`;
   return void 0;
@@ -38448,6 +38499,7 @@ function openInEditor(file, line, env3 = process.env) {
 
 // scripts/tui/screens/ReportBrowser.tsx
 init_proc();
+init_process_group();
 init_actions();
 
 // scripts/tui/run-commands.tsx
@@ -38471,6 +38523,7 @@ function planCrowded(load, host, kind) {
 }
 
 // scripts/tui/run-commands.tsx
+init_revert_job();
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
 function driveRefusal(run3) {
   if (run3.drive) return void 0;
@@ -38524,6 +38577,16 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
       onChanged();
     }).finally(() => setBusy(false));
   };
+  const driveOrAsk = (id, kind, budget) => {
+    let consent;
+    try {
+      consent = source.prCodeQuestion?.(id);
+    } catch {
+      consent = void 0;
+    }
+    if (consent) return setAsking({ id, command: "drive", drive: kind, consent, ...budget ? { answer: budget } : {} });
+    driveIt(id, kind, budget);
+  };
   const act = (id, command) => {
     setBusy(true);
     setToast({ text: `${command === "cancel" ? "cancelling" : "finishing"} run ${id}\u2026` });
@@ -38535,14 +38598,28 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
   const handle = (input, key) => {
     if (asking) {
       setAsking(void 0);
+      if (asking.consent) {
+        const answer = key.ctrl || key.meta ? void 0 : input.toLowerCase();
+        if (answer === "y") {
+          try {
+            source.allowPrCode?.();
+          } catch (error) {
+            setToast({ text: `run ${asking.id} left as it is: could not record your answer: ${error.message}`, tone: "bad" });
+            return true;
+          }
+        }
+        if (answer === "y" || answer === "n") driveIt(asking.id, asking.drive, asking.answer);
+        else setToast({ text: `run ${asking.id} left as it is` });
+        return true;
+      }
       if (asking.command === "drive" && asking.drive === "budget") {
         const answer = key.ctrl || key.meta ? void 0 : input === "c" ? { continue: raisedBudget(asking.budget ?? { tokens: 0, used: null }) } : input === "f" ? "finish" : void 0;
-        if (answer && (answer === "finish" || asking.budget)) driveIt(asking.id, asking.drive, answer);
+        if (answer && (answer === "finish" || asking.budget)) driveOrAsk(asking.id, asking.drive, answer);
         else setToast({ text: `run ${asking.id} left as it is` });
         return true;
       }
       if ((input === "y" || input === "Y") && !key.ctrl && !key.meta) {
-        if (asking.command === "drive") driveIt(asking.id, asking.drive);
+        if (asking.command === "drive") driveOrAsk(asking.id, asking.drive);
         else act(asking.id, asking.command);
       } else setToast({ text: `run ${asking.id} left as it is` });
       return true;
@@ -38567,7 +38644,13 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
     { id: "run-finish", label: `Finish run ${run3.id}`, key: "F", reason: why("finish"), run: () => ask("finish") },
     { id: "run-drive", label: run3.drive === "resume" ? `Run ${run3.id} again` : run3.drive === "confirm" ? `Confirm and run ${run3.id}` : run3.drive === "budget" ? `Answer run ${run3.id}'s budget and run it on` : `Run ${run3.id} with your agent`, key: "R", reason: why("drive"), run: () => ask("drive") }
   ] : [];
-  const prompt = !asking ? void 0 : asking.command === "drive" && asking.drive === "budget" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
+  const prompt = !asking ? void 0 : asking.consent ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "y" }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " allow \xB7 " }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "n" }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " run without \xB7 other key no \xB7 " }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: PR_CODE_SHORT })
+  ] }) : asking.command === "drive" && asking.drive === "budget" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: `${asking.crowded ? `${asking.crowded}. ` : ""}${budgetAsk(asking.budget)}` }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " \xB7 other key no" })
   ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
@@ -40251,8 +40334,8 @@ init_path_rules();
 // scripts/review/workspaces.ts
 init_proc();
 init_scope();
-import { lstatSync as lstatSync2, readFileSync as readFileSync21 } from "node:fs";
-import { join as join23, posix as posix2 } from "node:path";
+import { lstatSync as lstatSync2, readFileSync as readFileSync22 } from "node:fs";
+import { join as join24, posix as posix2 } from "node:path";
 var ROOT_UNIT = ".";
 var MANIFEST = "package.json";
 var PNPM_WORKSPACE = "pnpm-workspace.yaml";
@@ -40263,8 +40346,8 @@ function workspaceFiles(root, revision) {
 function readManifest(root, file, revision) {
   try {
     if (revision) return git(["show", `${revision}:${file}`], { cwd: root, trim: false, maxBuffer: 1024 * 1024 });
-    const path = join23(root, file);
-    if (lstatSync2(path).isFile()) return readFileSync21(path, "utf8");
+    const path = join24(root, file);
+    if (lstatSync2(path).isFile()) return readFileSync22(path, "utf8");
   } catch {
   }
 }
@@ -41025,6 +41108,7 @@ function Settings({ setup, width, height, onBack, onPick }) {
 
 // scripts/tui/setup.ts
 init_settings();
+init_process_group();
 init_self();
 var DOCTOR_TIMEOUT_MS = 12e4;
 function doctorInChild(root, signal, { bundle, timeoutMs = DOCTOR_TIMEOUT_MS } = {}) {
@@ -41134,7 +41218,7 @@ init_settled();
 init_target();
 import { copyFileSync, existsSync as existsSync19, mkdtempSync as mkdtempSync3, rmSync as rmSync4, statSync as statSync3, utimesSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { join as join24 } from "node:path";
+import { join as join25 } from "node:path";
 var TargetUnresolved = class extends Error {
 };
 var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
@@ -41268,10 +41352,10 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
   let tree;
   if (staged && !privateIndex) tree = run3(["write-tree"]);
   else {
-    const dir = mkdtempSync3(join24(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
+    const dir = mkdtempSync3(join25(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
     try {
       const index = run3(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-      const copy = join24(dir, "index");
+      const copy = join25(dir, "index");
       if (existsSync19(index)) {
         const stat = statSync3(index);
         copyFileSync(index, copy);
@@ -41529,7 +41613,7 @@ var FIELD = {
   range: { ask: "Range <base>..<head>", check: rangeProblem },
   intent: { ask: "What it is for, one line (enter alone: Lite only)", check: intentProblem }
 };
-function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height, onBack }) {
+function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQuestion2, allowPrCode, onStarted, width, height, onBack }) {
   const { exit } = useApp();
   const { active, copy } = useShell();
   const [toast, setShownToast] = (0, import_react46.useState)();
@@ -41567,6 +41651,7 @@ function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height
   const [host, setHost] = (0, import_react46.useState)(() => hosts?.[0]);
   const [starting, setStarting] = (0, import_react46.useState)(false);
   const [crowded, setCrowded] = (0, import_react46.useState)();
+  const [consent, setConsent] = (0, import_react46.useState)();
   const [bills, setBills] = (0, import_react46.useState)({});
   (0, import_react46.useEffect)(() => {
     const key = host ?? "any";
@@ -41762,6 +41847,10 @@ function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height
           id: "start",
           label: "Start another? y yes \xB7 any other key no",
           details: [`${crowded}.`, "y starts it anyway; any other key leaves it unstarted."]
+        } : consent && !problem ? {
+          id: "start",
+          label: "Allow? y yes \xB7 n no \xB7 any other key leaves it",
+          details: [consent, `y allows it here and starts; n starts without the revert check and asks again next time.`]
         } : {
           id: "start",
           label: starting ? "Starting\u2026" : "Start the review",
@@ -41790,10 +41879,13 @@ function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height
 `, "reviewkit-run-start.txt"))}: run it in a terminal, then run drive`, tone: "good" });
   };
   const canCopy = Boolean(argv);
-  const startReview = (anyway = false) => {
+  const startReview = (anyway = false, asked = false) => {
     if (!argv || starting || !starter.start || !drive || !onStarted) return;
     const crowd = anyway ? void 0 : planCrowded(host && planLoad?.(host), host, bill?.kind);
     if (crowd) return setCrowded(crowd.text);
+    const resolved = level !== "auto" ? level : (target && fixedLevel(target, purpose))?.level ?? current?.data?.route?.level;
+    const question2 = asked || resolved && levelTraits(resolved).noRevertCheck || target?.kind === "uncommitted" ? void 0 : prCodeQuestion2?.();
+    if (question2) return setConsent(question2);
     setStarting(true);
     setToast({ text: `Setting up ${target ? targetText(target) : "the review"}: run start fetches and captures the change\u2026` });
     starter.start(argv).then(async ({ run: run3 }) => {
@@ -41874,6 +41966,20 @@ function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height
     if (crowded) {
       setCrowded(void 0);
       if ((input === "y" || input === "Y") && !key.ctrl && !key.meta) return startReview(true);
+      return setToast({ text: "Not started: nothing was set up." });
+    }
+    if (consent) {
+      setConsent(void 0);
+      const answer = key.ctrl || key.meta ? void 0 : input.toLowerCase();
+      if (answer === "y") {
+        try {
+          allowPrCode?.();
+        } catch (error) {
+          return setToast({ text: `Not started: could not record your answer: ${error.message}`, tone: "bad" });
+        }
+        return startReview(true, true);
+      }
+      if (answer === "n") return startReview(true, true);
       return setToast({ text: "Not started: nothing was set up." });
     }
     if (live2.current) {
@@ -42719,7 +42825,7 @@ init_proc();
 init_self();
 import { existsSync as existsSync21, mkdtempSync as mkdtempSync4, rmSync as rmSync5 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { join as join26 } from "node:path";
+import { join as join27 } from "node:path";
 init_repo();
 init_run_context();
 
@@ -42764,8 +42870,8 @@ function chooseBaseline(input) {
 // scripts/review/start-plan.ts
 init_config();
 init_depth();
-import { existsSync as existsSync20, readFileSync as readFileSync22 } from "node:fs";
-import { join as join25 } from "node:path";
+import { existsSync as existsSync20, readFileSync as readFileSync23 } from "node:fs";
+import { join as join26 } from "node:path";
 
 // scripts/review/estimate.ts
 init_depth();
@@ -42908,12 +43014,12 @@ function planReview(request, sides) {
   step("baseline");
   const db = sides.db;
   const last = sinceLast && db ? lastFinished(db.db, db.repo, Number(pr)) : void 0;
-  const previousDir = last && join25(last.root, last.workspace);
+  const previousDir = last && join26(last.root, last.workspace);
   const record3 = last && db ? reviewRecordOf(db.db, last.key) : void 0;
   const readPrevious = (file) => {
     if (!previousDir) return void 0;
     try {
-      return readFileSync22(join25(previousDir, file), "utf8");
+      return readFileSync23(join26(previousDir, file), "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -42938,7 +43044,7 @@ function planReview(request, sides) {
   if (found && found.head === head) {
     if (!request.stopWhenUnchanged) unchangedSince = found;
     else {
-      const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join25(found.root, found.workspace, "report.md");
+      const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join26(found.root, found.workspace, "report.md");
       log(`${label} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}` + (headless ? "" : `
   Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`));
       return { unchanged: found };
@@ -42962,8 +43068,8 @@ function planReview(request, sides) {
   const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName);
   const changes = changeSignals(mechanical);
   const localFile = (file) => {
-    const path = join25(root, file);
-    return existsSync20(path) ? readFileSync22(path, "utf8") : "";
+    const path = join26(root, file);
+    return existsSync20(path) ? readFileSync23(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
@@ -43074,6 +43180,8 @@ function nothingNew(prHead, sh, ancestor) {
 // scripts/tui/start-preview.ts
 init_target();
 init_testing();
+init_process_group();
+init_process_group();
 function readOnlyDb(root) {
   const path = dbPath();
   if (!existsSync21(path)) return void 0;
@@ -43221,7 +43329,7 @@ function previewInChild2(root, input, signal, bundle, timeoutMs = PREVIEW_TIMEOU
   let objects;
   let env3;
   try {
-    objects = mkdtempSync4(join26(tmpdir3(), "reviewkit-preview-objects-"));
+    objects = mkdtempSync4(join27(tmpdir3(), "reviewkit-preview-objects-"));
     env3 = previewEnv(root, objects);
   } catch (error) {
     return Promise.reject(error);
@@ -43640,6 +43748,8 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           drive: source.drive,
           runOf: (id) => source.active().find((run3) => run3.id === id),
           planLoad: source.planLoad,
+          prCodeQuestion: source.prCodeQuestion && (() => source.prCodeQuestion()),
+          allowPrCode: source.allowPrCode,
           onStarted: started,
           width,
           height,
@@ -43688,6 +43798,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
 
 // scripts/tui/index.tsx
 init_runs();
+init_process_group();
 var import_jsx_runtime17 = __toESM(require_jsx_runtime(), 1);
 function repoName(root) {
   const name = basename5(root);

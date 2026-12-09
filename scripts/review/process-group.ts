@@ -15,7 +15,8 @@
  * handles SIGINT, SIGTERM and SIGHUP itself: it stops every group, waits for
  * the kept ones to close, then dies of the same signal.
  */
-import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { constants } from 'node:os'
 
 /** After SIGTERM, how long a group gets before SIGKILL. */
@@ -36,6 +37,47 @@ export function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   } catch {
     // Already gone.
   }
+}
+
+/**
+ * The process group `pid` belongs to, or undefined when it can't be read: from
+ * /proc on Linux (the field after the state and parent, past the parenthesised
+ * command name), else from ps. Node has no getpgid.
+ */
+export function processGroupOf(pid: number): number | undefined {
+  if (process.platform === 'win32') return undefined
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    const group = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2])
+    if (Number.isInteger(group) && group > 0) return group
+  } catch {
+    // No /proc (macOS): ask ps.
+  }
+  const ps = spawnSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const group = Number(ps.stdout?.trim())
+  return ps.status === 0 && Number.isInteger(group) && group > 0 ? group : undefined
+}
+
+/** The parent of `pid`, or undefined when it can't be read: from /proc on Linux, else from ps. */
+export function parentOf(pid: number): number | undefined {
+  if (process.platform === 'win32') return undefined
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    const parent = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1])
+    if (Number.isInteger(parent) && parent >= 0) return parent
+  } catch {
+    // No /proc (macOS): ask ps.
+  }
+  const ps = spawnSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const parent = Number(ps.stdout?.trim())
+  return ps.status === 0 && Number.isInteger(parent) && parent >= 0 ? parent : undefined
+}
+
+/** `pid`'s parent, its parent, and so on up to init: the shell, the TUI or the agent that started ReviewKit. */
+export function ancestorsOf(pid: number): number[] {
+  const found: number[] = []
+  for (let at = parentOf(pid); at !== undefined && at > 1 && !found.includes(at) && found.length < 64; at = parentOf(at)) found.push(at)
+  return found
 }
 
 /** How many groups spawned with `killOnExit: false` are still running. */

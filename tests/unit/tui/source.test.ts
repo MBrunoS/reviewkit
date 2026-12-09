@@ -20,15 +20,19 @@ import { makeRepo, seedActive, seedRun } from './seed'
 
 let dir: string
 let root: string
-const saved = process.env.REVIEWKIT_STATE_DB
+const saved = { db: process.env.REVIEWKIT_STATE_DB, config: process.env.REVIEWKIT_CONFIG_DIR }
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'reviewkit-tui-'))
   root = makeRepo(join(dir, 'repo'))
   process.env.REVIEWKIT_STATE_DB = join(dir, 'state.db')
+  // Settings and the PR code acknowledgement (#185): never the person's own.
+  process.env.REVIEWKIT_CONFIG_DIR = join(dir, 'config')
 })
 afterEach(() => {
-  if (saved === undefined) delete process.env.REVIEWKIT_STATE_DB
-  else process.env.REVIEWKIT_STATE_DB = saved
+  if (saved.db === undefined) delete process.env.REVIEWKIT_STATE_DB
+  else process.env.REVIEWKIT_STATE_DB = saved.db
+  if (saved.config === undefined) delete process.env.REVIEWKIT_CONFIG_DIR
+  else process.env.REVIEWKIT_CONFIG_DIR = saved.config
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -447,5 +451,62 @@ describe('a run nothing runs yet, as the source reads it (#161)', () => {
       const driven = claimDrive(db, run.repo, run.id, 'claude', 'drive-1')
       expect(progressOf(db, driven, null, true).unclaimed).toBeUndefined()
     } finally { db.close() }
+  })
+})
+
+describe("a driven run's revert check, as the source reads it (#185)", () => {
+  /** A Standard run `run drive` took and ran to its report, then finished, as a driven run before #185 left it. */
+  const driven = async () => {
+    const { claimDrive, stageStep } = await import('../../../scripts/review/run-lifecycle')
+    const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root, { skip: { nearby: 'off' } })
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    const claimed = claimDrive(db, run.repo, run.id, 'claude', 'drive-1')
+    for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
+      stageStep(db, run.key, 'begin', stage, undefined, { session: 'drive-1' })
+      stageStep(db, run.key, 'done', stage, undefined, { session: 'drive-1' })
+    }
+    db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, headless_lease_until = NULL, coordinator_session = NULL WHERE key = ?").run(new Date().toISOString(), run.key)
+    mkdirSync(join(root, run.workspace), { recursive: true })
+    return { db, run: claimed }
+  }
+
+  it('still shows an old driven run\'s reason, from its execute and hand-off, when the launcher left no result', async () => {
+    const { db, run } = await driven()
+    try {
+      const read = () => progressOf(db, getRun(db, run.repo, run.id)!, null, true).revert
+      expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code yet' })
+      // A result in the workspace wins: the launcher ran it.
+      writeFileSync(join(root, run.workspace, 'revert-check.json'), JSON.stringify({ base: 'b', head: 'h9', applicable: true, summary: { 'detects-change': 2 } }))
+      expect(read()).toEqual({ state: 'done', text: '2 detects-change' })
+      // Or the launcher's record of why it ran none.
+      writeFileSync(join(root, run.workspace, 'revert-check.json'), JSON.stringify({ base: 'b', head: 'h9', applicable: false, skipped: true, reason: 'a review ReviewKit runs does not run PR code in CI' }))
+      expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code in CI' })
+    } finally { db.close() }
+  })
+
+  it('shows it for an old driven run still active, delivered and waiting for the person, but not for a new one before its audit', async () => {
+    const { db, run } = await driven()
+    try {
+      db.prepare("UPDATE runs SET state = 'active', finished_at = NULL, waiting_for = 'finish' WHERE key = ?").run(run.key)
+      const read = () => progressOf(db, getRun(db, run.repo, run.id)!, null, true).revert
+      expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code yet' })
+      // A run claimed after the change records the same reason on execute and hand-off, but its audit waits for the check.
+      db.prepare("UPDATE stages SET state = 'pending', ended_at = NULL WHERE run = ? AND stage = 'audit'").run(run.key)
+      expect(read()).toEqual({ state: 'waiting', text: 'starts before the audit' })
+    } finally { db.close() }
+  })
+
+  it('asks once per repository before a review here runs PR code, and not for a run that runs none', () => {
+    const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root)
+    const lite = seedActive(process.env.REVIEWKIT_STATE_DB!, root, { head: 'h10', level: 'lite' })
+    const source = openSource(root)
+    try {
+      expect(source.prCodeQuestion!()).toMatch(/^Reviews in repo will install the PR's dependencies and run its tests on your machine, outside any sandbox\. Allow for this repository\?$/)
+      expect(source.prCodeQuestion!(run.id)).toBeDefined()
+      expect(source.prCodeQuestion!(lite.id)).toBeUndefined()
+      source.allowPrCode!()
+      expect(source.prCodeQuestion!()).toBeUndefined()
+      expect(source.prCodeQuestion!(run.id)).toBeUndefined()
+    } finally { source.close() }
   })
 })

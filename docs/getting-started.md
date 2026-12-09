@@ -42,7 +42,7 @@ reviewkit run start <N>         # set the review up
 reviewkit run drive <run>       # run it with your own Claude Code or Codex
 ```
 
-A review takes a few minutes, runs no PR code yet, and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md`. `.review/` is added to `.git/info/exclude`, so `git status` stays clean.
+A review takes a few minutes, runs no PR code except the [revert check](revert-check.md) (asked once per repository), and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md`. `.review/` is added to `.git/info/exclude`, so `git status` stays clean.
 
 Then:
 

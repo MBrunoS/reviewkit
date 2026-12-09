@@ -4,7 +4,9 @@
  * The coordinator used to decide this from prose: the settings, a trivial claim the plan hadn't settled, a saved result for
  * the pinned revisions, a job already running. Now `work` and `submit` decide
  * (`revertLaunch`) and return the command to run in the background, and the
- * audit spec carries the same command.
+ * audit spec carries the same command. In a run ReviewKit drives, no agent
+ * starts or joins it: the launcher runs it itself (headless.ts, #185), and
+ * records here why there is no result when it didn't (`recordRevertSkip`).
  *
  * The command is safe to run again. `revert-check <run>` takes a lock in the
  * run's workspace. A second invocation waits for the live one and reuses its
@@ -16,10 +18,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { kindOf, UNCOMMITTED_REVERT } from './target'
-import { launched, type Run } from './run-records'
+import type { Run } from './run-records'
 import { profileOf } from './profiles'
 import type { StageRow, StageState } from './runs'
-import { DRIVEN_NO_PR_CODE, HEADLESS_NO_PR_CODE } from './skip-reasons'
+import { HEADLESS_NO_PR_CODE } from './skip-reasons'
 
 export const REVERT_LOCK = 'revert-check.lock'
 export const REVERT_LOG = 'revert-check.log'
@@ -29,22 +31,47 @@ export function revertOff(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>
   const off = profileOf(run).noRevertCheck
   if (off) return off
   if (run.mode === 'headless') return HEADLESS_NO_PR_CODE
-  if (launched(run)) return DRIVEN_NO_PR_CODE
   if (kindOf(run.target) === 'uncommitted') return UNCOMMITTED_REVERT
   if (!(run.config?.stages.revertCheck ?? settingOn)) return 'turned off in your reviewkit settings'
   return undefined
 }
 
+/**
+ * The one question the TUI, `run start` and `run drive` ask once per repository
+ * before a review ReviewKit runs may run its PR code (#185). Only a yes is recorded.
+ */
+export const prCodeQuestion = (repo: string): string =>
+  `Reviews in ${repo} will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository?`
+
+/** prCodeQuestion for one line, where the keys come first (the TUI's status bar): the repository is the one on screen. */
+export const PR_CODE_SHORT = "Run PR code unsandboxed on this machine? The PR's install and tests; asked once per repository."
+
+/** What a no means, said where the question was asked. */
+export const PR_CODE_DECLINED = 'Not allowed: the review runs without the revert check, and asks again next time.'
+
 export interface Pinned { base: string; head: string }
 
-/** Whether the workspace holds a finished check for these revisions. */
+/**
+ * Whether the workspace holds a finished check for these revisions. A launcher's
+ * record of why it ran none (`skipped`) is not one: the next drive tries again.
+ */
 export function savedResult(ws: string, { base, head }: Pinned): boolean {
   try {
     const result = JSON.parse(readFileSync(join(ws, 'revert-check.json'), 'utf8'))
-    return result?.base === base && result?.head === head
+    return result?.base === base && result?.head === head && result?.skipped !== true
   } catch {
     return false
   }
+}
+
+/**
+ * The launcher's record of why a driven run has no revert check result (#185):
+ * not allowed here, in CI, timed out or failed. It is the workspace's result,
+ * so the audit reads why in `revert-check.md`, and the TUI in `revert-check.json`.
+ */
+export function recordRevertSkip(ws: string, { base, head }: Pinned, reason: string): void {
+  writeFileSync(join(ws, 'revert-check.json'), JSON.stringify({ base, head, applicable: false, skipped: true, reason }, null, 2) + '\n')
+  writeFileSync(join(ws, 'revert-check.md'), `# Revert check\n\nNot run: ${reason}.\n`)
 }
 
 /**
@@ -79,7 +106,7 @@ export function pidAlive(pid: number): boolean {
  * reused later can't make a finished check look like it still runs. The
  * directory goes away with the run's workspace.
  */
-interface Owner { generation: number; pid: number; released: boolean }
+interface Owner { generation: number; pid: number; released: boolean; startedAt?: string }
 
 /** The newest generation in the lock directory and its owner, or undefined when none was published. */
 function newestOwner(dir: string): Owner | undefined {
@@ -92,20 +119,21 @@ function newestOwner(dir: string): Owner | undefined {
   const generation = Math.max(0, ...names.filter((name) => /^[1-9]\d*$/.test(name)).map(Number))
   if (generation === 0) return undefined
   let pid = 0
+  let startedAt: string | undefined
   try {
-    pid = (JSON.parse(readFileSync(join(dir, String(generation)), 'utf8')) as { pid: number }).pid
+    ({ pid, startedAt } = JSON.parse(readFileSync(join(dir, String(generation)), 'utf8')) as { pid: number; startedAt?: string })
   } catch {
     // A generation is published whole, so one that can't be read names no live owner.
   }
-  return { generation, pid, released: names.includes(`${generation}.released`) }
+  return { generation, pid, released: names.includes(`${generation}.released`), ...(typeof startedAt === 'string' ? { startedAt } : {}) }
 }
 
 const live = (owner: Owner | undefined): boolean => owner !== undefined && !owner.released && pidAlive(owner.pid)
 
 /** The live check holding the workspace's lock, or undefined. A lock left by a process that died or released it doesn't count. */
-export function liveJob(ws: string): { pid: number } | undefined {
+export function liveJob(ws: string): { pid: number; startedAt?: string } | undefined {
   const owner = newestOwner(join(ws, REVERT_LOCK))
-  return owner && live(owner) ? { pid: owner.pid } : undefined
+  return owner && live(owner) ? { pid: owner.pid, ...(owner.startedAt ? { startedAt: owner.startedAt } : {}) } : undefined
 }
 
 /**

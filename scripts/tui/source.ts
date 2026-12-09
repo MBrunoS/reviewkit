@@ -13,12 +13,13 @@ import { decideFindings } from '../review/findings'
 import { runStatus, targetFindings, type TargetFinding } from '../review/lifecycle'
 import { repoAnalytics, repoOverview, type RepoAnalytics, type RepoOverview } from '../review/overview'
 import { profileOf, type RunProfile } from '../review/profiles'
-import { liveJob, revertOff } from '../review/revert-job'
+import { liveJob, prCodeQuestion, revertOff } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings, planReviews } from '../review/settings'
 import { closeoutLeft, finishRefusal, openTasks, tasksText } from '../review/finish-refusal'
 import { openRepoDb, type Db } from '../review/db'
+import { acknowledgePrCode, prCodeAcknowledged } from '../review/pr-code-consent'
 import { activeRuns, getRun, launched, launchedRuns, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run, type WaitingFor } from '../review/run-records'
 import { finishedRuns } from '../review/history'
 import { isTargetKey } from '../review/target'
@@ -30,6 +31,7 @@ import { runGroup, withoutSession } from '../review/process-group'
 import { selfArgs } from '../review/self'
 import { actionsOf, actionText, originText } from '../review/actions'
 import { recordCheckResult, withRecorded, type CheckResultStatus } from '../review/manual'
+import { DRIVEN_NO_PR_CODE } from '../review/skip-reasons'
 import { agentPrompt } from '../review/agent-guide'
 import { logTail } from '../review/log-tail'
 import type { Host } from '../review/settings'
@@ -243,6 +245,15 @@ export interface ReviewSource {
   /** What runs on `host` now, and the plan path's limit (#161): the start wizard and R ask first at the limit. Absent: they don't. */
   planLoad?(host: Host): PlanLoad
   /**
+   * The question the start wizard and R ask before a review ReviewKit runs may
+   * run this repository's PR code (#185), or undefined: once a person allowed
+   * it, or with `id`, for a run that would run none (its revert check is off).
+   * Absent: they don't ask, and the run records why it ran none.
+   */
+  prCodeQuestion?(id?: string): string | undefined
+  /** Record that a person allowed it, after a y to prCodeQuestion's question. A no records nothing. */
+  allowPrCode?(): void
+  /**
    * `reviewkit post|issue … --json` in a child process (#158): the exact text it
    * would send, and its token. Read-only, but an issue's preview asks GitHub
    * for its label. Absent where nothing can be sent (a fixture may stub it).
@@ -364,8 +375,13 @@ function profileNote(profile: RunProfile, stage: Stage): string | undefined {
   return undefined
 }
 
-/** The revert check: off and why, running, its saved result, or not started yet. Reads the workspace; never throws. */
-function revertOf(run: Run, stages: { stage: Stage; state: string }[], settingOn: boolean): RevertProgress {
+/**
+ * The revert check: off and why, running, its saved result, or not started yet. Reads the workspace; never throws.
+ * A driven run's launcher records why it ran none in the result (`skipped`, #185), before its audit. A driven run
+ * from before the launcher ran the check, active or not, has its audit done with no result, and
+ * `DRIVEN_NO_PR_CODE` on its execute or hand-off: it shows that (spec §6).
+ */
+function revertOf(run: Run, stages: { stage: Stage; state: string; reason?: string | null }[], settingOn: boolean): RevertProgress {
   const off = revertOff(run, settingOn)
   if (off) return { state: 'off', text: off }
   const ws = join(run.root, run.workspace)
@@ -373,7 +389,8 @@ function revertOf(run: Run, stages: { stage: Stage; state: string }[], settingOn
     if (liveJob(ws)) return { state: 'running', text: "the PR's tests, with its source reverted" }
     const file = join(ws, 'revert-check.json')
     if (existsSync(file)) {
-      const saved = JSON.parse(readFileSync(file, 'utf8')) as { applicable?: boolean; reason?: string; summary?: Record<string, number> }
+      const saved = JSON.parse(readFileSync(file, 'utf8')) as { applicable?: boolean; skipped?: boolean; reason?: string; summary?: Record<string, number> }
+      if (saved.skipped === true) return { state: 'off', text: saved.reason ?? 'not run' }
       if (saved.applicable === false) return { state: 'done', text: `not applicable: ${saved.reason ?? 'no reason given'}` }
       const counts = Object.entries(saved.summary ?? {}).filter(([, n]) => typeof n === 'number' && n > 0).map(([verdict, n]) => `${n} ${verdict}`)
       return { state: 'done', text: counts.length ? counts.join(' · ') : 'no changed test case ran' }
@@ -381,8 +398,13 @@ function revertOf(run: Run, stages: { stage: Stage; state: string }[], settingOn
   } catch {
     // A result being written, or a workspace already trimmed: say nothing more than the stages do.
   }
-  if (run.state !== 'active' && run.state !== 'preparing') return { state: 'not run', text: 'no result in the workspace' }
   const audit = stages.find((s) => s.stage === 'audit')?.state
+  // Finished or still waiting for the person (delivered, at its budget): a driven run's audit that is done
+  // without any result, launcher's or skip, is from before the launcher ran the check.
+  if (audit === 'done' && stages.some((s) => (s.stage === 'execute' || s.stage === 'handoff') && s.reason === DRIVEN_NO_PR_CODE)) {
+    return { state: 'off', text: DRIVEN_NO_PR_CODE }
+  }
+  if (run.state !== 'active' && run.state !== 'preparing') return { state: 'not run', text: 'no result in the workspace' }
   if (audit === 'pending' || audit === 'failed') return { state: 'waiting', text: 'starts before the audit' }
   return { state: 'not run', text: audit === 'skipped' ? 'no audit in this run' : `the audit is ${audit ?? 'absent'}` }
 }
@@ -786,6 +808,12 @@ export function openSource(root = repoRoot()): ReviewSource {
       if (budget) await cliInChild(root, budgetArgs(run.id, budget))
       return driveDetached(root, run.id, join(run.root, run.workspace, DRIVE_LOG), options)
     },
+    prCodeQuestion: (id) => {
+      if (prCodeAcknowledged(root)) return undefined
+      if (id === undefined ? !settingOn : revertOff(known(id), settingOn) !== undefined) return undefined
+      return prCodeQuestion(basename(root))
+    },
+    allowPrCode: () => acknowledgePrCode(root),
     planLoad: (host) => ({
       limit: planReviews(loadSettings()),
       running: launchedRuns(db).filter((run) => run.config?.host === host).map((run) => ({ id: run.id, where: basename(run.root) })),
@@ -890,6 +918,8 @@ export function safeSource(source: ReviewSource): ReviewSource {
       },
     } : {}),
     ...(source.planLoad ? { planLoad: (host: Host) => clean(() => source.planLoad!(host)) } : {}),
+    ...(source.prCodeQuestion ? { prCodeQuestion: (id?: string) => clean(() => source.prCodeQuestion!(id)) } : {}),
+    ...(source.allowPrCode ? { allowPrCode: () => clean(() => source.allowPrCode!()) } : {}),
     ...(source.preview ? {
       preview: (request: SendRequest) => source.preview!(request).then(
         (preview) => {

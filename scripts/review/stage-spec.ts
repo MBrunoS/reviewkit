@@ -78,10 +78,18 @@ export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace' | 
   return emptyLeadSection(join(run.root, run.workspace, 'audit.md'), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null
 }
 
-/** The audit's revert check: off and why, or the command that runs or joins it. */
-function auditRevertCheck(run: Run, settings: UserSettings, root: string): { run: false; reason: string } | { run: true; command: string } {
+/** What a driven run's audit is told about the check its launcher ran before the audit (headless.ts, #185). */
+export const LAUNCHER_RAN_REVERT = 'ReviewKit is responsible for it: read result, its revert-check.md, which holds the result or why there is none'
+
+/**
+ * The audit's revert check: off and why, the command that runs or joins it,
+ * or in a run ReviewKit drives, where its launcher already left the result (`result`).
+ */
+function auditRevertCheck(run: Run, settings: UserSettings, root: string): { run: false; reason: string; result?: string } | { run: true; command: string } {
   const off = revertOff(run, settings.stages.revertCheck)
-  return off ? { run: false, reason: off } : { run: true, command: revertCommand(join(root, 'bin', 'reviewkit'), run.id, join(run.root, run.workspace)) }
+  if (off) return { run: false, reason: off }
+  if (launched(run)) return { run: false, reason: LAUNCHER_RAN_REVERT, result: join(run.root, run.workspace, 'revert-check.md') }
+  return { run: true, command: revertCommand(join(root, 'bin', 'reviewkit'), run.id, join(run.root, run.workspace)) }
 }
 
 /**
@@ -182,7 +190,9 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       ...[`Evidence ledger: ${ledger ? 'evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more' : 'run evidence.list before reading'}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`],
       ...(blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : []),
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
-      ...(launched(run) ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : []),
+      ...(run.mode === 'headless' ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : []),
+      // A run ReviewKit drives (#185): its launcher runs the revert check before the audit; the session runs no PR code itself.
+      ...(launched(run) && run.mode !== 'headless' ? ['A review ReviewKit drives: make no external writes, ask no questions, and do not execute PR code yourself: no tests, no app. ReviewKit is responsible for the revert check: the audit reads its result, or why there is none, from revertCheck.result. Record other work only running PR code could do (tests beyond the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : []),
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
       'For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.',
       ...(stage === 'report' && profile.readsSettled ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : []),

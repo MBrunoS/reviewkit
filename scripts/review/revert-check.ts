@@ -62,7 +62,7 @@ import { detectPackageManager, LOCKFILES, lockedInstall } from './package-manage
 import { parseRunId } from './runs'
 import { openRun, repoRoot } from './run-context'
 import { classifyPath } from './paths'
-import { launched, projectConfigOf } from './run-records'
+import { projectConfigOf } from './run-records'
 import { revertVerdicts, type RevertVerdict, type RevertVerdictRow } from './revert-verdicts'
 import { acquireLock, savedResult, waitForExit } from './revert-job'
 import { recordSpans, SpanLog, type Span } from './timings'
@@ -120,6 +120,7 @@ export function recordForRun(path: string, run: RunIdentity, spans: Span[]): boo
 }
 
 export function main({ positionals, values }: Args): void {
+  // An agent session ReviewKit launched never runs it: this catches accidents only (#185).
   if (process.env.REVIEWKIT_HEADLESS_RUN) throw new Error('headless Phase A does not execute PR code')
   // ── args ────────────────────────────────────────────────────────────────────
   const flag = (name: 'base' | 'head' | 'database-url') => {
@@ -154,8 +155,9 @@ export function main({ positionals, values }: Args): void {
     db.close()
     runIdentity = { key: run.key, id: run.id, createdAt: run.createdAt }
     cfg = projectConfigOf(run)
-    if (launched(run)) {
-      console.error(`reviewkit revert-check: ${run.mode === 'headless' ? 'headless Phase A' : 'a review ReviewKit runs'} does not execute PR code`)
+    // A run ReviewKit drives gets its check from the launcher (headless.ts, #185); its agents can't call this.
+    if (run.mode === 'headless') {
+      console.error('reviewkit revert-check: headless Phase A does not execute PR code')
       process.exit(1)
     }
     if (kindOf(run.target) === 'uncommitted') {

@@ -16,6 +16,7 @@ import { repoKey } from '../../../scripts/review/repo'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
+import { acknowledgePrCode } from '../../../scripts/review/pr-code-consent'
 import { getRun, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord } from '../../../scripts/review/run-records'
 import { cancelRun, interruptStages, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { recordSpans } from '../../../scripts/review/timings'
@@ -856,6 +857,44 @@ ${commands}
     expect(JSON.parse(artifact('7-1', 'review.json')).coverage.skipped).toEqual(expect.arrayContaining([{ stage: 'handoff', reason: 'a review ReviewKit runs does not run PR code yet' }]))
     // Finished: nothing to drive again.
     expect(run('run', 'drive', '7-1').stderr).toContain('run 7-1 is finished: there is nothing to drive')
+  })
+
+  it('runs the revert check itself once the repository allowed it, with none of the secrets in its environment (#185)', () => {
+    const { publish } = prepare('claude')
+    for (const name of ['CI', 'GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'CIRCLECI', 'JENKINS_URL', 'TF_BUILD', 'TEAMCITY_VERSION', 'BITBUCKET_BUILD_NUMBER', 'CODEBUILD_BUILD_ID']) delete env[name]
+    // A node:test file and no package.json: nothing to install, and node runs it.
+    const keys = [...githubEnv, ...claudeAuth, ...codexAuth, ...shellSecrets]
+    mkdirSync(join(repo, 'test'), { recursive: true })
+    writeFileSync(join(repo, 'test', 'task.test.mjs'), `import { test } from 'node:test'
+import { appendFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+test('saves a task', () => {
+  appendFileSync(join(tmpdir(), 'revert-env.jsonl'), JSON.stringify(${JSON.stringify(keys)}.filter((key) => process.env[key] !== undefined)) + '\\n')
+})
+`)
+    git('add', 'test')
+    publish(commit('Test the task'))
+    expect(run('run', 'start', '7', '--standard', '--host', 'claude').status).toBe(0)
+    acknowledgePrCode(repo, env)
+    const result = run('run', 'drive', '7-1', '--json')
+    expect(result.status, result.stderr).toBe(0)
+    const check = JSON.parse(artifact('7-1', 'revert-check.json'))
+    expect(check).toMatchObject({ applicable: true, files: [{ file: 'test/task.test.mjs', runner: 'node:test' }] })
+    expect(check.cases).toEqual([expect.objectContaining({ name: 'saves a task', verdict: 'still-passes' })])
+    // Both passes ran it, and neither saw a GitHub token, an API key or a generic secret.
+    expect(readFileSync(join(tmp, 'revert-env.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))).toEqual([[], []])
+    expect(readdirSync(tmp).filter((name) => name.startsWith('reviewkit-revert-'))).toEqual([])
+  }, 60_000)
+
+  it('runs no revert check in a repository nobody allowed it in, and says why in its result (#185)', () => {
+    prepare('claude')
+    for (const name of ['CI', 'GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'CIRCLECI', 'JENKINS_URL', 'TF_BUILD', 'TEAMCITY_VERSION', 'BITBUCKET_BUILD_NUMBER', 'CODEBUILD_BUILD_ID']) delete env[name]
+    expect(run('run', 'start', '7', '--standard', '--host', 'claude').status).toBe(0)
+    const result = run('run', 'drive', '7-1', '--json')
+    expect(result.status, result.stderr).toBe(0)
+    expect(JSON.parse(artifact('7-1', 'revert-check.json'))).toMatchObject({ applicable: false, skipped: true, reason: expect.stringMatching(/^not allowed in this repository yet/) })
+    expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '1', 'revert-check.log'))).toBe(false)
   })
 
   it('lets a driven session submit its report without settling it: the launcher finishes the run once it lets go (#161)', () => {

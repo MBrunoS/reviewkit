@@ -74,7 +74,7 @@ const FIELD: Record<Field, { ask: string; check: (text: string) => Problem }> = 
 /** What the wizard says on the run's Stages once it started it (#161). */
 export interface StartedNote { text: string; tone?: Toast['tone'] }
 
-export function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height, onBack }: {
+export function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion, allowPrCode, onStarted, width, height, onBack }: {
   /** Already passed through safeStarter. */
   starter: Starter
   /** `reviewkit run drive` detached (source.drive). Without it, or without starter.start, Start can't run a review here. */
@@ -83,6 +83,10 @@ export function StartWizard({ starter, drive, runOf, planLoad, onStarted, width,
   runOf?: (id: string) => RunSummary | undefined
   /** What runs on a host now, and the plan path's limit (source.planLoad): at the limit, Start asks first. */
   planLoad?: (host: Host) => PlanLoad
+  /** Whether this repository still has to allow running PR code (source.prCodeQuestion, #185): Start asks it first, once. */
+  prCodeQuestion?: () => string | undefined
+  /** Record a y to that question (source.allowPrCode). */
+  allowPrCode?: () => void
   /** The run is set up (and driven, unless the note says why not): open its Stages, with the note. Without it, Start can't run a review here. */
   onStarted?: (id: string, note: StartedNote) => void
   width: number
@@ -132,6 +136,8 @@ export function StartWizard({ starter, drive, runOf, planLoad, onStarted, width,
   const [starting, setStarting] = useState(false)
   /** At the plan path's limit, why Start asks before starting another (#161): y starts it, any other key leaves it. */
   const [crowded, setCrowded] = useState<string>()
+  /** Before the first review here that runs PR code, the question Start asks (#185): y allows it and starts, n starts without it, any other key leaves it. */
+  const [consent, setConsent] = useState<string>()
   /** Which bill each host would use, read in the background once per host (#161). */
   const [bills, setBills] = useState<Partial<Record<Host | 'any', Bill>>>({})
   useEffect(() => {
@@ -317,6 +323,9 @@ export function StartWizard({ starter, drive, runOf, planLoad, onStarted, width,
         crowded && !problem ? {
           id: 'start', label: 'Start another? y yes · any other key no',
           details: [`${crowded}.`, 'y starts it anyway; any other key leaves it unstarted.'],
+        } : consent && !problem ? {
+          id: 'start', label: 'Allow? y yes · n no · any other key leaves it',
+          details: [consent, `y allows it here and starts; n starts without the revert check and asks again next time.`],
         } : {
           id: 'start', label: starting ? 'Starting…' : 'Start the review',
           details: problem ? [problem] : [`Sets the run up, then runs it with ${who} on this machine, to its report. It goes on if you quit; its Stages follow it here.`],
@@ -352,11 +361,15 @@ export function StartWizard({ starter, drive, runOf, planLoad, onStarted, width,
    * any level, but only that run waits, so the text decides nothing. A drive
    * that stops at once is said there too, where R tries again.
    */
-  const startReview = (anyway = false) => {
+  const startReview = (anyway = false, asked = false) => {
     if (!argv || starting || !starter.start || !drive || !onStarted) return
     // On a plan, at the limit of reviews running on this host: ask first, before run start sets anything up.
     const crowd = anyway ? undefined : planCrowded(host && planLoad?.(host), host, bill?.kind)
     if (crowd) return setCrowded(crowd.text)
+    // The first review here that would run the PR's code asks once (#185). Lite and uncommitted work run none.
+    const resolved = level !== 'auto' ? level : (target && fixedLevel(target, purpose))?.level ?? current?.data?.route?.level
+    const question = asked || (resolved && levelTraits(resolved).noRevertCheck) || target?.kind === 'uncommitted' ? undefined : prCodeQuestion?.()
+    if (question) return setConsent(question)
     setStarting(true)
     setToast({ text: `Setting up ${target ? targetText(target) : 'the review'}: run start fetches and captures the change…` })
     starter.start(argv).then(async ({ run }) => {
@@ -441,6 +454,20 @@ export function StartWizard({ starter, drive, runOf, planLoad, onStarted, width,
     if (crowded) {
       setCrowded(undefined)
       if ((input === 'y' || input === 'Y') && !key.ctrl && !key.meta) return startReview(true)
+      return setToast({ text: 'Not started: nothing was set up.' })
+    }
+    if (consent) {
+      setConsent(undefined)
+      const answer = key.ctrl || key.meta ? undefined : input.toLowerCase()
+      if (answer === 'y') {
+        try {
+          allowPrCode?.()
+        } catch (error) {
+          return setToast({ text: `Not started: could not record your answer: ${(error as Error).message}`, tone: 'bad' })
+        }
+        return startReview(true, true)
+      }
+      if (answer === 'n') return startReview(true, true)
       return setToast({ text: 'Not started: nothing was set up.' })
     }
     if (live.current) {

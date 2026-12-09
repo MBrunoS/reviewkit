@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { codeReview, hostileReview, INJECTED } from './fixtures'
 import { helpText } from '../../../scripts/review/cli'
 import { makeRepo, seedActive, seedRun } from './seed'
+import { prCodeAcknowledged } from '../../../scripts/review/pr-code-consent'
 import { edit, GIT_ENV, LIST, seedGit, TASK } from './git-seed'
 
 const clone = join(__dirname, '..', '..', '..')
@@ -273,4 +274,46 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     leftCleanly(named)
     expect(cli(['status', going])).toContain('active')
   }, 120_000)
+
+  it('asks once on a terminal before `run drive` runs a review\'s PR code: a no records nothing, a yes is kept (#185)', () => {
+    const run = seedActive(env.REVIEWKIT_STATE_DB!, root)
+    // An agent that does nothing: each drive stops short of the report, and the run can be driven again.
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    const extra = { PATH: `${bin}:${process.env.PATH}` }
+    const acknowledged = () => prCodeAcknowledged(root, env)
+    const question = "Reviews in repo will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository? [y/N]"
+    const no = drive(['run', 'drive', run.id, '--host', 'claude'], [{ wait: question }, { send: 'n\r' }, { wait: 'asks again next time' }, { wait: 'run drive' }], extra)
+    expect(no.timedOut).toBeNull()
+    expect(acknowledged()).toBe(false)
+    const yes = drive(['run', 'drive', run.id, '--host', 'claude'], [{ wait: question }, { send: 'y\r' }, { wait: 'run drive' }], extra)
+    expect(yes.timedOut).toBeNull()
+    expect(acknowledged()).toBe(true)
+    const again = drive(['run', 'drive', run.id, '--host', 'claude'], [{ wait: 'run drive' }], extra)
+    expect(again.output).not.toContain('Allow for this repository?')
+  })
+
+  it('asks on a terminal after `run start` sets up a review that would run PR code, but never a person\'s own agent (#185)', () => {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    const extra = { PATH: `${bin}:${process.env.PATH}` }
+    const git = (...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: root, encoding: 'utf8' })
+    git('add', '.')
+    git('commit', '-qm', 'Add tasks')
+    writeFileSync(join(root, 'src', 'task.ts'), 'export const save = () => 1\n')
+    git('commit', '-qam', 'Save tasks')
+    const question = 'Allow for this repository? [y/N]'
+    const started = drive(['run', 'start', '--commit', 'HEAD', '--standard', '--host', 'claude'], [{ wait: '→ run' }, { wait: question }, { send: 'n\r' }, { wait: 'asks again next time' }], extra)
+    expect(started.timedOut, started.output.slice(-1500)).toBeNull()
+    expect(prCodeAcknowledged(root, env)).toBe(false)
+    const id = /→ run ([^\s,]+)/.exec(started.output)![1]
+    // Claude Code's shell, running `run drive` itself: no question, and the check records why it didn't run.
+    const agent = drive(['run', 'drive', id, '--host', 'claude'], [{ wait: 'run drive' }], { ...extra, CLAUDECODE: '1' })
+    expect(agent.timedOut).toBeNull()
+    expect(agent.output).not.toContain('Allow for this repository?')
+    expect(prCodeAcknowledged(root, env)).toBe(false)
+  })
+
 })

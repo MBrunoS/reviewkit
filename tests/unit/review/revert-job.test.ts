@@ -16,7 +16,7 @@ vi.mock('node:fs', async (original) => {
   }
   return { ...fs, default: { ...fs, linkSync }, linkSync }
 })
-import { acquireLock, liveJob, REVERT_LOCK, revertLaunch, savedResult, waitForExit, type LaunchInput } from '../../../scripts/review/revert-job'
+import { acquireLock, liveJob, recordRevertSkip, REVERT_LOCK, revertLaunch, revertOff, savedResult, waitForExit, type LaunchInput } from '../../../scripts/review/revert-job'
 import type { StageRow } from '../../../scripts/review/runs'
 
 const stages = (audit: StageRow['state'], plan: StageRow['state'] = 'pending'): StageRow[] => [{ stage: 'plan', state: plan }, { stage: 'audit', state: audit }]
@@ -57,6 +57,14 @@ describe('revertLaunch', () => {
     expect(reason({ running: true })).toBe('a revert check is already running')
   })
 
+  it('no longer turns the check off for a run ReviewKit drives: its launcher runs it (#185)', () => {
+    const driven = { ...input().run, config: { driver: 'claude', stages: { revertCheck: true } } as LaunchInput['run']['config'] }
+    expect(revertOff(driven, true)).toBeUndefined()
+    expect(revertLaunch(input({ run: driven }))).toMatchObject({ start: true })
+    // A headless draft from before still runs none.
+    expect(revertOff({ ...driven, mode: 'headless' }, true)).toBe('headless review does not run PR code')
+  })
+
   it('follows the run\'s pinned choice over today\'s settings', () => {
     const run = input().run
     const pinned = (revertCheck: boolean) => ({ ...run, config: { stages: { revertCheck } } as LaunchInput['run']['config'] })
@@ -87,6 +95,13 @@ describe('the workspace', () => {
     expect(savedResult(ws, pinned)).toBe(false)
   })
 
+  it('records why a launcher ran no check, which is never reused as a result, so the next drive tries again (#185)', () => {
+    recordRevertSkip(ws, pinned, 'a review ReviewKit runs does not run PR code in CI')
+    expect(JSON.parse(readFileSync(join(ws, 'revert-check.json'), 'utf8'))).toEqual({ ...pinned, applicable: false, skipped: true, reason: 'a review ReviewKit runs does not run PR code in CI' })
+    expect(readFileSync(join(ws, 'revert-check.md'), 'utf8')).toBe('# Revert check\n\nNot run: a review ReviewKit runs does not run PR code in CI.\n')
+    expect(savedResult(ws, pinned)).toBe(false)
+  })
+
   const lockDir = () => join(ws, REVERT_LOCK)
   const owners = () => readdirSync(lockDir()).sort()
   const publish = (generation: number, pid: number, released = false) => {
@@ -98,7 +113,7 @@ describe('the workspace', () => {
 
   it('takes the lock once, names the live holder, and supersedes an owner that died or released it', async () => {
     expect(acquireLock(ws, pinned)).toEqual({ acquired: true })
-    expect(liveJob(ws)).toEqual({ pid: process.pid })
+    expect(liveJob(ws)).toEqual({ pid: process.pid, startedAt: expect.any(String) })
     expect(JSON.parse(readFileSync(join(lockDir(), '1'), 'utf8'))).toMatchObject({ pid: process.pid, ...pinned })
     expect(acquireLock(ws, pinned)).toEqual({ pid: process.pid })
 

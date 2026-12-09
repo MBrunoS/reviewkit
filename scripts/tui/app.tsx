@@ -405,6 +405,8 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
           drive={source.drive}
           runOf={(id) => source.active().find((run) => run.id === id)}
           planLoad={source.planLoad}
+          prCodeQuestion={source.prCodeQuestion && (() => source.prCodeQuestion!())}
+          allowPrCode={source.allowPrCode}
           onStarted={started}
           width={width}
           height={height}
