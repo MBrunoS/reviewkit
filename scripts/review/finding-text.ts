@@ -59,10 +59,11 @@ export const findingLineMarkdown = ({ label, text }: { label: string; text: stri
   `- **${label}:** ${label === 'Where' ? codeSpan(text) : text}`
 
 /**
- * One finding as Markdown: its category and risk, its title in bold, then
+ * One finding as Markdown: its category and risk, a blank line (so the two
+ * stay apart as paragraphs), its title in bold, then
  * What, Why, Where, Fix and Evidence as a list. It stands alone: no run, no
  * history, so it reads the same pasted anywhere or posted on the PR.
  */
 export function findingText(finding: ReviewFinding): string {
-  return [findingKind(finding), `**${titleOf(finding)}**`, ...findingLines(finding).map(findingLineMarkdown)].join('\n')
+  return [findingKind(finding), '', `**${titleOf(finding)}**`, ...findingLines(finding).map(findingLineMarkdown)].join('\n')
 }

@@ -4,11 +4,15 @@
  * terminal the TUI draws on, as the clipboard's OSC 52 is (clipboard.ts).
  *
  * OSC 9 (`ESC ] 9 ; text BEL`) is the desktop notification of iTerm2,
- * Ghostty, WezTerm, kitty and others; VTE terminals (GNOME
- * Terminal, Tilix), foot and urxvt read OSC 777 (`ESC ] 777 ; notify ; title ;
- * text BEL`) instead. Only one of them is written, so a terminal that reads
- * both shows one notification. A terminal that reads neither ignores it and
- * still rings the bell. Nothing is written when stdout isn't a terminal.
+ * Ghostty, WezTerm, kitty and others. foot reads OSC 777 (`ESC ] 777 ; notify ;
+ * title ; text BEL`) instead, and so do some VTE terminals (GNOME Terminal
+ * where its VTE carries the notification patch, as Fedora's does) and urxvt
+ * with its notify extension. Only one of them is written, so a terminal that
+ * reads both shows one notification; one that reads neither ignores it and
+ * still rings the bell. Inside tmux the notification needs
+ * `set -g allow-passthrough on` (tmux 3.3 and later); the bell doesn't. The
+ * Linux console parses no OSC, so it gets the bell alone. Nothing is written
+ * when stdout isn't a terminal.
  */
 
 export interface NotifyDeps {
@@ -23,21 +27,26 @@ const realDeps = (): NotifyDeps => ({
   env: process.env,
 })
 
-/** The longest notification text written: a desktop notification shows a line or two. */
+/** The longest notification text written, in characters: a desktop notification shows a line or two. */
 const MAX_TEXT = 200
 
-/** `text` safe inside an OSC sequence: no control characters (C0, DEL, C1), so it can't end the sequence or start another. */
+/**
+ * `text` safe inside an OSC sequence: no control characters (C0, DEL, C1), so
+ * it can't end the sequence or start another; cut between characters, never
+ * inside one.
+ */
 export function notificationText(text: string): string {
-  const plain = text.replace(/[\u0000-\u001F\u007F-\u009F]+/g, ' ').replace(/\s+/g, ' ').trim()
-  return plain.length > MAX_TEXT ? `${plain.slice(0, MAX_TEXT - 1)}…` : plain
+  const plain = Array.from(text.replace(/[\u0000-\u001F\u007F-\u009F]+/g, ' ').replace(/\s+/g, ' ').trim())
+  return plain.length > MAX_TEXT ? `${plain.slice(0, MAX_TEXT - 1).join('')}…` : plain.join('')
 }
 
 /** Whether the terminal reads OSC 777 rather than OSC 9 for a desktop notification. */
 const reads777 = (env: Record<string, string | undefined>): boolean =>
   Boolean(env.VTE_VERSION) || /^(?:foot|rxvt)/.test(env.TERM ?? '')
 
-/** The bell, then the desktop notification for `text`, the latter wrapped for tmux's passthrough when inside tmux. */
+/** The bell, then the desktop notification for `text` (wrapped for tmux's passthrough inside tmux); the bell alone on the Linux console. */
 export function notifySequence(text: string, env: Record<string, string | undefined> = process.env): string {
+  if (env.TERM === 'linux' && !env.TMUX) return '\u0007'
   const body = notificationText(text)
   const osc = reads777(env)
     // In OSC 777 a `;` separates the title from the text: none in either.

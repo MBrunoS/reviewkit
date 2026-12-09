@@ -20,7 +20,7 @@ const uri = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 /** One finding as a PR comment, in the order the TUI shows it (finding-text.ts): kind and title, then What, Why, Where, Fix, Evidence. */
 export function findingBody(review: Review, finding: Review['findings'][number]): string {
   return [
-    `${findingKind(finding)}\n**${plain(finding.title ?? finding.rule)}**`,
+    findingKind(finding), `**${plain(finding.title ?? finding.rule)}**`,
     finding.what?.trim() ? `**What:** ${plain(finding.what)}` : '',
     finding.reason?.trim() ? `**Why:** ${plain(finding.reason)}` : '',
     'path' in finding ? `**Where:** ${sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: 'head' }, Boolean(review.presentation?.localHead) || review.subject.kind === 'uncommitted')}` : '',

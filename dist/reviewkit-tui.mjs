@@ -24368,7 +24368,7 @@ function findingLines(finding) {
   return lines;
 }
 function findingText(finding) {
-  return [findingKind(finding), `**${titleOf(finding)}**`, ...findingLines(finding).map(findingLineMarkdown)].join("\n");
+  return [findingKind(finding), "", `**${titleOf(finding)}**`, ...findingLines(finding).map(findingLineMarkdown)].join("\n");
 }
 var lineOf, locationText, titleOf, riskWord, findingKind, findingLineMarkdown;
 var init_finding_text = __esm({
@@ -36631,11 +36631,12 @@ var realDeps2 = () => ({
 });
 var MAX_TEXT = 200;
 function notificationText(text2) {
-  const plain5 = text2.replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ").replace(/\s+/g, " ").trim();
-  return plain5.length > MAX_TEXT ? `${plain5.slice(0, MAX_TEXT - 1)}\u2026` : plain5;
+  const plain5 = Array.from(text2.replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ").replace(/\s+/g, " ").trim());
+  return plain5.length > MAX_TEXT ? `${plain5.slice(0, MAX_TEXT - 1).join("")}\u2026` : plain5.join("");
 }
 var reads777 = (env3) => Boolean(env3.VTE_VERSION) || /^(?:foot|rxvt)/.test(env3.TERM ?? "");
 function notifySequence(text2, env3 = process.env) {
+  if (env3.TERM === "linux" && !env3.TMUX) return "\x07";
   const body = notificationText(text2);
   const osc2 = reads777(env3) ? `\x1B]777;notify;ReviewKit;${body.replace(/;/g, ",")}\x07` : `\x1B]9;${body}\x07`;
   return `\x07${env3.TMUX ? `\x1BPtmux;${osc2.replace(/\u001B/g, "\x1B\x1B")}\x1B\\` : osc2}`;
@@ -39969,7 +39970,7 @@ function read(source, id, measured) {
     return { error: safeText(error.message) };
   }
 }
-function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, onChanged, header, crumb, notice }) {
+function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, onGoing, onChanged, header, crumb, notice }) {
   const { exit } = useApp();
   const { active, focusNav, hasNav, copy } = useShell();
   const [toast, setShownToast] = (0, import_react44.useState)(() => notice && { ...notice, text: safeText(notice.text) });
@@ -40049,7 +40050,10 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
     };
   }, [source, id, pollMs, measureMs, done]);
   const sawGoing = (0, import_react44.useRef)(false);
-  if (progress && progress.state !== "finished") sawGoing.current = true;
+  if (progress && !settled(progress)) sawGoing.current = true;
+  (0, import_react44.useEffect)(() => {
+    if (progress && !settled(progress)) onGoing?.();
+  }, [progress?.state]);
   (0, import_react44.useEffect)(() => {
     if (progress?.state === "finished") onFinished?.(sawGoing.current);
   }, [progress?.state]);
@@ -43645,7 +43649,6 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
         `target:${at3.pr}`
       );
     }
-    if (going_(stagesRun)) watching.current.add(stagesRun.id);
     return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
       RunProgress,
       {
@@ -43669,7 +43672,10 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           const fresh = load(at3.pr);
           const first = fresh && targetTabs(fresh)[0];
           if (first && first !== RUNS && first !== STAGES3) setAt({ tab: first });
-          tell(stagesRun.id, fresh?.latest?.review ? subjectText(fresh.latest.review) : fresh?.subject ?? target.subject);
+          tell(stagesRun.id, stagesRun.subject);
+        },
+        onGoing: () => {
+          watching.current.add(stagesRun.id);
         },
         notice: takeNote(stagesRun.id),
         onChanged: reload

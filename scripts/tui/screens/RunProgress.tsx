@@ -58,7 +58,7 @@ function read(source: ReviewSource, id: string, measured: number | null | undefi
 /** What the review screen keeps of the stages while another tab is open: the selected stage, and the last measurement. */
 export interface StagesMemory { stage?: string; usage?: Usage & { at: number } }
 
-export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, onChanged, header, crumb, notice }: {
+export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = MEASURE_MS, onPick, onBack = onPick, onSettings, strip, onTab, memory, onFinished, onGoing, onChanged, header, crumb, notice }: {
   source: ReviewSource
   id: string
   width: number
@@ -75,6 +75,8 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
    * finished while you watched, not before you opened it.
    */
   onFinished?: (watched: boolean) => void
+  /** Called when a read finds the run still going: from then on, its finishing is one you watched. */
+  onGoing?: () => void
   /** After `x` or `F` changed the run: the review screen reads its target again. */
   onChanged?: () => void
   /** The header's right end in place of the run's state: a finished review's verdict, the same on every tab. */
@@ -168,9 +170,10 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   }, [source, id, pollMs, measureMs, done])
 
   // The review screen loads the report once the run is found finished: here, while watching, or on opening.
-  // Whether it was seen going first: the first read that found it, at least, didn't find it finished.
+  // Whether this screen saw it going first: a read that found it neither finished nor cancelled.
   const sawGoing = useRef(false)
-  if (progress && progress.state !== 'finished') sawGoing.current = true
+  if (progress && !settled(progress)) sawGoing.current = true
+  useEffect(() => { if (progress && !settled(progress)) onGoing?.() }, [progress?.state])
   useEffect(() => { if (progress?.state === 'finished') onFinished?.(sawGoing.current) }, [progress?.state])
 
   const body = shellBody(width, height, hasNav)

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
 import { copyText, type Copied } from './clipboard'
-import { subjectText, waitsForYou } from './model'
+import { waitsForYou } from './model'
 import { finishedText, notify } from './notify'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary, type TargetSummary } from './source'
 import { Home } from './screens/Home'
@@ -239,10 +239,12 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   }, [watched, source, pollMs])
 
   /**
-   * The runs whose stages you watched while they went, and those the terminal
-   * already told you finished. One you watched tells you when it finishes even
-   * if you moved to another screen meanwhile (seen when the lists are read
-   * again); only one you still watch also opens its report (onFinished).
+   * The runs whose stages you saw going (RunProgress says so, from what it
+   * read, never from a target read earlier), and those the terminal already
+   * told you finished. One you watched tells you when it finishes even if you
+   * moved to another screen meanwhile (seen when the lists are read again);
+   * only one you still watch also opens its report (onFinished). The text
+   * names the run's subject as the runs list it, whichever way it is seen.
    */
   const watching = useRef(new Set<string>())
   const told = useRef(new Set<string>())
@@ -363,7 +365,6 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
         />
       )
     }
-    if (going_(stagesRun)) watching.current.add(stagesRun.id)
     return (
       <RunProgress
         key={`stages:${stagesRun.id}`}
@@ -390,8 +391,9 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
           const fresh = load(at.pr)
           const first = fresh && targetTabs(fresh)[0]
           if (first && first !== RUNS && first !== STAGES) setAt({ tab: first })
-          tell(stagesRun.id, fresh?.latest?.review ? subjectText(fresh.latest.review) : fresh?.subject ?? target.subject)
+          tell(stagesRun.id, stagesRun.subject)
         }}
+        onGoing={() => { watching.current.add(stagesRun.id) }}
         notice={takeNote(stagesRun.id)}
         onChanged={reload}
       />

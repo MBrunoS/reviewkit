@@ -233,6 +233,8 @@ describe('telling the terminal a review finished', () => {
   it('wraps the notification for tmux, and writes nothing off a terminal or to a dumb one', () => {
     expect(told({ TMUX: '/tmp/tmux' })).toEqual(['\u0007\u001BPtmux;\u001B\u001B]9;ReviewKit: review of PR #12 finished\u0007\u001B\\'])
     expect(told({}, false)).toEqual([])
+    // The Linux console parses no OSC: it would draw the text into the frame, so it gets the bell alone.
+    expect(told({ TERM: 'linux' })).toEqual(['\u0007'])
     expect(told({ TERM: 'dumb' })).toEqual([])
   })
 
@@ -240,6 +242,10 @@ describe('telling the terminal a review finished', () => {
     const sequence = notifySequence('a\u0007b\u001B]52;c;eA==\u0007\u009Bc\nd', {})
     expect(sequence).toBe('\u0007\u001B]9;a b ]52;c;eA== c d\u0007')
     expect(notificationText('x'.repeat(300))).toHaveLength(200)
+    // Cut between characters, never inside a surrogate pair.
+    const emoji = notificationText('😀'.repeat(300))
+    expect(Array.from(emoji)).toHaveLength(200)
+    expect(emoji).toBe(`${'😀'.repeat(199)}…`)
     expect(notifySequence('a;b', { VTE_VERSION: '1' })).toBe('\u0007\u001B]777;notify;ReviewKit;a,b\u0007')
   })
 })

@@ -11,13 +11,14 @@ import { STANDARD_NEARBY } from '../../../scripts/review/profiles'
 import { TESTING_SKIP_REASON } from '../../../scripts/review/testing'
 import { openDb } from '../../../scripts/review/db'
 import type { Run } from '../../../scripts/review/run-records'
+import type { Review } from '../../../scripts/review/check-review'
 import { abandonRun, BUDGET_WAIT } from '../../../scripts/review/run-lifecycle'
 import { App, type Size } from '../../../scripts/tui/app'
 import { attemptsMs, duration, timingSuffix } from '../../../scripts/tui/progress'
 import { recordSpans } from '../../../scripts/review/timings'
 import { PROGRESS_ACTIONS } from '../../../scripts/tui/screens/RunProgress'
 import { initialRun, openSource, type ReviewSource } from '../../../scripts/tui/source'
-import { codeReview, flat, INJECTED, paneText, PAYLOADS } from './fixtures'
+import { codeReview, flat, INJECTED, paneText, PAYLOADS, qaReview } from './fixtures'
 import { makeRepo, seedActive, seedRun, step } from './seed'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
@@ -252,6 +253,107 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     await view.tick(2)
     expect(view.frame()).toMatch(/run 1 +standard +finished/)
     expect(view.frame()).toContain('● Runs 1')
+    expect(view.notify.mock.calls).toEqual([['ReviewKit: review of PR #7 finished']])
+    view.close()
+  })
+})
+
+/** Run a seeded run's stages to its report, then finish it with `review` as its record, as a delivered run is finished. */
+async function finishSeeded(run: Run, review: Review, stages: readonly ('plan' | 'explain' | 'audit' | 'report')[] = ['plan', 'explain', 'audit', 'report']) {
+  for (const stage of stages) {
+    step(dbFile, run, 'begin', stage)
+    step(dbFile, run, 'done', stage)
+  }
+  step(dbFile, run, 'begin', 'finish')
+  const db = openDb(dbFile)
+  try {
+    const { saveReviewRecord } = await import('../../../scripts/review/run-records')
+    const { stageStep } = await import('../../../scripts/review/run-lifecycle')
+    saveReviewRecord(db, run.key, { review: { ...review, reviewId: run.id } })
+    stageStep(db, run.key, 'done', 'finish')
+  } finally {
+    db.close()
+  }
+}
+
+const CODE_SKIP = { nearby: STANDARD_NEARBY, handoff: 'off', execute: 'off' }
+
+describe('telling you a review finished', () => {
+  const size = SIZES[0]
+  /** Run a palette command by what its label says. */
+  const command = async (view: ReturnType<typeof watch>, words: string) => {
+    for (const key of [':', ...words, '\r']) { view.app.stdin.write(key); await settle() }
+    return view.frame()
+  }
+
+  it('says nothing for a run that finished while you were away, even when the review you come back to still thinks it goes', async () => {
+    const first = seedRun(dbFile, root, codeReview(), { head: 'h1' })
+    const second = seedActive(dbFile, root, { head: 'h2', skip: CODE_SKIP })
+    // Run 1 named: the review opens on Runs, with run 2 going in the target it read.
+    const view = watch(first, size)
+    await view.start()
+    expect(view.frame()).toMatch(/run 2 +standard +▶ running/)
+    expect(await command(view, 'go to history')).not.toContain('● Runs')
+    await finishSeeded(second, codeReview())
+    // History reads the lists again, not the review under it.
+    await view.tick(2)
+    await command(view, 'go to review')
+    // Run 2's stages, from a review that still has it going: what is read is that it finished.
+    for (const key of ['k', '\r']) { view.app.stdin.write(key); await settle() }
+    await view.tick(2)
+    expect(view.frame()).toContain('Finished in')
+    expect(view.notify).not.toHaveBeenCalled()
+    view.close()
+  })
+
+  it('opens the report and tells you once when the review reads the finish before its stages do', async () => {
+    const run = seedActive(dbFile, root, { skip: CODE_SKIP })
+    const view = watch(run, size)
+    await view.start()
+    await view.tick()
+    // The stages keep reading it going for a while; the review's own refresh sees it finish first.
+    const going = view.source.progress(run.id)
+    view.progress.mockImplementation(() => going)
+    await finishSeeded(run, codeReview())
+    await view.tick(2)
+    expect(view.notify.mock.calls).toEqual([['ReviewKit: review of PR #7 finished']])
+    expect(view.frame()).toMatch(/Findings 5 {3}Reading guide 8 {3}Runs 1 {3}Stages/)
+    expect(view.frame()).not.toContain('● Blockers')
+    view.progress.mockRestore()
+    await view.tick(2)
+    expect(view.frame()).toContain('● Blockers 1')
+    expect(view.notify).toHaveBeenCalledTimes(1)
+    view.close()
+  })
+
+  it('tells you once for each of two reviews you watched', async () => {
+    const seven = seedActive(dbFile, root, { head: 'h7', skip: CODE_SKIP })
+    const eight = seedActive(dbFile, root, { head: 'h8', pr: 8, skip: CODE_SKIP })
+    const view = watch(seven, size)
+    await view.start()
+    await view.tick()
+    // PR 8's stages: the other review still going.
+    expect(await command(view, 'next review still going')).toContain('PR #8')
+    await view.tick()
+    await finishSeeded(seven, codeReview())
+    await finishSeeded(eight, { ...codeReview(), subject: { ...codeReview().subject, pullRequest: 8 } })
+    await view.tick(3)
+    expect(view.notify.mock.calls.map(([text]) => text).sort()).toEqual(['ReviewKit: review of PR #7 finished', 'ReviewKit: review of PR #8 finished'])
+    await view.tick(2)
+    expect(view.notify).toHaveBeenCalledTimes(2)
+    view.close()
+  })
+
+  it('opens a QA run\'s report on its hand-off', async () => {
+    const skip = { ...Object.fromEntries(['explain', 'audit', 'nearby'].map((s) => [s, TESTING_SKIP_REASON])), execute: 'off', handoff: 'off' }
+    const run = seedActive(dbFile, root, { testing: true, skip })
+    const view = watch(run, size)
+    await view.start()
+    await view.tick()
+    await finishSeeded(run, qaReview(), ['plan', 'report'])
+    await view.tick(2)
+    expect(view.frame()).toMatch(/Hand-off \d+ {3}Reading guide \d+ {3}Runs 1 {3}Stages/)
+    expect(view.frame()).toContain('● Cases')
     expect(view.notify.mock.calls).toEqual([['ReviewKit: review of PR #7 finished']])
     view.close()
   })

@@ -12766,7 +12766,7 @@ function findingLines(finding) {
   return lines;
 }
 function findingText(finding) {
-  return [findingKind(finding), `**${titleOf2(finding)}**`, ...findingLines(finding).map(findingLineMarkdown)].join("\n");
+  return [findingKind(finding), "", `**${titleOf2(finding)}**`, ...findingLines(finding).map(findingLineMarkdown)].join("\n");
 }
 var lineOf, titleOf2, riskWord, findingKind, findingLineMarkdown;
 var init_finding_text = __esm({
@@ -12795,8 +12795,8 @@ import { createHash as createHash4 } from "node:crypto";
 import { writeFileSync as writeFileSync3 } from "node:fs";
 function findingBody(review, finding) {
   return [
-    `${findingKind(finding)}
-**${plain3(finding.title ?? finding.rule)}**`,
+    findingKind(finding),
+    `**${plain3(finding.title ?? finding.rule)}**`,
     finding.what?.trim() ? `**What:** ${plain3(finding.what)}` : "",
     finding.reason?.trim() ? `**Why:** ${plain3(finding.reason)}` : "",
     "path" in finding ? `**Where:** ${sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: "head" }, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted")}` : "",

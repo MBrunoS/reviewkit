@@ -263,6 +263,7 @@ describe('copying findings', () => {
     // What, Why, Where, Fix, then the whole evidence: no run, no history.
     expect(copied[0].text).toBe([
       'Blocker · high risk',
+      '',
       '**Tenant check is skipped on the retry path**',
       '- **What:** Save again after a timeout.',
       '- **Why:** The reviewer must verify deduplication.',
@@ -279,7 +280,7 @@ describe('copying findings', () => {
     expect(all.indexOf('### Should fix')).toBeLessThan(all.indexOf('### Also noted'))
     expect(all.match(/^- \*\*What:\*\*/gm)).toHaveLength(5)
     // Findings are paragraphs apart.
-    expect(all).toContain('(proof)\n\n### Should fix\n\nShould fix · high risk\n**A retry can save twice**')
+    expect(all).toContain('(proof)\n\n### Should fix\n\nShould fix · high risk\n\n**A retry can save twice**')
     expect(all).not.toMatch(/Raised|run 1/)
     app.unmount()
   })
@@ -479,7 +480,7 @@ describe('one review per target', () => {
     await press('C')
     expect(copied[0]).toMatch(/^## Review: PR #7/)
     expect(copied[0].match(/^- \*\*What:\*\*/gm)).toHaveLength(5)
-    expect(copied[0]).toContain('### Resolved\n\nShould fix · medium risk\n~~**Timeout error is swallowed**~~ (resolved)\n- **What:**')
+    expect(copied[0]).toContain('### Resolved\n\nShould fix · medium risk\n\n~~**Timeout error is swallowed**~~ (resolved)\n- **What:**')
     expect(copied[0]).toContain('- **Resolved:** resolved in run 2 · bbbbbbb')
     expect(copied[0]).not.toMatch(/Raised|Found in|still there/)
     app.unmount()
