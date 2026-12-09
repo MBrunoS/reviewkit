@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
 import { copyText, type Copied } from './clipboard'
 import { waitsForYou } from './model'
+import { finishedText, notify } from './notify'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary, type TargetSummary } from './source'
 import { Home } from './screens/Home'
 import { countOf, ReportBrowser, RUNS, STAGES, targetCrumb, targetTabs, verdictBadges, type ReportMemory } from './screens/ReportBrowser'
@@ -72,7 +73,7 @@ function defaultTab(target: OpenedTarget, run?: string): string {
  * anything else (a shell, an agent, a run) changed the database, and read
  * again when it did (`changeMark`).
  */
-export function App({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy }: {
+export function App({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy, notify: notifyWith }: {
   source: ReviewSource
   starter?: Starter
   setup?: SetupSource
@@ -86,7 +87,10 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   measureMs?: number
   /** The clipboard every screen's `c` and `C` copy to (clipboard.ts); tests give their own. */
   copy?: (text: string, name: string) => Copied
+  /** How the terminal is told a review you watched finished (notify.ts); tests give their own. */
+  notify?: (text: string) => void
 }) {
+  const notifyFinished = notifyWith ?? notify
   // Everything the screens draw from the source and the starter passes through sanitize, here, once.
   const source = useMemo(() => safeSource(given), [given])
   const starter = useMemo(() => givenStarter && safeStarter(givenStarter), [givenStarter])
@@ -234,6 +238,25 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
     return () => clearInterval(timer)
   }, [watched, source, pollMs])
 
+  /**
+   * The runs whose stages you saw going (RunProgress says so, from what it
+   * read, never from a target read earlier), and those the terminal already
+   * told you finished. One you watched tells you when it finishes even if you
+   * moved to another screen meanwhile (seen when the lists are read again);
+   * only one you still watch also opens its report (onFinished). The text
+   * names the run's subject as the runs list it, whichever way it is seen.
+   */
+  const watching = useRef(new Set<string>())
+  const told = useRef(new Set<string>())
+  const tell = (id: string, subject: string) => {
+    if (told.current.has(id)) return
+    told.current.add(id)
+    notifyFinished(finishedText(subject))
+  }
+  useEffect(() => {
+    for (const run of runs) if (run.state === 'finished' && watching.current.has(run.id)) tell(run.id, run.subject)
+  }, [runs])
+
   const going = runs.filter((run) => run.state !== 'finished')
   const finished = runs.filter((run) => run.state === 'finished')
   /** The targets with a run still going, each once, as the runs list them. */
@@ -361,7 +384,16 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
         header={target.latest?.review ? verdictBadges(target.latest.review, width) : undefined}
         crumb={targetCrumb(target)}
         // Found finished (now, or when it opened) before the review knew: read the target again, so its findings and report join.
-        onFinished={() => { if (stagesRun.state !== 'finished') reload() }}
+        // Seen finishing while you watched its stages: its report opens on its first tab, and the terminal tells you.
+        onFinished={(watched) => {
+          if (!watched) return stagesRun.state !== 'finished' ? reload() : undefined
+          list()
+          const fresh = load(at.pr)
+          const first = fresh && targetTabs(fresh)[0]
+          if (first && first !== RUNS && first !== STAGES) setAt({ tab: first })
+          tell(stagesRun.id, stagesRun.subject)
+        }}
+        onGoing={() => { watching.current.add(stagesRun.id) }}
         notice={takeNote(stagesRun.id)}
         onChanged={reload}
       />

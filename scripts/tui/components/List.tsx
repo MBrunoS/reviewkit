@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Text } from 'ink'
-import { matches, wrap } from '../model'
+import { matches, truncate, wrap } from '../model'
 import { ACCENT, C, GLYPH, MUTED } from '../theme'
 import type { Row } from './Viewport'
 
@@ -9,6 +9,10 @@ export interface Detail {
   label: string
   text: string
   color?: string
+  /** Kept to one line, cut with an ellipsis when it doesn't fit (a finding's evidence); `c` still copies it whole. */
+  oneLine?: boolean
+  /** Drawn muted, label and text: a note, not part of what the row says. */
+  muted?: boolean
 }
 
 /** A row the cursor can rest on, and what it expands to. */
@@ -62,12 +66,12 @@ export function sectionsMarkdown(heading: string, sections: Section[]): string {
 export function detailRows(key: string, details: Detail[], width: number, indent = INDENT): Row[] {
   const labelWidth = Math.min(Math.max(0, ...details.map((d) => d.label.length)) + 1, 14)
   const textWidth = Math.max(10, width - indent - labelWidth)
-  return details.flatMap((detail, d) => wrap(detail.text, textWidth).map((line, i) => ({
+  return details.flatMap((detail, d) => (detail.oneLine ? [truncate(detail.text.replace(/\s+/g, ' ').trim(), textWidth)] : wrap(detail.text, textWidth)).map((line, i) => ({
     key: `${key}:${d}:${i}`,
     node: (
-      <Text>
+      <Text color={detail.muted ? MUTED : undefined}>
         {' '.repeat(indent)}
-        <Text bold color={detail.color ?? (indent ? undefined : MUTED)}>{(i === 0 ? detail.label : '').padEnd(labelWidth)}</Text>
+        <Text bold={!detail.muted} color={detail.muted ? MUTED : detail.color ?? (indent ? undefined : MUTED)}>{(i === 0 ? detail.label : '').padEnd(labelWidth)}</Text>
         {line}
       </Text>
     ),

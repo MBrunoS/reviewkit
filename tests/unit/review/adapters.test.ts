@@ -84,3 +84,22 @@ it('says a failed manual check in every verdict, never "nothing blocks" over it,
   expect(report).toMatch(/\*\*: \*\*1 manual check failed\*\*; no asks$/m)
   expect(report).toContain('## Failed manual checks\n- **M1** [H] Saving twice keeps one task: two tasks (via the CLI)')
 })
+
+it('writes a finding in the inline review and SARIF as the TUI shows it: kind, title, What, Why, Where, Fix, Evidence', () => {
+  const input = review()
+  input.findings = [{ ...input.findings[0] as CodeFinding, endLine: 14 }]
+  const body = inlineReviewOf(input).comments[0].body
+  expect(body).toBe([
+    'Should fix · high risk',
+    '**A retry can save twice**',
+    '**What:** Save again after a timeout.',
+    '**Why:** The reviewer must verify deduplication.',
+    `**Where:** ${body.match(/\*\*Where:\*\* (.*)/)![1]}`,
+    '**Fix:** Deduplicate requests with a stable key.',
+    '**Evidence:** Two retries may save two tasks. (claim)',
+  ].join('\n\n'))
+  expect(body).toMatch(/\*\*Where:\*\* .*src\/task\.ts.*12.*14/)
+  const result = sarifOf(input).runs[0].results[0]
+  expect(result.message.markdown).toBe(body)
+  expect(result.message.text).toBe(['A retry can save twice', 'Save again after a timeout.', 'The reviewer must verify deduplication.', 'Deduplicate requests with a stable key.', 'Two retries may save two tasks.'].join('\n'))
+})

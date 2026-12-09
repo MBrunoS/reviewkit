@@ -125,7 +125,10 @@ describe('reviewkit post', () => {
     const preview = postPreview(db, run, [F2, F1, F2])
     expect(preview.findingIds).toEqual([F2, F1])
     expect(preview.body.split('\n')[0]).toBe(`## ReviewKit: PR #7, run ${run.id}: Save tasks`)
-    expect(preview.body).toContain('- **A retry can save twice** (Should fix')
+    expect(preview.body).toContain('Should fix · high risk\n\n**A retry can save twice**\n- **What:** ')
+    // Each finding a paragraph of its own, and none says which run raised it.
+    expect(preview.body).toContain('(claim)\n\nBlocker · high risk\n\n**Tenant check is skipped on the retry path**')
+    expect(preview.body).not.toMatch(/Raised|run 1 ·/)
     expect(preview.body.indexOf('A retry can save twice')).toBeLessThan(preview.body.indexOf('Tenant check is skipped'))
     expect(preview.files).toEqual([F2, F1])
     expect(preview.command).toBe(`reviewkit post ${run.id} ${F2} ${F1} --confirm ${preview.token}`)
@@ -158,7 +161,7 @@ describe('reviewkit post', () => {
     review.findings[0].title = 'Tenant \u001b]52;c;cHduZWQ=\u0007check \u001b[31mskipped‮'
     const run = finished(review)
     const { body } = postPreview(db, run, [F1])
-    expect(body).toContain('- **Tenant check skipped**')
+    expect(body).toContain('\n**Tenant check skipped**\n')
     expect(body).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F‮]/)
   })
 
