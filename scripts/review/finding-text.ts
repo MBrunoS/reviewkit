@@ -5,6 +5,7 @@
  * Loaded by the TUI too: it must not import cli.ts.
  */
 import type { Review } from './check-review'
+import { codeSpan } from './markdown'
 
 export type ReviewFinding = Review['findings'][number]
 
@@ -20,13 +21,48 @@ export const locationText = (at: { path: string; line?: number } | undefined): s
 
 export const titleOf = (finding: ReviewFinding): string => finding.title ?? finding.rule
 
-/** A finding's title, risk and place, then its evidence, check, why and fix, as a Markdown list item. */
+/** `H` → `high`: a finding's risk as a word. */
+export const riskWord = (risk: string): string => ({ H: 'high', M: 'medium', L: 'low' } as Record<string, string>)[risk] ?? risk
+
+/** `Should fix · high risk`: a finding's category and risk, the line above its title. */
+export const findingKind = (finding: Pick<ReviewFinding, 'category' | 'risk'>): string => `${finding.category} · ${riskWord(finding.risk)} risk`
+
+/** Where a finding points, as `path:line` or `path:start-end`; undefined for one that doesn't point at code. */
+export function rangeText(at: { path?: string; startLine?: unknown; endLine?: unknown }): string | undefined {
+  if (!at.path) return undefined
+  const start = lineOf(at.startLine)
+  const end = typeof at.endLine === 'number' && Number.isInteger(at.endLine) && at.endLine > start ? at.endLine : start
+  return end > start ? `${at.path}:${start}-${end}` : `${at.path}:${start}`
+}
+
+export type FindingLabel = 'What' | 'Why' | 'Where' | 'Fix' | 'Evidence'
+
+/**
+ * A finding's labelled lines in reading order: What (what is wrong), Why (why
+ * it matters), Where, Fix, then Evidence (its text, then its kind). A line
+ * whose field is empty is left out. The TUI's details and every Markdown copy
+ * read them from here, so they keep one order.
+ */
+export function findingLines(finding: ReviewFinding): { label: FindingLabel; text: string }[] {
+  const where = 'path' in finding ? rangeText(finding) : undefined
+  const lines: { label: FindingLabel; text: string }[] = []
+  if (finding.what?.trim()) lines.push({ label: 'What', text: finding.what.trim() })
+  if (finding.reason?.trim()) lines.push({ label: 'Why', text: finding.reason.trim() })
+  if (where) lines.push({ label: 'Where', text: where })
+  if (finding.fix?.trim()) lines.push({ label: 'Fix', text: finding.fix.trim() })
+  if (finding.evidence.text.trim()) lines.push({ label: 'Evidence', text: `${finding.evidence.text.trim()} (${finding.evidence.kind})` })
+  return lines
+}
+
+/** One labelled line of a finding as a Markdown list item: `- **Where:** \`src/a.ts:12\``. */
+export const findingLineMarkdown = ({ label, text }: { label: string; text: string }): string =>
+  `- **${label}:** ${label === 'Where' ? codeSpan(text) : text}`
+
+/**
+ * One finding as Markdown: its category and risk, its title in bold, then
+ * What, Why, Where, Fix and Evidence as a list. It stands alone: no run, no
+ * history, so it reads the same pasted anywhere or posted on the PR.
+ */
 export function findingText(finding: ReviewFinding): string {
-  const at = locationOf(finding)
-  const lines = [`- **${titleOf(finding)}** (${finding.category}, risk ${finding.risk})${at ? ` \`${locationText(at)}\`` : ''}`]
-  lines.push(`  - Evidence (${finding.evidence.kind}): ${finding.evidence.text}`)
-  if (finding.what) lines.push(`  - Check: ${finding.what}`)
-  if (finding.reason) lines.push(`  - Why: ${finding.reason}`)
-  if (finding.fix) lines.push(`  - Fix: ${finding.fix}`)
-  return lines.join('\n')
+  return [findingKind(finding), `**${titleOf(finding)}**`, ...findingLines(finding).map(findingLineMarkdown)].join('\n')
 }

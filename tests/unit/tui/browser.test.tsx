@@ -260,8 +260,16 @@ describe('copying findings', () => {
     app.stdin.write('c')
     await settle()
     expect(frame()).toContain('copied Tenant check is skipped on the retry path as Markdown')
-    expect(copied[0].text).toMatch(/^- \*\*Tenant check is skipped on the retry path\*\* \(Blocker, risk H\) `src\/api\/tasks.ts:41`/)
-    expect(copied[0].text).toContain('  - Fix: Call assertTenant()')
+    // What, Why, Where, Fix, then the whole evidence: no run, no history.
+    expect(copied[0].text).toBe([
+      'Blocker · high risk',
+      '**Tenant check is skipped on the retry path**',
+      '- **What:** Save again after a timeout.',
+      '- **Why:** The reviewer must verify deduplication.',
+      '- **Where:** `src/api/tasks.ts:41`',
+      '- **Fix:** Call assertTenant() before the retry branch, and add a test with two tenants.',
+      '- **Evidence:** Reproduced: tenant B read tenant A task after a forced timeout (pnpm vitest run tests/tenant.test.ts). (proof)',
+    ].join('\n'))
     app.stdin.write('C')
     await settle()
     expect(frame()).toContain('copied 5 findings via OSC 52 · also in /tmp/reviewkit-pr-7-findings.md')
@@ -269,7 +277,10 @@ describe('copying findings', () => {
     expect(all).toMatch(/^## Review: PR #7/)
     expect(all.indexOf('### Blockers')).toBeLessThan(all.indexOf('### Should fix'))
     expect(all.indexOf('### Should fix')).toBeLessThan(all.indexOf('### Also noted'))
-    expect(all.match(/^- \*\*/gm)).toHaveLength(5)
+    expect(all.match(/^- \*\*What:\*\*/gm)).toHaveLength(5)
+    // Findings are paragraphs apart.
+    expect(all).toContain('(proof)\n\n### Should fix\n\nShould fix · high risk\n**A retry can save twice**')
+    expect(all).not.toMatch(/Raised|run 1/)
     app.unmount()
   })
 })
@@ -461,13 +472,16 @@ describe('one review per target', () => {
     // Its details say where it came from, and what resolved it.
     await press('G')
     expect(paneText(frame())).toContain('Resolved resolved in run 2 · bbbbbbb')
-    expect(paneText(frame())).toContain('Raised run 1 · aaaaaaa')
-    // C copies the merged view, the resolved one marked.
+    expect(paneText(frame())).not.toContain('Found in')
+    // One an earlier run raised and a later one still has says so, muted.
+    expect(paneText(await press('g'))).toContain('Found in run 1, still there in run 2')
+    // C copies the merged view, the resolved one marked, and never which run raised what.
     await press('C')
     expect(copied[0]).toMatch(/^## Review: PR #7/)
-    expect(copied[0].match(/^- \*\*/gm)).toHaveLength(4)
-    expect(copied[0]).toContain('### Resolved\n\n- ~~**Timeout error is swallowed**~~ (resolved)')
-    expect(copied[0]).toContain('  - Resolved: resolved in run 2 · bbbbbbb')
+    expect(copied[0].match(/^- \*\*What:\*\*/gm)).toHaveLength(5)
+    expect(copied[0]).toContain('### Resolved\n\nShould fix · medium risk\n~~**Timeout error is swallowed**~~ (resolved)\n- **What:**')
+    expect(copied[0]).toContain('- **Resolved:** resolved in run 2 · bbbbbbb')
+    expect(copied[0]).not.toMatch(/Raised|Found in|still there/)
     app.unmount()
   })
 

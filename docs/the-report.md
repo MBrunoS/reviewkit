@@ -48,7 +48,8 @@ Every finding is in exactly one category, and the category says what **you** do.
 | **Follow-up** | Real, but not this PR's job | File it separately; the agent offers a draft |
 
 - A Blocker without proof is demoted to Should fix.
-- Every Blocker and Should fix has **What happens**, **Evidence**, why it's in that category, and **Fix**, so it can be pasted into a PR comment.
+- Every Blocker and Should fix has **What happens**, **Evidence**, why it's in that category, and **Fix**, so it can be pasted into a PR comment. Each is one or two plain sentences and none repeats another.
+- Outside report.md, a finding reads in this order: its category and risk ("Should fix · high risk"), its title, then **What** is wrong, **Why** it matters, **Where** (`path:line` or `path:start-end`), **Fix**, and **Evidence** last. That's how the TUI shows it, what `c`/`C` copy, what `reviewkit post <run> <finding-id>…` (`p`) posts, and what `export --inline-review` and `--sarif` write. A copy or post never says which run raised it. report.md keeps its own order, What happens, Evidence, Why, Fix: a saved report.md must stay exactly what its review.json renders to, so older reviews still check and post.
 - Caps: 5 Should fix, 3 Test improvements, 3 Follow-ups, no cap on Blockers. Overflow goes to **Also noted**, never dropped.
 
 Definitions: `skills/review-pr/categories.md`. Examples: `skills/review-pr/finding-examples.md`.

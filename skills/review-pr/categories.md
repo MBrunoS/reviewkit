@@ -72,12 +72,12 @@ Verify the line against `git show <head>:<path>`, rather than the local checkout
 
 Each finding must make sense on its own, without the plan, another finding, or the category heading. Title it with the behavior or consequence ("A user can delete another organization's task"), not reviewer shorthand ("Tenant guard gap"). Write complete sentences in plain language; explain technical terms when they are needed. Name the input or user action, the affected behavior, and the consequence. Avoid unexplained phrases such as "asserts the mock", "still-passes", "H-risk case", or "invariant drift".
 
-For **Blocker** and **Should fix**, use a numbered item with a short title and these four fields, each with a concrete sentence:
+For **Blocker** and **Should fix**, use a numbered item with a short title and these four fields. Each says one thing, in one or two plain sentences, and none repeats another; the TUI and a posted finding show them in the order What, Why, Where, Fix, Evidence:
 
-- **What happens:** the trigger, expected behavior, and actual failure. For an unverified risk, say what is unknown; don't describe a suspected bug as reproduced.
-- **Evidence:** a GitHub source link and what that code does, a test failure, or a command and its observed result. A location alone doesn't explain the problem.
-- **Why this is a blocker:** the specific user, data, security, or acceptance-criterion consequence that justifies requesting changes. For Should fix, use **Why ask before approving:** and explain the risk or missing proof. "High risk" or "no test" is not a reason by itself.
-- **Fix:** the smallest concrete code change or verification step, and the expected result. For a suspected defect, ask for a test or check that will settle it; don't demand a speculative implementation change.
+- **What happens** (`what`): what is wrong: the trigger and what goes wrong, in one or two plain sentences. For an unverified risk, say what is unknown; don't describe a suspected bug as reproduced. Don't restate the evidence here.
+- **Evidence** (the finding's `evidence`): a GitHub source link and what that code does, a test failure, or a command and its observed result. A location alone doesn't explain the problem. This is the only place for the proof: the other fields don't repeat it.
+- **Why this is a blocker** (`reason`): why it matters to the person or the user (data, security, money, a broken promise), in one or two sentences, enough to justify requesting changes. For Should fix, use **Why ask before approving:** and explain the risk or missing proof. "High risk" or "no test" is not a reason by itself.
+- **Fix** (`fix`): the concrete change, in one or two sentences: the smallest code change or verification step, and the expected result. For a suspected defect, ask for a test or check that will settle it; don't demand a speculative implementation change.
 
 Use the same four questions for **Test improvement** and **Follow-up**, in a shorter paragraph if sufficient. Explain why the test is optional or why the bug belongs in a separate issue. Include enough context to copy the finding directly into a PR comment or issue; never refer to "the case above" or a plan ID. Keep **Also noted** entries short but include the consequence and action, not just a label and location.
 

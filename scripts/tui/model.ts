@@ -9,12 +9,12 @@ import { failedChecks, failedText, type ManualCheck } from '../review/manual-che
 import { reviewReportProfile } from '../review/profiles'
 import { READING_GROUPS } from '../review/reading-guide'
 import { outcomeOf, OUTCOME_WORDS, type Outcome, type TestingCase } from '../review/testing-report'
-import { findingText, lineOf, locationOf, locationText, titleOf, type ReviewFinding } from '../review/finding-text'
+import { findingLineMarkdown, findingLines, findingText, lineOf, locationOf, locationText, rangeText, titleOf, type ReviewFinding } from '../review/finding-text'
 import { safeText } from '../review/safe-text'
 
 export type { Review }
 export type { ReviewFinding }
-export { lineOf, locationOf, locationText, safeText, titleOf }
+export { findingLines, lineOf, locationOf, locationText, rangeText, safeText, titleOf }
 export type GuideEntry = NonNullable<Review['readingGuide']>[number]
 
 /** The reviewer's decision on a finding, as `finding status` reports it. */
@@ -142,10 +142,13 @@ export function sanitize<T>(value: T): T {
   return value
 }
 
-/** One finding as Markdown: its title, risk and place, then its evidence, why and fix. What `c` copies on Findings. */
+/** A reviewer's decision as a Markdown line: `- **Decision:** dismissed (false-positive): …`. */
+const decisionLine = (mark: Mark): string => `- **Decision:** ${mark.decision}${mark.kind ? ` (${mark.kind})` : ''}${mark.reason ? `: ${mark.reason}` : ''}`
+
+/** One finding as Markdown: its category and risk, title, then What, Why, Where, Fix, Evidence, and your decision. What `c` copies on Findings. */
 export function findingMarkdown(finding: ReviewFinding, mark?: Mark): string {
   const text = findingText(finding)
-  return mark ? `${text}\n  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ''}${mark.reason ? `: ${mark.reason}` : ''}` : text
+  return mark ? `${text}\n${decisionLine(mark)}` : text
 }
 
 /** Every finding as Markdown: the verdict, then Blockers, Should fix and Also noted. What `C` copies on Findings. */
@@ -154,7 +157,7 @@ export function findingsMarkdown(review: Review, marks: ReadonlyMap<string, Mark
   for (const section of SECTIONS) {
     const found = review.findings.filter((f) => (section.categories as readonly string[]).includes(f.category))
     if (!found.length) continue
-    out.push('', `### ${section.name}`, '', ...found.map((f) => findingMarkdown(f, marks.get(f.findingId))))
+    out.push('', `### ${section.name}`, '', found.map((f) => findingMarkdown(f, marks.get(f.findingId))).join('\n\n'))
   }
   if (!review.findings.length) out.push('', 'No findings.')
   return `${out.join('\n')}\n`
@@ -184,11 +187,17 @@ export const runRef = (ref: { id: string; head: string }): string => `run ${runS
 
 export const mergedTitle = (finding: MergedLike): string => (finding.detail ? titleOf(finding.detail) : finding.rule)
 
-/** Which run raised it: the first, and the last when another raised it again. `short`: only the first, for a row. */
-export function raisedText(finding: MergedLike, short = false): string {
-  const first = runRef(finding.firstRaised)
-  if (short || finding.lastRaised.id === finding.firstRaised.id) return first
-  return `${first}, still there in ${runRef(finding.lastRaised)}`
+/** Which run raised it, for a row: `run 2 · abc1234`. */
+export const raisedText = (finding: MergedLike): string => runRef(finding.firstRaised)
+
+/**
+ * `Found in run 2, still there in run 3`: only when an earlier run raised a
+ * finding and a later one still has it; undefined otherwise. The TUI shows it
+ * muted under a finding's details; copies and posts never carry it.
+ */
+export function stillThereText(finding: Pick<MergedLike, 'firstRaised' | 'lastRaised'>): string | undefined {
+  if (finding.lastRaised.id === finding.firstRaised.id) return undefined
+  return `Found in run ${runSeq(finding.firstRaised.id)}, still there in run ${runSeq(finding.lastRaised.id)}`
 }
 
 /**
@@ -243,15 +252,27 @@ export function runDate(iso: string | null): string {
   return `${month} ${Number(iso.slice(8, 10))} ${iso.slice(11, 16)}`
 }
 
-/** One merged finding as Markdown: what findingMarkdown says, then which run raised it, and whether a newer run resolved it. */
+/**
+ * One merged finding as Markdown: what findingMarkdown says, and whether a
+ * newer run resolved it. Which run raised it stays out: it means nothing once
+ * copied.
+ */
 export function mergedFindingMarkdown(finding: MergedLike, mark?: Mark): string {
   const resolved = finding.status === 'resolved'
-  const head = finding.detail
-    ? findingMarkdown(finding.detail, mark)
-    : [`- **${finding.rule}**${finding.path ? ` \`${finding.path}:${finding.startLine ?? 1}\`` : ''}`, ...(finding.evidence ? [`  - Evidence: ${finding.evidence}`] : []), ...(mark ? [`  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ''}${mark.reason ? `: ${mark.reason}` : ''}`] : [])].join('\n')
-  const lines = head.split('\n')
-  if (resolved) lines[0] = lines[0].replace(/^- \*\*(.*?)\*\*/, '- ~~**$1**~~ (resolved)')
-  return [...lines, `  - Raised: ${raisedText(finding)}`, ...(resolved ? [`  - Resolved: ${resolvedText(finding)}`] : [])].join('\n')
+  const where = rangeText(finding)
+  const lines = finding.detail
+    ? findingMarkdown(finding.detail, mark).split('\n')
+    : [
+      `**${finding.rule}**`,
+      ...(where ? [findingLineMarkdown({ label: 'Where', text: where })] : []),
+      ...(finding.evidence ? [findingLineMarkdown({ label: 'Evidence', text: finding.evidence })] : []),
+      ...(mark ? [decisionLine(mark)] : []),
+    ]
+  if (resolved) {
+    const title = lines.findIndex((line) => /^\*\*.*\*\*$/.test(line))
+    if (title >= 0) lines[title] = `~~${lines[title]}~~ (resolved)`
+  }
+  return [...lines, ...(resolved ? [`- **Resolved:** ${resolvedText(finding)}`] : [])].join('\n')
 }
 
 /**
@@ -265,12 +286,12 @@ export function mergedFindingsMarkdown(subject: string, review: Review | undefin
   const open = findings.filter((f) => f.status !== 'resolved')
   for (const section of SECTIONS) {
     const found = open.filter((f) => f.detail && (section.categories as readonly string[]).includes(f.detail.category))
-    if (found.length) out.push('', `### ${section.name}`, '', ...found.map((f) => mergedFindingMarkdown(f, markOf(f))))
+    if (found.length) out.push('', `### ${section.name}`, '', found.map((f) => mergedFindingMarkdown(f, markOf(f))).join('\n\n'))
   }
   const other = open.filter((f) => !f.detail)
-  if (other.length) out.push('', '### Other', '', ...other.map((f) => mergedFindingMarkdown(f, markOf(f))))
+  if (other.length) out.push('', '### Other', '', other.map((f) => mergedFindingMarkdown(f, markOf(f))).join('\n\n'))
   const resolved = findings.filter((f) => f.status === 'resolved')
-  if (resolved.length) out.push('', '### Resolved', '', ...resolved.map((f) => mergedFindingMarkdown(f, markOf(f))))
+  if (resolved.length) out.push('', '### Resolved', '', resolved.map((f) => mergedFindingMarkdown(f, markOf(f))).join('\n\n'))
   if (!findings.length) out.push('', 'No findings.')
   return `${out.join('\n')}\n`
 }

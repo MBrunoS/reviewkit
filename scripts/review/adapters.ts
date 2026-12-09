@@ -11,17 +11,21 @@ import { filesOf } from './lite-misses'
 import { escapeInline } from './markdown'
 import { normaliseRemote } from './repo'
 import { reviewReportProfile } from './profiles'
+import { findingKind } from './finding-text'
 
 const active = (review: Review) => review.findings.filter((finding) => !('verification' in finding) || finding.verification?.outcome !== 'disputed')
 const plain = (value: string) => escapeInline(value, { collapse: true })
 const uri = (path: string) => path.split('/').map(encodeURIComponent).join('/')
 
+/** One finding as a PR comment, in the order the TUI shows it (finding-text.ts): kind and title, then What, Why, Where, Fix, Evidence. */
 export function findingBody(review: Review, finding: Review['findings'][number]): string {
   return [
-    `**${finding.category} [${finding.risk}]: ${plain(finding.title ?? finding.rule)}**`,
-    finding.what ? `**What happens:** ${plain(finding.what)}` : '',
-    `**Evidence:** ${plain(finding.evidence.text)}${'path' in finding ? ' · ' + sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: 'head' }, Boolean(review.presentation?.localHead) || review.subject.kind === 'uncommitted') : ''}`,
-    finding.reason ? `**Why:** ${plain(finding.reason)}` : '', finding.fix ? `**Fix:** ${plain(finding.fix)}` : '',
+    `${findingKind(finding)}\n**${plain(finding.title ?? finding.rule)}**`,
+    finding.what?.trim() ? `**What:** ${plain(finding.what)}` : '',
+    finding.reason?.trim() ? `**Why:** ${plain(finding.reason)}` : '',
+    'path' in finding ? `**Where:** ${sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: 'head' }, Boolean(review.presentation?.localHead) || review.subject.kind === 'uncommitted')}` : '',
+    finding.fix?.trim() ? `**Fix:** ${plain(finding.fix)}` : '',
+    finding.evidence.text.trim() ? `**Evidence:** ${plain(finding.evidence.text)} (${finding.evidence.kind})` : '',
   ].filter(Boolean).join('\n\n')
 }
 
@@ -37,7 +41,7 @@ export function sarifOf(review: Review) {
       results: findings.map((finding) => ({
         ruleId: finding.rule, ruleIndex: rules.indexOf(finding.rule),
         level: finding.category === 'Blocker' ? 'error' : finding.category === 'Should fix' ? 'warning' : 'note',
-        message: { text: [finding.title ?? finding.rule, finding.what, finding.evidence.text, finding.reason, finding.fix].filter(Boolean).join('\n'), markdown: findingBody(review, finding) },
+        message: { text: [finding.title ?? finding.rule, finding.what, finding.reason, finding.fix, finding.evidence.text].filter(Boolean).join('\n'), markdown: findingBody(review, finding) },
         ...('path' in finding ? { locations: [{ physicalLocation: { artifactLocation: { uri: uri(finding.path) }, region: { startLine: finding.startLine, endLine: finding.endLine } } }] } : {}),
         partialFingerprints: { 'reviewkit/findingId/v1': createHash('sha256').update(finding.findingId).digest('hex') },
         properties: { category: finding.category, risk: finding.risk, advisory: true, reviewId: review.reviewId },

@@ -69,8 +69,12 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   strip?: Tab[]
   onTab?: (index: number) => void
   memory?: StagesMemory
-  /** Called once when the run is found finished, so the review screen can load its report. */
-  onFinished?: () => void
+  /**
+   * Called once when the run is found finished, so the review screen can load
+   * its report. `watched`: this screen saw it still going first, so it
+   * finished while you watched, not before you opened it.
+   */
+  onFinished?: (watched: boolean) => void
   /** After `x` or `F` changed the run: the review screen reads its target again. */
   onChanged?: () => void
   /** The header's right end in place of the run's state: a finished review's verdict, the same on every tab. */
@@ -164,7 +168,10 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
   }, [source, id, pollMs, measureMs, done])
 
   // The review screen loads the report once the run is found finished: here, while watching, or on opening.
-  useEffect(() => { if (progress?.state === 'finished') onFinished?.() }, [progress?.state])
+  // Whether it was seen going first: the first read that found it, at least, didn't find it finished.
+  const sawGoing = useRef(false)
+  if (progress && progress.state !== 'finished') sawGoing.current = true
+  useEffect(() => { if (progress?.state === 'finished') onFinished?.(sawGoing.current) }, [progress?.state])
 
   const body = shellBody(width, height, hasNav)
   const stagesWidth = body.width

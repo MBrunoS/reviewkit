@@ -12748,6 +12748,39 @@ var init_review_content = __esm({
   }
 });
 
+// scripts/review/finding-text.ts
+function rangeText(at3) {
+  if (!at3.path) return void 0;
+  const start = lineOf(at3.startLine);
+  const end = typeof at3.endLine === "number" && Number.isInteger(at3.endLine) && at3.endLine > start ? at3.endLine : start;
+  return end > start ? `${at3.path}:${start}-${end}` : `${at3.path}:${start}`;
+}
+function findingLines(finding) {
+  const where = "path" in finding ? rangeText(finding) : void 0;
+  const lines = [];
+  if (finding.what?.trim()) lines.push({ label: "What", text: finding.what.trim() });
+  if (finding.reason?.trim()) lines.push({ label: "Why", text: finding.reason.trim() });
+  if (where) lines.push({ label: "Where", text: where });
+  if (finding.fix?.trim()) lines.push({ label: "Fix", text: finding.fix.trim() });
+  if (finding.evidence.text.trim()) lines.push({ label: "Evidence", text: `${finding.evidence.text.trim()} (${finding.evidence.kind})` });
+  return lines;
+}
+function findingText(finding) {
+  return [findingKind(finding), `**${titleOf2(finding)}**`, ...findingLines(finding).map(findingLineMarkdown)].join("\n");
+}
+var lineOf, titleOf2, riskWord, findingKind, findingLineMarkdown;
+var init_finding_text = __esm({
+  "scripts/review/finding-text.ts"() {
+    "use strict";
+    init_markdown();
+    lineOf = (line) => typeof line === "number" && Number.isInteger(line) && line > 0 ? line : 1;
+    titleOf2 = (finding) => finding.title ?? finding.rule;
+    riskWord = (risk) => ({ H: "high", M: "medium", L: "low" })[risk] ?? risk;
+    findingKind = (finding) => `${finding.category} \xB7 ${riskWord(finding.risk)} risk`;
+    findingLineMarkdown = ({ label: label2, text: text4 }) => `- **${label2}:** ${label2 === "Where" ? codeSpan(text4) : text4}`;
+  }
+});
+
 // scripts/review/adapters.ts
 var adapters_exports = {};
 __export(adapters_exports, {
@@ -12762,11 +12795,13 @@ import { createHash as createHash4 } from "node:crypto";
 import { writeFileSync as writeFileSync3 } from "node:fs";
 function findingBody(review, finding) {
   return [
-    `**${finding.category} [${finding.risk}]: ${plain3(finding.title ?? finding.rule)}**`,
-    finding.what ? `**What happens:** ${plain3(finding.what)}` : "",
-    `**Evidence:** ${plain3(finding.evidence.text)}${"path" in finding ? " \xB7 " + sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: "head" }, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted") : ""}`,
-    finding.reason ? `**Why:** ${plain3(finding.reason)}` : "",
-    finding.fix ? `**Fix:** ${plain3(finding.fix)}` : ""
+    `${findingKind(finding)}
+**${plain3(finding.title ?? finding.rule)}**`,
+    finding.what?.trim() ? `**What:** ${plain3(finding.what)}` : "",
+    finding.reason?.trim() ? `**Why:** ${plain3(finding.reason)}` : "",
+    "path" in finding ? `**Where:** ${sourceLocation(review.subject, { path: finding.path, startLine: finding.startLine, endLine: finding.endLine, revision: "head" }, Boolean(review.presentation?.localHead) || review.subject.kind === "uncommitted")}` : "",
+    finding.fix?.trim() ? `**Fix:** ${plain3(finding.fix)}` : "",
+    finding.evidence.text.trim() ? `**Evidence:** ${plain3(finding.evidence.text)} (${finding.evidence.kind})` : ""
   ].filter(Boolean).join("\n\n");
 }
 function sarifOf(review) {
@@ -12787,7 +12822,7 @@ function sarifOf(review) {
         ruleId: finding.rule,
         ruleIndex: rules.indexOf(finding.rule),
         level: finding.category === "Blocker" ? "error" : finding.category === "Should fix" ? "warning" : "note",
-        message: { text: [finding.title ?? finding.rule, finding.what, finding.evidence.text, finding.reason, finding.fix].filter(Boolean).join("\n"), markdown: findingBody(review, finding) },
+        message: { text: [finding.title ?? finding.rule, finding.what, finding.reason, finding.fix, finding.evidence.text].filter(Boolean).join("\n"), markdown: findingBody(review, finding) },
         ..."path" in finding ? { locations: [{ physicalLocation: { artifactLocation: { uri: uri(finding.path) }, region: { startLine: finding.startLine, endLine: finding.endLine } } }] } : {},
         partialFingerprints: { "reviewkit/findingId/v1": createHash4("sha256").update(finding.findingId).digest("hex") },
         properties: { category: finding.category, risk: finding.risk, advisory: true, reviewId: review.reviewId }
@@ -12892,6 +12927,7 @@ var init_adapters = __esm({
     init_markdown();
     init_repo();
     init_profiles();
+    init_finding_text();
     active = (review) => review.findings.filter((finding) => !("verification" in finding) || finding.verification?.outcome !== "disputed");
     plain3 = (value2) => escapeInline(value2, { collapse: true });
     uri = (path2) => path2.split("/").map(encodeURIComponent).join("/");
@@ -24987,29 +25023,6 @@ var init_trace_check = __esm({
   }
 });
 
-// scripts/review/finding-text.ts
-function locationOf(finding) {
-  return "path" in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
-}
-function findingText(finding) {
-  const at3 = locationOf(finding);
-  const lines = [`- **${titleOf2(finding)}** (${finding.category}, risk ${finding.risk})${at3 ? ` \`${locationText(at3)}\`` : ""}`];
-  lines.push(`  - Evidence (${finding.evidence.kind}): ${finding.evidence.text}`);
-  if (finding.what) lines.push(`  - Check: ${finding.what}`);
-  if (finding.reason) lines.push(`  - Why: ${finding.reason}`);
-  if (finding.fix) lines.push(`  - Fix: ${finding.fix}`);
-  return lines.join("\n");
-}
-var lineOf, locationText, titleOf2;
-var init_finding_text = __esm({
-  "scripts/review/finding-text.ts"() {
-    "use strict";
-    lineOf = (line) => typeof line === "number" && Number.isInteger(line) && line > 0 ? line : 1;
-    locationText = (at3) => at3 ? `${at3.path}:${at3.line ?? 1}` : "";
-    titleOf2 = (finding) => finding.title ?? finding.rule;
-  }
-});
-
 // scripts/review/post.ts
 var post_exports = {};
 __export(post_exports, {
@@ -25149,7 +25162,7 @@ function postPreview(db, run3, findingIds, lookup = ghPrUrl) {
     chosen = [...new Set(resolveFindingIds(byId.keys(), chosen, run3.id))];
     const missing = chosen.filter((id) => !byId.has(id));
     if (missing.length) throw new Refused(`run ${run3.id} has no finding ${ids(missing)}; its findings are ${ids([...byId.keys()])}`);
-    body = [`## ReviewKit: ${subjectLabel(review.subject)}, run ${run3.id}${review.title ? `: ${plain6(review.title)}` : ""}`, "", ...chosen.map((id) => findingText(byId.get(id))), ""].join("\n");
+    body = [`## ReviewKit: ${subjectLabel(review.subject)}, run ${run3.id}${review.title ? `: ${plain6(review.title)}` : ""}`, "", chosen.map((id) => findingText(byId.get(id))).join("\n\n"), ""].join("\n");
     shown2 = chosen;
   } else {
     const report = text4.split("\n").filter((line) => !line.startsWith("Usage: ")).join("\n").trimEnd();

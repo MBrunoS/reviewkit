@@ -248,7 +248,7 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
     chosen = [...new Set(resolveFindingIds(byId.keys(), chosen, run.id))]
     const missing = chosen.filter((id) => !byId.has(id))
     if (missing.length) throw new Refused(`run ${run.id} has no finding ${ids(missing)}; its findings are ${ids([...byId.keys()])}`)
-    body = [`## ReviewKit: ${subjectLabel(review.subject)}, run ${run.id}${review.title ? `: ${plain(review.title)}` : ''}`, '', ...chosen.map((id) => findingText(byId.get(id)!)), ''].join('\n')
+    body = [`## ReviewKit: ${subjectLabel(review.subject)}, run ${run.id}${review.title ? `: ${plain(review.title)}` : ''}`, '', chosen.map((id) => findingText(byId.get(id)!)).join('\n\n'), ''].join('\n')
     shown = chosen
   } else {
     // The Usage line is for the reviewer: it isn't posted.

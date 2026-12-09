@@ -66,7 +66,8 @@ function sourceWith(used: number | null = 850_000, measure?: Measure) {
 
 function watch(run: Run, size: Size, used?: number | null, measure?: Measure) {
   const { source, progress, measure: measuring } = sourceWith(used, measure)
-  const app = render(<App source={source} initial={{ pr: 7, run: run.id }} size={size} />)
+  const notify = vi.fn<(text: string) => void>()
+  const app = render(<App source={source} initial={{ pr: 7, run: run.id }} size={size} notify={notify} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   /** Let the poll fire `seconds` times, a second apart, and Ink draw. */
   const tick = async (seconds = 1) => {
@@ -82,7 +83,7 @@ function watch(run: Run, size: Size, used?: number | null, measure?: Measure) {
     await Promise.allSettled(measuring.mock.results.map((result) => Promise.race([result.value, settle()])))
     await settle()
   }
-  return { app, frame, tick, start, source, progress, measure: measuring, close: () => { app.unmount(); source.close() } }
+  return { app, frame, tick, start, source, progress, notify, measure: measuring, close: () => { app.unmount(); source.close() } }
 }
 
 function fits(frame: string, { columns, rows }: Size) {
@@ -170,7 +171,7 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     view.close()
   })
 
-  it('adds the report\'s tabs once the run finishes, stays on Stages, and opens Findings with 1', async () => {
+  it('opens the report on Findings once the run you watch finishes, and tells the terminal once', async () => {
     const run = seedActive(dbFile, root, { skip: { nearby: STANDARD_NEARBY, handoff: 'off', execute: 'off' } })
     for (const stage of ['plan', 'explain', 'audit', 'report'] as const) {
       step(dbFile, run, 'begin', stage)
@@ -191,21 +192,67 @@ describe.each(SIZES)('run progress at $columns×$rows', (size) => {
     } finally {
       db.close()
     }
+    expect(view.notify).not.toHaveBeenCalled()
     await view.tick()
-    // Finding it finished, the review screen loads its report: one more render.
+    // Finding it finished, the review screen loads its report and opens it on Findings: one more render.
     await settle()
     const finished = view.frame()
     fits(finished, size)
     expect(finished).toMatchSnapshot(`${name} finished`)
-    expect(finished).toContain('Finished in 2m 05s')
-    // The report's tabs join the strip in front of Stages, and Stages stays open.
-    expect(finished).toMatch(/Findings 5 {3}Reading guide 8 {3}Runs 1 {3}Stages 5\/8/)
-    expect(finished).toMatch(/✓ Finish\s+(?:done\s+)?5s/)
-    // 1: the first tab, Findings.
-    view.app.stdin.write('1')
+    expect(finished).toContain('Request changes')
+    expect(finished).toMatch(/Findings 5 {3}Reading guide 8 {3}Runs 1 {3}Stages/)
+    expect(view.notify.mock.calls).toEqual([['ReviewKit: review of PR #7 finished']])
+    // Its stages, the last tab, say it finished; going back to them tells the terminal nothing more.
     await settle()
-    expect(view.frame()).toContain('Request changes')
-    expect(view.frame()).toMatch(/Findings 5 {3}Reading guide 8 {3}Runs 1 {3}Stages/)
+    view.app.stdin.write('4')
+    await settle()
+    expect(view.frame()).toContain('Finished in 2m 05s')
+    expect(view.frame()).toMatch(/✓ Finish\s+(?:done\s+)?5s/)
+    await view.tick(2)
+    expect(view.frame()).toContain('Finished in 2m 05s')
+    expect(view.notify).toHaveBeenCalledTimes(1)
+    view.close()
+  })
+
+  it('opens the stages of a run that had already finished, staying on them and telling the terminal nothing', async () => {
+    const run = seedRun(dbFile, root, codeReview(), { head: 'h1' })
+    const view = watch(run, size)
+    await view.start()
+    // Stages, the last tab.
+    view.app.stdin.write('4')
+    await view.tick(2)
+    expect(view.frame()).toContain('Finished in')
+    expect(view.notify).not.toHaveBeenCalled()
+    view.close()
+  })
+
+  it('tells the terminal, but stays where you are, when you left the stages before the run finished', async () => {
+    const run = seedActive(dbFile, root, { skip: { nearby: STANDARD_NEARBY, handoff: 'off', execute: 'off' } })
+    for (const stage of ['plan', 'explain', 'audit', 'report'] as const) {
+      step(dbFile, run, 'begin', stage)
+      later(30)
+      step(dbFile, run, 'done', stage)
+    }
+    step(dbFile, run, 'begin', 'finish')
+    const view = watch(run, size)
+    await view.start()
+    // Runs, the tab before Stages.
+    view.app.stdin.write('h')
+    await settle()
+    expect(view.frame()).toMatch(/run 1 /)
+    const db = openDb(dbFile)
+    try {
+      const { saveReviewRecord } = await import('../../../scripts/review/run-records')
+      const { stageStep } = await import('../../../scripts/review/run-lifecycle')
+      saveReviewRecord(db, run.key, { review: { ...codeReview(), reviewId: run.id } })
+      stageStep(db, run.key, 'done', 'finish')
+    } finally {
+      db.close()
+    }
+    await view.tick(2)
+    expect(view.frame()).toMatch(/run 1 +standard +finished/)
+    expect(view.frame()).toContain('● Runs 1')
+    expect(view.notify.mock.calls).toEqual([['ReviewKit: review of PR #7 finished']])
     view.close()
   })
 })

@@ -24347,6 +24347,43 @@ var init_review_content = __esm({
   }
 });
 
+// scripts/review/finding-text.ts
+function locationOf(finding) {
+  return "path" in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
+}
+function rangeText(at3) {
+  if (!at3.path) return void 0;
+  const start = lineOf(at3.startLine);
+  const end = typeof at3.endLine === "number" && Number.isInteger(at3.endLine) && at3.endLine > start ? at3.endLine : start;
+  return end > start ? `${at3.path}:${start}-${end}` : `${at3.path}:${start}`;
+}
+function findingLines(finding) {
+  const where = "path" in finding ? rangeText(finding) : void 0;
+  const lines = [];
+  if (finding.what?.trim()) lines.push({ label: "What", text: finding.what.trim() });
+  if (finding.reason?.trim()) lines.push({ label: "Why", text: finding.reason.trim() });
+  if (where) lines.push({ label: "Where", text: where });
+  if (finding.fix?.trim()) lines.push({ label: "Fix", text: finding.fix.trim() });
+  if (finding.evidence.text.trim()) lines.push({ label: "Evidence", text: `${finding.evidence.text.trim()} (${finding.evidence.kind})` });
+  return lines;
+}
+function findingText(finding) {
+  return [findingKind(finding), `**${titleOf(finding)}**`, ...findingLines(finding).map(findingLineMarkdown)].join("\n");
+}
+var lineOf, locationText, titleOf, riskWord, findingKind, findingLineMarkdown;
+var init_finding_text = __esm({
+  "scripts/review/finding-text.ts"() {
+    "use strict";
+    init_markdown();
+    lineOf = (line) => typeof line === "number" && Number.isInteger(line) && line > 0 ? line : 1;
+    locationText = (at3) => at3 ? `${at3.path}:${at3.line ?? 1}` : "";
+    titleOf = (finding) => finding.title ?? finding.rule;
+    riskWord = (risk) => ({ H: "high", M: "medium", L: "low" })[risk] ?? risk;
+    findingKind = (finding) => `${finding.category} \xB7 ${riskWord(finding.risk)} risk`;
+    findingLineMarkdown = ({ label, text: text2 }) => `- **${label}:** ${label === "Where" ? codeSpan(text2) : text2}`;
+  }
+});
+
 // scripts/review/adapters.ts
 function checkOf(review) {
   const guide = guideMarkdown(
@@ -24377,6 +24414,7 @@ var init_adapters = __esm({
     init_markdown();
     init_repo();
     init_profiles();
+    init_finding_text();
   }
 });
 
@@ -36412,25 +36450,7 @@ init_manual_checklist();
 init_profiles();
 init_reading_guide();
 init_testing_report();
-
-// scripts/review/finding-text.ts
-var lineOf = (line) => typeof line === "number" && Number.isInteger(line) && line > 0 ? line : 1;
-function locationOf(finding) {
-  return "path" in finding && finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
-}
-var locationText = (at3) => at3 ? `${at3.path}:${at3.line ?? 1}` : "";
-var titleOf2 = (finding) => finding.title ?? finding.rule;
-function findingText(finding) {
-  const at3 = locationOf(finding);
-  const lines = [`- **${titleOf2(finding)}** (${finding.category}, risk ${finding.risk})${at3 ? ` \`${locationText(at3)}\`` : ""}`];
-  lines.push(`  - Evidence (${finding.evidence.kind}): ${finding.evidence.text}`);
-  if (finding.what) lines.push(`  - Check: ${finding.what}`);
-  if (finding.reason) lines.push(`  - Why: ${finding.reason}`);
-  if (finding.fix) lines.push(`  - Fix: ${finding.fix}`);
-  return lines.join("\n");
-}
-
-// scripts/tui/model.ts
+init_finding_text();
 init_safe_text();
 var SECTIONS = [
   { name: "Blockers", categories: ["Blocker"] },
@@ -36519,10 +36539,11 @@ function sanitize(value) {
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [sanitize(k), sanitize(v)]));
   return value;
 }
+var decisionLine = (mark) => `- **Decision:** ${mark.decision}${mark.kind ? ` (${mark.kind})` : ""}${mark.reason ? `: ${mark.reason}` : ""}`;
 function findingMarkdown(finding, mark) {
   const text2 = findingText(finding);
   return mark ? `${text2}
-  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ""}${mark.reason ? `: ${mark.reason}` : ""}` : text2;
+${decisionLine(mark)}` : text2;
 }
 function labelOf(name) {
   if (COMMAND_NAMES.has(name) || /^[A-Z]/.test(name)) return name;
@@ -36532,11 +36553,11 @@ function labelOf(name) {
 var COMMAND_NAMES = /* @__PURE__ */ new Set(["git", "gh", "node", "npm", "pnpm"]);
 var runSeq = (id) => id.split("-").pop() ?? id;
 var runRef = (ref) => `run ${runSeq(ref.id)} \xB7 ${ref.head.slice(0, 7)}`;
-var mergedTitle = (finding) => finding.detail ? titleOf2(finding.detail) : finding.rule;
-function raisedText(finding, short3 = false) {
-  const first = runRef(finding.firstRaised);
-  if (short3 || finding.lastRaised.id === finding.firstRaised.id) return first;
-  return `${first}, still there in ${runRef(finding.lastRaised)}`;
+var mergedTitle = (finding) => finding.detail ? titleOf(finding.detail) : finding.rule;
+var raisedText = (finding) => runRef(finding.firstRaised);
+function stillThereText(finding) {
+  if (finding.lastRaised.id === finding.firstRaised.id) return void 0;
+  return `Found in run ${runSeq(finding.firstRaised.id)}, still there in run ${runSeq(finding.lastRaised.id)}`;
 }
 function findingFate(finding) {
   if (finding.status === "resolved") return "resolved";
@@ -36570,10 +36591,18 @@ function runDate(iso) {
 }
 function mergedFindingMarkdown(finding, mark) {
   const resolved = finding.status === "resolved";
-  const head = finding.detail ? findingMarkdown(finding.detail, mark) : [`- **${finding.rule}**${finding.path ? ` \`${finding.path}:${finding.startLine ?? 1}\`` : ""}`, ...finding.evidence ? [`  - Evidence: ${finding.evidence}`] : [], ...mark ? [`  - Decision: ${mark.decision}${mark.kind ? ` (${mark.kind})` : ""}${mark.reason ? `: ${mark.reason}` : ""}`] : []].join("\n");
-  const lines = head.split("\n");
-  if (resolved) lines[0] = lines[0].replace(/^- \*\*(.*?)\*\*/, "- ~~**$1**~~ (resolved)");
-  return [...lines, `  - Raised: ${raisedText(finding)}`, ...resolved ? [`  - Resolved: ${resolvedText(finding)}`] : []].join("\n");
+  const where = rangeText(finding);
+  const lines = finding.detail ? findingMarkdown(finding.detail, mark).split("\n") : [
+    `**${finding.rule}**`,
+    ...where ? [findingLineMarkdown({ label: "Where", text: where })] : [],
+    ...finding.evidence ? [findingLineMarkdown({ label: "Evidence", text: finding.evidence })] : [],
+    ...mark ? [decisionLine(mark)] : []
+  ];
+  if (resolved) {
+    const title3 = lines.findIndex((line) => /^\*\*.*\*\*$/.test(line));
+    if (title3 >= 0) lines[title3] = `~~${lines[title3]}~~ (resolved)`;
+  }
+  return [...lines, ...resolved ? [`- **Resolved:** ${resolvedText(finding)}`] : []].join("\n");
 }
 function mergedFindingsMarkdown(subject, review, findings, markOf) {
   const out = [`## Review: ${subject}${review?.title ? ` \xB7 ${review.title}` : ""}`];
@@ -36581,16 +36610,41 @@ function mergedFindingsMarkdown(subject, review, findings, markOf) {
   const open = findings.filter((f) => f.status !== "resolved");
   for (const section of SECTIONS) {
     const found = open.filter((f) => f.detail && section.categories.includes(f.detail.category));
-    if (found.length) out.push("", `### ${section.name}`, "", ...found.map((f) => mergedFindingMarkdown(f, markOf(f))));
+    if (found.length) out.push("", `### ${section.name}`, "", found.map((f) => mergedFindingMarkdown(f, markOf(f))).join("\n\n"));
   }
   const other = open.filter((f) => !f.detail);
-  if (other.length) out.push("", "### Other", "", ...other.map((f) => mergedFindingMarkdown(f, markOf(f))));
+  if (other.length) out.push("", "### Other", "", other.map((f) => mergedFindingMarkdown(f, markOf(f))).join("\n\n"));
   const resolved = findings.filter((f) => f.status === "resolved");
-  if (resolved.length) out.push("", "### Resolved", "", ...resolved.map((f) => mergedFindingMarkdown(f, markOf(f))));
+  if (resolved.length) out.push("", "### Resolved", "", resolved.map((f) => mergedFindingMarkdown(f, markOf(f))).join("\n\n"));
   if (!findings.length) out.push("", "No findings.");
   return `${out.join("\n")}
 `;
 }
+
+// scripts/tui/notify.ts
+var realDeps2 = () => ({
+  write: (sequence) => {
+    process.stdout.write(sequence);
+  },
+  isTTY: Boolean(process.stdout.isTTY),
+  env: process.env
+});
+var MAX_TEXT = 200;
+function notificationText(text2) {
+  const plain5 = text2.replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ").replace(/\s+/g, " ").trim();
+  return plain5.length > MAX_TEXT ? `${plain5.slice(0, MAX_TEXT - 1)}\u2026` : plain5;
+}
+var reads777 = (env3) => Boolean(env3.VTE_VERSION) || /^(?:foot|rxvt)/.test(env3.TERM ?? "");
+function notifySequence(text2, env3 = process.env) {
+  const body = notificationText(text2);
+  const osc2 = reads777(env3) ? `\x1B]777;notify;ReviewKit;${body.replace(/;/g, ",")}\x07` : `\x1B]9;${body}\x07`;
+  return `\x07${env3.TMUX ? `\x1BPtmux;${osc2.replace(/\u001B/g, "\x1B\x1B")}\x1B\\` : osc2}`;
+}
+function notify(text2, deps = realDeps2()) {
+  if (!deps.isTTY || deps.env.TERM === "dumb") return;
+  deps.write(notifySequence(text2, deps.env));
+}
+var finishedText = (subject) => `ReviewKit: review of ${subject} finished`;
 
 // scripts/tui/source.ts
 init_budget();
@@ -36874,6 +36928,7 @@ init_actions();
 init_check_review();
 init_db();
 init_delivery();
+init_finding_text();
 init_findings();
 init_lifecycle();
 init_manual();
@@ -38598,11 +38653,11 @@ function sectionsMarkdown(heading2, sections) {
 function detailRows(key, details, width, indent = INDENT) {
   const labelWidth = Math.min(Math.max(0, ...details.map((d) => d.label.length)) + 1, 14);
   const textWidth = Math.max(10, width - indent - labelWidth);
-  return details.flatMap((detail, d) => wrap(detail.text, textWidth).map((line, i) => ({
+  return details.flatMap((detail, d) => (detail.oneLine ? [truncate(detail.text.replace(/\s+/g, " ").trim(), textWidth)] : wrap(detail.text, textWidth)).map((line, i) => ({
     key: `${key}:${d}:${i}`,
-    node: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { children: [
+    node: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { color: detail.muted ? MUTED : void 0, children: [
       " ".repeat(indent),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, color: detail.color ?? (indent ? void 0 : MUTED), children: (i === 0 ? detail.label : "").padEnd(labelWidth) }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: !detail.muted, color: detail.muted ? MUTED : detail.color ?? (indent ? void 0 : MUTED), children: (i === 0 ? detail.label : "").padEnd(labelWidth) }),
       line
     ] })
   })));
@@ -38653,15 +38708,9 @@ var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
 var markText = (mark) => !mark ? "" : mark.decision === "filed" ? "filed" : `dismissed${mark.kind ? `: ${mark.kind}` : ""}`;
 var decisionText = (mark) => `${markText(mark)}${mark.reason ? ` (${mark.reason})` : ""}${mark.by ? ` \xB7 via ${mark.by.via} \xB7 ${runDate(mark.by.at)}` : ""}`;
 function findingDetails(finding, mark) {
-  const at3 = locationOf(finding);
-  const quote = "quote" in finding && finding.quote ? `  "${finding.quote}"` : "";
   const verification = "verification" in finding ? finding.verification : void 0;
   return [
-    ...at3 ? [{ label: "Where", text: `${locationText(at3)}${quote}` }] : [],
-    { label: "Evidence", text: `(${finding.evidence.kind}) ${finding.evidence.text}` },
-    ...finding.what ? [{ label: "Check", text: finding.what }] : [],
-    ...finding.reason ? [{ label: "Why", text: finding.reason }] : [],
-    ...finding.fix ? [{ label: "Fix", text: finding.fix, color: TONE.good }] : [],
+    ...findingLines(finding).map(({ label, text: text2 }) => label === "Fix" ? { label, text: text2, color: TONE.good } : label === "Evidence" ? { label, text: text2, oneLine: true } : { label, text: text2 }),
     ...verification ? [{ label: "Verified", text: `${verification.outcome}${verification.reason ? `: ${verification.reason}` : ""}` }] : [],
     ...mark ? [{ label: "Decision", text: decisionText(mark) }] : []
   ];
@@ -38774,16 +38823,19 @@ var mergedMark = (finding) => finding.decision && (finding.decision.status === "
 var mergedId = (finding) => `${finding.track}:${finding.lastRaised.id}:${finding.findingId}`;
 function mergedDetails(finding) {
   const mark = mergedMark(finding);
+  const where = rangeText(finding);
   const own = finding.detail ? findingDetails(finding.detail, mark) : [
-    ...finding.path ? [{ label: "Where", text: `${finding.path}:${finding.startLine ?? 1}${finding.quote ? `  "${finding.quote}"` : ""}` }] : [],
-    ...finding.evidence ? [{ label: "Evidence", text: finding.evidence }] : [],
+    ...where ? [{ label: "Where", text: where }] : [],
+    ...finding.evidence ? [{ label: "Evidence", text: finding.evidence, oneLine: true }] : [],
     { label: "Rule", text: finding.rule },
     ...mark ? [{ label: "Decision", text: decisionText(mark) }] : []
   ];
+  const still = finding.status === "resolved" ? void 0 : stillThereText(finding);
   return [
     ...own,
-    { label: "Raised", text: raisedText(finding) },
-    ...finding.status === "resolved" ? [{ label: "Resolved", text: resolvedText(finding), color: TONE.good }] : []
+    ...finding.status === "resolved" ? [{ label: "Resolved", text: resolvedText(finding), color: TONE.good }] : [],
+    // Only when an earlier run raised it and a later one still has it: muted, and never copied.
+    ...still ? [{ label: "", text: still, muted: true }] : []
   ];
 }
 function mergedSections(findings, width, { sources = true } = {}) {
@@ -38797,7 +38849,7 @@ function mergedSections(findings, width, { sources = true } = {}) {
     const at3 = detail ? locationOf(detail) : finding.path ? { path: finding.path, line: lineOf(finding.startLine) } : void 0;
     const title3 = mergedTitle(finding);
     const label = also && detail ? `${detail.category}: ${title3}` : title3;
-    const source = resolved ? resolvedText(finding) : raisedText(finding, true);
+    const source = resolved ? resolvedText(finding) : raisedText(finding);
     return {
       id: mergedId(finding),
       title: title3,
@@ -39996,8 +40048,10 @@ function RunProgress({ source, id, width, height, pollMs = POLL_MS, measureMs = 
       if (timer) clearInterval(timer);
     };
   }, [source, id, pollMs, measureMs, done]);
+  const sawGoing = (0, import_react44.useRef)(false);
+  if (progress && progress.state !== "finished") sawGoing.current = true;
   (0, import_react44.useEffect)(() => {
-    if (progress?.state === "finished") onFinished?.();
+    if (progress?.state === "finished") onFinished?.(sawGoing.current);
   }, [progress?.state]);
   const body = shellBody(width, height, hasNav);
   const stagesWidth = body.width;
@@ -43324,7 +43378,8 @@ function defaultTab(target, run3) {
   const newest = target.runs.at(-1);
   return newest && going_(newest) ? STAGES3 : targetTabs(target)[0];
 }
-function App2({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy }) {
+function App2({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy, notify: notifyWith }) {
+  const notifyFinished = notifyWith ?? notify;
   const source = (0, import_react48.useMemo)(() => safeSource(given), [given]);
   const starter = (0, import_react48.useMemo)(() => givenStarter && safeStarter(givenStarter), [givenStarter]);
   const setup = (0, import_react48.useMemo)(() => givenSetup && safeSetup(givenSetup), [givenSetup]);
@@ -43468,6 +43523,16 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     const timer = setInterval(check2, pollMs ?? POLL_MS);
     return () => clearInterval(timer);
   }, [watched, source, pollMs]);
+  const watching = (0, import_react48.useRef)(/* @__PURE__ */ new Set());
+  const told = (0, import_react48.useRef)(/* @__PURE__ */ new Set());
+  const tell = (id, subject) => {
+    if (told.current.has(id)) return;
+    told.current.add(id);
+    notifyFinished(finishedText(subject));
+  };
+  (0, import_react48.useEffect)(() => {
+    for (const run3 of runs) if (run3.state === "finished" && watching.current.has(run3.id)) tell(run3.id, run3.subject);
+  }, [runs]);
   const going = runs.filter((run3) => run3.state !== "finished");
   const finished = runs.filter((run3) => run3.state === "finished");
   const goingTargets = [...new Set(going.filter(going_).map((run3) => run3.pr))];
@@ -43580,6 +43645,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
         `target:${at3.pr}`
       );
     }
+    if (going_(stagesRun)) watching.current.add(stagesRun.id);
     return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
       RunProgress,
       {
@@ -43597,8 +43663,13 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
         memory: stagesMemory(at3.pr, stagesRun.id),
         header: target.latest?.review ? verdictBadges(target.latest.review, width) : void 0,
         crumb: targetCrumb(target),
-        onFinished: () => {
-          if (stagesRun.state !== "finished") reload();
+        onFinished: (watched2) => {
+          if (!watched2) return stagesRun.state !== "finished" ? reload() : void 0;
+          list2();
+          const fresh = load(at3.pr);
+          const first = fresh && targetTabs(fresh)[0];
+          if (first && first !== RUNS && first !== STAGES3) setAt({ tab: first });
+          tell(stagesRun.id, fresh?.latest?.review ? subjectText(fresh.latest.review) : fresh?.subject ?? target.subject);
         },
         notice: takeNote(stagesRun.id),
         onChanged: reload

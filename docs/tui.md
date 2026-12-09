@@ -95,12 +95,14 @@ The preview writes nothing: no refs, no database rows, no workspace. A PR isn't 
 
 A review is one target with every run of it ([One review per target](finding-lifecycle.md#one-review-per-target)). Its tabs:
 
-- **Findings:** every finding of its finished code reviews, merged across runs: Blockers, Should fix, Also noted, then **Resolved** (findings a newer run no longer raised). Details follow the selection in a pane.
+- **Findings:** every finding of its finished code reviews, merged across runs: Blockers, Should fix, Also noted, then **Resolved** (findings a newer run no longer raised). Details follow the selection in a pane, in reading order: **What** is wrong, **Why** it matters, **Where** (`path:line` or `path:start-end`), **Fix**, then **Evidence**, cut to one line when it doesn't fit (`c` copies it whole). A line whose field is empty is left out. When an earlier run raised a finding and a later one still has it, a muted line says so ("Found in run 2, still there in run 3").
 - **Reading guide**, and **Hand-off** (QA) or **Manual checks**, from the newest finished run ([The report](the-report.md)).
 - **Runs:** the timeline, newest first, with each run's activity after its report. `enter` opens a run's Stages.
 - **Stages:** the selected run's stages, live.
 
 A review with a run going opens on Stages; others on Findings (Hand-off for QA). The header shows the newest verdict and risk. The screen updates when anything changes the database, including an agent or another terminal.
+
+When a run you watched on Stages finishes, the review opens its report on the first tab (Findings, or Hand-off for QA), unless you've moved to another tab or screen meanwhile. The terminal also rings its bell and shows a desktop notification, "ReviewKit: review of PR #12 finished", where it can (OSC 9: iTerm2, Ghostty, WezTerm, kitty and others; OSC 777: GNOME Terminal and other VTE terminals, foot). That happens even if you've moved away, once per run, and only while the TUI is open in a terminal. Opening a run that had already finished does neither. A delivered run is finished at once, so this is when its report is ready; one left waiting for you (its final report didn't render) isn't finished, and its Stages say why.
 
 ### Stages
 
@@ -120,7 +122,7 @@ Select a stage for its details: model, attempts, tokens, why it was skipped or f
 
 | Where | `c` | `C` |
 |---|---|---|
-| Findings | The finding as Markdown | Every finding, ready to paste into a PR comment or issue |
+| Findings | The finding as Markdown: its category and risk, its title, then What, Why, Where, Fix and Evidence, whole. Never which run raised it | Every finding, ready to paste into a PR comment or issue |
 | Other review tabs, History, Usage | The selected row | The whole tab or list |
 | Start a review | The review command | |
 | Settings | The setting as `path = value` | Every setting on the tab |
