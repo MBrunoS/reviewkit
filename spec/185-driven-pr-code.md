@@ -12,15 +12,12 @@ Status: design for review. No code yet.
 
 ## Where things stand
 
-**The skip was unfinished work, built on a safety rule made for a different mode.** The old unattended mode (`review --headless`, `watch`, the GitHub Action) never ran PR code. That rule was about safety: an agent under `dontAsk` that a prompt-injected PR steers "could write anywhere the user can" (`scripts/review/bash-guard.ts:7-12`, #105). `HEADLESS_NO_PR_CODE` records it (`skip-reasons.ts:19`, `start-routing.ts:105-108`). This clone is shallow (53 commits, from #126), so I couldn't find the commit that first added it.
+**The skip was unfinished work, built on a safety rule made for a different mode.** The old unattended mode never ran PR code, for safety: an agent under `dontAsk` that a prompt-injected PR steers "could write anywhere the user can" (`bash-guard.ts:7-12`, #105; `HEADLESS_NO_PR_CODE`, `skip-reasons.ts:19`). `run drive` (#176) reused that launcher through `launched()` (`run-records.ts:303`). Every reason it recorded says "yet": `skip-reasons.ts:21-22`, `run-lifecycle.ts:121-131`, and #161's comment "until #158 settles how they run". The clone is shallow (from #126), so I couldn't find the commit that first added the headless rule.
 
-`run drive` (#176, commit 8863913) reused that launcher, and `launched()` (`run-records.ts:303`) treats a driven run like a headless one. The reasons it recorded all say "yet":
-- "a review ReviewKit runs does not run PR code yet" (`skip-reasons.ts:21-22`).
-- "which a launched session can't do yet" (`claimDrive`'s doc comment, `run-lifecycle.ts:121-131`).
-- #161, in a comment: "Execute and hand-off stay skipped in driven runs until #158 settles how they run."
-- #158, open question: "Execute and hand-off run only in a session today."
-
-**Before #173**, the person's session started the revert check in the background from `work`'s `revertCheck` field, and the audit joined it (`git show 05bf59f^:skills/review/SKILL.md`, lines 64-66). For execute, the session created `reviewkit-app-<N>`, followed the notes, wrote `app.pids` and probed with `curl` (`skills/review-execute/SKILL.md:24-53`). For the hand-off, it offered preparation levels and paused (`skills/review-handoff/SKILL.md`). The person's own permission prompts approved each command.
+**Before #173**, the person's session ran all three, and their own permission prompts approved each command:
+- the revert check, started in the background from `work`'s `revertCheck` field (`git show 05bf59f^:skills/review/SKILL.md`, lines 64-66);
+- execute, following `skills/review-execute/SKILL.md:24-53`;
+- the hand-off, following `skills/review-handoff/SKILL.md`.
 
 **What blocks each today:**
 
@@ -57,9 +54,9 @@ Status: design for review. No code yet.
 
 The ceiling is a constant, **15 minutes**. That covers a cold install of a typical app. A large monorepo's cold install can come close, and on the ceiling the result is unavailable evidence, not a failure. Pick the constant after the first real runs.
 
-**Who may run it.** The CLI can't reliably tell a launcher from an agent: a Codex agent can set or unset any environment variable. So identity is not the boundary:
-- Claude agents can't call `revert-check` at all: it isn't in the allowlist (`headless.ts:157`).
-- A Codex agent could run the PR's tests directly anyway. Its sandbox (no network, limited writes) is what contains it.
+**Who may run it.** The CLI can't reliably tell a launcher from an agent: a Codex agent can set any environment variable. So identity is not the boundary:
+- Claude agents can't call `revert-check`: it isn't in their allowlist (`headless.ts:157`).
+- A Codex agent is contained by its sandbox, and could run the tests directly anyway.
 - `revert-check.ts:157-160` stops refusing launched runs. The `REVIEWKIT_HEADLESS_RUN` refusal (`:123`) stays, to catch accidents only.
 
 **Not in CI.** The launcher decides this at run time, from its own environment (`ciVariable`, `headless.ts:52-55`). `revertOff` and the TUI's `revertOf` (`source.ts:368`) are pure over the run and don't decide it. In CI the launcher records the reason `PR_CODE_NOT_IN_CI` in the workspace result, and execute is skipped with the same reason.
@@ -72,7 +69,13 @@ The ceiling is a constant, **15 minutes**. That covers a cold install of a typic
 
 **Recommendation:**
 
-1. **The launcher prepares the app.** Before the session, it creates `<tmp>/reviewkit-app-<run>`, the path `prepare` already uses (`prepare.ts:103`), outside any sandbox. Today `prepare` installs with scripts off (`prepare.ts:41`), so native builds and generated code would be missing, and a reinstall inside the sandbox would need the registry. So the launcher installs **with scripts on**, as the revert check already does (`revertInstall`). This exposes nothing the revert check doesn't already. The `prepare.ts:93` refusal stays for agent sessions.
+1. **The launcher prepares the app.** Before the session, it creates `<tmp>/reviewkit-app-<run>`, the path `prepare` already uses (`prepare.ts:103`), outside any sandbox. The `prepare.ts:93` refusal stays for agent sessions.
+
+   Today `prepare` installs with scripts off (`prepare.ts:41`), so native builds and generated code would be missing, and a reinstall inside the sandbox would need the registry. **Recommendation: the launcher installs with scripts on** (`revertInstall`).
+   - When the revert check ran on the same head, this adds no new exposure.
+   - It **does** run new unsandboxed PR code when no revert check ran: QA (no audit), uncommitted work (`UNCOMMITTED_REVERT`), and `revertCheck` off in settings. That is listed in §5.
+   - The alternative is scripts off in those cases, which leaves QA, the main user of execute, inconclusive on any app with native dependencies.
+   - `revertInstall` skips prepare's Yarn `yarnPath`/`plugins` refusal (`prepare.ts:24-30`). With scripts on that refusal adds nothing, since install scripts are already arbitrary code. It only matters with scripts off.
 
    On the path: the execute skill uses `reviewkit-app-<N>` (`SKILL.md:29`). `stopApp` removes both that one (`cleanup.ts:228-232`) and the per-run one (`:220-224`), so cleanup works either way. The skill should still switch to the launcher's path.
 
@@ -83,19 +86,23 @@ The ceiling is a constant, **15 minutes**. That covers a cold install of a typic
 
 3. **The launcher owns the processes.** It spawns each agent session in its own process group, and when the session ends it signals that group. That catches every process the session started that didn't call `setsid`.
    - **The `stopPids` bug, which exists today without #185:** `stopPids` (`cleanup.ts:187-200`) accepts pid 1 and signals `-pid` first. PR code that writes `1` into `app.pids`, which is in the writable workspace, makes ReviewKit signal every process the user owns.
-   - **The fix:** refuse pid ≤ 1, ReviewKit's own pid and its group. Honour a listed pid only if it is in the session's process group. Ship this in step 1, whatever else happens.
-   - **What escapes:** a daemon that calls `setsid` (for example `docker compose up -d`). It is listed as unprotected.
+   - **The fix, in two parts. Ship it in step 1, whatever else happens.**
+     - *In `stopPids` everywhere:* refuse pid ≤ 1 and ReviewKit's own pid and group. The other callers have no session group to check against: `stopApp` (`cleanup.ts:215`), the sweep (`:379`) and purge (`purge.ts:123`). So there, a forged pid of another process the user owns still passes.
+     - *In the launcher:* at session end it signals the session's process group and then **deletes `app.pids`**. A driven run's `app.pids` never outlives its session, so the global callers only ever read pids left by older interactive runs.
+   - **What escapes:** a daemon that calls `setsid` (for example `docker compose up -d`). It survives the group kill, and it could write a forged `app.pids` that a later cleanup honours. Both are listed as unprotected.
+   - **This relies on the host keeping its commands in the session's process group.** If Claude Code or Codex start each command in its own group or session, the group kill catches nothing. Spike question 2 tests this.
 
 4. **Deep skips execute** with `EXECUTE_NOT_AT_DEEP` ("execute runs at Standard in v1"). Deep's single session (`profiles.ts:320`, `:356`) would need splitting into three sessions; that goes to Parked.
 
 **The spike (step 3), in this order**, so a "no" on the first question is found first:
 1. **On Linux, does Claude's bubblewrap sandbox give each Bash call its own network or PID namespace, or kill a call's children when it exits?** If it does, a background server doesn't survive to the next call, `curl` can't reach it, and pids mean nothing to the launcher. **If the answer is no-go, Claude execute falls back to being skipped (`EXECUTE_NO_SANDBOX`) and v1 executes on Codex only.** The owner decides whether that is acceptable.
-2. `autoAllowBashIfSandboxed` under `--print --permission-mode dontAsk`.
-3. How to widen the sandbox's write area to the app worktree and the database folder.
-4. Failing closed without a sandbox, and detecting that in advance on both hosts.
-5. Codex `workspace-write` with network on and a localhost listener.
-6. Codex's default command timeout, against a server left running.
-7. Whether the notes' own commands need the registry inside either sandbox.
+2. **Process groups, on both hosts:** do the commands a host runs stay in the session's process group, or does each get its own group or session? If they get their own, the launcher has to find the processes another way (for example by their cwd being in the app worktree), or execute is skipped.
+3. `autoAllowBashIfSandboxed` under `--print --permission-mode dontAsk`.
+4. How to widen the sandbox's write area to the app worktree and the database folder.
+5. Failing closed without a sandbox, and detecting that in advance on both hosts.
+6. Codex `workspace-write` with network on and a localhost listener.
+7. Codex's default command timeout, against a server left running.
+8. Whether the notes' own commands need the registry inside either sandbox.
 
 ## 3. Hand-off: the launcher records it done
 
@@ -104,13 +111,19 @@ The ceiling is a constant, **15 minutes**. That covers a cold install of a typic
 
 **Recommendation:** after the report, the launcher begins and completes `handoff` with its own lease (`stageStep` begin, then done; done needs only a running stage, `runs.ts:100-102`). A report with checks already guarantees `checklist.md`; a report with none needs no checklist, as the skill's "no remaining checks" case does.
 
-Recording it as done fits how the rest reads it:
-- `finish` needs `handoff` done or skipped (`runs.ts:37`).
-- Delivery then settles the run (`finish-refusal.ts:89-90`).
-- The report's "Skipped:" line (`report.ts:629`) stays clean.
+**On every path to `releaseDrive`.** A re-drive after the launcher died past the report skips `runStages` (`headless.ts:390`) and goes straight to `releaseDrive` and settling. So the hand-off is recorded in `driveRun`, right before `releaseDrive` (`:399`), not at the end of `runStages`. `claimDrive` no longer skips it.
+
+**How waiting checks still show** without the skill's `**Hand-off:** pending, <n> checks` header line:
+- The code review's report has a `## Check manually` section with the count (`report.ts:340`). The QA header has "Manual checks: n (… pending or skipped)" (`testing-report.ts:78`).
+- `closeout` prints "Waiting for you: 1 manual check (M2) …" (`delivery.ts:111-126`). `run drive` should print that same line after its result.
+- The TUI shows them on the report's Manual checks / Hand-off tab. Whether Home flags runs with pending checks is unverified, and isn't added.
+
+This fits how the rest reads it:
+- `finish` and delivery accept a done hand-off (`runs.ts:37`, `finish-refusal.ts:89-90`).
+- The report's "Skipped:" line stays clean (`report.ts:629`).
 - The TUI's delivery time uses the hand-off's end (`source.ts:346-350`).
-- No pending "Hand-off" line is written, so finish has nothing to rewrite (`run-finish.ts:139-140`).
-- In stage yield it shows as a stage done in seconds with no tokens. The freeze leaves that tool alone.
+- Finish has no pending line to rewrite (`run-finish.ts:139-140`).
+- Stage yield shows a stage done in seconds with no tokens.
 
 Starting an app for the person's own clicking (the "running" level) goes to Parked.
 
@@ -137,7 +150,10 @@ Uncommitted work is snapshotted into a commit (`run-start.ts:18`, `start-workspa
 
 **The owner's decision:**
 - **(A) Disclosure only.** `run start`, `run drive` and the wizard print one line: "This review runs the PR's tests (and its app) on this machine." This matches how the revert check started before #173, once the person's agent was allowed to run it.
-- **(B) A one-time acknowledgement per repository.** The first driven review in a repository asks once, in the wizard or `run start`. Without it, the revert check and execute are skipped with a reason that says how to give it. It is stored as a timestamp on the `repos` row in the state database (`db.ts:34-38`), which is state, not a setting, but needs a schema migration.
+- **(B) A one-time acknowledgement per repository.** The first driven review in a repository asks once.
+  - **Where it asks:** in the wizard and in `run start`. For runs started before the upgrade and resumed later, `R` asks before it drives, and `run drive` asks when stdin is a terminal.
+  - **Without it:** the revert check and execute are skipped with `PR_CODE_NOT_ACKNOWLEDGED`, a reason that says how to give it. This also covers a non-interactive `run drive`.
+  - **Where it is stored:** as a timestamp on the `repos` row in the state database (`db.ts:34-38`). That is state, not a setting, but it needs a schema migration.
 
 **My recommendation is B**, because existing users flip silently under A. This is the owner's call.
 
@@ -148,9 +164,11 @@ Uncommitted work is snapshotted into a commit (`run-start.ts:18`, `start-workspa
   - use the network.
 
   Dropping `GH_TOKEN` from the environment doesn't remove gh's token on disk.
+- **At Standard the revert check runs beside the explain and plan session.** Its install scripts could rewrite `plan.md` or the inputs (`.review/…` inside the checkout) while the agent reads them. A Codex reading session can write `/tmp`, and so the live revert worktree. It can already forge workspace files, so that part is not new.
+- **The launcher's app install runs install scripts unsandboxed even when no revert check ran:** QA, uncommitted work, and `revertCheck` off.
 - **The app in execute** can read the same files. On Codex, with network on, it can use them.
 - **The state database folder is writable by execute,** because the agent records stages there (`headless.ts:185`). PR code can rewrite every repository's rows.
-- **Daemons that call `setsid`** escape the launcher's process-group cleanup.
+- **Daemons that call `setsid`** escape the launcher's process-group cleanup, and could leave a forged `app.pids` behind for a later `cleanup` or `purge` to honour.
 - **A Claude execute session keeps the agent's API key** in its environment, so the app it starts inherits it.
 - **Prompt injection** through the app's responses can steer the execute agent, within the sandbox.
 
@@ -163,22 +181,25 @@ Uncommitted work is snapshotted into a commit (`run-start.ts:18`, `start-workspa
 | `DRIVEN_NO_PR_CODE` | Never recorded again. Kept so `skipKind` maps old rows (`skip-reasons.ts:39`), and so the TUI can read old runs (below) |
 | `HEADLESS_NO_PR_CODE`, `HEADLESS_PHASE_A` | Unchanged, for old headless drafts |
 | new `PR_CODE_NOT_IN_CI`, `EXECUTE_NO_SANDBOX`, `EXECUTE_NOT_AT_DEEP` | Kind `settings` |
+| new `PR_CODE_NOT_ACKNOWLEDGED` (option B only) | Kind `settings`: the revert check and execute, until the repository is acknowledged |
 
 **Old runs.** Stored reasons are text on the stage rows and in `review.json` (`report.ts:618`, `:629`), so old reports read as they did. But the TUI's revert line is recomputed live (`revertOf` calls `revertOff`, `source.ts:368-389`). Once `revertOff` stops returning `DRIVEN_NO_PR_CODE`, an old driven run would show "not run: no result in the workspace". So `revertOf` shows `DRIVEN_NO_PR_CODE` for any run whose execute or hand-off row recorded that reason.
 
 ## Implementation plan
 
-1. **Revert check in driven runs, and the `stopPids` fix.**
+1. **Revert check in driven runs, the consent gate, and the `stopPids` fix.** Whichever consent option the owner picks ships in this step, because this is the first step that runs PR code. Under A: the disclosure line in `run start`, `run drive` and the wizard. Under B: the acknowledgement, its migration and `PR_CODE_NOT_ACKNOWLEDGED`.
    - Files: `revert-job.ts`, `headless.ts` (start, wait, process-group kill, ceiling, environment helper), `revert-check.ts:157-160`, `work.ts`, `stage-spec.ts`, `skip-reasons.ts`, `tui/source.ts` (old runs), `cleanup.ts` (`stopPids`), `skills/review-pr/headless.md`, `skills/review-audit/SKILL.md`, `docs/revert-check.md`.
    - Tests:
      - `revert-job.test.ts`: a driven run is no longer off.
      - `headless.test.ts`: the audit session waits for the check; at Deep the check comes before the session; a hung fake check with a grandchild is killed, group and all, at a test-sized ceiling.
      - `cli.test.ts` `driving a review`: a `node:test` fixture with no `package.json` writes `revert-check.json`; the check's environment has none of the GitHub, API-key or `SERVICE_*` secrets.
      - `source.test.ts`: an old driven run still shows `DRIVEN_NO_PR_CODE`.
-     - A cleanup test: an `app.pids` file holding `1`, `0`, ReviewKit's own pid or a stranger's pid signals nothing.
+     - A cleanup test: an `app.pids` file holding `1`, `0` or ReviewKit's own pid signals nothing at every caller.
+     - A launcher test: at session end, a listed pid outside the session's group is not signalled, and `app.pids` is deleted.
+     - Under B: no acknowledgement means `PR_CODE_NOT_ACKNOWLEDGED`, and the check doesn't start.
 2. **The hand-off is recorded done.**
-   - Files: `run-lifecycle.ts:175-179`, `headless.ts` (after the report).
-   - Tests: `cli.test.ts:856` (no `handoff` in `coverage.skipped`; the hand-off is done), and the same with and without manual checks.
+   - Files: `run-lifecycle.ts:175-179`, `headless.ts` (`driveRun`, before `releaseDrive`; print the "Waiting for you" line).
+   - Tests: `cli.test.ts:856` (no `handoff` in `coverage.skipped`; the hand-off is done), with and without manual checks, and a re-drive of a run whose report is done but whose hand-off is pending.
 3. **Spike: the execute sandbox** (questions above). Write the findings into this spec. No product code.
 4. **Execute at Standard.**
    - Files: `headless.ts` (execute profile; prepare, install with scripts on and stop around the session), `prepare.ts`, `run-lifecycle.ts`, `stage-spec.ts:185`, `skills/review-execute/SKILL.md`, `docs/running-the-app.md`, `docs/architecture.md:47`, `:145`.
@@ -188,7 +209,7 @@ Uncommitted work is snapshotted into a commit (`run-start.ts:18`, `start-workspa
 5. **QA from the TUI and `R`, at Standard.**
    - Files: as in section 4, plus `docs/testing-a-change.md`.
    - Tests: `tui/start.test.ts:113`, `start-wizard.test.tsx:400` and `drive.test.ts:77` flip; one `cli.test.ts` QA drive reaches a QA report; one uncommitted-work QA drive.
-6. **Consent (A or B), the disclosure text, the README level table, and ticking V1.md's blocker.** If the owner picks B, it lands before step 1 is released.
+6. **Docs:** the README level table, `docs/running-the-app.md`'s Safety section (the threat list above), and ticking V1.md's blocker.
 
 ## Parked
 
@@ -198,7 +219,8 @@ Uncommitted work is snapshotted into a commit (`run-start.ts:18`, `start-workspa
 
 ## Risks and open questions
 
-- **If spike question 1 is a no,** Claude execute is skipped and v1 executes on Codex only. Is that acceptable?
+- **If spike question 1 or 2 is a no,** execute is skipped on that host. Is v1 acceptable with execute on one host only?
+- **The app install with scripts on (§2)** runs new PR code for QA and uncommitted work. Accept it, or keep scripts off there?
 - **Codex execute has full network.** Accept it, or keep execute off on Codex?
 - **Apps that need Docker or a system database** may not start inside a sandbox. Execute then comes back inconclusive.
 - **The consent choice (A or B)** and the 15-minute ceiling are the owner's to pick.
