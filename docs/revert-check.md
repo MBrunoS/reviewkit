@@ -21,7 +21,20 @@ It never runs the full suite and never touches your checkout, its `.env` or the 
 
 What counts as source, test, config or generated: [Path kinds](configuration.md#path-kinds).
 
-It takes 1 to 3 minutes, mostly the install. The review starts it in the background before the plan, and the audit joins it. Repeating it reuses a running or saved check for the same base and head; `--rerun` forces a new one.
+It takes 1 to 3 minutes, mostly the install. Repeating it reuses a running or saved check for the same base and head; `--rerun` forces a new one.
+
+## In a review ReviewKit runs
+
+A review started from the TUI, or with `reviewkit run start` then `reviewkit run drive`, has no agent start the check: the launcher (`run drive`) runs it itself, with no agent involved.
+
+- **When:** at Standard it starts right after `run drive` takes the run, beside the explain and plan session, and the audit's session waits for it. At Deep it runs before the single session. A trivial candidate gets it once the plan has kept the audit. Lite and uncommitted work have none.
+- **Allowed once per repository:** the check installs the PR's dependencies, with their install scripts, and runs its tests on your machine, outside any sandbox. The first review in a repository asks once: the TUI before it starts or runs a review (`R`), and `reviewkit run start` and `reviewkit run drive` when they run in a terminal. Only a yes is recorded, for that repository. Without it the check doesn't run, and its result says why: `not allowed in this repository yet`.
+- **Never in CI:** `run drive` decides from its own environment, and records why in the result.
+- **Its environment** has no GitHub token, no API key of either host, and no variable named like `*API_KEY`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*`. Files are not hidden: gh's token on disk stays readable.
+- **A 15-minute ceiling:** the check runs in its own process group. On the ceiling, or when `run drive` is stopped, the whole group is killed and the launcher removes the check's worktree (`reviewkit cleanup` and `cleanup --purge` remove any it misses). A check that times out is unavailable evidence, not a failure.
+- **What the audit reads:** `revert-check.md` in the workspace holds the result, or why there is none. The audit's spec names the file; the agent session never runs the check itself.
+
+Your setting `stages.revertCheck` still turns it off. Treat a review of a stranger's PR as you would checking out their branch and running its tests.
 
 Outside a PR, run it on any two commits: `reviewkit revert-check --base <rev> --head <rev>`. Add `--keep` to leave the worktree for inspection: `reviewkit revert-check --base <rev> --head <rev> --keep`.
 

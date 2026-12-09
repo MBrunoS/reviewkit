@@ -3,7 +3,7 @@ import { skipReason } from '../../../scripts/review/budget'
 import { effectiveStages, DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { startSkips } from '../../../scripts/review/start-routing'
 import { resolveProfile } from '../../../scripts/review/profiles'
-import { EXECUTE_NOT_NEEDED, HEADLESS_NO_PR_CODE, NEARBY_NO_LEADS, skipKind } from '../../../scripts/review/skip-reasons'
+import { DRIVEN_NO_PR_CODE, EXECUTE_NOT_NEEDED, HEADLESS_NO_PR_CODE, NEARBY_NO_LEADS, PR_CODE_NOT_ACKNOWLEDGED, PR_CODE_NOT_IN_CI, skipKind } from '../../../scripts/review/skip-reasons'
 
 describe('skipKind', () => {
   it('names the kind of each reason the CLI records', () => {
@@ -17,6 +17,9 @@ describe('skipKind', () => {
     expect(skipKind('subagents are off in settings')).toBe('settings')
     expect(skipKind('turned off')).toBe('settings')
     expect(skipKind(HEADLESS_NO_PR_CODE)).toBe('headless')
+    // Old driven runs keep reading as they did; a driven run's PR code skipped in CI or before it was allowed is the person's setting (#185).
+    expect(skipKind(DRIVEN_NO_PR_CODE)).toBe('headless')
+    expect([skipKind(PR_CODE_NOT_IN_CI), skipKind(PR_CODE_NOT_ACKNOWLEDGED)]).toEqual(['settings', 'settings'])
     expect(skipKind('off')).toBe('other')
     expect(skipKind(null)).toBe('other')
   })

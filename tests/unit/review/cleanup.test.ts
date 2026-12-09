@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gh, git, gitOk, ProcError } from '../../../scripts/review/proc'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HOUSEKEEPING_INTERVAL_MS, housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopPids, trimRun, unfiledDrafts } from '../../../scripts/review/cleanup'
+import { HOUSEKEEPING_INTERVAL_MS, housekeepingDue, markHousekeeping, pruneRevertWorktrees, removeClosedPrs, removePr, selectPrs, stopApp, stopPids, trimRun, unfiledDrafts } from '../../../scripts/review/cleanup'
+import { processGroupOf } from '../../../scripts/review/process-group'
 import { markWorkspaceOwner, workspaceOwner, WORKSPACE_OWNER_FILE } from '../../../scripts/review/repo'
 import { openRepoDb } from '../../../scripts/review/db'
 import { runsOf } from '../../../scripts/review/run-records'
@@ -78,6 +79,50 @@ describe('stopPids', () => {
     } finally {
       kill.mockRestore()
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('a forged app.pids (#185)', () => {
+  // PR code can write the workspace: a pid that reaches every process the user owns, or ReviewKit itself, is never signalled.
+  const forged = () => ['0', '1', '-1', String(process.pid), String(processGroupOf(process.pid))]
+
+  it('reads the process group this process leads or belongs to', () => {
+    expect(processGroupOf(process.pid)).toBeGreaterThan(1)
+  })
+
+  it('signals nothing for pid 0 or 1, a negative pid, or ReviewKit\'s own pid and group, and still deletes the file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'review-pids-'))
+    const kill = vi.spyOn(process, 'kill').mockImplementation((() => true) as typeof process.kill)
+    try {
+      const file = join(dir, 'app.pids')
+      writeFileSync(file, forged().join('\n') + '\n')
+      const log: string[] = []
+      stopPids(file, (m) => log.push(m))
+      expect(kill).not.toHaveBeenCalled()
+      expect(log).toEqual(expect.arrayContaining(['ignored app process 1: not a single process', `ignored app process ${process.pid}: it is ReviewKit itself`]))
+      expect(existsSync(file)).toBe(false)
+    } finally {
+      kill.mockRestore()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('signals nothing from the files stopApp reads, in the target folder and each run folder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'review-stop-app-'))
+    const kill = vi.spyOn(process, 'kill').mockImplementation((() => true) as typeof process.kill)
+    try {
+      const folders = [join(root, '.review', 'pr-7'), join(root, '.review', 'pr-7', 'runs', '1')]
+      for (const folder of folders) {
+        mkdirSync(folder, { recursive: true })
+        writeFileSync(join(folder, 'app.pids'), forged().join('\n'))
+      }
+      stopApp(root, 'pr-7', () => {})
+      expect(kill).not.toHaveBeenCalled()
+      for (const folder of folders) expect(existsSync(join(folder, 'app.pids'))).toBe(false)
+    } finally {
+      kill.mockRestore()
+      rmSync(root, { recursive: true, force: true })
     }
   })
 })

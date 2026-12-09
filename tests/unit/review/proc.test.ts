@@ -255,6 +255,7 @@ describe('in scripts/review/ and scripts/tui/, every git and gh call goes throug
     'scripts/review/revert-check.ts runGroup: spawnSync(inv.cmd': 'a test runner (runners.ts)',
     'scripts/review/prepare.ts main: spawnSync(result.plan.manager': 'the package manager installing the prepared worktree',
     'scripts/review/headless.ts launchAgent: spawn(host': 'the agent CLI running a headless stage',
+    'scripts/review/headless.ts runRevertCheck: spawn(program': "the launcher's revert check: reviewkit revert-check, in its own process group (#185)",
     'scripts/review/init.ts launch: spawnSync(cmd': 'the agent CLI, interactive, running review-init',
     'scripts/review/agent-guide.ts launchAgent: spawnSync(cmd': 'the agent CLI, interactive, that the TUI\'s A hands a review to (#158)',
     'scripts/review/process-group.ts spawnGroup: spawn(command': "process-group.ts itself: its callers' programs",

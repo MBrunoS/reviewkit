@@ -52,6 +52,7 @@ import { overriddenSettings, parseRunId, plannedSkips } from './runs'
 import { countsAsReview, purposeDefinition, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
 import { openRun, repoRoot } from './run-context'
 import { RUN_COMMANDS } from './cli'
+import { askPrCode, runsPrCode } from './headless'
 import { assessScope, scopeFromIntent } from './scope'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, limitsFor, unfinishedDays, type Host } from './settings'
@@ -128,6 +129,8 @@ export function main(args: Args): void {
   const { db, repo } = openRepoDb(root)
   try {
     const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, host, exclude, startedAt, ...(testing ? { testing } : {}), ...(post ? { post } : {}) })
+    // On a terminal, ask once per repository before `run drive` runs the PR's code (#185).
+    if ('started' in result) askPrCode(db, repo, root, !testing && result.started.mode === 'interactive' && runsPrCode(result.started))
     if (!('active' in result)) return
     const { active } = result
     const label = describeTarget(active.target)

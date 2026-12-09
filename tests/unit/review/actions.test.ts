@@ -79,7 +79,7 @@ describe('the run_actions table', () => {
     db.close()
     db = openDb(join(dir, 'state.db'))
     expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: SCHEMA_VERSION })
-    expect(SCHEMA_VERSION).toBe(26)
+    expect(SCHEMA_VERSION).toBe(27)
     expect(actionsOf(db, run)).toEqual([])
     recordAction(db, run, 'reopen', 'F1', { was: 'filed' }, { origin: 'cli' })
     expect(actionsOf(db, run)).toHaveLength(1)

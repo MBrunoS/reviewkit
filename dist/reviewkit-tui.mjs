@@ -10721,12 +10721,12 @@ function skipKind(reason) {
   if (reason === EXECUTE_NOT_NEEDED) return "on-demand";
   if (reason === NEARBY_NO_LEADS) return "no-leads";
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
-  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason.startsWith("subagents are off")) return "settings";
+  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === PR_CODE_NOT_IN_CI || reason === PR_CODE_NOT_ACKNOWLEDGED || reason.startsWith("subagents are off")) return "settings";
   if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === DRIVEN_NO_PR_CODE) return "headless";
   if (reason === TRIVIAL) return "trivial";
   return "other";
 }
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, PR_CODE_NOT_IN_CI, PR_CODE_NOT_ACKNOWLEDGED, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
@@ -10738,6 +10738,8 @@ var init_skip_reasons = __esm({
     HEADLESS_NO_PR_CODE = "headless review does not run PR code";
     HEADLESS_PHASE_A = "headless Phase A";
     DRIVEN_NO_PR_CODE = "a review ReviewKit runs does not run PR code yet";
+    PR_CODE_NOT_IN_CI = "a review ReviewKit runs does not run PR code in CI";
+    PR_CODE_NOT_ACKNOWLEDGED = "not allowed in this repository yet: answer y when the TUI, or `reviewkit run start` or `run drive` in a terminal, asks to run the PR's tests";
     BUDGET_SPENT = "review budget spent";
     BUDGET_FINISHED = "reviewer finished at the review budget";
     TRIVIAL = "trivial";
@@ -23760,7 +23762,6 @@ function revertOff(run3, settingOn) {
   const off = profileOf(run3).noRevertCheck;
   if (off) return off;
   if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
-  if (launched(run3)) return DRIVEN_NO_PR_CODE;
   if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
   if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
@@ -23799,15 +23800,16 @@ function liveJob(ws) {
   const owner = newestOwner(join13(ws, REVERT_LOCK));
   return owner && live(owner) ? { pid: owner.pid } : void 0;
 }
-var REVERT_LOCK, live;
+var REVERT_LOCK, prCodeQuestion, PR_CODE_SHORT, live;
 var init_revert_job = __esm({
   "scripts/review/revert-job.ts"() {
     "use strict";
     init_target();
-    init_run_records();
     init_profiles();
     init_skip_reasons();
     REVERT_LOCK = "revert-check.lock";
+    prCodeQuestion = (repo) => `Reviews in ${repo} will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository?`;
+    PR_CODE_SHORT = "Run PR code unsandboxed on this machine? The PR's install and tests; asked once per repository.";
     live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
   }
 });
@@ -23902,6 +23904,126 @@ var init_settle = __esm({
   }
 });
 
+// scripts/review/process-group.ts
+import { spawn, spawnSync as spawnSync3 } from "node:child_process";
+import { constants as constants3 } from "node:os";
+function signalGroup(child, signal) {
+  if (child.pid === void 0) return;
+  try {
+    if (process.platform === "win32") child.kill(signal);
+    else process.kill(-child.pid, signal);
+  } catch {
+  }
+}
+function waitingMessage(commands2) {
+  const names = commands2.length ? commands2 : ["a command"];
+  const several = names.length > 1;
+  const list2 = several ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return `reviewkit ui: ${list2} ${several ? "are" : "is"} still running; waiting for ${several ? "them" : "it"} to finish (ctrl-c stops ${several ? "them" : "it"})`;
+}
+function onSignal(signal) {
+  if (dying) return;
+  dying = signal;
+  stopping.push(...kept.keys());
+  for (const child of [...kept.keys(), ...running]) stopGroup(child);
+  if (!kept.size) die();
+}
+function die() {
+  for (const name of SIGNALS) process.removeListener(name, onSignal);
+  for (const live2 of [...stopping, ...running]) signalGroup(live2, "SIGKILL");
+  if (!dying) return;
+  if (process.listenerCount(dying) > 0) process.exit(128 + constants3.signals[dying]);
+  process.kill(process.pid, dying);
+}
+function keep(child, label) {
+  if (!kept.size && !dying) for (const name of SIGNALS) process.on(name, onSignal);
+  kept.set(child, label);
+  const gone = () => {
+    if (!kept.delete(child) || kept.size) return;
+    if (dying) die();
+    else for (const name of SIGNALS) process.removeListener(name, onSignal);
+  };
+  child.on("close", gone);
+  child.on("error", gone);
+}
+function spawnGroup(command, args, options, { killOnExit = true, label } = {}) {
+  const child = spawn(command, args, { ...options, detached: process.platform !== "win32" });
+  if (!killOnExit) {
+    keep(child, label ?? command);
+    return child;
+  }
+  running.add(child);
+  child.on("close", () => running.delete(child));
+  child.on("error", () => running.delete(child));
+  if (!exitHook) {
+    exitHook = true;
+    process.on("exit", () => {
+      for (const live2 of running) signalGroup(live2, "SIGKILL");
+    });
+  }
+  return child;
+}
+function stopGroup(child) {
+  signalGroup(child, "SIGTERM");
+  setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS).unref();
+}
+function runGroup(command, args, { cwd: cwd2, env: env3, signal, timeoutMs, maxBuffer = 64 * 1024 * 1024, killOnExit, label }) {
+  return new Promise((resolve4) => {
+    if (signal?.aborted) return resolve4({ code: null, stdout: "", stderr: "", stopped: "was stopped" });
+    const child = spawnGroup(command, args, { cwd: cwd2, env: env3, stdio: ["ignore", "pipe", "pipe"] }, { killOnExit, label });
+    let stdout = "";
+    let stderr = "";
+    let stopped;
+    const stop = (why) => {
+      if (stopped) return;
+      stopped = why;
+      stopGroup(child);
+    };
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (stdout.length > maxBuffer) stop("printed too much");
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < maxBuffer) stderr += chunk;
+    });
+    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
+    const onAbort = () => stop("was stopped");
+    signal?.addEventListener("abort", onAbort, { once: true });
+    let settled2 = false;
+    const done = (code, error) => {
+      if (settled2) return;
+      settled2 = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      resolve4({ code, stdout, stderr, ...error ? { error } : {}, ...stopped ? { stopped } : {} });
+    };
+    child.on("error", (error) => done(null, error));
+    child.on("close", (code) => done(code));
+  });
+}
+function withoutSession(env3) {
+  const clean2 = { ...env3 };
+  for (const name of SESSION_ENV) delete clean2[name];
+  return clean2;
+}
+var KILL_GRACE_MS, running, kept, exitHook, keptGroups, keptCommands, SIGNALS, dying, stopping, SESSION_ENV;
+var init_process_group = __esm({
+  "scripts/review/process-group.ts"() {
+    "use strict";
+    KILL_GRACE_MS = 2e3;
+    running = /* @__PURE__ */ new Set();
+    kept = /* @__PURE__ */ new Map();
+    exitHook = false;
+    keptGroups = () => kept.size;
+    keptCommands = () => [...new Set(kept.values())];
+    SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
+    stopping = [];
+    SESSION_ENV = ["REVIEWKIT_SESSION", "REVIEWKIT_HEADLESS_RUN", "REVIEWKIT_HEADLESS_STAGE"];
+  }
+});
+
 // scripts/review/cleanup.ts
 function unfiledDrafts(drafts) {
   return Object.entries(drafts).filter(([, body]) => !/^Filed: https?:\/\/\S+/m.test(body)).map(([name]) => name).sort();
@@ -23922,6 +24044,7 @@ var init_cleanup = __esm({
     init_run_lifecycle();
     init_history();
     init_target();
+    init_process_group();
     HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
   }
 });
@@ -25931,6 +26054,9 @@ function openDb(path) {
           );
           CREATE INDEX IF NOT EXISTS run_actions_run ON run_actions (run, kind);
         `);
+        if (version < PR_CODE_CONSENT_SCHEMA_VERSION && !db.prepare("SELECT 1 FROM pragma_table_info('repos') WHERE name = 'pr_code_acknowledged_at'").get()) {
+          db.exec("ALTER TABLE repos ADD COLUMN pr_code_acknowledged_at TEXT");
+        }
         db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       });
     }
@@ -25946,6 +26072,12 @@ function ensureRepo(db, key) {
   if (found !== void 0) return found;
   db.prepare("INSERT INTO repos (key, created_at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING").run(key, now());
   return find();
+}
+function prCodeAcknowledged(db, repo) {
+  return db.prepare("SELECT pr_code_acknowledged_at AS at FROM repos WHERE id = ?").get(repo)?.at != null;
+}
+function acknowledgePrCode(db, repo) {
+  db.prepare("UPDATE repos SET pr_code_acknowledged_at = COALESCE(pr_code_acknowledged_at, ?) WHERE id = ?").run(now(), repo);
 }
 function targetKeyOf(db, repo, pr) {
   if (pr > 0) return prKey(pr);
@@ -25998,7 +26130,7 @@ function transaction(db, fn) {
     openTransactions.delete(db);
   }
 }
-var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, STAGE_OUTPUTS_SCHEMA_VERSION, RUN_TIMINGS_SCHEMA_VERSION, RUN_ACTIONS_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
+var SCHEMA, PER_USER_SCHEMA_VERSION, REVIEW_RECORDS_SCHEMA_VERSION, PR_CLEANUP_SCHEMA_VERSION, USAGE_COLLECTIONS_SCHEMA_VERSION, EVIDENCE_SCHEMA_VERSION, FINDING_STATUS_SCHEMA_VERSION, RUN_ESTIMATES_SCHEMA_VERSION, RUN_OWNERSHIP_SCHEMA_VERSION, RUN_SETUP_SCHEMA_VERSION, SETUP_SCOPE_SCHEMA_VERSION, STAGE_ATTEMPTS_SCHEMA_VERSION, INLINE_REASON_SCHEMA_VERSION, TARGETS_SCHEMA_VERSION, DISMISSAL_KINDS_SCHEMA_VERSION, WAITING_REASON_SCHEMA_VERSION, STAGE_OUTPUTS_SCHEMA_VERSION, RUN_TIMINGS_SCHEMA_VERSION, RUN_ACTIONS_SCHEMA_VERSION, PR_CODE_CONSENT_SCHEMA_VERSION, SCHEMA_VERSION, allRows, openTransactions, now;
 var init_db = __esm({
   "scripts/review/db.ts"() {
     "use strict";
@@ -26104,7 +26236,8 @@ CREATE TABLE run_sequences (
     STAGE_OUTPUTS_SCHEMA_VERSION = 24;
     RUN_TIMINGS_SCHEMA_VERSION = 25;
     RUN_ACTIONS_SCHEMA_VERSION = 26;
-    SCHEMA_VERSION = RUN_ACTIONS_SCHEMA_VERSION;
+    PR_CODE_CONSENT_SCHEMA_VERSION = 27;
+    SCHEMA_VERSION = PR_CODE_CONSENT_SCHEMA_VERSION;
     allRows = (statement, ...params) => statement.all(...params);
     openTransactions = /* @__PURE__ */ new WeakMap();
     now = () => (/* @__PURE__ */ new Date()).toISOString();
@@ -36738,131 +36871,16 @@ init_history();
 init_target();
 init_logs();
 init_timings();
-
-// scripts/review/process-group.ts
-import { spawn } from "node:child_process";
-import { constants as constants3 } from "node:os";
-var KILL_GRACE_MS = 2e3;
-var running = /* @__PURE__ */ new Set();
-var kept = /* @__PURE__ */ new Map();
-var exitHook = false;
-function signalGroup(child, signal) {
-  if (child.pid === void 0) return;
-  try {
-    if (process.platform === "win32") child.kill(signal);
-    else process.kill(-child.pid, signal);
-  } catch {
-  }
-}
-var keptGroups = () => kept.size;
-var keptCommands = () => [...new Set(kept.values())];
-function waitingMessage(commands2) {
-  const names = commands2.length ? commands2 : ["a command"];
-  const several = names.length > 1;
-  const list2 = several ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-  return `reviewkit ui: ${list2} ${several ? "are" : "is"} still running; waiting for ${several ? "them" : "it"} to finish (ctrl-c stops ${several ? "them" : "it"})`;
-}
-var SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
-var dying;
-var stopping = [];
-function onSignal(signal) {
-  if (dying) return;
-  dying = signal;
-  stopping.push(...kept.keys());
-  for (const child of [...kept.keys(), ...running]) stopGroup(child);
-  if (!kept.size) die();
-}
-function die() {
-  for (const name of SIGNALS) process.removeListener(name, onSignal);
-  for (const live2 of [...stopping, ...running]) signalGroup(live2, "SIGKILL");
-  if (!dying) return;
-  if (process.listenerCount(dying) > 0) process.exit(128 + constants3.signals[dying]);
-  process.kill(process.pid, dying);
-}
-function keep(child, label) {
-  if (!kept.size && !dying) for (const name of SIGNALS) process.on(name, onSignal);
-  kept.set(child, label);
-  const gone = () => {
-    if (!kept.delete(child) || kept.size) return;
-    if (dying) die();
-    else for (const name of SIGNALS) process.removeListener(name, onSignal);
-  };
-  child.on("close", gone);
-  child.on("error", gone);
-}
-function spawnGroup(command, args, options, { killOnExit = true, label } = {}) {
-  const child = spawn(command, args, { ...options, detached: process.platform !== "win32" });
-  if (!killOnExit) {
-    keep(child, label ?? command);
-    return child;
-  }
-  running.add(child);
-  child.on("close", () => running.delete(child));
-  child.on("error", () => running.delete(child));
-  if (!exitHook) {
-    exitHook = true;
-    process.on("exit", () => {
-      for (const live2 of running) signalGroup(live2, "SIGKILL");
-    });
-  }
-  return child;
-}
-function stopGroup(child) {
-  signalGroup(child, "SIGTERM");
-  setTimeout(() => signalGroup(child, "SIGKILL"), KILL_GRACE_MS).unref();
-}
-function runGroup(command, args, { cwd: cwd2, env: env3, signal, timeoutMs, maxBuffer = 64 * 1024 * 1024, killOnExit, label }) {
-  return new Promise((resolve4) => {
-    if (signal?.aborted) return resolve4({ code: null, stdout: "", stderr: "", stopped: "was stopped" });
-    const child = spawnGroup(command, args, { cwd: cwd2, env: env3, stdio: ["ignore", "pipe", "pipe"] }, { killOnExit, label });
-    let stdout = "";
-    let stderr = "";
-    let stopped;
-    const stop = (why) => {
-      if (stopped) return;
-      stopped = why;
-      stopGroup(child);
-    };
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-      if (stdout.length > maxBuffer) stop("printed too much");
-    });
-    child.stderr.on("data", (chunk) => {
-      if (stderr.length < maxBuffer) stderr += chunk;
-    });
-    const timer = setTimeout(() => stop(`timed out after ${Math.round(timeoutMs / 1e3)} s`), timeoutMs);
-    const onAbort = () => stop("was stopped");
-    signal?.addEventListener("abort", onAbort, { once: true });
-    let settled2 = false;
-    const done = (code, error) => {
-      if (settled2) return;
-      settled2 = true;
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-      resolve4({ code, stdout, stderr, ...error ? { error } : {}, ...stopped ? { stopped } : {} });
-    };
-    child.on("error", (error) => done(null, error));
-    child.on("close", (code) => done(code));
-  });
-}
-var SESSION_ENV = ["REVIEWKIT_SESSION", "REVIEWKIT_HEADLESS_RUN", "REVIEWKIT_HEADLESS_STAGE"];
-function withoutSession(env3) {
-  const clean2 = { ...env3 };
-  for (const name of SESSION_ENV) delete clean2[name];
-  return clean2;
-}
-
-// scripts/tui/source.ts
+init_process_group();
 init_self();
 init_actions();
 init_manual();
+init_skip_reasons();
 
 // scripts/review/agent-guide.ts
 init_args();
 init_manual();
-import { spawnSync as spawnSync3 } from "node:child_process";
+import { spawnSync as spawnSync4 } from "node:child_process";
 import { existsSync as existsSync16, readFileSync as readFileSync18, realpathSync as realpathSync2 } from "node:fs";
 import { join as join21, relative as relative2 } from "node:path";
 
@@ -36983,7 +37001,7 @@ function agentLaunch(host, prompt, cwd2) {
 }
 function launchAgent(host, prompt, cwd2, env3 = process.env) {
   const { cmd, args } = agentLaunch(host, prompt, cwd2);
-  const result = spawnSync3(cmd, args, { cwd: cwd2, stdio: "inherit", env: env3 });
+  const result = spawnSync4(cmd, args, { cwd: cwd2, stdio: "inherit", env: env3 });
   return result.error ? `could not start ${cmd}: ${result.error.message}` : void 0;
 }
 
@@ -37080,14 +37098,18 @@ function revertOf(run3, stages, settingOn) {
     const file = join22(ws, "revert-check.json");
     if (existsSync17(file)) {
       const saved = JSON.parse(readFileSync20(file, "utf8"));
+      if (saved.skipped === true) return { state: "off", text: saved.reason ?? "not run" };
       if (saved.applicable === false) return { state: "done", text: `not applicable: ${saved.reason ?? "no reason given"}` };
       const counts = Object.entries(saved.summary ?? {}).filter(([, n]) => typeof n === "number" && n > 0).map(([verdict, n]) => `${n} ${verdict}`);
       return { state: "done", text: counts.length ? counts.join(" \xB7 ") : "no changed test case ran" };
     }
   } catch {
   }
-  if (run3.state !== "active" && run3.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
   const audit = stages.find((s) => s.stage === "audit")?.state;
+  if (run3.state !== "active" && run3.state !== "preparing") {
+    const old = audit === "done" && stages.some((s) => (s.stage === "execute" || s.stage === "handoff") && s.reason === DRIVEN_NO_PR_CODE);
+    return old ? { state: "off", text: DRIVEN_NO_PR_CODE } : { state: "not run", text: "no result in the workspace" };
+  }
   if (audit === "pending" || audit === "failed") return { state: "waiting", text: "starts before the audit" };
   return { state: "not run", text: audit === "skipped" ? "no audit in this run" : `the audit is ${audit ?? "absent"}` };
 }
@@ -37466,6 +37488,12 @@ function openSource(root = repoRoot()) {
       if (budget) await cliInChild(root, budgetArgs(run3.id, budget));
       return driveDetached(root, run3.id, join22(run3.root, run3.workspace, DRIVE_LOG), options);
     },
+    prCodeQuestion: (id) => {
+      if (prCodeAcknowledged(db, repo)) return void 0;
+      if (id === void 0 ? !settingOn : revertOff(known(id), settingOn) !== void 0) return void 0;
+      return prCodeQuestion(basename3(root));
+    },
+    allowPrCode: () => acknowledgePrCode(db, repo),
     planLoad: (host) => ({
       limit: planReviews(loadSettings()),
       running: launchedRuns(db).filter((run3) => run3.config?.host === host).map((run3) => ({ id: run3.id, where: basename3(run3.root) }))
@@ -37566,6 +37594,8 @@ function safeSource(source) {
       }
     } : {},
     ...source.planLoad ? { planLoad: (host) => clean2(() => source.planLoad(host)) } : {},
+    ...source.prCodeQuestion ? { prCodeQuestion: (id) => clean2(() => source.prCodeQuestion(id)) } : {},
+    ...source.allowPrCode ? { allowPrCode: () => clean2(() => source.allowPrCode()) } : {},
     ...source.preview ? {
       preview: (request) => source.preview(request).then(
         (preview) => {
@@ -38416,7 +38446,7 @@ function commands(entries, open) {
 var import_react42 = __toESM(require_react(), 1);
 
 // scripts/tui/editor.ts
-import { spawnSync as spawnSync4 } from "node:child_process";
+import { spawnSync as spawnSync5 } from "node:child_process";
 import { existsSync as existsSync18, realpathSync as realpathSync3 } from "node:fs";
 import { basename as basename4, isAbsolute as isAbsolute3, relative as relative3, resolve as resolve3 } from "node:path";
 function editorCommand(env3, file, at3) {
@@ -38440,7 +38470,7 @@ function checkoutFile(root, path) {
 }
 function openInEditor(file, line, env3 = process.env) {
   const { command, args } = editorCommand(env3, file, line);
-  const result = spawnSync4(command, args, { stdio: "inherit", env: env3 });
+  const result = spawnSync5(command, args, { stdio: "inherit", env: env3 });
   if (result.error) return `could not run ${command}: ${result.error.message}`;
   if (result.status) return `${command} exited with ${result.status}`;
   return void 0;
@@ -38448,6 +38478,7 @@ function openInEditor(file, line, env3 = process.env) {
 
 // scripts/tui/screens/ReportBrowser.tsx
 init_proc();
+init_process_group();
 init_actions();
 
 // scripts/tui/run-commands.tsx
@@ -38471,6 +38502,7 @@ function planCrowded(load, host, kind) {
 }
 
 // scripts/tui/run-commands.tsx
+init_revert_job();
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
 function driveRefusal(run3) {
   if (run3.drive) return void 0;
@@ -38524,6 +38556,16 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
       onChanged();
     }).finally(() => setBusy(false));
   };
+  const driveOrAsk = (id, kind, budget) => {
+    let consent;
+    try {
+      consent = source.prCodeQuestion?.(id);
+    } catch {
+      consent = void 0;
+    }
+    if (consent) return setAsking({ id, command: "drive", drive: kind, consent, ...budget ? { answer: budget } : {} });
+    driveIt(id, kind, budget);
+  };
   const act = (id, command) => {
     setBusy(true);
     setToast({ text: `${command === "cancel" ? "cancelling" : "finishing"} run ${id}\u2026` });
@@ -38535,14 +38577,28 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
   const handle = (input, key) => {
     if (asking) {
       setAsking(void 0);
+      if (asking.consent) {
+        const answer = key.ctrl || key.meta ? void 0 : input.toLowerCase();
+        if (answer === "y") {
+          try {
+            source.allowPrCode?.();
+          } catch (error) {
+            setToast({ text: `run ${asking.id} left as it is: could not record your answer: ${error.message}`, tone: "bad" });
+            return true;
+          }
+        }
+        if (answer === "y" || answer === "n") driveIt(asking.id, asking.drive, asking.answer);
+        else setToast({ text: `run ${asking.id} left as it is` });
+        return true;
+      }
       if (asking.command === "drive" && asking.drive === "budget") {
         const answer = key.ctrl || key.meta ? void 0 : input === "c" ? { continue: raisedBudget(asking.budget ?? { tokens: 0, used: null }) } : input === "f" ? "finish" : void 0;
-        if (answer && (answer === "finish" || asking.budget)) driveIt(asking.id, asking.drive, answer);
+        if (answer && (answer === "finish" || asking.budget)) driveOrAsk(asking.id, asking.drive, answer);
         else setToast({ text: `run ${asking.id} left as it is` });
         return true;
       }
       if ((input === "y" || input === "Y") && !key.ctrl && !key.meta) {
-        if (asking.command === "drive") driveIt(asking.id, asking.drive);
+        if (asking.command === "drive") driveOrAsk(asking.id, asking.drive);
         else act(asking.id, asking.command);
       } else setToast({ text: `run ${asking.id} left as it is` });
       return true;
@@ -38567,7 +38623,13 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
     { id: "run-finish", label: `Finish run ${run3.id}`, key: "F", reason: why("finish"), run: () => ask("finish") },
     { id: "run-drive", label: run3.drive === "resume" ? `Run ${run3.id} again` : run3.drive === "confirm" ? `Confirm and run ${run3.id}` : run3.drive === "budget" ? `Answer run ${run3.id}'s budget and run it on` : `Run ${run3.id} with your agent`, key: "R", reason: why("drive"), run: () => ask("drive") }
   ] : [];
-  const prompt = !asking ? void 0 : asking.command === "drive" && asking.drive === "budget" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
+  const prompt = !asking ? void 0 : asking.consent ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "y" }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " allow \xB7 " }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "n" }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " run without \xB7 other key no \xB7 " }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: PR_CODE_SHORT })
+  ] }) : asking.command === "drive" && asking.drive === "budget" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: `${asking.crowded ? `${asking.crowded}. ` : ""}${budgetAsk(asking.budget)}` }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " \xB7 other key no" })
   ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
@@ -41025,6 +41087,7 @@ function Settings({ setup, width, height, onBack, onPick }) {
 
 // scripts/tui/setup.ts
 init_settings();
+init_process_group();
 init_self();
 var DOCTOR_TIMEOUT_MS = 12e4;
 function doctorInChild(root, signal, { bundle, timeoutMs = DOCTOR_TIMEOUT_MS } = {}) {
@@ -41529,7 +41592,7 @@ var FIELD = {
   range: { ask: "Range <base>..<head>", check: rangeProblem },
   intent: { ask: "What it is for, one line (enter alone: Lite only)", check: intentProblem }
 };
-function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height, onBack }) {
+function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQuestion2, allowPrCode, onStarted, width, height, onBack }) {
   const { exit } = useApp();
   const { active, copy } = useShell();
   const [toast, setShownToast] = (0, import_react46.useState)();
@@ -41567,6 +41630,7 @@ function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height
   const [host, setHost] = (0, import_react46.useState)(() => hosts?.[0]);
   const [starting, setStarting] = (0, import_react46.useState)(false);
   const [crowded, setCrowded] = (0, import_react46.useState)();
+  const [consent, setConsent] = (0, import_react46.useState)();
   const [bills, setBills] = (0, import_react46.useState)({});
   (0, import_react46.useEffect)(() => {
     const key = host ?? "any";
@@ -41762,6 +41826,10 @@ function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height
           id: "start",
           label: "Start another? y yes \xB7 any other key no",
           details: [`${crowded}.`, "y starts it anyway; any other key leaves it unstarted."]
+        } : consent && !problem ? {
+          id: "start",
+          label: "Allow? y yes \xB7 n no \xB7 any other key leaves it",
+          details: [consent, `y allows it here and starts; n starts without the revert check and asks again next time.`]
         } : {
           id: "start",
           label: starting ? "Starting\u2026" : "Start the review",
@@ -41790,10 +41858,13 @@ function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height
 `, "reviewkit-run-start.txt"))}: run it in a terminal, then run drive`, tone: "good" });
   };
   const canCopy = Boolean(argv);
-  const startReview = (anyway = false) => {
+  const startReview = (anyway = false, asked = false) => {
     if (!argv || starting || !starter.start || !drive || !onStarted) return;
     const crowd = anyway ? void 0 : planCrowded(host && planLoad?.(host), host, bill?.kind);
     if (crowd) return setCrowded(crowd.text);
+    const resolved = level !== "auto" ? level : (target && fixedLevel(target, purpose))?.level ?? current?.data?.route?.level;
+    const question2 = asked || resolved && levelTraits(resolved).noRevertCheck || target?.kind === "uncommitted" ? void 0 : prCodeQuestion2?.();
+    if (question2) return setConsent(question2);
     setStarting(true);
     setToast({ text: `Setting up ${target ? targetText(target) : "the review"}: run start fetches and captures the change\u2026` });
     starter.start(argv).then(async ({ run: run3 }) => {
@@ -41874,6 +41945,20 @@ function StartWizard({ starter, drive, runOf, planLoad, onStarted, width, height
     if (crowded) {
       setCrowded(void 0);
       if ((input === "y" || input === "Y") && !key.ctrl && !key.meta) return startReview(true);
+      return setToast({ text: "Not started: nothing was set up." });
+    }
+    if (consent) {
+      setConsent(void 0);
+      const answer = key.ctrl || key.meta ? void 0 : input.toLowerCase();
+      if (answer === "y") {
+        try {
+          allowPrCode?.();
+        } catch (error) {
+          return setToast({ text: `Not started: could not record your answer: ${error.message}`, tone: "bad" });
+        }
+        return startReview(true, true);
+      }
+      if (answer === "n") return startReview(true, true);
       return setToast({ text: "Not started: nothing was set up." });
     }
     if (live2.current) {
@@ -43074,6 +43159,8 @@ function nothingNew(prHead, sh, ancestor) {
 // scripts/tui/start-preview.ts
 init_target();
 init_testing();
+init_process_group();
+init_process_group();
 function readOnlyDb(root) {
   const path = dbPath();
   if (!existsSync21(path)) return void 0;
@@ -43640,6 +43727,8 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           drive: source.drive,
           runOf: (id) => source.active().find((run3) => run3.id === id),
           planLoad: source.planLoad,
+          prCodeQuestion: source.prCodeQuestion && (() => source.prCodeQuestion()),
+          allowPrCode: source.allowPrCode,
           onStarted: started,
           width,
           height,
@@ -43688,6 +43777,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
 
 // scripts/tui/index.tsx
 init_runs();
+init_process_group();
 var import_jsx_runtime17 = __toESM(require_jsx_runtime(), 1);
 function repoName(root) {
   const name = basename5(root);

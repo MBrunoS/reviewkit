@@ -47,6 +47,7 @@ import { getRun, runsOf } from './run-records'
 import { claimPrCleanup, releasePrCleanup } from './run-lifecycle'
 import { deleteFinishedRun, deletePrs, recordedPrs, retentionCandidates } from './history'
 import { isTargetKey, prKey, prOf } from './target'
+import { processGroupOf } from './process-group'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the head out to run it: `<tmp>/<prefix><N>`, N the PR number or target key. */
@@ -183,10 +184,21 @@ function draftsIn(ws: string): Record<string, string> {
 // available for a retry, rather than delete files and claim cleanup succeeded.
 const deleteRef = (root: string, name: string) => git(['update-ref', '-d', `refs/review/${name}`], root)
 
-/** Stop each process listed in an `app.pids` file, with its children, then delete the file. */
+/**
+ * Stop each process listed in an `app.pids` file, with its children, then delete the file.
+ * The file sits in a workspace that PR code can write (#185), so a pid that would reach
+ * every process the user owns (0, 1, -1) or ReviewKit itself (its own pid or process group)
+ * is never signalled. Another process of the user's that a forged file names still is.
+ */
 export function stopPids(file: string, log = console.log): void {
   if (!existsSync(file)) return
-  const pids = readFileSync(file, 'utf8').split('\n').map(Number).filter((p) => Number.isInteger(p) && p > 0)
+  const own = new Set([process.pid, processGroupOf(process.pid)])
+  const listed = readFileSync(file, 'utf8').split('\n').map((text) => text.trim()).filter((text) => /^-?\d+$/.test(text)).map(Number)
+  const pids = listed.filter((pid) => {
+    if (pid > 1 && !own.has(pid)) return true
+    log(`ignored app process ${pid}: ${pid > 1 ? 'it is ReviewKit itself' : 'not a single process'}`)
+    return false
+  })
   for (const pid of pids) {
     // The skills start each process as a background job with job control, so
     // it leads its own process group: signalling the group stops its children.

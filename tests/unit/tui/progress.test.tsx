@@ -502,6 +502,8 @@ describe('a run nothing runs', () => {
     try {
       db.prepare("UPDATE runs SET config_json = json_set(config_json, '$.driver', 'claude'), waiting_for = 'budget', waiting_reason = ?, waiting_since = ? WHERE key = ?").run(BUDGET_WAIT, new Date().toISOString(), run.key)
       db.prepare('INSERT INTO run_budgets (run, tokens, decision, used, updated_at) VALUES (?, 200000, NULL, 210000, ?)').run(run.key, new Date().toISOString())
+      // Running PR code is allowed here: R asks only the budget's question (#185).
+      db.prepare('UPDATE repos SET pr_code_acknowledged_at = ?').run(new Date().toISOString())
     } finally { db.close() }
     const view = watch(run, SIZES[0], 210_000)
     const drive = vi.fn(async () => 'running' as const)
@@ -528,6 +530,43 @@ describe('a run nothing runs', () => {
     view.app.stdin.write('f')
     await settle()
     expect(drive).toHaveBeenLastCalledWith(run.id, { budget: 'finish' })
+    view.close()
+  })
+
+  it('R asks once per repository before a run\'s PR code runs: n runs it without recording, y records it, then it asks no more (#185)', async () => {
+    const run = seedActive(dbFile, root)
+    const lite = seedActive(dbFile, root, { head: 'h-lite', level: 'lite' })
+    const view = watch(run, SIZES[0])
+    const drive = vi.fn(async () => 'running' as const)
+    view.source.drive = drive
+    const question = view.source.prCodeQuestion!
+    await view.start()
+    await view.tick()
+    const R = async () => {
+      view.app.stdin.write('R')
+      await settle()
+      view.app.stdin.write('y')
+      await settle()
+      return flat(view.frame())
+    }
+    expect(await R()).toContain("CONFIRM y allow · n run without · other key no · Run PR code unsandboxed on this machine?")
+    expect(question(run.id)).toBe("Reviews in repo will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository?")
+    expect(drive).not.toHaveBeenCalled()
+    view.app.stdin.write('x')
+    await settle()
+    expect(drive).not.toHaveBeenCalled()
+    await R()
+    view.app.stdin.write('n')
+    await settle()
+    expect(drive).toHaveBeenCalledTimes(1)
+    expect(question(run.id)).toBeDefined()
+    await R()
+    view.app.stdin.write('y')
+    await settle()
+    expect(drive).toHaveBeenCalledTimes(2)
+    expect(question(run.id)).toBeUndefined()
+    // A Lite run runs no PR code: it never asks.
+    expect(question(lite.id)).toBeUndefined()
     view.close()
   })
 

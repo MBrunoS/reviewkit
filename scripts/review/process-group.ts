@@ -15,7 +15,8 @@
  * handles SIGINT, SIGTERM and SIGHUP itself: it stops every group, waits for
  * the kept ones to close, then dies of the same signal.
  */
-import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { constants } from 'node:os'
 
 /** After SIGTERM, how long a group gets before SIGKILL. */
@@ -36,6 +37,25 @@ export function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
   } catch {
     // Already gone.
   }
+}
+
+/**
+ * The process group `pid` belongs to, or undefined when it can't be read: from
+ * /proc on Linux (the field after the state and parent, past the parenthesised
+ * command name), else from ps. Node has no getpgid.
+ */
+export function processGroupOf(pid: number): number | undefined {
+  if (process.platform === 'win32') return undefined
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+    const group = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2])
+    if (Number.isInteger(group) && group > 0) return group
+  } catch {
+    // No /proc (macOS): ask ps.
+  }
+  const ps = spawnSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const group = Number(ps.stdout?.trim())
+  return ps.status === 0 && Number.isInteger(group) && group > 0 ? group : undefined
 }
 
 /** How many groups spawned with `killOnExit: false` are still running. */
