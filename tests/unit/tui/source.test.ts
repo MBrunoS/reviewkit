@@ -441,6 +441,37 @@ describe('a delivered run, as the source reads it (#153)', () => {
   })
 })
 
+describe('a driven run the launcher handed off, as the source reads it (#185)', () => {
+  it('reads it as delivered once its launcher let go, at the hand-off it recorded, with the hand-off done', async () => {
+    const { claimDrive, handOffDrive, releaseDrive, stageStep } = await import('../../../scripts/review/run-lifecycle')
+    const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root, { skip: { nearby: 'off' } })
+    const db = openDb(process.env.REVIEWKIT_STATE_DB!)
+    try {
+      claimDrive(db, run.repo, run.id, 'claude', 'drive-1')
+      for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
+        stageStep(db, run.key, 'begin', stage, undefined, { session: 'drive-1' })
+        stageStep(db, run.key, 'done', stage, undefined, { session: 'drive-1' })
+      }
+      handOffDrive(db, run.key, 'drive-1')
+    } finally { db.close() }
+    const read = () => { const source = openSource(root); try { return source.active() } finally { source.close() } }
+    // Still held by the launcher: not delivered yet.
+    expect(read()[0]).not.toHaveProperty('deliveredAt')
+    const again = openDb(process.env.REVIEWKIT_STATE_DB!)
+    try {
+      releaseDrive(again, run.key, 'drive-1')
+      const handoff = again.prepare("SELECT state, ended_at FROM stages WHERE run = ? AND stage = 'handoff'").get(run.key) as { state: string; ended_at: string }
+      expect(handoff.state).toBe('done')
+      // An instant at the report's end: the delivery is the report's.
+      const report = again.prepare("SELECT ended_at FROM stages WHERE run = ? AND stage = 'report'").get(run.key) as { ended_at: string }
+      expect(handoff.ended_at).toBe(report.ended_at)
+      expect(read()[0]).toMatchObject({ id: run.id, deliveredAt: handoff.ended_at })
+      const progress = progressOf(again, getRun(again, run.repo, run.id)!, null, true)
+      expect(progress.stages.find((s) => s.stage === 'handoff')).toMatchObject({ state: 'done' })
+    } finally { again.close() }
+  })
+})
+
 describe('a run nothing runs yet, as the source reads it (#161)', () => {
   it('is unclaimed once set up, and no longer once `run drive` holds it, before its first stage begins', async () => {
     const { claimDrive } = await import('../../../scripts/review/run-lifecycle')
@@ -465,6 +496,8 @@ describe("a driven run's revert check, as the source reads it (#185)", () => {
       stageStep(db, run.key, 'begin', stage, undefined, { session: 'drive-1' })
       stageStep(db, run.key, 'done', stage, undefined, { session: 'drive-1' })
     }
+    // Before #185 the claim skipped the hand-off too; now the launcher records it done.
+    stageStep(db, run.key, 'skip', 'handoff', 'a review ReviewKit runs does not run PR code yet', { session: 'drive-1' })
     db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, headless_lease_until = NULL, coordinator_session = NULL WHERE key = ?").run(new Date().toISOString(), run.key)
     mkdirSync(join(root, run.workspace), { recursive: true })
     return { db, run: claimed }
@@ -474,6 +507,9 @@ describe("a driven run's revert check, as the source reads it (#185)", () => {
     const { db, run } = await driven()
     try {
       const read = () => progressOf(db, getRun(db, run.repo, run.id)!, null, true).revert
+      expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code yet' })
+      // Either row says it: an old run whose execute was skipped for another reason still shows it from its hand-off.
+      db.prepare("UPDATE stages SET reason = 'no leads' WHERE run = ? AND stage = 'execute'").run(run.key)
       expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code yet' })
       // A result in the workspace wins: the launcher ran it.
       writeFileSync(join(root, run.workspace, 'revert-check.json'), JSON.stringify({ base: 'b', head: 'h9', applicable: true, summary: { 'detects-change': 2 } }))
@@ -490,7 +526,7 @@ describe("a driven run's revert check, as the source reads it (#185)", () => {
       db.prepare("UPDATE runs SET state = 'active', finished_at = NULL, waiting_for = 'finish' WHERE key = ?").run(run.key)
       const read = () => progressOf(db, getRun(db, run.repo, run.id)!, null, true).revert
       expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code yet' })
-      // A run claimed after the change records the same reason on execute and hand-off, but its audit waits for the check.
+      // A run claimed after the change records the same reason on execute, but its audit waits for the check.
       db.prepare("UPDATE stages SET state = 'pending', ended_at = NULL WHERE run = ? AND stage = 'audit'").run(run.key)
       expect(read()).toEqual({ state: 'waiting', text: 'starts before the audit' })
     } finally { db.close() }

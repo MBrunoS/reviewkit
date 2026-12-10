@@ -34,7 +34,7 @@ import { needsDeep, renderRecord } from './report'
 import { timingLine, timingsOf } from './timings'
 import { actionsOf, actionText, originText } from './actions'
 import { safeText } from './safe-text'
-import { guardFinish } from './finish-refusal'
+import { guardFinish, guardHandoff } from './finish-refusal'
 export { guardFinish }
 import { copiedTextProblem } from './check-report'
 import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, STAGES, type Stage, type StageAction } from './runs'
@@ -76,6 +76,9 @@ export function main({ positionals, values }: Args): void {
   const { db, run, root } = openRun(id)
   if (stages.includes('finish')) {
     try { guardFinish(run, action as StageAction) } catch (error) { refuse((error as Error).message) }
+  }
+  if (stages.includes('handoff')) {
+    try { guardHandoff(db, run, action as StageAction) } catch (error) { refuse((error as Error).message) }
   }
   try { for (const stage of stages) guardPinned(run, stage, action as StageAction) } catch (error) { refuse((error as Error).message) }
   let after = run

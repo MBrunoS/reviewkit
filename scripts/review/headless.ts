@@ -18,8 +18,9 @@ import { openRepoDb, transaction, type Db } from './db'
 import { acknowledgePrCode, prCodeAcknowledged } from './pr-code-consent'
 import { getRun, reportDone, stagesOf, type Run } from './run-records'
 import { settleDelivery } from './settle'
+import { waitingLineOf } from './delivery'
 import { logTail } from './log-tail'
-import { claimDrive, HEADLESS_HEARTBEAT_MS, parkForBudget, Refused, releaseDrive, releaseHeadlessClaim, renewHeadlessLease, stageStep } from './run-lifecycle'
+import { claimDrive, handOffDrive, HEADLESS_HEARTBEAT_MS, parkForBudget, Refused, releaseDrive, releaseHeadlessClaim, renewHeadlessLease, stageStep } from './run-lifecycle'
 import type { Stage, StageRow } from './runs'
 import { nextClaim, standing } from './work'
 import { budgetRowOf, checkpoint, decisionPending, describeBudget, OPTIONAL_WORK, tokensOf, type BudgetStatus, type Measure } from './budget'
@@ -674,7 +675,7 @@ export async function runStages(db: Db, repo: number, run: Run, host: Host, laun
     return launch()
   }
   const session = run.coordinatorSession
-  const resumed = standing(run, stagesOf(db, run.key)).held.filter(({ stage }) => stage !== 'finish').map(({ stage }) => stage)
+  const resumed = standing(run, stagesOf(db, run.key)).held.filter(({ stage }) => stage !== 'finish' && stage !== 'handoff').map(({ stage }) => stage)
   const ran = new Set<Stage>()
   for (;;) {
     if (reportDone(db, run.key)) return undefined
@@ -734,7 +735,8 @@ export interface DriveResult {
 
 /**
  * Drive an interactive run to its report (#161): claim it (`claimDrive`),
- * hold its lease while `runStages` launches the agent sessions, then hand the
+ * hold its lease while `runStages` launches the agent sessions, record the
+ * hand-off done (`handOffDrive`, #185), then hand the
  * delivered review to `settleDelivery`, as a submitted report in a session
  * would be. A run its sessions stopped at the budget checkpoint, with no
  * stage running, is left waiting for the person's decision (`parkForBudget`),
@@ -776,6 +778,9 @@ export async function driveRun(db: Db, repo: number, database: string, id: strin
       }
       throw new Error(`run ${id} ended without completing the report${error ? `: ${error}` : ''}`)
     }
+    // No agent runs the hand-off: the report wrote its checks, and the person records them (#185).
+    // Here, not after runStages, so a re-drive of a run whose launcher died past the report records it too.
+    handOffDrive(db, run.key, session)
     releaseDrive(db, run.key, session)
     if (error) console.error(error)
     const settled = settleDelivery(db, repo, id)
@@ -826,7 +831,11 @@ export async function drive({ positionals, values }: Args): Promise<void> {
       const then = result.status === 'budget'
         ? `Raise it with \`reviewkit budget ${id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${id} --finish\`; then \`reviewkit run drive ${id}\` runs it on. In the TUI, R asks.`
         : result.report
-      console.log(values.json ? JSON.stringify(result) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ''}`, then].join('\n'))
+      // What the delivered review still asks of the person, as closeout says it: its manual checks above all (#185).
+      // `--json` carries it as `waiting`, so a script doesn't lose it.
+      const after = result.status === 'budget' ? undefined : getRun(db, repo, id)
+      const waiting = after && waitingLineOf(db, after)
+      console.log(values.json ? JSON.stringify({ ...result, ...(waiting ? { waiting } : {}) }) : [`run ${id}: ${said}${result.reason ? ` (${result.reason})` : ''}`, then, ...(waiting ? [waiting] : [])].join('\n'))
     } catch (error) {
       if (error instanceof Refused) throw new Error(`reviewkit run drive refused: ${error.message}`)
       // The run is interrupted, not lost: the same command picks it up again.
