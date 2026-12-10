@@ -15,9 +15,11 @@ import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { acknowledgePrCode } from '../../../scripts/review/pr-code-consent'
 import { pidAlive } from '../../../scripts/review/revert-job'
 import { KILL_GRACE_MS } from '../../../scripts/review/process-group'
-import { withRevertCheck } from '../../../scripts/review/work'
+import { HANDOFF_HELD, standing, withRevertCheck } from '../../../scripts/review/work'
+import { waitingLineOf } from '../../../scripts/review/delivery'
+import { closeoutLeft, guardHandoff, leftUndone } from '../../../scripts/review/finish-refusal'
 import { getRun, launched, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
-import { BUDGET_WAIT, claimDrive, Refused, releaseDrive, releaseHeadlessClaim, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
+import { BUDGET_WAIT, claimDrive, handOffDrive, Refused, releaseDrive, releaseHeadlessClaim, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 import { checkpoint, continueBudget, finishBudget, type Measure } from '../../../scripts/review/budget'
 
 let dir: string
@@ -427,7 +429,7 @@ describe('run drive (#161)', () => {
   }
   const state = (run: Run, stage: Stage) => stagesOf(db, run.key).find((row) => row.stage === stage)!
 
-  it('claims a run nobody works on: the launcher holds it, the host drives it, and execute and hand-off are skipped', () => {
+  it('claims a run nobody works on: the launcher holds it, the host drives it, execute is skipped and the hand-off left to it', () => {
     const run = setUp()
     expect(launched(run)).toBe(false)
     const claimed = claimDrive(db, repo, run.id, 'codex', 'drive-1')
@@ -436,10 +438,100 @@ describe('run drive (#161)', () => {
     expect(claimed.config).toMatchObject({ driver: 'codex', host: 'codex' })
     // A run set up for one host and driven with another follows the driver (the verifier and explainers read config.host).
     expect(launched(claimed)).toBe(true)
-    for (const stage of ['execute', 'handoff'] as const) {
-      expect(state(run, stage)).toMatchObject({ state: 'skipped', reason: 'a review ReviewKit runs does not run PR code yet' })
-    }
+    expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'a review ReviewKit runs does not run PR code yet' })
+    // The launcher records the hand-off after the report (#185): no session claims it.
+    expect(state(run, 'handoff')).toMatchObject({ state: 'pending' })
     expect(() => claimDrive(db, repo, run.id, 'codex', 'drive-2')).toThrow(/a launcher already drives run/)
+  })
+
+  it("holds a driven run's hand-off from its sessions once the report is done, and records it only under its own claim after the report (#185)", () => {
+    const run = claimDrive(db, repo, setUp().id, 'claude', 'd')
+    expect(() => handOffDrive(db, run.key, 'd')).toThrow(/ended without completing the report/)
+    // Before the report, the plan's trivial claim may skip it; nothing may begin it.
+    expect(() => guardHandoff(db, getRun(db, repo, run.id)!, 'skip')).not.toThrow()
+    expect(() => guardHandoff(db, getRun(db, repo, run.id)!, 'begin')).toThrow(/its launcher records the hand-off once the report is done/)
+    for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
+      stageStep(db, run.key, 'begin', stage, undefined, { session: 'd' })
+      stageStep(db, run.key, 'done', stage, undefined, { session: 'd' })
+    }
+    const where = standing(getRun(db, repo, run.id)!, stagesOf(db, run.key))
+    expect(where.claimable).toEqual([])
+    expect(where.held).toEqual(expect.arrayContaining([{ stage: 'handoff', reason: HANDOFF_HELD }]))
+    // A run nobody drives still hands its hand-off out.
+    expect(standing({ state: 'active', mode: 'interactive' }, stagesOf(db, run.key)).claimable).toEqual(['handoff'])
+    // The same rule for `stage`, in a session or not: after the report not even a skip.
+    for (const action of ['begin', 'done', 'fail', 'skip'] as const) {
+      expect(() => guardHandoff(db, getRun(db, repo, run.id)!, action)).toThrow(/its launcher records the hand-off once the report is done/)
+    }
+    // The person's own review, never driven, is unaffected.
+    const own = setUp({ head: 'h-own' })
+    expect(() => guardHandoff(db, own, 'begin')).not.toThrow()
+    expect(() => handOffDrive(db, run.key, 'other')).toThrow(/lost its launcher's claim/)
+    expect(state(run, 'handoff').state).toBe('pending')
+    handOffDrive(db, run.key, 'd')
+    expect(state(run, 'handoff')).toMatchObject({ state: 'done', reason: null })
+    expect(state(run, 'handoff').startedAt).toBeTruthy()
+    // An instant at the report's end.
+    expect(state(run, 'handoff').startedAt).toBe(state(run, 'report').endedAt)
+    expect(state(run, 'handoff').endedAt).toBe(state(run, 'report').endedAt)
+    // Again: nothing changes.
+    const ended = state(run, 'handoff').endedAt
+    handOffDrive(db, run.key, 'd')
+    expect(state(run, 'handoff').endedAt).toBe(ended)
+  })
+
+  /** A driven run claimed by `session` with its report done at `reportAt`. */
+  const reportedAt = (session: string, reportAt: string, head = 'h') => {
+    const run = claimDrive(db, repo, setUp({ head }).id, 'claude', session)
+    for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
+      stageStep(db, run.key, 'begin', stage, undefined, { session })
+      stageStep(db, run.key, 'done', stage, undefined, { session })
+    }
+    db.prepare('UPDATE stages SET started_at = ?, ended_at = ? WHERE run = ?').run(reportAt, reportAt, run.key)
+    db.prepare('UPDATE runs SET created_at = ? WHERE key = ?').run(reportAt, run.key)
+    return run
+  }
+
+  it("stamps a late re-drive's hand-off at the report's end: the delivery and the last activity stay there (#185)", async () => {
+    const monday = '2026-12-07T10:00:00.000Z'
+    const run = reportedAt('d', monday)
+    // The launcher was killed after the report; R three days later.
+    db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, run.key)
+    expect(await driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, {
+      launch: async () => { throw new Error('a done report needs no session') },
+    })).toMatchObject({ status: 'waiting' })
+    expect(state(run, 'handoff')).toMatchObject({ state: 'done', startedAt: monday, endedAt: monday })
+    expect(db.prepare("SELECT started_at, ended_at FROM run_timings WHERE run = ? AND name = 'stage' AND stage = 'handoff'").all(run.key))
+      .toEqual([{ started_at: monday, ended_at: monday }])
+    const { lastActivityAt } = await import('../../../scripts/review/run-records')
+    // Only the delivered run's wait, which starts now, is later than the report.
+    db.prepare('UPDATE runs SET waiting_since = NULL WHERE key = ?').run(run.key)
+    expect(lastActivityAt(db, run.key)).toBe(monday)
+  })
+
+  it('records a hand-off that failed, and nothing for a run cancelled between its report and the hand-off (#185)', async () => {
+    const failed = reportedAt('d', '2026-12-07T10:00:00.000Z')
+    stageStep(db, failed.key, 'begin', 'handoff', undefined, { session: 'd' })
+    stageStep(db, failed.key, 'fail', 'handoff', 'an older agent hand-off failed', { session: 'd' })
+    handOffDrive(db, failed.key, 'd')
+    expect(state(failed, 'handoff')).toMatchObject({ state: 'done', reason: null, endedAt: '2026-12-07T10:00:00.000Z' })
+
+    const { cancelRun } = await import('../../../scripts/review/run-lifecycle')
+    const cancelled = reportedAt('e', '2026-12-07T10:00:00.000Z', 'h2')
+    cancelRun(db, cancelled.key)
+    expect(() => handOffDrive(db, cancelled.key, 'e')).toThrow(/lost its launcher's claim/)
+    expect(state(cancelled, 'handoff').state).toBe('pending')
+    expect(getRun(db, repo, cancelled.id)!.state).toBe('abandoned')
+  })
+
+  it('leaves a hand-off the plan or settings skipped as it is', () => {
+    const run = claimDrive(db, repo, setUp({ skip: { nearby: 'off in settings', handoff: 'turned off in your reviewkit settings' } }).id, 'claude', 'd')
+    for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
+      stageStep(db, run.key, 'begin', stage, undefined, { session: 'd' })
+      stageStep(db, run.key, 'done', stage, undefined, { session: 'd' })
+    }
+    handOffDrive(db, run.key, 'd')
+    expect(state(run, 'handoff')).toMatchObject({ state: 'skipped', reason: 'turned off in your reviewkit settings' })
   })
 
   it('refuses a headless draft, a run with its report, an unconfirmed estimate without --confirm, and a run nobody can drive', () => {
@@ -531,6 +623,35 @@ describe('run drive (#161)', () => {
     // a final review, so the delivered run waits for the person, saying why.
     expect(result).toMatchObject({ status: 'waiting', reason: expect.stringMatching(/^the final report does not render/) })
     expect(after.state).toBe('active')
+    // The launcher recorded the hand-off (#185): delivered, with nothing left undone and no check waiting.
+    expect(state(run, 'handoff')).toMatchObject({ state: 'done' })
+    expect(closeoutLeft(db, after)).toBe(true)
+    expect(leftUndone(db, after)).toBeUndefined()
+    expect(waitingLineOf(db, after)).toBeUndefined()
+  })
+
+  it('records the hand-off done with manual checks pending, and says they wait for the person as closeout does (#185)', async () => {
+    const run = setUp()
+    const check = {
+      id: 'M1', title: 'Offline retry', risk: 'H', kind: 'web', startingState: 'Signed in.', steps: ['Save offline'], expected: 'One task.',
+      breakCondition: { notApplicable: 'No other path.' },
+    }
+    writeFileSync(join(run.root, run.workspace, 'report-prose.json'), JSON.stringify({ trivial: 'Trivial.', manualChecks: [check] }))
+    const result = await driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, {
+      launch: async (driven, _signal, stages) => {
+        for (const stage of stages ?? []) {
+          stageStep(db, run.key, 'begin', stage, undefined, { session: driven.coordinatorSession })
+          if (stage === 'audit') writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\nnone\n')
+          stageStep(db, run.key, 'done', stage, undefined, { session: driven.coordinatorSession })
+        }
+        return undefined
+      },
+    })
+    expect(result.status).toBe('waiting')
+    expect(state(run, 'handoff')).toMatchObject({ state: 'done' })
+    const after = getRun(db, repo, run.id)!
+    expect(leftUndone(db, after)).toBeUndefined()
+    expect(waitingLineOf(db, after)).toBe(`Waiting for you: 1 manual check (M1). \`reviewkit manual ${run.id}\` does it; the run doesn't wait for them.`)
   })
 
   it('settles a report an earlier drive completed but never released, whether its lease ran out or it was interrupted', async () => {
@@ -548,9 +669,13 @@ describe('run drive (#161)', () => {
     const expired = setUp()
     reported('d')(claimDrive(db, repo, expired.id, 'claude', 'd'))
     db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, expired.key)
+    expect(state(expired, 'handoff').state).toBe('pending')
     expect(await drive(expired)).toMatchObject({ run: expired.id, status: 'waiting' })
     expect(getRun(db, repo, expired.id)).toMatchObject({ state: 'active', mode: 'interactive' })
     expect(getRun(db, repo, expired.id)!.headlessLeaseUntil).toBeUndefined()
+    // It skipped runStages, and still recorded the hand-off (#185).
+    expect(state(expired, 'handoff').state).toBe('done')
+    expect(closeoutLeft(db, getRun(db, repo, expired.id)!)).toBe(true)
 
     // It lost its claim after the report, and interrupted the run on its way out.
     const interrupted = setUp({ head: 'h2' })
@@ -559,6 +684,17 @@ describe('run drive (#161)', () => {
     expect(getRun(db, repo, interrupted.id)!.state).toBe('interrupted')
     expect(await drive(interrupted)).toMatchObject({ run: interrupted.id, status: 'waiting' })
     expect(getRun(db, repo, interrupted.id)!.headlessLeaseUntil).toBeUndefined()
+    expect(state(interrupted, 'handoff').state).toBe('done')
+
+    // It died after recording the hand-off, before letting go: the re-drive neither fails nor records it again.
+    const handedOff = setUp({ head: 'h4' })
+    reported('g')(claimDrive(db, repo, handedOff.id, 'claude', 'g'))
+    handOffDrive(db, handedOff.key, 'g')
+    const first = state(handedOff, 'handoff')
+    db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, handedOff.key)
+    expect(await drive(handedOff)).toMatchObject({ run: handedOff.id, status: 'waiting' })
+    expect(state(handedOff, 'handoff')).toEqual(first)
+    expect(db.prepare("SELECT COUNT(*) AS n FROM run_timings WHERE run = ? AND stage = 'handoff'").get(handedOff.key)).toEqual({ n: 1 })
 
     // A report nobody drove is the person's to finish.
     const own = setUp({ head: 'h3' })

@@ -67,6 +67,7 @@ describe('run-lifecycle.ts', () => {
       'claimDrive', // `run drive` claims an interactive run for ReviewKit's launcher (#161)
       'claimPrCleanup', // cleanup holds a PR off new runs, abandoning a dead installer's reservation
       'clearBudgetWait', // the person answered a driven run's budget checkpoint (#161)
+      'handOffDrive', // `run drive` records the hand-off done after the report, with no agent (#185)
       'interruptStages', // running stages fail: their workers are gone
       'markDeliveredWaiting', // a delivered run waits for the reviewer's closeout
       'parkForBudget', // `run drive` leaves a run at its spent budget, waiting for the person (#161)

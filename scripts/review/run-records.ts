@@ -302,6 +302,16 @@ export function lastActivityAt(db: Db, key: number): string {
  */
 export const launched = (run: Pick<Run, 'mode' | 'config'>): boolean => run.mode === 'headless' || run.config?.driver !== undefined
 
+/**
+ * Whether the run's hand-off is its launcher's (#185): an interactive run `run drive` drives
+ * (it has a driver) gets no hand-off session; `handOffDrive` records it after the report.
+ * The person's own review, never driven, is unaffected.
+ */
+export const launcherHandoff = (run: Partial<Pick<Run, 'mode' | 'config'>>): boolean => run.mode === 'interactive' && run.config?.driver !== undefined
+
+/** Why no session claims, begins, completes or fails a driven run's hand-off (#185). */
+export const HANDOFF_HELD = 'a review ReviewKit runs has no hand-off session: its launcher records the hand-off once the report is done'
+
 export const leaseExpired = (run: Pick<Run, 'headlessLeaseUntil'>) => run.headlessLeaseUntil !== undefined && run.headlessLeaseUntil <= Date.now()
 
 export const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')

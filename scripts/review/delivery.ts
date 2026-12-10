@@ -114,17 +114,20 @@ function withRecordedOf(id: string, review: Review): Review {
  */
 export function waitingLine(id: string): string | undefined {
   const { db, run } = openRun(id)
-  try {
-    const tasks = openTasks(db, run)
-    const text = tasksText(tasks)
-    const how = [
-      ...(tasks.checks.length ? [`\`reviewkit manual ${id}\``] : []),
-      ...(tasks.drafts.length ? [`\`reviewkit issue ${id}\``] : []),
-      ...(tasks.post ? [`\`reviewkit post ${id}\``] : []),
-    ]
-    if (!text) return undefined
-    return `Waiting for you: ${text}. ${how.join(', ')} ${how.length === 1 ? 'does it' : 'do them'}; the run doesn't wait for them.`
-  } finally { db.close() }
+  try { return waitingLineOf(db, run) } finally { db.close() }
+}
+
+/** `waitingLine` on an open database: `run drive` prints it after its result (#185). */
+export function waitingLineOf(db: Db, run: Run): string | undefined {
+  const tasks = openTasks(db, run)
+  const text = tasksText(tasks)
+  const how = [
+    ...(tasks.checks.length ? [`\`reviewkit manual ${run.id}\``] : []),
+    ...(tasks.drafts.length ? [`\`reviewkit issue ${run.id}\``] : []),
+    ...(tasks.post ? [`\`reviewkit post ${run.id}\``] : []),
+  ]
+  if (!text) return undefined
+  return `Waiting for you: ${text}. ${how.join(', ')} ${how.length === 1 ? 'does it' : 'do them'}; the run doesn't wait for them.`
 }
 
 /** The line closeout, `run finish` and a headless review end with: how to hand the run to your own agent (#158). */

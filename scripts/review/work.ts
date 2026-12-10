@@ -47,7 +47,7 @@ import { isStage, nextStages, pinnedStages, refusal, type Stage, type StageRow }
 import { completeStage, guardPinned, runDetails } from './stage'
 import { buildSpec, NEEDS_DEEP_FILES, executeOnDemand, explainBeforePlan, nearbyNotNeeded, runsInSubagent, specContext, type SpecContext } from './stage-spec'
 import { transaction, type Db } from './db'
-import { getRun, launched, stagesOf, type Run } from './run-records'
+import { getRun, HANDOFF_HELD, launched, launcherHandoff, stagesOf, type Run } from './run-records'
 import { assertCoordinator, coordinatorWait, checkStep, Refused, stageStep } from './run-lifecycle'
 import type { Host } from './settings'
 import { knownModel } from './verification'
@@ -120,15 +120,20 @@ const quote = (path: string) => JSON.stringify(path)
 /** Why work never hands out finish (#158): no session closes a run out. */
 export const FINISH_HELD = 'finish is not a session\'s stage: delivery finishes the run, or `reviewkit run finish <run>` does'
 
+/** Why work never hands out a driven run's hand-off (#185): no agent runs it. */
+export { HANDOFF_HELD }
+
 /**
  * Where a run stands for claiming, from its stages. Pure. `claimable` are the
- * pending stages a plain claim takes; finish and failed stages are `held`.
+ * pending stages a plain claim takes; finish, a driven run's hand-off and
+ * failed stages are `held`.
  */
-export function standing(run: Pick<Run, 'state'>, stages: StageRow[]): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
+export function standing(run: Pick<Run, 'state'> & Partial<Pick<Run, 'mode' | 'config'>>, stages: StageRow[]): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
   const next = nextStages(run.state, stages)
   const row = (stage: Stage) => stages.find((s) => s.stage === stage)!
   const held: Held[] = next.ready.flatMap((stage): Held[] =>
     stage === 'finish' ? [{ stage, reason: FINISH_HELD }]
+      : stage === 'handoff' && launcherHandoff(run) ? [{ stage, reason: HANDOFF_HELD }]
       : row(stage).state === 'failed' ? [{ stage, reason: `failed: ${row(stage).reason ?? 'no reason recorded'}. Claim it by name once the blocker is resolved` }]
       : [])
   const claimable = next.ready.filter((stage) => !held.some((h) => h.stage === stage))
@@ -248,6 +253,7 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
     let spec: ReturnType<typeof buildSpec>
     try {
       if (stage === 'finish') throw new Refused(FINISH_HELD)
+      if (stage === 'handoff' && launcherHandoff(run)) throw new Refused(HANDOFF_HELD)
       spec = prepare(db, repo, run, stage, host, false, ctx)
     } catch (error) {
       skip(stage, error)
@@ -304,7 +310,9 @@ function selectStage(db: Db, repo: number, id: string, { host, session, wanted, 
       return {
         result: {
           ...base, status,
-          message: status === 'running' ? `wait for ${where.running.join(', ')}` : status === 'held' ? 'every ready stage needs claiming by name: see held' : 'every stage is settled',
+          message: status === 'running' ? `wait for ${where.running.join(', ')}`
+            : status === 'held' && where.held.some((h) => h.reason === HANDOFF_HELD) ? `${HANDOFF_HELD}; nothing is left for a session`
+            : status === 'held' ? 'every ready stage needs claiming by name: see held' : 'every stage is settled',
         },
       }
     }
