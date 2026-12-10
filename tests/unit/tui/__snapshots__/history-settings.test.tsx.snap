@@ -51,7 +51,7 @@ exports[`history at 60×20 > lists the runs still going, then the finished revie
   Keys: History
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
     ↑ / ↓, j / k  move
-    enter, space  open the review: its findings, else the…
+    enter, space  open the review: its summary, else the …
     c             copy the selected review: what it revie…
     C             copy the list of reviews, as filtered
     /             filter the rows; enter keeps it, esc cl…
@@ -186,7 +186,7 @@ exports[`history at 100×30 > lists the runs still going, then the finished revi
   ⌂ │  Keys: History
   ▤ │  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ▌ ↺ │    ↑ / ↓, j / k   move
-  ∑ │    enter, space   open the review: its findings, else the stages of the run still going
+  ∑ │    enter, space   open the review: its summary, else the stages of the run still going
   ⚙ │    c              copy the selected review: what it reviewed, where it stands, and its runs
     │    C              copy the list of reviews, as filtered
     │    /              filter the rows; enter keeps it, esc clears it
