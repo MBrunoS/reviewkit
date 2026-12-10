@@ -5,7 +5,7 @@ import { render } from 'ink-testing-library'
 import stringWidth from 'string-width'
 import { App, type Size } from '../../../scripts/tui/app'
 import { hardWrap } from '../../../scripts/tui/screens/ReportBrowser'
-import { codeReview, fixtureSource, hostileReview, INJECTED, paneText, qaReview, type FixtureRun } from './fixtures'
+import { codeReview, fixtureSource, flat, hostileReview, INJECTED, paneText, qaReview, type FixtureRun } from './fixtures'
 
 const SIZES: Size[] = [{ columns: 100, rows: 30 }, { columns: 60, rows: 20 }]
 const KEY = { enter: '\r', down: '\u001B[B', up: '\u001B[A', tab: '\t', escape: '\u001B' }
@@ -14,8 +14,8 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 /** Mark as filed elsewhere has no key of its own: ctrl-p, its name, enter. */
 const MARK_FILED = ['\u0010', ...'mark as'.split(''), KEY.enter]
 
-function open(review: ReturnType<typeof codeReview>, size: Size) {
-  const { source, decisions, checked, previewed, sent } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }])
+function open(review: ReturnType<typeof codeReview>, size: Size, { summary = false } = {}) {
+  const { source, decisions, checked, previewed, sent } = fixtureSource([{ id: '7-1', review }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], { summary })
   const app = render(<App source={source} initial={{ pr: 7 }} size={size} />)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
@@ -422,12 +422,13 @@ describe('the editor key', () => {
 
 describe('review text in the terminal', () => {
   it('draws escape sequences in review text as nothing: no links, clipboard, colour, hidden text or clears', async () => {
-    const { source } = fixtureSource([{ id: '7-1', review: hostileReview() }])
+    const { source } = fixtureSource([{ id: '7-1', review: hostileReview() }], { summary: true })
     vi.spyOn(source, 'decide').mockRejectedValue(new Error('refused \u001B]52;c;ZXZpbA==\u0007 here'))
     const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
     await settle()
     const frames: string[] = [app.lastFrame() ?? '']
-    for (const key of [KEY.enter, 'd', 'n', KEY.enter, '2', KEY.enter]) {
+    // Summary first (its change selected, so its place and explanation are drawn), then Findings (dismiss), then the reading guide.
+    for (const key of ['j', 'j', '2', KEY.enter, 'd', 'n', KEY.enter, '3', KEY.enter]) {
       app.stdin.write(key)
       await settle()
       frames.push(app.lastFrame() ?? '')
@@ -435,7 +436,7 @@ describe('review text in the terminal', () => {
     for (const frame of frames) expect(frame).not.toMatch(INJECTED)
     const all = frames.map((frame) => stripVTControlCharacters(frame)).join('\n')
     // The text around the escapes still shows.
-    for (const text of ['Tenant', 'click here', 'red', 'hidden', 'zerowidthbidiisobommark', 'Fix', 'Guide', 'refused  here']) expect(all).toContain(text)
+    for (const text of ['Tenant', 'click here', 'red', 'hidden', 'zerowidthbidiisobommark', 'Fix', 'Guide', 'Summary', 'Change', 'Because', 'refused  here']) expect(all).toContain(text)
     app.unmount()
   })
 })
@@ -719,6 +720,99 @@ describe('a reload under the cursor', () => {
     expect(chosen(frame())).toContain('A retry can save twice')
     // Moving goes on from the row drawn selected.
     expect(chosen(await press(KEY.down))).toContain('Timeout error is swallowed')
+    app.unmount()
+  })
+})
+
+describe('the Summary tab', () => {
+  const longBullet = 'Retries a timed-out save once with the same idempotency key, so a slow network never leaves the person with two copies of the same task or a task that silently vanished.'
+  const withSummary = (size: Size, review = codeReview()) => open(review, size, { summary: true })
+
+  it('is the first tab, where a review opens: what the PR does, then how it is built, and the findings one tab on', async () => {
+    const { app, frame, press } = withSummary(SIZES[0])
+    await settle()
+    const first = frame()
+    fits(first, SIZES[0])
+    expect(first).toMatch(/Summary {3}Findings 5 {3}Reading guide 8 {3}Runs 1 {3}Stages/)
+    expect(first).toContain('What this PR does')
+    expect(first).toContain('Save tasks with retry handling.')
+    expect(first).toContain('A timed-out save is retried once with the same idempotency key.')
+    expect(first).toContain('How it\'s built')
+    expect(first).toContain('Retry saving')
+    expect(first).not.toContain('Blockers')
+    // The findings are one tab on, with their own keys.
+    expect(await press('l')).toContain('Blockers')
+    expect(await press('h')).toContain('What this PR does')
+    app.unmount()
+  })
+
+  it('shows where a change is and what explains it under the list, and opens its place in the editor', async () => {
+    const { app, press } = withSummary(SIZES[0])
+    await settle()
+    // The two bullets, then the change.
+    const change = await press('j', 'j')
+    expect(paneText(change)).toContain('src/task.ts:12')
+    expect(paneText(change)).toContain('Explained by')
+    expect(paneText(change)).toContain('Intent: recover from timeouts')
+    // The bullets have nothing more to say: they are shown whole.
+    const bullet = await press('k')
+    expect(paneText(bullet)).toContain('Nothing more to show for this row.')
+    app.unmount()
+  })
+
+  it('wraps a long bullet whole, never cutting it, and keeps every row inside the terminal', async () => {
+    const review = codeReview()
+    review.summary = [longBullet, 'Short one.']
+    for (const size of SIZES) {
+      const { app, frame } = withSummary(size, review)
+      await settle()
+      const shown = frame()
+      fits(shown, size)
+      // Whole: every word is on screen, even where it wrapped.
+      const text = flat(paneText(shown))
+      expect(text).toContain('so a slow network never leaves the person with two copies of the same task or a task that silently vanished.')
+      expect(text).toContain('Short one.')
+      expect(shown).toMatchSnapshot(`summary ${size.columns}x${size.rows}`)
+      app.unmount()
+    }
+  })
+
+  it('copies the whole tab with C as Markdown, bullets and changes with their place', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }], { summary: true })
+    const copied: { text: string; name: string }[] = []
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} copy={(text, name) => { copied.push({ text, name }); return { program: 'xclip' } }} />)
+    await settle()
+    app.stdin.write('C')
+    await settle()
+    expect(copied).toHaveLength(1)
+    expect(copied[0].name).toBe('reviewkit-pr-7-summary.md')
+    expect(copied[0].text).toContain('### What this PR does')
+    expect(copied[0].text).toContain('- **Save tasks with retry handling.**')
+    expect(copied[0].text).toContain('### How it\'s built')
+    expect(copied[0].text).toMatch(/- \*\*Retry saving\*\*\n {2}- Where: src\/task\.ts:12\n {2}- Explained by: Intent: recover from timeouts/)
+    app.unmount()
+  })
+
+  it('is the first tab of a QA run too, ahead of the hand-off, and a review without a summary has no such tab', async () => {
+    const qa = withSummary(SIZES[0], qaReview())
+    await settle()
+    expect(qa.frame()).toMatch(/Summary {3}Hand-off/)
+    expect(qa.frame()).toContain('What the change should do')
+    expect(qa.frame()).toContain('Saving a task retries once after a timeout.')
+    qa.app.unmount()
+    const bare = open(codeReview(), SIZES[0])
+    await settle()
+    expect(bare.frame()).not.toContain('Summary')
+    expect(bare.frame()).toMatch(/Findings 5 {3}Reading guide 8/)
+    bare.app.unmount()
+  })
+
+  it('filters its rows with /', async () => {
+    const { app, press } = withSummary(SIZES[0])
+    await settle()
+    const filtered = await press('/', 'i', 'd', 'e', 'm', KEY.enter)
+    expect(filtered).toContain('A timed-out save is retried once')
+    expect(filtered).not.toContain('Save tasks with retry handling.')
     app.unmount()
   })
 })

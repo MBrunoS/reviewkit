@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { codeReview, hostileReview, INJECTED } from './fixtures'
+import { codeReview, hostileReview, INJECTED, withoutSummary } from './fixtures'
 import { helpText } from '../../../scripts/review/cli'
 import { makeRepo, seedActive, seedRun } from './seed'
 import { prCodeAcknowledged } from '../../../scripts/review/pr-code-consent'
@@ -32,7 +32,7 @@ beforeEach(() => {
   root = makeRepo(join(dir, 'repo'))
   // A clean environment: no colour overrides inherited from the test runner.
   env = { PATH: process.env.PATH, HOME: dir, TERM: 'xterm-256color', REVIEWKIT_STATE_DB: join(dir, 'state.db'), REVIEWKIT_CONFIG_DIR: join(dir, 'config'), TMPDIR: dir }
-  seedRun(env.REVIEWKIT_STATE_DB!, root, codeReview())
+  seedRun(env.REVIEWKIT_STATE_DB!, root, withoutSummary(codeReview()))
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -93,7 +93,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
   })
 
   it('sends no escape sequence from review text to the terminal', () => {
-    seedRun(env.REVIEWKIT_STATE_DB!, root, hostileReview(), { head: 'h2' })
+    seedRun(env.REVIEWKIT_STATE_DB!, root, withoutSummary(hostileReview()), { head: 'h2' })
     for (const extra of [{}, { NO_COLOR: '1' }]) {
       const result = drive(['ui'], [
         { wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: '3' }, { wait: 'Tenant' }, { sleep: 0.2 }, { send: '\r' }, { sleep: 0.3 }, { send: '2' }, { wait: 'Guide' }, { sleep: 0.1 }, { send: 'q' },
@@ -132,7 +132,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
   })
 
   it('gives the editor line 1 for a line that is not a number, so vi runs no command from it', () => {
-    const review = codeReview()
+    const review = withoutSummary(codeReview())
     // The database copy isn't schema-checked when read; the editor must not trust its line.
     Object.assign(review.findings[0], { path: 'src/task.ts', startLine: '1|!touch PWNED' })
     seedRun(env.REVIEWKIT_STATE_DB!, root, review, { head: 'h2' })
@@ -242,7 +242,8 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       // Home starts on its first entry; 3 opens the newest finished review.
       { wait: 'Follow the running review' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Home' }, { send: '\u001B' },
       { wait: 'Follow the running review' }, { sleep: 0.1 }, { send: '3' },
-      // The report. Dismiss its finding, as `finding dismiss` does.
+      // The report opens on its Summary, the first tab; the findings are one tab on. Dismiss its finding, as `finding dismiss` does.
+      { wait: 'What this PR does' }, { wait: 'Retries a failed save once' }, { sleep: 0.1 }, { send: 'l' },
       { wait: 'A retry can save the task twice' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Review' }, { send: '\u001B' },
       { wait: 'Ask before approving' }, { send: 'd' }, { wait: 'Why dismiss it?' }, { send: 'n' }, { wait: 'Why' }, { send: 'dup' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'dismissed' },
       // History: both runs, the one still going first.

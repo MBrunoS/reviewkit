@@ -10,7 +10,7 @@ import { saveReviewRecord, type Run } from '../../../scripts/review/run-records'
 import { stageStep } from '../../../scripts/review/run-lifecycle'
 import { App } from '../../../scripts/tui/app'
 import { openSource } from '../../../scripts/tui/source'
-import { codeReview } from './fixtures'
+import { codeReview, withoutSummary } from './fixtures'
 import { makeRepo, seedActive, seedRun, step } from './seed'
 
 let dir: string
@@ -44,7 +44,7 @@ function finishActive(run: Run) {
     stageStep(db, run.key, 'done', 'report')
     stageStep(db, run.key, 'skip', 'handoff', 'off')
     stageStep(db, run.key, 'begin', 'finish')
-    const review = codeReview()
+    const review = withoutSummary(codeReview())
     saveReviewRecord(db, run.key, { review: { ...review, reviewId: run.id, title: 'Rename routes', subject: { ...review.subject, pullRequest: run.pr } } })
     stageStep(db, run.key, 'done', 'finish')
   } finally {
@@ -54,7 +54,7 @@ function finishActive(run: Run) {
 
 describe('two reviews at once', () => {
   it('shows the review of the run that finished, not the one open before it', async () => {
-    seedRun(dbFile, root, codeReview(), { pr: 7 })
+    seedRun(dbFile, root, withoutSummary(codeReview()), { pr: 7 })
     const going = seedActive(dbFile, root, { pr: 8 })
     const source = openSource(root)
     const app = render(<App source={source} initial={{ pr: 7 }} size={{ columns: 120, rows: 34 }} pollMs={20} measureMs={20} />)
@@ -82,7 +82,7 @@ describe('two reviews at once', () => {
   })
 
   it('shows the review of the run that finished after following it, reading a finished one, then following it again', async () => {
-    seedRun(dbFile, root, codeReview(), { pr: 7 })
+    seedRun(dbFile, root, withoutSummary(codeReview()), { pr: 7 })
     const going = seedActive(dbFile, root, { pr: 8 })
     const source = openSource(root)
     const app = render(<App source={source} initial={{ pr: 8, run: going.id }} size={{ columns: 120, rows: 34 }} pollMs={20} measureMs={20} />)

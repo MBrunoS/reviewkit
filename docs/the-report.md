@@ -89,7 +89,7 @@ Definitions: `skills/review-pr/categories.md`. Examples: `skills/review-pr/findi
 
 ## The review in a terminal
 
-`reviewkit ui [<run|pr>]`, or plain `reviewkit`, shows the review full screen: verdict, findings by category, reading guide and, for QA, the hand-off. Keys file or dismiss findings; `c`/`C` copy one or all as Markdown. See [tui.md](tui.md). To use a review elsewhere, read, `render` or `export` its `review.json` ([stats-export.md](stats-export.md#the-integration-surface)).
+`reviewkit ui [<run|pr>]`, or plain `reviewkit`, shows the review full screen: verdict, summary (what the PR does and how it's built), findings by category, reading guide and, for QA, the hand-off. Keys file or dismiss findings; `c`/`C` copy one or all as Markdown. See [tui.md](tui.md). To use a review elsewhere, read, `render` or `export` its `review.json` ([stats-export.md](stats-export.md#the-integration-surface)).
 
 ## What a review costs
 

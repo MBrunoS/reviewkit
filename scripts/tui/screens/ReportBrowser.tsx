@@ -32,7 +32,7 @@ import { ACCENT, C, MUTED, riskTone, TONE } from '../theme'
 import { useRunCommands } from '../run-commands'
 import { runLevelText, shortRun } from '../history'
 import { detailRows, itemMarkdown, layout, sectionsMarkdown, type Section } from '../components/List'
-import { guideSections, handoffSections, mergedId, mergedMark, mergedSections, runSections } from '../components/tabs'
+import { guideSections, handoffSections, mergedId, mergedMark, mergedSections, runSections, summarySections } from '../components/tabs'
 import { Viewport, type Row } from '../components/Viewport'
 import { HELP, KeyHelp } from '../components/Help'
 import { Badge, badgeWidth, Pane, PANE_X, PANE_Y, type Tab } from '../components/Pane'
@@ -160,11 +160,12 @@ export function previewTitle(preview: SendPreview): string {
 /** The body's rows from which the selected row's details get a pane under the list. */
 export const DETAIL_FROM = 22
 
-/** A finished run's report tabs: the findings, the reading guide, and a QA run's hand-off or a code review's manual checks. */
+/** A finished run's report tabs: what it says the change does, the findings, the reading guide, and a QA run's hand-off or a code review's manual checks. */
 export function tabsOf(review: Review | undefined): string[] {
   if (!review) return ['Report']
-  if (layoutOf(review) === 'cases') return ['Hand-off', 'Reading guide']
-  return ['Findings', 'Reading guide', ...(review.manualChecks?.length ? ['Manual checks'] : [])]
+  const summary = review.summary?.length || review.changes?.length ? ['Summary'] : []
+  if (layoutOf(review) === 'cases') return [...summary, 'Hand-off', 'Reading guide']
+  return [...summary, 'Findings', 'Reading guide', ...(review.manualChecks?.length ? ['Manual checks'] : [])]
 }
 
 export const RUNS = 'Runs'
@@ -178,7 +179,8 @@ export const STAGES = 'Stages'
 export function targetTabs(target: OpenedTarget): string[] {
   const reviewed = target.runs.some((run) => run.codeFindings && run.state === 'finished')
   const report = target.latest ? tabsOf(target.latest.review).filter((tab) => tab !== 'Findings') : []
-  return [...(reviewed ? ['Findings'] : []), ...report, RUNS, STAGES]
+  // The summary reads first, then the findings merged across runs, then the rest of the newest report.
+  return [...report.filter((tab) => tab === 'Summary'), ...(reviewed ? ['Findings'] : []), ...report.filter((tab) => tab !== 'Summary'), RUNS, STAGES]
 }
 
 export function countOf(tab: string, target: OpenedTarget): number | undefined {
@@ -197,6 +199,7 @@ function sectionsOf(tab: string, target: OpenedTarget, width: number, stagesRun:
   if (tab === 'Findings') return mergedSections(target.findings, width, { sources: new Set(target.findings.flatMap((f) => [f.firstRaised.id, f.lastRaised.id])).size > 1 })
   if (tab === RUNS) return runSections(target.runs, stagesRun)
   if (!review) return []
+  if (tab === 'Summary') return summarySections(review)
   if (tab === 'Reading guide') return guideSections(review)
   if (tab === 'Hand-off' || tab === 'Manual checks') return handoffSections(review)
   return []
@@ -208,6 +211,7 @@ function emptyText(tab: string, target: OpenedTarget, filter: string): string {
   if (tab === 'Findings') return 'No findings: nothing to file or dismiss.'
   if (tab === RUNS) return 'No runs.'
   if (latest && !latest.review) return `Run ${latest.run.id} kept only its Markdown report: \`reviewkit report ${latest.run.id} --show\` prints it.`
+  if (tab === 'Summary') return 'No summary for this run.'
   if (tab === 'Reading guide') return 'No reading guide for this run.'
   return 'No cases or checks to hand off.'
 }
@@ -611,7 +615,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
   // The fix is a row like the others, in green.
   const all = split && selected ? selected.details() : []
   const details = split && selected ? detailRows(selected.id, all, detailInner, 0) : []
-  const detailShown: Row[] = details.length ? details : [{ key: 'none', node: <Text color={MUTED}>{rows.length ? 'Select a row to see its details.' : ''}</Text> }]
+  const detailShown: Row[] = details.length ? details : [{ key: 'none', node: <Text color={MUTED}>{selected ? 'Nothing more to show for this row.' : rows.length ? 'Select a row to see its details.' : ''}</Text> }]
   const detailRoom = Math.max(1, detailHeight - PANE_Y)
   const maxTop = Math.max(0, detailShown.length - detailRoom)
   const top = Math.min(detailTop, maxTop)

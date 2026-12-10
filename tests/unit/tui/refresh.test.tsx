@@ -11,7 +11,7 @@ import { recordDecision, reopenFindings } from '../../../scripts/review/lifecycl
 import { getRun } from '../../../scripts/review/run-records'
 import { App } from '../../../scripts/tui/app'
 import { openSource } from '../../../scripts/tui/source'
-import { codeReview } from './fixtures'
+import { codeReview, withoutSummary } from './fixtures'
 import { makeRepo, seedRun } from './seed'
 
 let dir: string
@@ -43,7 +43,7 @@ function elsewhere(change: (db: ReturnType<typeof openRepoDb>['db'], run: NonNul
 
 describe('the review, read again when the database changes', () => {
   it('shows a decision another process recorded, and its undo, without a key', async () => {
-    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, withoutSummary(codeReview()))
     const source = openSource(root)
     const app = render(<App source={source} initial={{ pr: run.pr }} size={{ columns: 100, rows: 30 }} pollMs={20} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
@@ -64,7 +64,7 @@ describe('the review, read again when the database changes', () => {
   })
 
   it('shows a change made while another screen was open, on the way back', async () => {
-    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, withoutSummary(codeReview()))
     const source = openSource(root)
     const app = render(<App source={source} initial={{ pr: run.pr }} size={{ columns: 60, rows: 30 }} pollMs={20} />)
     const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
@@ -89,7 +89,7 @@ describe('the review, read again when the database changes', () => {
   })
 
   it('reads nothing again while nothing changed', async () => {
-    seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    seedRun(process.env.REVIEWKIT_STATE_DB!, root, withoutSummary(codeReview()))
     const source = openSource(root)
     const targets = vi.spyOn(source, 'targets')
     const app = render(<App source={source} initial={{ pr: 7 }} size={{ columns: 100, rows: 30 }} pollMs={20} />)

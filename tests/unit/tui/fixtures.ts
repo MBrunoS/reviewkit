@@ -6,6 +6,12 @@ import type { Decision, MergedFinding, OpenedRun, ReviewSource, RunCommand, RunS
 const fixtures = join(__dirname, '..', '..', 'fixtures', 'reviews-v0.8')
 export const codeReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'code-review.json'), 'utf8'))
 export const qaReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'testing-final.json'), 'utf8'))
+/**
+ * A review with a summary opens on its first tab, Summary. Most of these tests are about the findings, the
+ * guide or the hand-off, and count on those tabs' places: they get the review without its summary, as a
+ * trivial change has none. The tests of the Summary tab keep it.
+ */
+export const withoutSummary = (review: Review): Review => ({ ...review, summary: [], changes: [] })
 
 /** Terminal escapes a hostile review could carry: clipboard write, a disguised hyperlink, colour, hidden text, clear screen, an 8-bit CSI, a title change. */
 export const PAYLOADS = {
@@ -24,6 +30,8 @@ const evil = Object.values(PAYLOADS).join(' ')
 export function hostileReview(): Review {
   const review = codeReview()
   review.title = `Save tasks ${evil}`
+  review.summary = [`Summary ${evil}`]
+  review.changes![0] = { ...review.changes![0], change: `Change ${evil}`, explainedBy: `Because ${evil}`, locations: [{ ...review.changes![0].locations[0], path: `src/task.ts${PAYLOADS.red}` }] }
   const [first] = review.findings
   Object.assign(first, { title: `Tenant ${evil}`, what: evil, reason: evil, fix: `Fix ${evil}`, quote: evil, evidence: { kind: 'proof', text: evil } })
   if ('path' in first) first.path = `src/api/tasks.ts${PAYLOADS.red}`
@@ -56,7 +64,10 @@ export interface FixtureRun {
  * resolved by it. `undecidable` finding ids have nowhere to record a decision.
  * `refusals` are what finishRefusal says, by run.
  */
-export function fixtureSource(runs: FixtureRun[], { undecidable = [], refusals = {} }: { undecidable?: string[]; refusals?: Record<string, string> } = {}) {
+export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals = {}, summary: keepSummary = false }: { undecidable?: string[]; refusals?: Record<string, string>; /** Keep the reviews' summaries, so they open on Summary (withoutSummary says why they are dropped). */ summary?: boolean } = {}) {
+  // The runs themselves stay the caller's (tests change a run's state after this), only their reviews are swapped.
+  const runs = given
+  if (!keepSummary) for (const run of runs) run.review = withoutSummary(run.review)
   const decisions: { id: string; findingIds: string[]; decision: Decision; reason?: string; kind?: string }[] = []
   const acted: { id: string; command: RunCommand }[] = []
   const checked: { id: string; checkId: string; status: string; note?: string }[] = []

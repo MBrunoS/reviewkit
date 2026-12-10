@@ -27,6 +27,8 @@ export interface Item {
   title: string
   /** Where `e` opens the editor. */
   location?: { path: string; line: number }
+  /** Prose the row shows whole, wrapped over as many rows as it needs, instead of `head` on one row (a summary bullet). */
+  prose?: string
 }
 
 export interface Section {
@@ -97,6 +99,31 @@ export function layout(sections: Section[], { cursor, expanded, width, filter, s
       // The first item of a section brings its heading on screen with it.
       const start = n === 0 ? rows.length - 1 : rows.length
       const filled = selected && Boolean(selectedBg)
+      if (item.prose !== undefined) {
+        // Hanging indent: the cursor and fold columns, then a bullet, then the text under itself. A row with nothing to unfold has no fold mark.
+        const folds = foldable && item.details().length > 0
+        const lead = 2 + (foldable ? 2 : 0)
+        const lines = wrap(item.prose, Math.max(1, width - lead - 2))
+        for (const [i, line] of lines.entries()) {
+          rows.push({
+            key: i ? `i:${item.id}:${i}` : `i:${item.id}`,
+            bg: filled ? selectedBg : undefined,
+            fg: filled ? C.selectedFg : undefined,
+            node: (
+              <Text>
+                {i === 0
+                  ? <><Text color={selected && !filled ? ACCENT : undefined} bold={selected}>{selected ? `${GLYPH.cursor} ` : '  '}</Text>{foldable ? <Text color={filled ? undefined : MUTED}>{folds ? (selected && expanded ? GLYPH.open : GLYPH.closed) : ' '} </Text> : null}</>
+                  : ' '.repeat(lead)}
+                <Text color={filled ? undefined : MUTED}>{i === 0 ? '• ' : '  '}</Text>{line}
+              </Text>
+            ),
+          })
+        }
+        if (selected && expanded) rows.push(...detailRows(item.id, item.details(), width))
+        items.push(item)
+        ranges.push([start, rows.length - 1])
+        continue
+      }
       rows.push({
         key: `i:${item.id}`,
         bg: filled ? selectedBg : undefined,

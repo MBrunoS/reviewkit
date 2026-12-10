@@ -37971,14 +37971,14 @@ var KEYS = [
   { keys: "\u2191 / \u2193, j / k", does: "scroll", on: ["settings"] },
   { keys: "\u2191 / \u2193, j / k", does: "select a stage: its state, times, model and why, in the pane under the stages", on: ["progress"] },
   { keys: "g / G, PgUp / PgDn", does: "first, last, half a page", on: ["report", "settings"] },
-  { keys: "enter, space", does: "open the review: its findings, else the stages of the run still going", on: ["history"] },
+  { keys: "enter, space", does: "open the review: its summary, else the stages of the run still going", on: ["history"] },
   { keys: "enter, space", does: "the selected row's details: into the pane under the list to scroll it, or in place when short", on: ["report"] },
   { keys: "\u2190 / \u2192, h / l", does: "switch tabs: the review's findings and report, Runs, and Stages; 1-9 and [ / ] too", on: ["progress"] },
   { keys: "enter, space", does: "choose", on: ["start"] },
-  { keys: "\u2190 / \u2192, h / l", does: "switch tabs: Findings, the reading guide, the hand-off, Runs and Stages; 1-9 and [ / ] too", on: ["report"] },
+  { keys: "\u2190 / \u2192, h / l", does: "switch tabs: Summary, Findings, the reading guide, the hand-off, Runs and Stages; 1-9 and [ / ] too", on: ["report"] },
   { keys: "enter, space", does: "on Runs: show the selected run's stages", on: ["report"] },
-  { keys: "c", does: "copy the selected row as Markdown: a finding, a file of the reading guide, a case or a check", on: ["report"] },
-  { keys: "C", does: "copy the whole tab as Markdown: every finding, the whole reading guide, the hand-off", on: ["report"] },
+  { keys: "c", does: "copy the selected row as Markdown: a finding, a summary point, a file of the reading guide, a case or a check", on: ["report"] },
+  { keys: "C", does: "copy the whole tab as Markdown: every finding, the summary, the whole reading guide, the hand-off", on: ["report"] },
   { keys: "c", does: "copy the selected stage: its state, times, tokens, model and why", on: ["progress"] },
   { keys: "C", does: "copy every stage, with where the run is and its tokens", on: ["progress"] },
   { keys: "c", does: "copy the selected review: what it reviewed, where it stands, and its runs", on: ["history"] },
@@ -38766,6 +38766,33 @@ function layout(sections, { cursor, expanded, width, filter, selectedBg = C.sele
       const selected = index === cursor;
       const start = n === 0 ? rows.length - 1 : rows.length;
       const filled = selected && Boolean(selectedBg);
+      if (item.prose !== void 0) {
+        const folds = foldable && item.details().length > 0;
+        const lead = 2 + (foldable ? 2 : 0);
+        const lines = wrap(item.prose, Math.max(1, width - lead - 2));
+        for (const [i, line] of lines.entries()) {
+          rows.push({
+            key: i ? `i:${item.id}:${i}` : `i:${item.id}`,
+            bg: filled ? selectedBg : void 0,
+            fg: filled ? C.selectedFg : void 0,
+            node: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { children: [
+              i === 0 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: selected && !filled ? ACCENT : void 0, bold: selected, children: selected ? `${GLYPH.cursor} ` : "  " }),
+                foldable ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { color: filled ? void 0 : MUTED, children: [
+                  folds ? selected && expanded ? GLYPH.open : GLYPH.closed : " ",
+                  " "
+                ] }) : null
+              ] }) : " ".repeat(lead),
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: filled ? void 0 : MUTED, children: i === 0 ? "\u2022 " : "  " }),
+              line
+            ] })
+          });
+        }
+        if (selected && expanded) rows.push(...detailRows(item.id, item.details(), width));
+        items.push(item);
+        ranges.push([start, rows.length - 1]);
+        continue;
+      }
       rows.push({
         key: `i:${item.id}`,
         bg: filled ? selectedBg : void 0,
@@ -38797,6 +38824,41 @@ function findingDetails(finding, mark) {
     ...findingLines(finding).map(({ label, text: text2 }) => label === "Fix" ? { label, text: text2, color: TONE.good } : label === "Evidence" ? { label, text: text2, oneLine: true } : { label, text: text2 }),
     ...verification ? [{ label: "Verified", text: `${verification.outcome}${verification.reason ? `: ${verification.reason}` : ""}` }] : [],
     ...mark ? [{ label: "Decision", text: decisionText(mark) }] : []
+  ];
+}
+var changeWhere = (point) => `${point.path}:${point.startLine}${point.endLine === point.startLine ? "" : `-${point.endLine}`}${point.revision === "base" ? " (at the base)" : ""}`;
+function summarySections(review) {
+  const label = review.presentation?.changesLabel ?? "Explained by";
+  return [
+    {
+      heading: layoutOf(review) === "cases" ? "What the change should do" : "What this PR does",
+      items: (review.summary ?? []).map((text2, i) => ({
+        id: `summary:${i}`,
+        title: text2,
+        prose: text2,
+        search: [text2],
+        head: () => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: text2 }),
+        details: () => []
+      }))
+    },
+    {
+      heading: "How it's built",
+      items: (review.changes ?? []).map((change, i) => {
+        const first = change.locations.find((point) => point.revision === "head");
+        return {
+          id: `change:${i}`,
+          title: change.change,
+          prose: change.change,
+          ...first ? { location: { path: first.path, line: first.startLine } } : {},
+          search: [change.change, change.explainedBy, ...change.locations.map((point) => point.path)],
+          head: () => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: change.change }),
+          details: () => [
+            ...change.locations.map((point, n) => ({ label: n === 0 ? "Where" : "", text: changeWhere(point) })),
+            ...change.explainedBy ? [{ label, text: change.explainedBy }] : []
+          ]
+        };
+      })
+    }
   ];
 }
 function guideSections(review) {
@@ -39084,15 +39146,16 @@ function previewTitle(preview) {
 var DETAIL_FROM = 22;
 function tabsOf(review) {
   if (!review) return ["Report"];
-  if (layoutOf(review) === "cases") return ["Hand-off", "Reading guide"];
-  return ["Findings", "Reading guide", ...review.manualChecks?.length ? ["Manual checks"] : []];
+  const summary = review.summary?.length || review.changes?.length ? ["Summary"] : [];
+  if (layoutOf(review) === "cases") return [...summary, "Hand-off", "Reading guide"];
+  return [...summary, "Findings", "Reading guide", ...review.manualChecks?.length ? ["Manual checks"] : []];
 }
 var RUNS = "Runs";
 var STAGES3 = "Stages";
 function targetTabs(target) {
   const reviewed = target.runs.some((run3) => run3.codeFindings && run3.state === "finished");
   const report = target.latest ? tabsOf(target.latest.review).filter((tab) => tab !== "Findings") : [];
-  return [...reviewed ? ["Findings"] : [], ...report, RUNS, STAGES3];
+  return [...report.filter((tab) => tab === "Summary"), ...reviewed ? ["Findings"] : [], ...report.filter((tab) => tab !== "Summary"), RUNS, STAGES3];
 }
 function countOf(tab, target) {
   const review = target.latest?.review;
@@ -39108,6 +39171,7 @@ function sectionsOf2(tab, target, width, stagesRun) {
   if (tab === "Findings") return mergedSections(target.findings, width, { sources: new Set(target.findings.flatMap((f) => [f.firstRaised.id, f.lastRaised.id])).size > 1 });
   if (tab === RUNS) return runSections(target.runs, stagesRun);
   if (!review) return [];
+  if (tab === "Summary") return summarySections(review);
   if (tab === "Reading guide") return guideSections(review);
   if (tab === "Hand-off" || tab === "Manual checks") return handoffSections(review);
   return [];
@@ -39118,6 +39182,7 @@ function emptyText(tab, target, filter) {
   if (tab === "Findings") return "No findings: nothing to file or dismiss.";
   if (tab === RUNS) return "No runs.";
   if (latest && !latest.review) return `Run ${latest.run.id} kept only its Markdown report: \`reviewkit report ${latest.run.id} --show\` prints it.`;
+  if (tab === "Summary") return "No summary for this run.";
   if (tab === "Reading guide") return "No reading guide for this run.";
   return "No cases or checks to hand off.";
 }
@@ -39457,7 +39522,7 @@ function ReportBrowser({ target, source, width, height, onPick, onBack, onReload
   const detailInner = listInner;
   const all = split && selected ? selected.details() : [];
   const details = split && selected ? detailRows(selected.id, all, detailInner, 0) : [];
-  const detailShown = details.length ? details : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: rows.length ? "Select a row to see its details." : "" }) }];
+  const detailShown = details.length ? details : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: selected ? "Nothing more to show for this row." : rows.length ? "Select a row to see its details." : "" }) }];
   const detailRoom = Math.max(1, detailHeight - PANE_Y);
   const maxTop = Math.max(0, detailShown.length - detailRoom);
   const top = Math.min(detailTop, maxTop);

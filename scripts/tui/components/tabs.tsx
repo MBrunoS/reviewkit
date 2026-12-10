@@ -1,7 +1,7 @@
 /** What each tab of the report browser lists: findings, the reading guide, and the QA hand-off. */
 import { Text } from 'ink'
 import {
-  disputed, guideEntries, lineOf, handoff, howTested, locationOf, locationText, SECTIONS, titleOf, GROUPS,
+  disputed, guideEntries, layoutOf, lineOf, handoff, howTested, locationOf, locationText, SECTIONS, titleOf, GROUPS,
   type Mark, type Review, type ReviewFinding,
 } from '../model'
 import { findingLines, mergedTitle, rangeText, raisedText, resolvedText, runDate, runSeq, runState, stillThereText, waitsForYou, type MergedLike } from '../model'
@@ -64,6 +64,50 @@ export function findingSections(review: Review, marks: ReadonlyMap<string, Mark>
         }
       }),
   }))
+}
+
+/** Where a change is in the code: `path:line` or `path:start-end`, and a note when it is at the base, not the head. */
+const changeWhere = (point: NonNullable<Review['changes']>[number]['locations'][number]): string =>
+  `${point.path}:${point.startLine}${point.endLine === point.startLine ? '' : `-${point.endLine}`}${point.revision === 'base' ? ' (at the base)' : ''}`
+
+/**
+ * The review's summary: what the PR does (a QA review: what the change should
+ * do), each bullet whole, then how it's built: each change, with where it is
+ * and what explains it in its details.
+ */
+export function summarySections(review: Review): Section[] {
+  const label = review.presentation?.changesLabel ?? 'Explained by'
+  return [
+    {
+      heading: layoutOf(review) === 'cases' ? 'What the change should do' : 'What this PR does',
+      items: (review.summary ?? []).map((text, i) => ({
+        id: `summary:${i}`,
+        title: text,
+        prose: text,
+        search: [text],
+        head: () => <Text>{text}</Text>,
+        details: (): Detail[] => [],
+      })),
+    },
+    {
+      heading: 'How it\'s built',
+      items: (review.changes ?? []).map((change, i) => {
+        const first = change.locations.find((point) => point.revision === 'head')
+        return {
+          id: `change:${i}`,
+          title: change.change,
+          prose: change.change,
+          ...(first ? { location: { path: first.path, line: first.startLine } } : {}),
+          search: [change.change, change.explainedBy, ...change.locations.map((point) => point.path)],
+          head: () => <Text>{change.change}</Text>,
+          details: (): Detail[] => [
+            ...change.locations.map((point, n): Detail => ({ label: n === 0 ? 'Where' : '', text: changeWhere(point) })),
+            ...(change.explainedBy ? [{ label, text: change.explainedBy }] : []),
+          ],
+        }
+      }),
+    },
+  ]
 }
 
 export function guideSections(review: Review): Section[] {
