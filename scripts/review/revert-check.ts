@@ -89,11 +89,14 @@ export function revertInstall(manifest: { packageManager?: unknown }, files: str
 /** The command, run by cli.ts with its arguments already parsed. */
 /** What a finished check printed, from the result it saved: a reused or joined check ends the same way. */
 function printSaved(outDir: string): void {
-  const report = JSON.parse(readFileSync(join(outDir, 'revert-check.json'), 'utf8')) as { applicable: boolean; reason?: string; summary?: Record<string, number> }
+  const report = JSON.parse(readFileSync(join(outDir, 'revert-check.json'), 'utf8')) as { applicable: boolean; reason?: string; summary?: Record<string, number>; files?: unknown[]; headLoadErrors?: unknown[] }
   if (!report.applicable) {
     console.log(`revert check not applicable: ${report.reason}`)
     return
   }
+  // From the saved lists, so a result saved before `ranNothing` existed says it too.
+  const notRan = report.headLoadErrors?.length ?? 0
+  if (notRan > 0) console.log(notRan === (report.files?.length ?? 0) ? 'revert check produced no results: no changed test file ran at the PR head' : `revert check partial result: ${notRan} changed test file(s) did not run at the PR head`)
   console.log(`${Object.entries(report.summary ?? {}).map(([k, n]) => `${k}: ${n}`).join('  ')}\n→ ${join(outDir, 'revert-check.md')}`)
 }
 
@@ -471,10 +474,21 @@ export function main({ positionals, values }: Args): void {
     }
     results = results.filter((r) => g.files.includes(r.file))
     if (g.runner === 'bun') results = withBunFailures(results, output)
-    // A file the runner's config doesn't include is skipped silently by most
-    // runners. Say so, or it would vanish from the report.
-    for (const f of g.files) {
-      if (!results.some((r) => r.file === f)) {
+    // A file the runner reported nothing for. Most runners skip silently a file their config
+    // doesn't include, but a runner that failed (a global setup that throws, say) can also
+    // leave a valid, empty report, and one such failure would wipe out the files that could run.
+    const missing = g.files.filter((f) => !results!.some((r) => r.file === f))
+    if (missing.length > 0 && ran.status !== 0 && g.files.length > 1) {
+      // Each on its own: a file that can run is not lost to one that can't.
+      console.log(`  ${RUNNER_LABEL[g.runner]} exited ${ran.status ?? 'on a signal'} and reported nothing for ${missing.length} of ${g.files.length} file(s): running them one by one`)
+      return [...results, ...missing.flatMap((f) => runGroup({ ...g, files: [f] }, label))]
+    }
+    for (const f of missing) {
+      if (ran.status !== 0) {
+        // Said plainly: "not collected" would read as a config gap, and the report would look like a check that ran.
+        const tail = output.split('\n').filter((l) => l.trim()).slice(-8).join('\n')
+        results.push({ file: f, cases: [], loadError: `${RUNNER_LABEL[g.runner]} failed (exit ${ran.status ?? 'signal'}) and ran no tests from this file: ${tail}`.slice(0, 600) })
+      } else {
         results.push({ file: f, cases: [], loadError: `not collected: ${g.config ?? `the ${RUNNER_LABEL[g.runner]} defaults`} did not run this file (set revert.runners in .reviewkit/config.json)` })
       }
     }
@@ -561,6 +575,8 @@ export function main({ positionals, values }: Args): void {
       return { file, runner: RUNNER_LABEL[a.runner], ...(a.config ? { config: a.config } : {}), ...(a.command ? { command: a.command } : {}), why: a.why }
     }),
     headLoadErrors,
+    // True when no test file ran at the head: the summary's zeros then mean "no result", not "no findings".
+    ranNothing: headLoadErrors.length === runnable.length,
     e2eTests,
     notChecked,
     cases: rows,
@@ -581,10 +597,15 @@ export function main({ positionals, values }: Args): void {
   const list = (v: RevertVerdict, isNew?: boolean) =>
     pick(v, isNew).map((r) => `- \`${r.file}\` › ${r.name}${r.evidence ? `\n  > ${r.evidence.split('\n')[0].slice(0, 200)}` : ''}`).join('\n') || '_none_'
 
+  const notRan = headLoadErrors.length === 0 ? ''
+    : headLoadErrors.length === runnable.length
+      ? `\n> **The revert check produced no results.** None of the ${runnable.length} changed test file(s) ran at the PR head, so there is no revert evidence for any test. Treat it as unavailable, not as tests that still pass.\n`
+      : `\n> **Partial result.** ${headLoadErrors.length} of ${runnable.length} changed test file(s) did not run at the PR head and have no revert evidence (listed under "Files that did not run at head").\n`
   writeFileSync(
     join(outDir, 'revert-check.md'),
     [
       `# Revert check — ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
+      notRan,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). ` +
         `DB tests ${databaseUrl ? 'ran on --database-url' : 'did NOT run (no --database-url)'}.` +
         (schemaChanged && databaseUrl ? ' **Schema changed: DB results are inconclusive (one database for both sides).**' : ''),
@@ -596,11 +617,11 @@ export function main({ positionals, values }: Args): void {
       `\n## not-run\n${list('not-run')}`,
       `\n## broken-at-head (excluded)\n${list('broken-at-head')}`,
       `\n## still-passes, EDITED pre-existing cases (expected — regression guards)\n${list('still-passes', false)}`,
-      headLoadErrors.length ? `\n## Files that failed to load at head\n${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split('\n')[0]}`).join('\n')}` : '',
+      headLoadErrors.length ? `\n## Files that did not run at head\n${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split('\n')[0]}${e.error.includes('\n') ? `\n  \`\`\`\n${e.error.split('\n').slice(1).map((l) => `  ${l.replaceAll('`', "'")}`).join('\n')}\n  \`\`\`` : ''}`).join('\n')}` : '',
       notRunSection(),
     ].join('\n') + '\n',
   )
 
-  console.log(`\n${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join('  ')}\n→ ${join(outDir, 'revert-check.md')}`)
+  console.log(`${notRan ? `\n${notRan.replace(/[>*]/g, '').trim()}` : ''}\n${Object.entries(report.summary).map(([k, n]) => `${k}: ${n}`).join('  ')}\n→ ${join(outDir, 'revert-check.md')}`)
   outcome = null
 }
