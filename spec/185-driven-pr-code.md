@@ -213,6 +213,23 @@ Uncommitted work is snapshotted into a commit (`run-start.ts:18`, `start-workspa
    - Tests: `tui/start.test.ts:113`, `start-wizard.test.tsx:400` and `drive.test.ts:77` flip; one `cli.test.ts` QA drive reaches a QA report; one uncommitted-work QA drive.
 6. **Docs:** the README level table, `docs/running-the-app.md`'s Safety section (the threat list above), and ticking V1.md's blocker.
 
+## Spike results (step 3) and what was decided
+
+Run on Ubuntu 24.04, as an unprivileged user, with Bubblewrap 0.9.0, Anthropic's `sandbox-runtime` 0.0.83 (the library Claude Code's sandbox is built on) and Codex CLI 0.176.0's `codex sandbox -P :workspace`. No agent could log in, so nothing was tested through a live Claude Code or Codex session. An independent reviewer re-ran the tests and tried to break them.
+
+**What Bubblewrap does well.** With a fresh pid namespace and `--die-with-parent`, killing the outer process kills everything, including `setsid` daemons that survive a process-group kill. ReviewKit's whole test suite passes inside it with no network (1816 of 1817; the one failure asserts a process group above 1), and a malicious `postinstall` could not read `~/.ssh`, gh's token or the agent logins, nor write the checkout's hooks or shell profiles.
+
+**What it does not.** macOS has no Bubblewrap or pid namespaces. Ubuntu 24.04 needs an AppArmor profile or a sysctl for it to start. The network is all or nothing (installs need it). There are no memory, disk or process limits. The worktree's `.git` pointer file can be rewritten by PR code so that a later host-side git call runs its config's programs (fixed in the revert check: it names the git directory it read before PR code ran).
+
+**Questions 1 to 8 of §2.** Claude's sandbox library and Codex's both give every command a fresh pid namespace, and Claude's a fresh network namespace too: a background app does not survive to the next command on either host, so the agent can't start the app in one command and probe it in the next while a host sandbox is on. Codex's `:workspace` reads the whole filesystem, and with the network restricted even loopback sockets fail.
+
+**Decided (the owner, 2026-12-11).**
+- **No sandbox in v1:** consent once per repository is the protection. Bubblewrap is parked.
+- **The agent starts the app, with no host sandbox.** The notes are prose (database, logins, flags), so ReviewKit can't start the app itself. The launcher prepares the worktree and installs with install scripts on, then execute's session has no Bash guard and no host sandbox (Claude: any command allowed, its own sandbox off; Codex: `danger-full-access`). Its environment keeps its own login and proxy, and drops other secrets and `DATABASE_URL`.
+- **The agent probes with `curl` on localhost.**
+- **Cleanup:** when the session ends the launcher signals its process group, then kills every process whose working directory is the app worktree (`app-sweep.ts`). `app.pids` is never trusted. A database or container started elsewhere is not found.
+- **Execute at Deep stays out of v1.**
+
 ## Parked
 
 - Deep's execute: splitting the single session into plan, explain and audit; then execute; then nearby and report.

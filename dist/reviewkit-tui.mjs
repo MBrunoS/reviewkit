@@ -10721,12 +10721,12 @@ function skipKind(reason) {
   if (reason === EXECUTE_NOT_NEEDED) return "on-demand";
   if (reason === NEARBY_NO_LEADS) return "no-leads";
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
-  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === PR_CODE_NOT_IN_CI || reason === PR_CODE_NOT_ACKNOWLEDGED || reason.startsWith("subagents are off")) return "settings";
+  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === PR_CODE_NOT_IN_CI || reason === PR_CODE_NOT_ACKNOWLEDGED || reason === EXECUTE_NOT_AT_DEEP || reason.startsWith("subagents are off")) return "settings";
   if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === DRIVEN_NO_PR_CODE) return "headless";
   if (reason === TRIVIAL) return "trivial";
   return "other";
 }
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, PR_CODE_NOT_IN_CI, PR_CODE_NOT_ACKNOWLEDGED, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, EXECUTE_NOT_AT_DEEP, PR_CODE_NOT_IN_CI, PR_CODE_NOT_ACKNOWLEDGED, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
@@ -10738,6 +10738,7 @@ var init_skip_reasons = __esm({
     HEADLESS_NO_PR_CODE = "headless review does not run PR code";
     HEADLESS_PHASE_A = "headless Phase A";
     DRIVEN_NO_PR_CODE = "a review ReviewKit runs does not run PR code yet";
+    EXECUTE_NOT_AT_DEEP = "execute runs at Standard in v1, not at Deep";
     PR_CODE_NOT_IN_CI = "a review ReviewKit runs does not run PR code in CI";
     PR_CODE_NOT_ACKNOWLEDGED = "not allowed in this repository yet: answer y when the TUI, or `reviewkit run start` or `run drive` in a terminal, asks to run the PR's tests";
     BUDGET_SPENT = "review budget spent";
@@ -23801,16 +23802,19 @@ function liveJob(ws) {
   const owner = newestOwner(join13(ws, REVERT_LOCK));
   return owner && live(owner) ? { pid: owner.pid, ...owner.startedAt ? { startedAt: owner.startedAt } : {} } : void 0;
 }
-var REVERT_LOCK, prCodeQuestion, PR_CODE_SHORT, live;
+var REVERT_LOCK, runsPrCode, prCodeQuestion, PR_CODE_SHORT, live;
 var init_revert_job = __esm({
   "scripts/review/revert-job.ts"() {
     "use strict";
     init_target();
+    init_run_records();
     init_profiles();
+    init_settings();
     init_skip_reasons();
     REVERT_LOCK = "revert-check.lock";
-    prCodeQuestion = (repo) => `Reviews in ${repo} will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository?`;
-    PR_CODE_SHORT = "Run PR code unsandboxed on this machine? The PR's install and tests; asked once per repository.";
+    runsPrCode = (db, run3) => revertOff(run3, loadSettings().stages.revertCheck) === void 0 || levelTraits(run3.level).perStageSessions && stagesOf(db, run3.key).some((row) => row.stage === "execute" && row.state === "pending");
+    prCodeQuestion = (repo) => `Reviews in ${repo} will install the PR's dependencies, run its tests and, where the project says how, start its app on your machine, outside any sandbox. Allow for this repository?`;
+    PR_CODE_SHORT = "Run PR code unsandboxed on this machine? The PR's install, tests and app; asked once per repository.";
     live = (owner) => owner !== void 0 && !owner.released && pidAlive(owner.pid);
   }
 });
@@ -37137,8 +37141,8 @@ function driveOf(db, run3, state, delivered) {
     return { why: `run ${run3.id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${run3.id}\`` };
   }
   const profile = profileOf(run3);
-  if (!profile.followsStageSettings && profile.stages.includes("execute")) {
-    return { why: `run ${run3.id} is a ${profile.label ?? "review"} run: it needs execute, which a review ReviewKit runs can't do yet` };
+  if (!profile.followsStageSettings && profile.stages.includes("execute") && !levelTraits(run3.level).perStageSessions) {
+    return { why: `run ${run3.id} is a ${profile.label ?? "review"} run at Deep: it needs execute, which runs at Standard in v1` };
   }
   if (state === "interrupted") return { kind: "resume" };
   if (state === "preparing") return { why: `run ${run3.id} is preparing its workspace` };
@@ -37189,6 +37193,13 @@ function revertOf(run3, stages, settingOn) {
   if (run3.state !== "active" && run3.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
   if (audit === "pending" || audit === "failed") return { state: "waiting", text: "starts before the audit" };
   return { state: "not run", text: audit === "skipped" ? "no audit in this run" : `the audit is ${audit ?? "absent"}` };
+}
+function executeSettingOn() {
+  try {
+    return loadSettings().stages.execute;
+  } catch {
+    return DEFAULT_SETTINGS.stages.execute;
+  }
 }
 function revertSetting() {
   try {
@@ -37567,7 +37578,7 @@ function openSource(root = repoRoot()) {
     },
     prCodeQuestion: (id) => {
       if (prCodeAcknowledged(root)) return void 0;
-      if (id === void 0 ? !settingOn : revertOff(known(id), settingOn) !== void 0) return void 0;
+      if (id === void 0 ? !settingOn && !executeSettingOn() : !runsPrCode(db, known(id))) return void 0;
       return prCodeQuestion(basename3(root));
     },
     allowPrCode: () => acknowledgePrCode(root),
@@ -41589,6 +41600,7 @@ function levelProblem(level, target, purpose) {
   const levels = startLevels(purpose);
   if (!levels.includes(level)) return `${purposeText(purpose)} runs at ${levels.map(levelName).join(", or ")}`;
   if (isUnstated(target) && level !== UNSTATED_LEVEL) return `uncommitted work without an intent runs at ${levelName(UNSTATED_LEVEL)} only: give a one-line intent with the target`;
+  if (purpose === TESTING_PURPOSE && level === "deep") return QA_AT_DEEP;
   return void 0;
 }
 function qaProblem(runsApp, target) {
@@ -41678,10 +41690,10 @@ function startArgv(choice) {
   }
   return argv;
 }
-var QA_NOT_YET = `${TESTING_NAME} needs execute, which a review ReviewKit runs can't do yet (#158)`;
+var QA_AT_DEEP = `${TESTING_NAME} needs execute, which runs at Standard in v1`;
 function driveStartArgv(choice, host) {
   const argv = startArgv(choice);
-  if (needsExecute(choice.purpose)) throw new Error(`can't start: ${QA_NOT_YET}`);
+  if (needsExecute(choice.purpose) && choice.level === "deep") throw new Error(`can't start: ${QA_AT_DEEP}`);
   return host ? [...argv, "--host", host] : argv;
 }
 function startedRun(stdout) {
@@ -41924,9 +41936,7 @@ function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQu
         { id: "staged", label: `Only what is staged${found?.kind === "uncommitted" && found.staged ? " (found)" : ""}`, note: t ? `${staged} file${staged === 1 ? "" : "s"}` : void 0, details: ["The index against HEAD."], ...t && !staged ? { disabled: "nothing is staged" } : {} }
       ];
     }
-    if (step === "purpose") {
-      return purposeOptions(runsApp, target).map((option) => needsExecute(option.id) && !option.disabled ? { ...option, disabled: QA_NOT_YET } : option);
-    }
+    if (step === "purpose") return purposeOptions(runsApp, target);
     if (step === "level") {
       const data = current?.data;
       const fixed = target && fixedLevel(target, purpose);
@@ -41973,7 +41983,7 @@ function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQu
         } : consent && !problem ? {
           id: "start",
           label: "Allow? y yes \xB7 n no \xB7 any other key leaves it",
-          details: [consent, `y allows it here and starts; n starts without the revert check and asks again next time.`]
+          details: [consent, `y allows it here and starts; n starts without running the PR's code and asks again next time.`]
         } : {
           id: "start",
           label: starting ? "Starting\u2026" : "Start the review",
@@ -42007,7 +42017,7 @@ function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQu
     const crowd = anyway ? void 0 : planCrowded(host && planLoad?.(host), host, bill?.kind);
     if (crowd) return setCrowded(crowd.text);
     const resolved = level !== "auto" ? level : (target && fixedLevel(target, purpose))?.level ?? current?.data?.route?.level;
-    const question2 = asked || resolved && levelTraits(resolved).noRevertCheck || target?.kind === "uncommitted" ? void 0 : prCodeQuestion2?.();
+    const question2 = asked || resolved && levelTraits(resolved).noRevertCheck ? void 0 : prCodeQuestion2?.();
     if (question2) return setConsent(question2);
     setStarting(true);
     setToast({ text: `Setting up ${target ? targetText(target) : "the review"}: run start fetches and captures the change\u2026` });

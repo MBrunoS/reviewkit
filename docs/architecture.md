@@ -101,7 +101,7 @@ Library modules, without a command:
 - **Records** (SQLite): `db.ts` (schema, migrations, `transaction`), `run-records.ts` (the `Run` record), `run-lifecycle.ts` (every run and stage transition), `history.ts` (usage, estimates, finished runs, retention, purge).
 - **Usage:** `logs.ts` (reads host session logs), `log-reduce.ts` (keeps only what attribution needs), `log-cache.ts` (parses each log once), `attribution.ts` (which calls belong to which stage), `usage-format.ts`, `usage.ts`, `shell.ts` (parses command lines), `overview.ts` (the TUI's Usage screen).
 - **Test runners:** `runners.ts` (adapters), `revert-verdicts.ts`, `package-manager.ts`.
-- **Helpers:** `args.ts`, `tool-root.ts`, `repo.ts`, `run-context.ts`, `json.ts`, `markdown.ts`, `spawn.ts`, `process-group.ts`, `log-tail.ts`, `self.ts`, `proc.ts` (every git and gh call).
+- **Helpers:** `args.ts`, `tool-root.ts`, `repo.ts`, `run-context.ts`, `json.ts`, `markdown.ts`, `spawn.ts`, `process-group.ts`, `log-tail.ts`, `app-prepare.ts` (a driven run's app worktree and install), `app-sweep.ts` (what execute leaves running there), `self.ts`, `proc.ts` (every git and gh call).
 
 Modules that decide things are pure, so they're unit-tested directly.
 
@@ -142,7 +142,7 @@ Closeout (`finish`) is no session's stage. Delivery, `reviewkit run finish`, the
 - **On delivery.** When `submit` leaves only closeout, the run is finished at once: final report, usage, finding statuses. Anything left undone (a hand-off) is named in the reason. Only a final report that won't render leaves the run waiting for the reviewer.
 - **The sweep.** Every start and a plain `reviewkit cleanup` run `sweepRuns`. A run waiting or idle for `retention.unfinishedDays` (default 7), or whose PR closed or moved on, is settled: a delivered review or headless draft is finished with what it left undone; anything else is abandoned as `stale`. `cleanup --dry-run` and `doctor` list what it would do.
 - **Later tasks don't hold a run open.** Pending manual checks, unfiled issue drafts and a requested post are tasks, done with `reviewkit manual`, `issue` and `post` on a delivered or finished run. `closeout <run>` lists them. A draft or post can be declined.
-- **Driven runs.** `run drive` records the hand-off done itself after the report, on every path to letting go of the run (a re-drive past the report too), so delivery settles it as any other. Nothing runs execute on a driven run yet, so QA can't run that way ([#161](https://github.com/MBrunoS/reviewkit/issues/161)).
+- **Driven runs.** `run drive` records the hand-off done itself after the report, on every path to letting go of the run (a re-drive past the report too), so delivery settles it as any other. At Standard it also runs execute (and QA, at Standard): after the audit, the launcher makes the app worktree and installs into it with install scripts on (`app-prepare.ts`), then starts execute's session, which follows the project's notes to start the app and probe it. That session has no host sandbox and keeps no Bash guard. When it ends, the launcher stops its process group and whatever else runs in the app worktree (`app-sweep.ts`). Deep skips execute in v1 ([#185](https://github.com/MBrunoS/reviewkit/issues/185)).
 
 ### Run profiles
 

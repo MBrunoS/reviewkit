@@ -26,7 +26,7 @@ reviewkit run start: --qa needs a "## Running the app" section in .reviewkit/pro
 
 Ask a developer to add it, or run `reviewkit init`, which drafts it when the repository shows every step.
 
-QA mode runs only in an interactive session. A review `run drive` runs never starts the app yet.
+QA mode runs at Standard, from the TUI's start wizard or with `reviewkit run start --qa` then `reviewkit run drive`. At Deep it doesn't run in v1. Like the revert check, it runs the PR's code on your machine with no sandbox, so the first review in a repository asks once ([Running the app](running-the-app.md#safety)): ReviewKit installs the PR's dependencies, install scripts included, in a worktree of its own, then an agent session follows your notes to start the app and probe it. It never runs in CI.
 
 ## What runs
 

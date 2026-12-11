@@ -730,7 +730,7 @@ describe('a run nothing runs', () => {
       return flat(view.frame())
     }
     expect(await R()).toContain("CONFIRM y allow · n run without · other key no · Run PR code unsandboxed on this machine?")
-    expect(question(run.id)).toBe("Reviews in repo will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository?")
+    expect(question(run.id)).toBe("Reviews in repo will install the PR's dependencies, run its tests and, where the project says how, start its app on your machine, outside any sandbox. Allow for this repository?")
     expect(drive).not.toHaveBeenCalled()
     view.app.stdin.write('x')
     await settle()

@@ -13,7 +13,7 @@ Preparation on top of the checklist is optional:
 | Seeded | Worktree plus rerunnable scripts for each check's starting data | Verified schema, throwaway database, test roles |
 | Running | App processes, test logins and flags, seeded data, verified deep links | Verified startup and isolation notes |
 
-The agent prepares a worktree with `reviewkit prepare <run> --install`; without `--install` it only creates the checkout and prints the plan. Install scripts and `.pnpmfile.cjs` are disabled, and a PR that makes Yarn run its own code is refused; other package-manager config is trusted, so prepare only PRs you'd install. It never starts the app, and headless Phase A refuses it.
+In your own agent session, the agent prepares a worktree with `reviewkit prepare <run> --install`; without `--install` it only creates the checkout and prints the plan. Install scripts and `.pnpmfile.cjs` are disabled, and a PR that makes Yarn run its own code is refused; other package-manager config is trusted, so prepare only PRs you'd install. It never starts the app. A review ReviewKit runs (the TUI, or `run drive`) prepares the worktree itself instead: see [Execute in a review ReviewKit runs](#execute-in-a-review-reviewkit-runs).
 
 **Execute** is a separate optional stage: it probes untested high-risk cases against an isolated running app, then stops it. It requires Running the app notes, as does [QA mode](testing-a-change.md) (`--qa`).
 
@@ -39,15 +39,27 @@ The agent follows it literally, so every step must work from a fresh checkout wi
 - **Free ports and a throwaway database,** created as the notes say.
 - **Tracked processes** in the run's `app.pids`, stopped by the end-of-review trim, `reviewkit cleanup <N>` or `reviewkit cleanup --purge`.
 
+## Execute in a review ReviewKit runs
+
+Reviews started from the TUI (or `run start` then `run drive`) run execute at Standard, and QA at Standard; Deep has none in v1. Nothing here is sandboxed.
+
+1. After the audit, if it left an untested high-risk case (QA: always), ReviewKit makes the worktree at `<tmp>/reviewkit-app-<run>` and installs the PR's dependencies in it **with install scripts on**, with the same environment limits as the revert check. A failed install is recorded in `app-preparation.json` and the session follows your notes from there.
+2. A session of its own does the rest. It follows the Running the app notes literally: start the app and its throwaway database, sign in, and probe with `curl` on localhost. It has no command allowlist and no host sandbox, so it runs commands as you. Its environment keeps its own login and proxy, but no other API key, GitHub token or variable named like a secret, and no `DATABASE_URL`.
+3. When the session ends, ReviewKit stops its process group, then every process running in the app worktree. `app.pids` is never trusted. A database server or container the notes start elsewhere is not found: have the notes stop it.
+4. It is skipped, with the reason on the stage, in CI, in a repository nobody has allowed PR code in, at Deep, or if the worktree can't be made.
+
 ## The hand-off
 
-> **Not runnable for now:** headless reviews skip it. It returns once ReviewKit runs it from the TUI ([#161](https://github.com/MBrunoS/reviewkit/issues/161)).
+A review ReviewKit runs gets no hand-off session: after the report, ReviewKit records the hand-off as done, and manual checks wait on the report's Manual checks tab. The text below is what a hand-off in your own agent session does.
 
 After the draft report, the hand-off applies your preparation choice. For running checks it starts the app, creates a login per role, turns on the PR's feature flag for the review user only, seeds each check's data, and adds deep links and a **"break a condition"** step to `checklist.md`. Mobile checks get a bundler command pointed at the app's LAN address (stop it before finishing). Checks that need a real third-party call are listed as "check on staging after deploy".
 
 Record results in `checklist.md` or with `reviewkit manual <run> <check> --result pass|fail|skip`; the run doesn't wait for them. The app stops when the review finishes, or sooner with `reviewkit cleanup <N>`.
 
 ## Safety
+
+**Execute and the revert check run the PR's code as you, with no sandbox.** That is the trust you already give a branch you check out and test, so use them on your own and your colleagues' PRs, not strangers'. What they can do: read your home folder (SSH keys, gh's token on disk, agent logins), write your checkout, its git hooks and shell profiles, and use the network. The first review in a repository asks once; the answer is kept in your config folder, which agent sessions can't write. A prompt-injected PR can also steer the execute session, which has a free shell.
+
 
 - The app never gets the checkout's `.env` or live keys; if the notes don't say how to avoid them, the agent stops and asks.
 - Requests go only to the review's app and its throwaway database, never your dev server, staging or `.env` database.
@@ -58,7 +70,8 @@ Record results in `checklist.md` or with `reviewkit manual <run> <check> --resul
 | Path | What it is |
 | --- | --- |
 | `skills/review-execute/`, `skills/review-handoff/` | The two stages |
-| `scripts/review/prepare.ts` | Pinned worktree and dependency install |
+| `scripts/review/prepare.ts` | Pinned worktree and dependency install, in your own agent session |
+| `scripts/review/app-prepare.ts`, `app-sweep.ts` | A review ReviewKit runs: the launcher's worktree and install, and stopping what execute leaves in it |
 | `scripts/review/manual-checklist.ts` | Checklist validation and rendering |
 | `scripts/review/config.ts` | `projectRunsApp()`: gates execute on the Running the app notes |
 | `scripts/review/cleanup.ts` | `stopApp()`: stops `app.pids` processes and removes the worktree |

@@ -448,6 +448,7 @@ describe('a driven run the launcher handed off, as the source reads it (#185)', 
     const db = openDb(process.env.REVIEWKIT_STATE_DB!)
     try {
       claimDrive(db, run.repo, run.id, 'claude', 'drive-1')
+      stageStep(db, run.key, 'skip', 'execute', 'not under test', { session: 'drive-1' })
       for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
         stageStep(db, run.key, 'begin', stage, undefined, { session: 'drive-1' })
         stageStep(db, run.key, 'done', stage, undefined, { session: 'drive-1' })
@@ -492,6 +493,7 @@ describe("a driven run's revert check, as the source reads it (#185)", () => {
     const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root, { skip: { nearby: 'off' } })
     const db = openDb(process.env.REVIEWKIT_STATE_DB!)
     const claimed = claimDrive(db, run.repo, run.id, 'claude', 'drive-1')
+    stageStep(db, run.key, 'skip', 'execute', 'not under test', { session: 'drive-1' })
     for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
       stageStep(db, run.key, 'begin', stage, undefined, { session: 'drive-1' })
       stageStep(db, run.key, 'done', stage, undefined, { session: 'drive-1' })
@@ -534,10 +536,10 @@ describe("a driven run's revert check, as the source reads it (#185)", () => {
 
   it('asks once per repository before a review here runs PR code, and not for a run that runs none', () => {
     const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root)
-    const lite = seedActive(process.env.REVIEWKIT_STATE_DB!, root, { head: 'h10', level: 'lite' })
+    const lite = seedActive(process.env.REVIEWKIT_STATE_DB!, root, { head: 'h10', level: 'lite', skip: { execute: 'Lite' } })
     const source = openSource(root)
     try {
-      expect(source.prCodeQuestion!()).toMatch(/^Reviews in repo will install the PR's dependencies and run its tests on your machine, outside any sandbox\. Allow for this repository\?$/)
+      expect(source.prCodeQuestion!()).toMatch(/^Reviews in repo will install the PR's dependencies, run its tests and, where the project says how, start its app on your machine, outside any sandbox\. Allow for this repository\?$/)
       expect(source.prCodeQuestion!(run.id)).toBeDefined()
       expect(source.prCodeQuestion!(lite.id)).toBeUndefined()
       source.allowPrCode!()

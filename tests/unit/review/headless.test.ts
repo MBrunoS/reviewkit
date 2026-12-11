@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { agentLaunch, AGENT_LOG, ciVariable, driveRun, launcherRevert, headlessPromptLine, launchAgent, logTail, unattendedProblem, perStageSessions, runRevertCheck, runStages, sessionStages, stageSection, withoutSecrets, type RevertOutcome } from '../../../scripts/review/headless'
+import { agentLaunch, AGENT_LOG, ciVariable, driveRun, executeEnv, launcherRevert, prepareForExecute, headlessPromptLine, launchAgent, logTail, unattendedProblem, perStageSessions, runRevertCheck, runStages, sessionStages, stageSection, withoutSecrets, type RevertOutcome } from '../../../scripts/review/headless'
 import { headlessLaunch } from '../../../scripts/review/attribution'
 import { pinnedStages } from '../../../scripts/review/runs'
 import { guardPinned } from '../../../scripts/review/stage'
@@ -13,7 +13,7 @@ import type { Stage } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { acknowledgePrCode } from '../../../scripts/review/pr-code-consent'
-import { pidAlive } from '../../../scripts/review/revert-job'
+import { pidAlive, runsPrCode } from '../../../scripts/review/revert-job'
 import { KILL_GRACE_MS } from '../../../scripts/review/process-group'
 import { HANDOFF_HELD, standing, withRevertCheck } from '../../../scripts/review/work'
 import { waitingLineOf } from '../../../scripts/review/delivery'
@@ -429,7 +429,7 @@ describe('run drive (#161)', () => {
   }
   const state = (run: Run, stage: Stage) => stagesOf(db, run.key).find((row) => row.stage === stage)!
 
-  it('claims a run nobody works on: the launcher holds it, the host drives it, execute is skipped and the hand-off left to it', () => {
+  it('claims a run nobody works on: the launcher holds it, the host drives it, execute is left to run and the hand-off to the launcher', () => {
     const run = setUp()
     expect(launched(run)).toBe(false)
     const claimed = claimDrive(db, repo, run.id, 'codex', 'drive-1')
@@ -438,10 +438,16 @@ describe('run drive (#161)', () => {
     expect(claimed.config).toMatchObject({ driver: 'codex', host: 'codex' })
     // A run set up for one host and driven with another follows the driver (the verifier and explainers read config.host).
     expect(launched(claimed)).toBe(true)
-    expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'a review ReviewKit runs does not run PR code yet' })
+    // Execute at Standard is no longer skipped at the claim (#185): the launcher decides when it gets there.
+    expect(state(run, 'execute')).toMatchObject({ state: 'pending' })
     // The launcher records the hand-off after the report (#185): no session claims it.
     expect(state(run, 'handoff')).toMatchObject({ state: 'pending' })
     expect(() => claimDrive(db, repo, run.id, 'codex', 'drive-2')).toThrow(/a launcher already drives run/)
+  })
+
+  it('skips execute at Deep at the claim, where its single session has none, and says execute runs at Standard in v1 (#185)', () => {
+    const run = claimDrive(db, repo, setUp({ level: 'deep' }).id, 'claude', 'drive-deep')
+    expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'execute runs at Standard in v1, not at Deep' })
   })
 
   it("holds a driven run's hand-off from its sessions once the report is done, and records it only under its own claim after the report (#185)", () => {
@@ -450,6 +456,7 @@ describe('run drive (#161)', () => {
     // Before the report, the plan's trivial claim may skip it; nothing may begin it.
     expect(() => guardHandoff(db, getRun(db, repo, run.id)!, 'skip')).not.toThrow()
     expect(() => guardHandoff(db, getRun(db, repo, run.id)!, 'begin')).toThrow(/its launcher records the hand-off once the report is done/)
+    stageStep(db, run.key, 'skip', 'execute', 'not under test', { session: 'd' })
     for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
       stageStep(db, run.key, 'begin', stage, undefined, { session: 'd' })
       stageStep(db, run.key, 'done', stage, undefined, { session: 'd' })
@@ -483,6 +490,7 @@ describe('run drive (#161)', () => {
   /** A driven run claimed by `session` with its report done at `reportAt`. */
   const reportedAt = (session: string, reportAt: string, head = 'h') => {
     const run = claimDrive(db, repo, setUp({ head }).id, 'claude', session)
+    stageStep(db, run.key, 'skip', 'execute', 'not under test', { session: session })
     for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
       stageStep(db, run.key, 'begin', stage, undefined, { session })
       stageStep(db, run.key, 'done', stage, undefined, { session })
@@ -526,6 +534,7 @@ describe('run drive (#161)', () => {
 
   it('leaves a hand-off the plan or settings skipped as it is', () => {
     const run = claimDrive(db, repo, setUp({ skip: { nearby: 'off in settings', handoff: 'turned off in your reviewkit settings' } }).id, 'claude', 'd')
+    stageStep(db, run.key, 'skip', 'execute', 'not under test', { session: 'd' })
     for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
       stageStep(db, run.key, 'begin', stage, undefined, { session: 'd' })
       stageStep(db, run.key, 'done', stage, undefined, { session: 'd' })
@@ -540,9 +549,14 @@ describe('run drive (#161)', () => {
     expect(() => claimDrive(db, repo, headless.started.id, 'claude', 'd')).toThrow(/headless draft from an older ReviewKit: cancel it with `reviewkit run cancel 9-1`/)
     expect(() => claimDrive(db, repo, 'commit-0123456789ab-9', 'claude', 'd')).toThrow(/no run/)
 
-    const qa = startRun(db, { repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h2', level: 'standard', incremental: false, previous: null, mode: 'interactive', config: { ...config, purpose: 'testing' }, skip: {} })
+    // QA needs execute, which runs at Standard in v1 (#185): refused at Deep, driven at Standard.
+    const qa = startRun(db, { repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h2', level: 'deep', incremental: false, previous: null, mode: 'interactive', config: { ...config, purpose: 'testing' }, skip: {} })
     if (!('started' in qa)) throw new Error('expected a new run')
-    expect(() => claimDrive(db, repo, qa.started.id, 'claude', 'd')).toThrow(/QA run: it needs execute/)
+    expect(() => claimDrive(db, repo, qa.started.id, 'claude', 'd')).toThrow(/QA run at Deep: it needs execute, which runs at Standard in v1/)
+    const qaStandard = startRun(db, { repo, pr: -1, target: 'commit-0123456789ac', root: dir, base: 'b', mergeBase: 'b', head: 'h3', level: 'standard', incremental: false, previous: null, mode: 'interactive', config: { ...config, purpose: 'testing' }, skip: {} })
+    if (!('started' in qaStandard)) throw new Error('expected a new run')
+    expect(claimDrive(db, repo, qaStandard.started.id, 'claude', 'd2')).toMatchObject({ state: 'active' })
+    expect(state(qaStandard.started, 'execute').state).toBe('pending')
 
     const waiting = setUp({ waitingFor: 'confirmation', level: 'ultra' })
     expect(() => claimDrive(db, repo, waiting.id, 'claude', 'd')).toThrow(/waits for its estimate to be confirmed: pass --confirm/)
@@ -561,6 +575,7 @@ describe('run drive (#161)', () => {
     const run = claimDrive(db, repo, setUp().id, 'claude', 'd')
     expect(() => releaseDrive(db, run.key, 'd')).toThrow(/ended without completing the report/)
     expect(() => releaseDrive(db, run.key, 'other')).toThrow(/lost its launcher's claim/)
+    stageStep(db, run.key, 'skip', 'execute', 'not under test', { session: 'd' })
     for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
       stageStep(db, run.key, 'begin', stage, undefined, { session: 'd' })
       stageStep(db, run.key, 'done', stage, undefined, { session: 'd' })
@@ -656,6 +671,7 @@ describe('run drive (#161)', () => {
 
   it('settles a report an earlier drive completed but never released, whether its lease ran out or it was interrupted', async () => {
     const reported = (session: string | undefined) => (run: Run) => {
+      stageStep(db, run.key, 'skip', 'execute', 'not under test', { session: session })
       for (const stage of ['explain', 'plan', 'audit', 'report'] as const) {
         stageStep(db, run.key, 'begin', stage, undefined, { session })
         if (stage === 'audit') writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\nnone\n')
@@ -725,7 +741,7 @@ describe('run drive (#161)', () => {
     const run = setUp({ tokens: 200_000, skip: {} })
     const agent = spending(run, 210_000)
     const drive = () => driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, { launch: agent.launch, measure: agent.measure })
-    expect(await drive()).toMatchObject({ run: run.id, status: 'budget', reason: '~210k of 200k input tokens; nearby left' })
+    expect(await drive()).toMatchObject({ run: run.id, status: 'budget', reason: '~210k of 200k input tokens; execute, nearby left' })
     // One session, then the checkpoint at the next stage boundary: nearby gets no session.
     expect(agent.sessions).toEqual([['explain', 'plan']])
     expect(state(run, 'nearby').state).toBe('pending')
@@ -1107,5 +1123,190 @@ describe('an agent session\'s processes (#185)', () => {
     } finally {
       outside.kill('SIGKILL')
     }
+  })
+})
+
+
+describe('execute in a driven run (#185, step 4)', () => {
+  let db: Db
+  let repo: number
+  const CI = ['CI', 'GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'CIRCLECI', 'JENKINS_URL', 'TF_BUILD', 'TEAMCITY_VERSION', 'BITBUCKET_BUILD_NUMBER', 'CODEBUILD_BUILD_ID']
+  beforeEach(() => {
+    vi.stubEnv('REVIEWKIT_CONFIG_DIR', join(dir, 'config'))
+    for (const name of CI) vi.stubEnv(name, '')
+    db = openDb(join(dir, 'state.db'))
+    repo = ensureRepo(db, 'example.com/o/r')
+  })
+  afterEach(() => {
+    db.close()
+    vi.unstubAllEnvs()
+  })
+
+  const config = { schema: 1, version: 'test', host: null, diffBytes: 10, subagents: true, stages: { ...DEFAULT_SETTINGS.stages }, models: DEFAULT_SETTINGS.models } as RunConfig
+  const setUp = (level = 'standard', head = 'h', runConfig: RunConfig = config): Run => {
+    const result = startRun(db, {
+      repo, pr: -1, target: `commit-${head.padEnd(12, '0')}`, root: dir, base: 'b', mergeBase: 'b', head, level,
+      incremental: false, previous: null, mode: 'interactive', config: runConfig, skip: { nearby: 'off in settings' },
+    })
+    if (!('started' in result)) throw new Error('expected a new run')
+    const started = result.started
+    mkdirSync(join(started.root, started.workspace), { recursive: true })
+    writeFileSync(join(started.root, started.workspace, 'meta.json'), JSON.stringify({ run: started.id, head: 'h', base: 'b', diffBytes: 10 }))
+    return started
+  }
+  const row = (run: Run, stage: Stage) => stagesOf(db, run.key).find((r) => r.stage === stage)!
+  const UNTESTED = '## Untested high-risk cases\n\n- discounts round the wrong way\n'
+
+  /** A drive whose sessions complete their stages, recording what the launcher and its sessions did, in order. */
+  const drive = async (run: Run, { audit = UNTESTED, prepare }: { audit?: string; prepare?: (run: Pick<Run, 'id' | 'head'>) => Promise<unknown> } = {}) => {
+    const events: string[] = []
+    const launch = async (driven: Run, _signal: AbortSignal, stages?: Stage[]) => {
+      events.push(`session ${stages?.join(',') ?? 'all'}`)
+      for (const stage of stages ?? ['explain', 'plan', 'audit', 'report'] as Stage[]) {
+        stageStep(db, run.key, 'begin', stage, undefined, { session: driven.coordinatorSession })
+        const ws = join(run.root, run.workspace)
+        if (stage === 'audit') writeFileSync(join(ws, 'audit.md'), audit)
+        if (stage === 'execute') writeFileSync(join(ws, 'execute.md'), '# Execute\n\nNo probes.\n')
+        stageStep(db, run.key, 'done', stage, undefined, { session: driven.coordinatorSession })
+      }
+      return undefined
+    }
+    const fake = async (driven: Pick<Run, 'id' | 'head'>) => {
+      events.push(`prepare ${driven.head}`)
+      return prepare ? prepare(driven) : { run: driven.id }
+    }
+    await driveRun(db, repo, join(dir, 'state.db'), run.id, 'claude', new AbortController().signal, {
+      launch, revertCheck: async () => ({ status: 'done' }), prepare: fake as never,
+    })
+    return events
+  }
+
+  it("prepares the app after the audit and before execute's session, which runs alone", async () => {
+    acknowledgePrCode(dir)
+    const run = setUp()
+    expect(await drive(run)).toEqual(['session explain,plan', 'session audit', 'prepare h', 'session execute', 'session report'])
+    expect(row(run, 'execute')).toMatchObject({ state: 'done' })
+  })
+
+  it('skips execute when the audit left no untested high-risk case, without preparing anything', async () => {
+    acknowledgePrCode(dir)
+    const run = setUp()
+    expect(await drive(run, { audit: '## Untested high-risk cases\n\nnone\n' })).toEqual(['session explain,plan', 'session audit', 'session report'])
+    expect(row(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'Standard: the audit left no untested high-risk case' })
+  })
+
+  it('at Deep, never prepares or runs it', async () => {
+    acknowledgePrCode(dir)
+    const run = setUp('deep')
+    expect(await drive(run)).toEqual(['session all'])
+    expect(row(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'execute runs at Standard in v1, not at Deep' })
+  })
+
+  it("in a repository nobody allowed PR code in, skips execute with the reason and runs no session for it", async () => {
+    const run = setUp()
+    expect(await drive(run)).toEqual(['session explain,plan', 'session audit', 'session report'])
+    expect(row(run, 'execute')).toMatchObject({ state: 'skipped', reason: expect.stringMatching(/^not allowed in this repository yet/) })
+  })
+
+  it('in CI, skips execute even when the repository allowed it', async () => {
+    acknowledgePrCode(dir)
+    vi.stubEnv('GITHUB_ACTIONS', 'true')
+    const run = setUp()
+    expect(await drive(run)).toEqual(['session explain,plan', 'session audit', 'session report'])
+    expect(row(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'a review ReviewKit runs does not run PR code in CI' })
+  })
+
+  it("skips execute, with why, when the app worktree can't be made, and the review goes on to its report", async () => {
+    acknowledgePrCode(dir)
+    const run = setUp()
+    const events = await drive(run, { prepare: async () => { throw new Error('refusing to reuse /tmp/x') } })
+    expect(events).toEqual(['session explain,plan', 'session audit', 'prepare h', 'session report'])
+    expect(row(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'ReviewKit could not prepare the app worktree: refusing to reuse /tmp/x' })
+    expect(row(run, 'report')).toMatchObject({ state: 'done' })
+  })
+
+  it('prepareForExecute says why in each case, and hands the install the environment without secrets', async () => {
+    const run = { id: '1-1', root: dir, workspace: 'ws', head: 'h' }
+    const seen: NodeJS.ProcessEnv[] = []
+    const prepare = (async (_run: unknown, options: { env: NodeJS.ProcessEnv }) => { seen.push(options.env); return {} }) as never
+    expect(await prepareForExecute(run, { env: { CI: 'true' }, prepare })).toBe('a review ReviewKit runs does not run PR code in CI')
+    expect(await prepareForExecute(run, { env: {}, prepare })).toMatch(/^not allowed in this repository yet/)
+    expect(seen).toEqual([])
+    acknowledgePrCode(dir)
+    expect(await prepareForExecute(run, { env: { PATH: '/bin', GH_TOKEN: 't', SERVICE_PASSWORD: 'p' }, prepare })).toBeUndefined()
+    expect(seen).toEqual([{ PATH: '/bin' }])
+  })
+
+  it('asks before a run that would run PR code: the revert check, or execute still to come; not Lite', () => {
+    // Standard with everything on.
+    expect(runsPrCode(db, setUp())).toBe(true)
+    // The revert check off in the run's settings: execute alone still asks while it is to come, and stops when it is skipped.
+    const noRevert = setUp('standard', 'h2', { ...config, stages: { ...config.stages, revertCheck: false } })
+    expect(runsPrCode(db, noRevert)).toBe(true)
+    stageStep(db, noRevert.key, 'skip', 'execute', 'off in settings')
+    expect(runsPrCode(db, noRevert)).toBe(false)
+    // Lite runs none: its revert check is off, and `run start` skips its execute from the start.
+    const lite = setUp('lite', 'h3')
+    stageStep(db, lite.key, 'skip', 'execute', 'Lite')
+    expect(runsPrCode(db, lite)).toBe(false)
+  })
+})
+
+describe("an execute session's launch (#185, step 4)", () => {
+  const driven = (): Run => ({ ...run(), mode: 'interactive', config: { driver: 'claude', host: 'claude' } } as unknown as Run)
+
+  it("runs Claude with any command allowed, no Bash guard and Claude's own sandbox off, only for execute", () => {
+    const execute = agentLaunch(driven(), 'claude', join(dir, 'state.db'), ['execute'])
+    const settings = JSON.parse(execute.args[execute.args.indexOf('--settings') + 1])
+    expect(settings.permissions.allow).toContain('Bash')
+    expect(settings.sandbox).toEqual({ enabled: false })
+    expect(settings.hooks).toBeUndefined()
+    expect(execute.env.REVIEWKIT_HEADLESS_STAGE).toBe('execute')
+    expect(execute.args.at(-1)).toContain('This session runs the PR\'s app, as the person')
+    // Every other stage keeps the guard and the listed commands.
+    for (const stages of [['audit'], ['explain', 'plan'], ['report']] as Stage[][]) {
+      const other = JSON.parse(agentLaunch(driven(), 'claude', join(dir, 'state.db'), stages).args.flatMap((a, i, all) => all[i - 1] === '--settings' ? [a] : [])[0])
+      expect(other.permissions.allow).not.toContain('Bash')
+      expect(JSON.stringify(other.hooks)).toContain('headless-guard')
+      expect(other.sandbox).toBeUndefined()
+    }
+  })
+
+  it('runs Codex without its sandbox only for execute, and keeps secrets out of its shell', () => {
+    const execute = agentLaunch(driven(), 'codex', join(dir, 'state.db'), ['execute'])
+    expect(execute.args).toEqual(expect.arrayContaining(['--sandbox', 'danger-full-access']))
+    expect(execute.args.join(' ')).not.toContain('workspace-write')
+    const exclude = execute.args.find((a) => a.startsWith('shell_environment_policy.exclude='))!
+    expect(exclude).toContain('*API_KEY')
+    expect(exclude).toContain('SSH_AUTH_SOCK')
+    const other = agentLaunch(driven(), 'codex', join(dir, 'state.db'), ['audit'])
+    expect(other.args).toEqual(expect.arrayContaining(['--sandbox', 'workspace-write']))
+    expect(other.args).toContain('sandbox_workspace_write.network_access=false')
+  })
+
+  it("gives execute the agent's environment minus generic secrets, the database URL and the other host's keys, but its own login and proxy", () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant')
+    vi.stubEnv('OPENAI_API_KEY', 'sk-openai')
+    vi.stubEnv('GH_TOKEN', 'gh')
+    vi.stubEnv('SERVICE_PASSWORD', 'p')
+    vi.stubEnv('DATABASE_URL', 'postgres://localhost/dev')
+    vi.stubEnv('HTTPS_PROXY', 'http://user:pw@proxy:3128')
+    try {
+      const env = agentLaunch(driven(), 'claude', join(dir, 'state.db'), ['execute']).env
+      expect(env.ANTHROPIC_API_KEY).toBe('sk-ant')
+      expect(env.HTTPS_PROXY).toBe('http://user:pw@proxy:3128')
+      for (const name of ['OPENAI_API_KEY', 'GH_TOKEN', 'SERVICE_PASSWORD', 'DATABASE_URL']) expect(env[name], name).toBeUndefined()
+      // Another stage's session keeps the generic ones, as before.
+      expect(agentLaunch(driven(), 'claude', join(dir, 'state.db'), ['audit']).env.SERVICE_PASSWORD).toBe('p')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it("keeps a cloud login's variables for Claude when the cloud provider is its login", () => {
+    const env = executeEnv({ CLAUDE_CODE_USE_BEDROCK: '1', AWS_ACCESS_KEY_ID: 'a', AWS_SECRET_ACCESS_KEY: 's', STRIPE_SECRET: 'x' }, 'claude')
+    expect(env).toMatchObject({ AWS_ACCESS_KEY_ID: 'a', AWS_SECRET_ACCESS_KEY: 's' })
+    expect(env.STRIPE_SECRET).toBeUndefined()
+    expect(executeEnv({ AWS_ACCESS_KEY_ID: 'a' }, 'claude').AWS_ACCESS_KEY_ID).toBeUndefined()
   })
 })

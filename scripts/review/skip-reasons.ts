@@ -19,10 +19,13 @@ export const TURNED_OFF = 'turned off'
 export const HEADLESS_NO_PR_CODE = 'headless review does not run PR code'
 export const HEADLESS_PHASE_A = 'headless Phase A'
 /**
- * Execute in a run ReviewKit drives: a launched session runs no PR code yet (#161, #158). Old driven runs
- * recorded it for the hand-off, which the launcher now records done, and the revert check too (#185).
+ * Execute in a run ReviewKit drives, before #185: a launched session ran no PR code. Old driven runs
+ * recorded it on execute and the hand-off, and the revert check turned off for it. Never recorded again;
+ * it stays so old rows read as they did.
  */
 export const DRIVEN_NO_PR_CODE = 'a review ReviewKit runs does not run PR code yet'
+/** A driven Deep run's execute: its single session can't be split into the three sessions execute needs, so execute runs at Standard in v1 (#185). */
+export const EXECUTE_NOT_AT_DEEP = 'execute runs at Standard in v1, not at Deep'
 /** A driven run's PR code (the revert check) in CI: the launcher never runs it there (#185). */
 export const PR_CODE_NOT_IN_CI = 'a review ReviewKit runs does not run PR code in CI'
 /**
@@ -45,7 +48,7 @@ export function skipKind(reason: string | null | undefined): SkipKind {
   if (reason === EXECUTE_NOT_NEEDED) return 'on-demand'
   if (reason === NEARBY_NO_LEADS) return 'no-leads'
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return 'budget'
-  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === PR_CODE_NOT_IN_CI || reason === PR_CODE_NOT_ACKNOWLEDGED ||
+  if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === PR_CODE_NOT_IN_CI || reason === PR_CODE_NOT_ACKNOWLEDGED || reason === EXECUTE_NOT_AT_DEEP ||
     reason.startsWith('subagents are off')) return 'settings'
   if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === DRIVEN_NO_PR_CODE) return 'headless'
   if (reason === TRIVIAL) return 'trivial'

@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { closeSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeSync } from 'node:fs'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { isatty } from 'node:tty'
-import { constants } from 'node:os'
+import { constants, tmpdir } from 'node:os'
 import { usageError, type Args } from './args'
 import { gitOk, onPath } from './proc'
 import { API_KEY_VARS } from './auth-path'
@@ -26,15 +26,16 @@ import { nextClaim, standing } from './work'
 import { budgetRowOf, checkpoint, decisionPending, describeBudget, OPTIONAL_WORK, tokensOf, type BudgetStatus, type Measure } from './budget'
 import { formatTokens } from './usage-format'
 import { recordSpans } from './timings'
-import { liveJob, PR_CODE_DECLINED, prCodeQuestion, recordRevertSkip, REVERT_LOG, revertLaunch, revertOff, savedResult, pidAlive, type Pinned } from './revert-job'
+import { liveJob, PR_CODE_DECLINED, prCodeQuestion, recordRevertSkip, REVERT_LOG, revertLaunch, runsPrCode, savedResult, pidAlive, type Pinned } from './revert-job'
 import { specContext } from './stage-spec'
 import { PR_CODE_NOT_ACKNOWLEDGED, PR_CODE_NOT_IN_CI } from './skip-reasons'
+import { prepareApp } from './app-prepare'
+import { sweepApp } from './app-sweep'
 import { selfArgs } from './self'
-import { REVERT_WORKTREE_PREFIX } from './cleanup'
+import { APP_WORKTREE_PREFIX, REVERT_WORKTREE_PREFIX } from './cleanup'
 import { KILL_GRACE_MS, processGroupOf, SESSION_ENV, signalGroup } from './process-group'
 import { actionOrigin } from './actions'
 import type { ChildProcess } from 'node:child_process'
-import { loadSettings } from './settings'
 
 const installed = (host: Host): boolean => onPath(host)
 
@@ -167,6 +168,25 @@ export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
+ * The environment of an execute session (#185): the agent's own, so the app it starts can
+ * run, without what `withoutSecrets` drops but the session's own login: its host's API keys (and,
+ * for a cloud provider's login, that provider's variables) and a proxy it reaches its API through
+ * stay. `DATABASE_URL` goes: the notes create the app's throwaway database.
+ */
+export function executeEnv(env: NodeJS.ProcessEnv, host: Host): NodeJS.ProcessEnv {
+  const cloud = host === 'claude' && (isSet(env.CLAUDE_CODE_USE_BEDROCK) || isSet(env.CLAUDE_CODE_USE_VERTEX))
+  const own = new Set<string>([...HOST_KEYS[host], ...API_AUTH[host]])
+  const keep = (name: string) => own.has(name) || /proxy/i.test(name) || (cloud && /^(?:AWS_|GOOGLE_|CLOUD_ML_|ANTHROPIC_(?:VERTEX|BEDROCK))/.test(name))
+  const clean: NodeJS.ProcessEnv = {}
+  for (const [name, value] of Object.entries(env)) {
+    if (name === 'DATABASE_URL') continue
+    if (!keep(name) && (matches(PR_CODE_SECRET_PATTERNS, name) || CREDENTIAL_URL.test(value ?? ''))) continue
+    clean[name] = value
+  }
+  return clean
+}
+
+/**
  * The agent's command line, environment and working directory for a headless
  * run, or with `stage`, for the session that runs that one stage: everything
  * `launchAgent` needs but the process. Separate so the launch can be tested
@@ -177,6 +197,8 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   const stages = only === undefined ? undefined : Array.isArray(only) ? only : [only]
   const stage = stages?.[0]
   const last = stages?.[stages.length - 1]
+  // Execute's session runs the PR's app, as the person (#185): it alone has no guard and no host sandbox.
+  const executing = stages?.length === 1 && stage === 'execute'
   const root = toolRoot()
   const workspace = realpathSync(join(run.root, run.workspace))
   const reference = join(root, 'skills', 'review-pr', 'headless.md')
@@ -198,7 +220,9 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
     `Apply the review input rule in the claim's spec.output.rules. ${untrusted}`,
     `Claim the stage with: ${globbed ? 'reviewkit' : quotedCli} work ${run.id} --host ${host} --stage ${stage}`,
     ...(stages!.length > 1 ? [`This session runs ${stages!.join(', then ')}. Each submit claims the next of them and replies with its spec: follow it the same way, in this session.`] : []),
-    `Do not check out or execute PR code, make external changes, ask questions or begin any other stage. Stop after submit for ${last} succeeds.`,
+    executing
+      ? `Make no external changes, ask no questions and begin no other stage. This session runs the PR's app, as the person: ReviewKit has made and installed its worktree, named in app-preparation.json in your working directory, so make no other checkout. Stop after submit for ${last} succeeds.`
+      : `Do not check out or execute PR code, make external changes, ask questions or begin any other stage. Stop after submit for ${last} succeeds.`,
     '',
     `Coordination, from the trusted ReviewKit reference ${JSON.stringify(reference)} (nothing else in it applies):`,
     stageSection(reference),
@@ -227,7 +251,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   // A rule's trailing * also matches a redirect, a chained command or a substitution after it (#105):
   // the guard refuses any Bash call that could write a file or run another program. Any failure of
   // the hook, such as a missing bundle, exits 2, which refuses the call too.
-  const hooks = { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${quotedCli} headless-guard || exit 2` }] }] }
+  const hooks = executing ? {} : { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `${quotedCli} headless-guard || exit 2` }] }] }
   const effort = levelTraits(run.level).headlessEffort
   const args = host === 'claude' ? [
     '--print', '--permission-mode', 'dontAsk', '--strict-mcp-config', '--setting-sources', 'user',
@@ -235,8 +259,15 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
     // The level's effort overrides the user's `effortLevel` for the session; most levels keep the user's.
     ...(effort ? ['--effort', effort] : []),
     '--tools', 'Bash,Read,Glob,Grep,Write,Edit,Agent',
-    '--settings', JSON.stringify({ permissions: { allow }, hooks, disableAllHooks: false }),
+    // Execute starts the app and probes it with the shell, so any command is allowed and Claude Code's own sandbox, which ends a command's background processes with it, is off.
+    '--settings', JSON.stringify(executing ? { permissions: { allow: [...allow, 'Bash'] }, sandbox: { enabled: false }, disableAllHooks: false }
+      : { permissions: { allow }, hooks, disableAllHooks: false }),
     '--', prompt,
+  ] : executing ? [
+    // No sandbox, as Claude's: the app must outlive each command, and a probe reaches it on localhost.
+    '-a', 'never', 'exec', '--sandbox', 'danger-full-access',
+    '-c', `shell_environment_policy.exclude=${JSON.stringify([...PR_CODE_SECRET_PATTERNS, 'SSH_AUTH_SOCK'])}`,
+    prompt,
   ] : [
     // The agent records stages through the CLI, so it needs to write the database, and with it every
     // repo's rows: SQLite can't grant one repo's rows. The folder holds nothing but the database.
@@ -269,7 +300,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
 
   // The launcher's own pin never leaks into a single-session launch.
   if (!stage) delete env.REVIEWKIT_HEADLESS_STAGE
-  return { args, env, cwd: workspace }
+  return { args, env: executing ? executeEnv(env, host) : env, cwd: workspace }
 }
 
 /**
@@ -375,6 +406,8 @@ export function launchAgent(db: Db, run: Run, host: Host, database: string, sign
       if (log !== undefined) closeSync(out)
       endGroup(child)
       rmSync(join(run.root, run.workspace, 'app.pids'), { force: true })
+      // What execute's session left in the app worktree, wherever the host put it (app-sweep.ts, #185).
+      if (stages?.includes('execute')) sweepApp(join(tmpdir(), `${APP_WORKTREE_PREFIX}${run.id}`))
       const exited = error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`)
       const said = exited && log !== undefined ? logTail(log, from) : undefined
       const failure = exited && said ? `${exited}: ${said}` : exited
@@ -617,8 +650,27 @@ function yes(question: string): boolean {
   return /^\s*y(?:es)?\s*$/i.test(answer)
 }
 
-/** Whether a run would run PR code when driven, so `run start` and `run drive` should ask (#185). */
-export const runsPrCode = (run: Run): boolean => revertOff(run, loadSettings().stages.revertCheck) === undefined
+/**
+ * What the launcher does before execute's session (#185): it prepares the app worktree
+ * (`prepareApp`) and returns undefined, or returns why execute is skipped: in CI, in a
+ * repository nobody has allowed PR code in yet (the revert check's rule), or when the
+ * worktree can't be made. A failed install is no reason: the session follows the notes.
+ */
+export async function prepareForExecute(run: Pick<Run, 'id' | 'root' | 'workspace' | 'head'>, { signal, env = process.env, prepare = prepareApp }: {
+  signal?: AbortSignal
+  env?: NodeJS.ProcessEnv
+  /** Replaces `prepareApp` in tests. */
+  prepare?: typeof prepareApp
+} = {}): Promise<string | undefined> {
+  if (ciVariable(env)) return PR_CODE_NOT_IN_CI
+  if (!prCodeAcknowledged(run.root)) return PR_CODE_NOT_ACKNOWLEDGED
+  try {
+    await prepare(run, { signal, env: withoutSecrets(env) })
+  } catch (error) {
+    return `ReviewKit could not prepare the app worktree: ${(error as Error).message}`
+  }
+  return undefined
+}
 
 /** `checkpoint` as the coordinator session runs it. A failure is left to the stage's own `work`, which checks again. */
 function budgetCheckpoint(db: Db, repo: number, id: string, session: string | undefined, measure?: Measure): BudgetStatus | undefined {
@@ -667,7 +719,7 @@ export function sessionStages(run: Pick<Run, 'level'>, first: Stage, rows: Pick<
  * Resolves to why it stopped early, if it did; the caller checks the report.
  */
 export async function runStages(db: Db, repo: number, run: Run, host: Host, launch: LaunchSession, signal?: AbortSignal, measure?: Measure,
-  beforeAudit?: () => Promise<void>): Promise<string | undefined> {
+  beforeAudit?: () => Promise<void>, beforeExecute?: () => Promise<string | undefined>): Promise<string | undefined> {
   if (!perStageSessions(run)) {
     // Deep's single session runs the audit too: the launcher's revert check comes first (#185).
     await beforeAudit?.()
@@ -699,6 +751,19 @@ export async function runStages(db: Db, repo: number, run: Run, host: Host, laun
     if (stages.includes('audit') && beforeAudit) {
       await beforeAudit()
       if (signal?.aborted) return 'stopped'
+    }
+    // Execute runs the PR's app: the launcher prepares it first, or says why execute is skipped (#185).
+    if (stages.includes('execute') && beforeExecute) {
+      const skip = await beforeExecute()
+      if (signal?.aborted) return 'stopped'
+      if (skip) {
+        try {
+          transaction(db, () => stageStep(db, run.key, 'skip', 'execute', skip, { session }))
+        } catch (failure) {
+          return `could not skip execute (${skip}): ${(failure as Error).message}`
+        }
+        continue
+      }
     }
     const error = await launch(stages)
     if (signal?.aborted) return error ?? 'stopped'
@@ -746,10 +811,12 @@ export interface DriveResult {
  * `launch` replaces the agent sessions in tests, and `measure` the read of their logs.
  */
 export async function driveRun(db: Db, repo: number, database: string, id: string, host: Host, signal: AbortSignal,
-  { confirm, takeOver, launch, measure, revertCheck }: {
+  { confirm, takeOver, launch, measure, revertCheck, prepare }: {
     confirm?: boolean; takeOver?: boolean; launch?: (run: Run, stop: AbortSignal, stages?: Stage[]) => Promise<string | undefined>; measure?: Measure
     /** Replaces the launcher's revert check (`runRevertCheck`) in tests. */
     revertCheck?: RunRevertCheck
+    /** Replaces the launcher's app preparation (`prepareApp`) in tests. */
+    prepare?: typeof prepareApp
   } = {}): Promise<DriveResult> {
   const session = randomUUID()
   const run = claimDrive(db, repo, id, host, session, { confirm, takeOver })
@@ -770,7 +837,8 @@ export async function driveRun(db: Db, repo: number, database: string, id: strin
   try {
     if (!reportDone(db, run.key)) revert.start()
     const error = reportDone(db, run.key) ? undefined : await runStages(db, repo, run, host,
-      (stages) => launch ? launch(run, stop, stages) : launchAgent(db, run, host, database, stop, stages, log), stop, measure, revert.ready)
+      (stages) => launch ? launch(run, stop, stages) : launchAgent(db, run, host, database, stop, stages, log), stop, measure, revert.ready,
+      () => prepareForExecute(run, { signal: stop, ...(prepare ? { prepare } : {}) }))
     if (!reportDone(db, run.key)) {
       // Stopped at the checkpoint, in a session's `work` or at a stage boundary: the person decides, nothing is interrupted.
       if (decisionPending(db, getRun(db, repo, id) ?? run) && parkForBudget(db, run.key, session)) {
@@ -824,7 +892,7 @@ export async function drive({ positionals, values }: Args): Promise<void> {
     if (unattended) throw new Error(unattended)
     // On a terminal, ask once per repository before a review runs its PR code (#185). Elsewhere the check records why it didn't run.
     const run = getRun(db, repo, id)
-    askPrCode(root, run !== undefined && run.mode === 'interactive' && (run.state === 'active' || run.state === 'interrupted') && runsPrCode(run))
+    askPrCode(root, run !== undefined && run.mode === 'interactive' && (run.state === 'active' || run.state === 'interrupted') && runsPrCode(db, run))
     try {
       const result = await driveRun(db, repo, database, id, host, signal, { confirm: values.confirm === true, takeOver: values['take-over'] === true })
       const said = result.status === 'waiting' ? 'delivered, waiting for you' : result.status === 'budget' ? 'budget spent, waiting for your decision' : result.status
