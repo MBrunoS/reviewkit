@@ -156,6 +156,9 @@ export function spawnGroup(command: string, args: readonly string[], options: Om
   return child
 }
 
+/** How long after a command exits runGroup waits for its output pipes to close. */
+const PIPE_GRACE_MS = 2_000
+
 /** Stop `child`'s group: SIGTERM now, SIGKILL after the grace period. */
 export function stopGroup(child: ChildProcess): void {
   signalGroup(child, 'SIGTERM')
@@ -212,6 +215,14 @@ export function runGroup(command: string, args: readonly string[], { cwd, env, s
     }
     child.on('error', (error) => done(null, error))
     child.on('close', (code) => done(code))
+    // A daemon the command started can keep the pipes open after the command is gone, and 'close' waits for them:
+    // give up on the output a moment after the command exits, or after the group was told to stop.
+    const letGo = (code: number | null) => setTimeout(() => {
+      child.stdout!.destroy()
+      child.stderr!.destroy()
+      done(code)
+    }, PIPE_GRACE_MS).unref()
+    child.on('exit', (code) => letGo(code))
   })
 }
 

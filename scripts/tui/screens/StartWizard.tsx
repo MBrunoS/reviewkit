@@ -5,11 +5,11 @@
  * run start …` sets the run up, then `reviewkit run drive <run>` runs it with
  * the person's own Claude Code or Codex, detached, so it goes on when the TUI
  * quits, and the review's Stages follow it. `c` copies the run start command
- * instead, to run in a terminal. QA can't start here yet: it needs execute,
- * which a run ReviewKit drives skips (#158). The preview runs in a child
+ * instead, to run in a terminal. QA starts here at Standard only: it needs
+ * execute, which runs at Standard in v1 and not at Deep (#185). The preview runs in a child
  * process (start-preview.ts), so the keys keep answering while git and gh work.
  */
-import { DEFAULT_PURPOSE, levelTraits, needsExecute } from '../../review/profiles'
+import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
 import type { Host } from '../../review/settings'
 import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
@@ -18,7 +18,7 @@ import { copiedMessage } from '../clipboard'
 import { labelOf, matches, safeText, truncate, wrap } from '../model'
 import {
   commandLine, commandRows, driveStartArgv, estimateText, fixedLevel, fullProblem, intentProblem, levelProblem, levelText, prProblem,
-  purposeFor, purposeOptions, purposeText, QA_NOT_YET, rangeProblem, revProblem, targetText,
+  purposeFor, purposeOptions, purposeText, rangeProblem, revProblem, targetText,
   type Problem, type Purpose, type StartChoice, type TargetChoice,
 } from '../start'
 import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview'
@@ -280,10 +280,7 @@ export function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion, a
         { id: 'staged', label: `Only what is staged${found?.kind === 'uncommitted' && found.staged ? ' (found)' : ''}`, note: t ? `${staged} file${staged === 1 ? '' : 's'}` : undefined, details: ['The index against HEAD.'], ...(t && !staged ? { disabled: 'nothing is staged' } : {}) },
       ]
     }
-    if (step === 'purpose') {
-      // QA runs execute, which a run ReviewKit drives skips until #158: it can't start here.
-      return purposeOptions(runsApp, target).map((option) => (needsExecute(option.id) && !option.disabled ? { ...option, disabled: QA_NOT_YET } : option))
-    }
+    if (step === 'purpose') return purposeOptions(runsApp, target)
     if (step === 'level') {
       const data = current?.data
       const fixed = target && fixedLevel(target, purpose)
@@ -325,7 +322,7 @@ export function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion, a
           details: [`${crowded}.`, 'y starts it anyway; any other key leaves it unstarted.'],
         } : consent && !problem ? {
           id: 'start', label: 'Allow? y yes · n no · any other key leaves it',
-          details: [consent, `y allows it here and starts; n starts without the revert check and asks again next time.`],
+          details: [consent, `y allows it here and starts; n starts without running the PR's code and asks again next time.`],
         } : {
           id: 'start', label: starting ? 'Starting…' : 'Start the review',
           details: problem ? [problem] : [`Sets the run up, then runs it with ${who} on this machine, to its report. It goes on if you quit; its Stages follow it here.`],
@@ -366,9 +363,9 @@ export function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion, a
     // On a plan, at the limit of reviews running on this host: ask first, before run start sets anything up.
     const crowd = anyway ? undefined : planCrowded(host && planLoad?.(host), host, bill?.kind)
     if (crowd) return setCrowded(crowd.text)
-    // The first review here that would run the PR's code asks once (#185). Lite and uncommitted work run none.
+    // The first review here that would run the PR's code asks once (#185). Lite runs none.
     const resolved = level !== 'auto' ? level : (target && fixedLevel(target, purpose))?.level ?? current?.data?.route?.level
-    const question = asked || (resolved && levelTraits(resolved).noRevertCheck) || target?.kind === 'uncommitted' ? undefined : prCodeQuestion?.()
+    const question = asked || (resolved && levelTraits(resolved).noRevertCheck) ? undefined : prCodeQuestion?.()
     if (question) return setConsent(question)
     setStarting(true)
     setToast({ text: `Setting up ${target ? targetText(target) : 'the review'}: run start fetches and captures the change…` })

@@ -61,7 +61,7 @@ Override with `--lite`, `--standard` or `--deep` (at most one); the run records 
 | --- | --- |
 | **Lite** | One pass in the host agent (`review-lite`) over the scripted context. No plan, explain, audit, revert check, verification, nearby, execute or hand-off. Same categories and proof rule; the header says what was left out and suggests `--standard` when signals look risky |
 | **Standard** | Blind plan (at most 10 cases, High first), audit with the revert check, the claims check, and the report. Explain is **targeted** and inline: what the diff does, then removed behaviour, claims, flagged signals and dependent packages. No nearby. Execute only for an untested high-risk case when the app can run. The verifier checks only demoted Blockers. Stages write wider risks under `## Needs Deep` instead of chasing them ([Budgets](budgets.md)) |
-| **Deep** | The full workflow: per-hunk explain with the stronger explainer, nearby search, execute for every untested high-risk case the settings allow, and verification of every code-backed Should fix. Explain and nearby run in subagents |
+| **Deep** | The full workflow: per-hunk explain with the stronger explainer, nearby search, execute for every untested high-risk case the settings allow (not in a review ReviewKit runs: its single session has none in v1, so execute runs at Standard), and verification of every code-backed Should fix. Explain and nearby run in subagents |
 
 Every level writes `report.md` and a valid `review.json` (`level`, and `coverage.skipped` for stages not run), and finishes the same way.
 

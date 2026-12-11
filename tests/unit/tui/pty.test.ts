@@ -284,7 +284,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     writeFileSync(join(bin, 'claude'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
     const extra = { PATH: `${bin}:${process.env.PATH}` }
     const acknowledged = () => prCodeAcknowledged(root, env)
-    const question = "Reviews in repo will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository? [y/N]"
+    const question = "Reviews in repo will install the PR's dependencies, run its tests and, where the project says how, start its app on your machine, outside any sandbox. Allow for this repository? [y/N]"
     const no = drive(['run', 'drive', run.id, '--host', 'claude'], [{ wait: question }, { send: 'n\r' }, { wait: 'asks again next time' }, { wait: 'run drive' }], extra)
     expect(no.timedOut).toBeNull()
     expect(acknowledged()).toBe(false)

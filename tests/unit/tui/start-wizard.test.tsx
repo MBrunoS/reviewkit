@@ -11,7 +11,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { App, type Size } from '../../../scripts/tui/app'
 import { openSource, type DriveOptions, type DriveStarted, type PlanLoad } from '../../../scripts/tui/source'
-import { commandLine, QA_NOT_YET } from '../../../scripts/tui/start'
+import { commandLine, QA_AT_DEEP } from '../../../scripts/tui/start'
 import { openStarter, type Starter } from '../../../scripts/tui/start-preview'
 import { edit, GIT_ENV, LIST, seedGit, TASK, useEnv, type Seeded } from './git-seed'
 import { codeReview, flat, INJECTED, paneLines, paneText, PAYLOADS } from './fixtures'
@@ -300,7 +300,7 @@ describe('the start wizard', () => {
     await reach()
     const asked = await view.press(KEY.enter)
     expect(paneText(asked)).toContain('Allow? y yes · n no · any other key leaves it')
-    expect(flat(paneText(asked))).toContain("Reviews in repo will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository?")
+    expect(flat(paneText(asked))).toContain("Reviews in repo will install the PR's dependencies, run its tests and, where the project says how, start its app on your machine, outside any sandbox. Allow for this repository?")
     expect(started).toEqual([])
     // Any other key leaves it unstarted.
     expect(await view.press('x')).toContain('Not started: nothing was set up.')
@@ -325,7 +325,7 @@ describe('the start wizard', () => {
     view.close()
   }, 60_000)
 
-  it('never asks for a review that runs no PR code: at Lite, or with the revert check off in the settings (#185)', async () => {
+  it('never asks for a review that runs no PR code: at Lite, or with the revert check and execute off in the settings (#185)', async () => {
     prWork()
     const started: string[][] = []
     const starter: Starter = { ...openStarter(repo.root), bill: undefined, hosts: () => ['claude'], start: async (argv) => { started.push(argv); throw new Error('stubbed') } }
@@ -347,9 +347,9 @@ describe('the start wizard', () => {
     await lite.until(() => started.length === 1)
     expect(lite.frame()).not.toContain('Allow? y yes')
     lite.close()
-    // Deep, with the revert check turned off.
+    // Deep, with the revert check and execute turned off.
     mkdirSync(join(dir, 'config'), { recursive: true })
-    writeFileSync(join(dir, 'config', 'settings.json'), JSON.stringify({ stages: { revertCheck: false } }))
+    writeFileSync(join(dir, 'config', 'settings.json'), JSON.stringify({ stages: { revertCheck: false, execute: false } }))
     const off = open(size, { starter, asks: true })
     await startAt(off, ['j', 'j', 'j'])
     await off.until(() => started.length === 2)
@@ -386,7 +386,7 @@ describe('the start wizard', () => {
     view.close()
   }, 60_000)
 
-  it('asks uncommitted work for its intent, and says QA can\'t start here even when the project can run the app', async () => {
+  it('asks uncommitted work for its intent, and offers QA when the project can run the app', async () => {
     repo.put('.reviewkit/project.md', '# Notes\n\n## Running the app\n\npnpm dev\n')
     repo.git('add', '-A')
     repo.git('commit', '-qm', 'Notes')
@@ -399,10 +399,10 @@ describe('the start wizard', () => {
     expect(intent).toContain('What it is for, one line (enter alone: Lite only)')
     await view.type('Retry saves once')
     await view.press(KEY.enter)
-    // The project can run the app, but a run ReviewKit drives skips execute: QA can't start here (#158).
+    // The project can run the app, and a run ReviewKit drives runs execute at Standard (#185): QA can be picked.
     const qa = await view.press('j')
-    expect(paneText(qa)).toContain('Unavailable: QA needs execute')
-    expect(await view.press(KEY.enter)).toContain('Code review, or QA?')
+    expect(paneText(qa)).not.toContain('Unavailable')
+    expect(await view.press(KEY.enter)).not.toContain('Code review, or QA?')
     view.close()
   }, 60_000)
 
@@ -478,7 +478,7 @@ describe('the command the wizard shows', () => {
     view.close()
   }, 60_000)
 
-  it('names why QA can\'t start here', () => {
-    expect(QA_NOT_YET).toContain('#158')
+  it('names why QA can\'t start at Deep', () => {
+    expect(QA_AT_DEEP).toContain('Standard in v1')
   })
 })

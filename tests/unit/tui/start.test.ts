@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { COMMAND_REGISTRY, parseCommand, RUN_COMMANDS } from '../../../scripts/review/cli'
 import {
   commandLine, estimateText, excludeGlobProblem, shellQuote, intentProblem, levelProblem, prProblem, qaProblem, rangeProblem, revProblem,
-  driveStartArgv, QA_NOT_YET, startArgv, startedRun, WIZARD_ACTIONS, type StartChoice,
+  driveStartArgv, QA_AT_DEEP, startArgv, startedRun, WIZARD_ACTIONS, type StartChoice,
 } from '../../../scripts/tui/start'
 
 const choice = (over: Partial<StartChoice> = {}): StartChoice => ({
@@ -104,13 +104,15 @@ describe('the run start command', () => {
     }
   })
 
-  it('runs any target run start takes, with the host that drives it pinned, and not QA (#161)', () => {
+  it('runs any target run start takes, with the host that drives it pinned, and QA only at Standard (#161, #185)', () => {
     expect(driveStartArgv(choice())).toEqual(['run', 'start', '7'])
     expect(parsed(driveStartArgv(choice({ level: 'deep', full: true }), 'codex'))).toEqual({ positionals: ['7'], values: { deep: true, full: true, host: 'codex' } })
     for (const target of [{ kind: 'commit', rev: 'HEAD' }, { kind: 'range', range: 'HEAD~2..HEAD' }, { kind: 'uncommitted', staged: false }] as const) {
       expect(driveStartArgv(choice({ target }), 'claude')).toEqual([...startArgv(choice({ target })), '--host', 'claude'])
     }
-    expect(() => driveStartArgv(choice({ purpose: 'testing', level: 'standard' }))).toThrow(QA_NOT_YET)
+    expect(driveStartArgv(choice({ purpose: 'testing', level: 'standard' }))).toEqual(['run', 'start', '7', '--standard', '--qa'])
+    expect(driveStartArgv(choice({ purpose: 'testing' }), 'codex')).toEqual(['run', 'start', '7', '--qa', '--host', 'codex'])
+    expect(() => driveStartArgv(choice({ purpose: 'testing', level: 'deep' }))).toThrow(QA_AT_DEEP)
     // run start's own checks come first.
     expect(() => driveStartArgv(choice({ target: { kind: 'pr', pr: 0 } }))).toThrow(/a PR is a number/)
   })

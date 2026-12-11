@@ -17,6 +17,7 @@ import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { CSV_COLUMNS, statsProblems } from '../../../scripts/review/stats-export'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { acknowledgePrCode } from '../../../scripts/review/pr-code-consent'
+import { processesIn } from '../../../scripts/review/app-sweep'
 import { getRun, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord } from '../../../scripts/review/run-records'
 import { cancelRun, interruptStages, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { recordSpans } from '../../../scripts/review/timings'
@@ -744,7 +745,7 @@ run="$REVIEWKIT_HEADLESS_RUN"
 # A Standard or Lite launch starts one session per stage (explain and plan share one at Standard): do only the pinned ones.
 pinned="${'\${REVIEWKIT_HEADLESS_STAGE:-}'}"
 printf '%s\n' "${'\${pinned:-all}'}" >> "$REVIEWKIT_TEST_LAUNCHES.stages"
-stages="plan explain audit"
+stages="plan explain audit execute"
 # A Lite run skipped every analysis stage: its one pass is the report.
 if "$cli" status "$run" --json | grep -q '"reason": *"Lite"'; then stages=""; fi
 for stage in $stages; do
@@ -756,6 +757,12 @@ for stage in $stages; do
   fi
   "$cli" stage begin "$run" "$stage"
   "$cli" evidence list "$run" --stage "$stage" --json > /dev/null
+  if [ "$stage" = execute ]; then
+    # As an agent starts an app from the notes: in the worktree the launcher prepared, in a daemon of its own that outlives the session.
+    app=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("app-preparation.json", "utf8")).path)')
+    (cd "$app" && setsid sleep 300 > /dev/null 2>&1 &)
+    printf '%s\n' "$app" > "$REVIEWKIT_TEST_LAUNCHES.app"
+  fi
   if [ "$stage" = explain ]; then
     printf '{"kind":"source","stage":"explain","path":"src/task.ts","startLine":2,"endLine":2}' | "$cli" evidence add "$run" --json > /dev/null
   fi
@@ -958,6 +965,44 @@ test('saves a task', () => {
     expect(JSON.parse(artifact('7-1', 'revert-check.json'))).toMatchObject({ applicable: false, skipped: true, reason: expect.stringMatching(/^not allowed in this repository yet/) })
     expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '1', 'revert-check.log'))).toBe(false)
   })
+
+  it('runs execute in a repository that allowed PR code: the launcher prepares the app worktree, the session starts the app there with only its own login, and what it leaves running is stopped (#185)', () => {
+    prepare('claude')
+    mkdirSync(join(repo, '.reviewkit'), { recursive: true })
+    writeFileSync(join(repo, '.reviewkit', 'project.md'), '## Running the app\n\nRun `node server.js`.\n')
+    for (const name of ['CI', 'GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'CIRCLECI', 'JENKINS_URL', 'TF_BUILD', 'TEAMCITY_VERSION', 'BITBUCKET_BUILD_NUMBER', 'CODEBUILD_BUILD_ID']) delete env[name]
+    expect(run('run', 'start', '7', '--standard', '--host', 'claude').status).toBe(0)
+    acknowledgePrCode(repo, env)
+    const result = run('run', 'drive', '7-1', '--json')
+    expect(result.status, result.stderr).toBe(0)
+    // Execute has a session of its own, between the audit's and the report's.
+    expect(stagesLaunched()).toEqual(['explain,plan', 'audit', 'execute', 'report'])
+    const app = readFileSync(env.REVIEWKIT_TEST_LAUNCHES + '.app', 'utf8').trim()
+    expect(app).toBe(join(tmp, 'reviewkit-app-7-1'))
+    expect(JSON.parse(artifact('7-1', 'app-preparation.json'))).toMatchObject({ run: '7-1', path: app, level: 'worktree' })
+    expect(existsSync(join(app, '.git'))).toBe(true)
+    expect(readFileSync(join(repo, '.review', 'pr-7', 'runs', '1', 'execute.md'), 'utf8')).toContain('Test stage')
+    // The daemon it started in the app worktree, in a session of its own, is gone.
+    expect(processesIn(app)).toEqual([])
+    // Its environment: its own login and the run's pin, no generic secret and no GitHub token.
+    const sessions = readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8').trim().split('\n').map((line) => JSON.parse(line).present as string[])
+    expect(sessions).toHaveLength(4)
+    expect(sessions[2]).toEqual(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'REVIEWKIT_HEADLESS_RUN'])
+    expect(sessions[1]).toEqual(expect.arrayContaining(shellSecrets))
+  }, 90_000)
+
+  it('records why execute did not run in a repository nobody allowed (#185)', () => {
+    prepare('claude')
+    mkdirSync(join(repo, '.reviewkit'), { recursive: true })
+    writeFileSync(join(repo, '.reviewkit', 'project.md'), '## Running the app\n\nRun `node server.js`.\n')
+    for (const name of ['CI', 'GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'CIRCLECI', 'JENKINS_URL', 'TF_BUILD', 'TEAMCITY_VERSION', 'BITBUCKET_BUILD_NUMBER', 'CODEBUILD_BUILD_ID']) delete env[name]
+    expect(run('run', 'start', '7', '--standard', '--host', 'claude').status).toBe(0)
+    expect(run('run', 'drive', '7-1', '--json').status).toBe(0)
+    const stage = (id: string) => (JSON.parse(run('status', id, '--json').stdout).runs[0].stages as { stage: string; state: string; reason?: string }[]).find((row) => row.stage === 'execute')
+    expect(stage('7-1')).toMatchObject({ state: 'skipped', reason: expect.stringMatching(/^not allowed in this repository yet/) })
+    expect(stagesLaunched()).toEqual(['explain,plan', 'audit', 'report'])
+    expect(existsSync(join(tmp, 'reviewkit-app-7-1'))).toBe(false)
+  }, 60_000)
 
   it('lets a driven session submit its report without settling it: the launcher finishes the run once it lets go (#161)', () => {
     prepare('claude')

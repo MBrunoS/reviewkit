@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { readFileSync, readlinkSync } from 'node:fs'
-import { countsAsReview, profileOf, reviewHistorySql } from './profiles'
+import { countsAsReview, levelTraits, profileOf, reviewHistorySql } from './profiles'
 import type { Scope } from './scope'
 import { describeTarget, prKey } from './target'
 import { AFTER, refusal, runId, type Stage, type StageAction } from './runs'
@@ -28,7 +28,7 @@ import {
   type WaitingFor,
 } from './run-records'
 import { recordStageOutputs } from './stage-outputs'
-import { DRIVEN_NO_PR_CODE } from './skip-reasons'
+import { EXECUTE_NOT_AT_DEEP } from './skip-reasons'
 import type { Host } from './settings'
 import { beginAttempt, endAttempts, recordSpans, type Span } from './timings'
 
@@ -123,8 +123,8 @@ export function releaseHeadlessClaim(db: Db, key: number, session: string | unde
  * its lease and runs its agent sessions. Takes a run `run start` set up that
  * nobody works on, or one an earlier drive left interrupted (or whose lease
  * ran out). Records the host as the run's driver, which makes its sessions
- * unattended (`launched`), and skips execute, which a launched session
- * can't do yet. Its hand-off is left pending: `driveRun` records it once the
+ * unattended (`launched`), and skips execute at Deep, whose single session
+ * can't run it (#185). Its hand-off is left pending: `driveRun` records it once the
  * report is done (`handOffDrive`, #185). An estimate waiting for confirmation is confirmed
  * only with `confirm`: the person running the command, or the TUI that
  * asked them. A run already under way in a person's own session is taken
@@ -137,10 +137,11 @@ export function claimDrive(db: Db, repo: number, id: string, host: Host, session
     if (run.mode !== 'interactive') {
       throw new Refused(`run ${id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${id}\``)
     }
-    // A purpose that always runs execute (QA) has nothing to do without it.
+    // A purpose that always runs execute (QA) has nothing to do without it, and Deep's single session can't run it (#185).
     const profile = profileOf(run)
-    if (!profile.followsStageSettings && profile.stages.includes('execute')) {
-      throw new Refused(`run ${id} is a ${profile.label ?? 'review'} run: it needs execute, which a review ReviewKit runs can't do yet`)
+    const deep = !levelTraits(run.level).perStageSessions
+    if (!profile.followsStageSettings && profile.stages.includes('execute') && deep) {
+      throw new Refused(`run ${id} is a ${profile.label ?? 'review'} run at Deep: it needs execute, which runs at Standard in v1. Start it at Standard`)
     }
     const expired = run.state === 'active' && leaseExpired(run)
     if (run.state !== 'interrupted' && run.state !== 'active') throw new Refused(`run ${id} is ${run.state}: there is nothing to drive`)
@@ -173,8 +174,8 @@ export function claimDrive(db: Db, repo: number, id: string, host: Host, session
       waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL,
       disposition = NULL, disposition_at = NULL, disposition_detail = NULL WHERE key = ?`)
       .run(Date.now() + HEADLESS_LEASE_MS, session, JSON.stringify(config), run.key)
-    if (stagesOf(db, run.key).find((row) => row.stage === 'execute')?.state === 'pending') {
-      stageStep(db, run.key, 'skip', 'execute', DRIVEN_NO_PR_CODE, { session })
+    if (deep && stagesOf(db, run.key).find((row) => row.stage === 'execute')?.state === 'pending') {
+      stageStep(db, run.key, 'skip', 'execute', EXECUTE_NOT_AT_DEEP, { session })
     }
     return runByKey(db, run.key)!
   })

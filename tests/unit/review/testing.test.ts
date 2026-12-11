@@ -416,9 +416,9 @@ describe('the CLI', () => {
     expect(existsSync(join(repo, 'gh-called'))).toBe(false)
   })
 
-  it('refuses Lite, --since-last and uncommitted work without an intent', () => {
+  it('refuses Lite, Deep, --since-last and uncommitted work without an intent', () => {
     runsApp()
-    for (const args of [['7', flag, '--lite'], ['7', flag, '--since-last'], ['--uncommitted', flag]]) {
+    for (const args of [['7', flag, '--lite'], ['7', flag, '--deep'], ['7', flag, '--since-last'], ['--uncommitted', flag]]) {
       const result = invoke(['run', 'start', ...args])
       expect(result.status, args.join(' ')).toBe(2)
     }
