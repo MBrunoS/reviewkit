@@ -1208,6 +1208,13 @@ describe('execute in a driven run (#185, step 4)', () => {
     expect(row(run, 'execute')).toMatchObject({ state: 'skipped', reason: expect.stringMatching(/^not allowed in this repository yet/) })
   })
 
+  it("stops a QA run whose execute can't run, instead of reporting a change nobody tried", async () => {
+    const run = setUp('standard', 'h', { ...config, purpose: 'testing' } as RunConfig)
+    await expect(drive(run)).rejects.toThrow(/the run needs execute and it can't run: not allowed in this repository yet/)
+    expect(row(run, 'execute').state).not.toBe('done')
+    expect(row(run, 'report').state).not.toBe('done')
+  })
+
   it('in CI, skips execute even when the repository allowed it', async () => {
     acknowledgePrCode(dir)
     vi.stubEnv('GITHUB_ACTIONS', 'true')
@@ -1308,5 +1315,11 @@ describe("an execute session's launch (#185, step 4)", () => {
     expect(env).toMatchObject({ AWS_ACCESS_KEY_ID: 'a', AWS_SECRET_ACCESS_KEY: 's' })
     expect(env.STRIPE_SECRET).toBeUndefined()
     expect(executeEnv({ AWS_ACCESS_KEY_ID: 'a' }, 'claude').AWS_ACCESS_KEY_ID).toBeUndefined()
+    expect(executeEnv({ CLAUDE_CODE_USE_FOUNDRY: '1', ANTHROPIC_FOUNDRY_API_KEY: 'f' }, 'claude').ANTHROPIC_FOUNDRY_API_KEY).toBe('f')
+  })
+
+  it("drops the person's database settings and an unrelated *proxy* variable, keeping the session's proxy", () => {
+    const env = executeEnv({ DATABASE_URL: 'postgres://h/db', TEST_DATABASE_URL: 'postgres://h/t', POSTGRES_URL: 'postgres://h/p', PGHOST: 'h', REDIS_URL: 'redis://h', MONGODB_URI: 'mongodb://h', HTTPS_PROXY: 'http://p', NO_PROXY: 'x', NO_PROXY_TOKEN: 't', PATH: '/bin' }, 'claude')
+    expect(Object.keys(env).sort()).toEqual(['HTTPS_PROXY', 'NO_PROXY', 'PATH'])
   })
 })

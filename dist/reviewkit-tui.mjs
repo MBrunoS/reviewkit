@@ -24006,6 +24006,12 @@ function runGroup(command, args, { cwd: cwd2, env: env3, signal, timeoutMs, maxB
     };
     child.on("error", (error) => done(null, error));
     child.on("close", (code) => done(code));
+    const letGo = (code) => setTimeout(() => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+      done(code);
+    }, PIPE_GRACE_MS).unref();
+    child.on("exit", (code) => letGo(code));
   });
 }
 function withoutSession(env3) {
@@ -24013,7 +24019,7 @@ function withoutSession(env3) {
   for (const name of SESSION_ENV) delete clean2[name];
   return clean2;
 }
-var KILL_GRACE_MS, running, kept, exitHook, keptGroups, keptCommands, SIGNALS, dying, stopping, SESSION_ENV;
+var KILL_GRACE_MS, running, kept, exitHook, keptGroups, keptCommands, SIGNALS, dying, stopping, PIPE_GRACE_MS, SESSION_ENV;
 var init_process_group = __esm({
   "scripts/review/process-group.ts"() {
     "use strict";
@@ -24025,7 +24031,16 @@ var init_process_group = __esm({
     keptCommands = () => [...new Set(kept.values())];
     SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
     stopping = [];
+    PIPE_GRACE_MS = 2e3;
     SESSION_ENV = ["REVIEWKIT_SESSION", "REVIEWKIT_HEADLESS_RUN", "REVIEWKIT_HEADLESS_STAGE"];
+  }
+});
+
+// scripts/review/app-sweep.ts
+var init_app_sweep = __esm({
+  "scripts/review/app-sweep.ts"() {
+    "use strict";
+    init_process_group();
   }
 });
 
@@ -24050,6 +24065,7 @@ var init_cleanup = __esm({
     init_history();
     init_target();
     init_process_group();
+    init_app_sweep();
     HOUSEKEEPING_INTERVAL_MS = 6 * 60 * 60 * 1e3;
   }
 });

@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -47,14 +47,15 @@ describe('prepareApp', () => {
     expect(existsSync(join(run.root, run.workspace, 'app-install.log'))).toBe(true)
   }, 60_000)
 
-  it('reuses its own worktree without installing again, and refuses one whose reviewed files changed', async () => {
+  it('reuses its own worktree without installing again, putting back reviewed files the last session changed', async () => {
     const { run } = repoWith({ 'package.json': manifest('node -e "require(\'fs\').appendFileSync(\'count.txt\', \'x\')"') })
     const first = await prepareApp(run, { env: process.env })
     const again = await prepareApp(run, { env: process.env })
     expect(again.path).toBe(first.path)
     expect(readFileSync(join(first.path, 'count.txt'), 'utf8')).toBe('x')
     writeFileSync(join(first.path, 'package.json'), '{}')
-    await expect(prepareApp(run, { env: process.env })).rejects.toThrow(/reviewed files were modified/)
+    await prepareApp(run, { env: process.env })
+    expect(readFileSync(join(first.path, 'package.json'), 'utf8')).toContain('postinstall')
   }, 60_000)
 
   it('refuses a directory that is not its own worktree', async () => {
@@ -78,6 +79,32 @@ describe('prepareApp', () => {
     expect(Date.now() - began).toBeLessThan(15_000)
     expect(result.installed).toBe(false)
     expect(result.limitations.join('\n')).toMatch(/timed out after 1 s/)
+  }, 60_000)
+
+  it('does not hang on an install script that leaves a daemon holding its output, and stops the daemon', async () => {
+    const { run } = repoWith({ 'package.json': manifest('setsid sleep 45 & echo started') })
+    const began = Date.now()
+    const result = await prepareApp(run, { env: process.env })
+    expect(Date.now() - began).toBeLessThan(15_000)
+    expect(result.installed).toBe(true)
+    expect(processesIn(result.path)).toEqual([])
+  }, 60_000)
+
+  it('records an unsupported packageManager as a limitation instead of failing the preparation', async () => {
+    const { run } = repoWith({ 'package.json': JSON.stringify({ name: 'x', packageManager: 'pnpm@9' }) })
+    const result = await prepareApp(run, { env: process.env })
+    expect(result.installed).toBe(false)
+    expect(result.limitations.join('\n')).toMatch(/The install could not start/)
+  })
+
+  it('starts a resumed execute from the pinned files again, and from a worktree its tmp dir lost', async () => {
+    const { run } = repoWith({ 'package.json': manifest('true'), 'a.txt': 'one' })
+    const first = await prepareApp(run, { env: process.env })
+    writeFileSync(join(first.path, 'a.txt'), 'changed by the last session')
+    expect((await prepareApp(run, { env: process.env })).path).toBe(first.path)
+    expect(readFileSync(join(first.path, 'a.txt'), 'utf8')).toBe('one')
+    rmSync(first.path, { recursive: true, force: true })
+    expect(existsSync((await prepareApp(run, { env: process.env })).path)).toBe(true)
   }, 60_000)
 
   it('has nothing to install without a package.json, and says the notes cover it', async () => {
@@ -121,6 +148,29 @@ describe('sweepApp', () => {
     mkdirSync(join(dir, 'idle'))
     expect(sweepApp(join(dir, 'idle'))).toEqual([])
   })
+
+  it('sweeps nothing through a link standing in for the worktree', () => {
+    const real = join(dir, 'real')
+    mkdirSync(real)
+    symlinkSync(real, join(dir, 'link'))
+    expect(processesIn(join(dir, 'link'))).toEqual([])
+  })
+
+  it("spares a process that was running before the session, and stops the ones started after", async () => {
+    const app = join(dir, 'aged')
+    mkdirSync(app)
+    const before = spawn('sleep', ['60'], { cwd: app, detached: true, stdio: 'ignore' })
+    try {
+      await new Promise((done) => setTimeout(done, 3_000))
+      const since = new Date()
+      const after = spawn('sleep', ['60'], { cwd: app, detached: true, stdio: 'ignore' })
+      await new Promise((done) => setTimeout(done, 300))
+      const stopped = sweepApp(app, since)
+      expect(stopped).toContain(after.pid!)
+      expect(stopped).not.toContain(before.pid!)
+      expect(alive(before.pid!)).toBe(true)
+    } finally { try { process.kill(before.pid!, 'SIGKILL') } catch { /* gone */ } }
+  }, 20_000)
 
   it('counts the process whose working directory it is, so the sweep must spare ReviewKit and what started it', () => {
     // sweepApp skips process.pid and its ancestors by name; this only checks what it would otherwise see (never signal the checkout).

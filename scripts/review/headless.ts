@@ -9,7 +9,7 @@ import { gitOk, onPath } from './proc'
 import { API_KEY_VARS } from './auth-path'
 import { RUN_COMMANDS, toolRoot } from './cli'
 import { parseRunId } from './runs'
-import { levelTraits } from './profiles'
+import { levelTraits, profileOf } from './profiles'
 import { repoRoot } from './run-context'
 import { dbPath } from './repo'
 import { sectionBody } from './markdown'
@@ -171,15 +171,20 @@ export function withoutSecrets(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * The environment of an execute session (#185): the agent's own, so the app it starts can
  * run, without what `withoutSecrets` drops but the session's own login: its host's API keys (and,
  * for a cloud provider's login, that provider's variables) and a proxy it reaches its API through
- * stay. `DATABASE_URL` goes: the notes create the app's throwaway database.
+ * stay. The person's database settings go (`EXECUTE_DATABASE_VARS`): the notes create the app's throwaway database.
  */
+export const EXECUTE_DATABASE_VARS = ['DATABASE_URL', '*_DATABASE_URL', 'POSTGRES*', 'PG*', 'MYSQL*', 'REDIS_URL', '*_REDIS_URL', 'MONGO*'] as const
+
+/** The proxy and CA variables an execute session's own API calls may need. */
+const PROXY_VARS = /^(?:(?:http|https|all|no)_proxy|node_extra_ca_certs|ssl_cert_(?:file|dir)|requests_ca_bundle|curl_ca_bundle)$/i
+
 export function executeEnv(env: NodeJS.ProcessEnv, host: Host): NodeJS.ProcessEnv {
-  const cloud = host === 'claude' && (isSet(env.CLAUDE_CODE_USE_BEDROCK) || isSet(env.CLAUDE_CODE_USE_VERTEX))
+  const cloud = host === 'claude' && (isSet(env.CLAUDE_CODE_USE_BEDROCK) || isSet(env.CLAUDE_CODE_USE_VERTEX) || isSet(env.CLAUDE_CODE_USE_FOUNDRY))
   const own = new Set<string>([...HOST_KEYS[host], ...API_AUTH[host]])
-  const keep = (name: string) => own.has(name) || /proxy/i.test(name) || (cloud && /^(?:AWS_|GOOGLE_|CLOUD_ML_|ANTHROPIC_(?:VERTEX|BEDROCK))/.test(name))
+  const keep = (name: string) => own.has(name) || PROXY_VARS.test(name) || (cloud && /^(?:AWS_|GOOGLE_|CLOUD_ML_|ANTHROPIC_(?:VERTEX|BEDROCK|FOUNDRY))/.test(name))
   const clean: NodeJS.ProcessEnv = {}
   for (const [name, value] of Object.entries(env)) {
-    if (name === 'DATABASE_URL') continue
+    if (matches(EXECUTE_DATABASE_VARS, name)) continue
     if (!keep(name) && (matches(PR_CODE_SECRET_PATTERNS, name) || CREDENTIAL_URL.test(value ?? ''))) continue
     clean[name] = value
   }
@@ -266,7 +271,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   ] : executing ? [
     // No sandbox, as Claude's: the app must outlive each command, and a probe reaches it on localhost.
     '-a', 'never', 'exec', '--sandbox', 'danger-full-access',
-    '-c', `shell_environment_policy.exclude=${JSON.stringify([...PR_CODE_SECRET_PATTERNS, 'SSH_AUTH_SOCK'])}`,
+    '-c', `shell_environment_policy.exclude=${JSON.stringify([...PR_CODE_SECRET_PATTERNS, ...EXECUTE_DATABASE_VARS, 'SSH_AUTH_SOCK'])}`,
     prompt,
   ] : [
     // The agent records stages through the CLI, so it needs to write the database, and with it every
@@ -407,7 +412,7 @@ export function launchAgent(db: Db, run: Run, host: Host, database: string, sign
       endGroup(child)
       rmSync(join(run.root, run.workspace, 'app.pids'), { force: true })
       // What execute's session left in the app worktree, wherever the host put it (app-sweep.ts, #185).
-      if (stages?.includes('execute')) sweepApp(join(tmpdir(), `${APP_WORKTREE_PREFIX}${run.id}`))
+      if (stages?.includes('execute')) sweepApp(join(tmpdir(), `${APP_WORKTREE_PREFIX}${run.id}`), new Date(began))
       const exited = error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`)
       const said = exited && log !== undefined ? logTail(log, from) : undefined
       const failure = exited && said ? `${exited}: ${said}` : exited
@@ -756,6 +761,8 @@ export async function runStages(db: Db, repo: number, run: Run, host: Host, laun
     if (stages.includes('execute') && beforeExecute) {
       const skip = await beforeExecute()
       if (signal?.aborted) return 'stopped'
+      // A QA run is for execute: without it there is nothing to report, so say so instead of reporting an untried change.
+      if (skip && !profileOf(run).followsStageSettings && profileOf(run).stages.includes('execute')) return `the run needs execute and it can't run: ${skip}`
       if (skip) {
         try {
           transaction(db, () => stageStep(db, run.key, 'skip', 'execute', skip, { session }))

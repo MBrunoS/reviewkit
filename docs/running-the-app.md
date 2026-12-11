@@ -37,7 +37,7 @@ The agent follows it literally, so every step must work from a fresh checkout wi
 
 - **Its own worktree** at `<tmp>/reviewkit-app-<run>`, so your checkout is never touched. The hand-off checks the pinned head before reusing it.
 - **Free ports and a throwaway database,** created as the notes say.
-- **Tracked processes** in the run's `app.pids`, stopped by the end-of-review trim, `reviewkit cleanup <N>` or `reviewkit cleanup --purge`.
+- **Tracked processes** in the run's `app.pids`, stopped by the end-of-review trim (a review you drive yourself), `reviewkit cleanup <N>` or `reviewkit cleanup --purge`.
 
 ## Execute in a review ReviewKit runs
 
@@ -58,7 +58,7 @@ Record results in `checklist.md` or with `reviewkit manual <run> <check> --resul
 
 ## Safety
 
-**Execute and the revert check run the PR's code as you, with no sandbox.** That is the trust you already give a branch you check out and test, so use them on your own and your colleagues' PRs, not strangers'. What they can do: read your home folder (SSH keys, gh's token on disk, agent logins), write your checkout, its git hooks and shell profiles, and use the network. The first review in a repository asks once; the answer is kept in your config folder, which agent sessions can't write. A prompt-injected PR can also steer the execute session, which has a free shell.
+**Execute and the revert check run the PR's code as you, with no sandbox.** That is the trust you already give a branch you check out and test, so use them on your own and your colleagues' PRs, not strangers'. What they can do: read your home folder (SSH keys, gh's token on disk, agent logins), write your checkout, its git hooks and shell profiles, and use the network. The first review in a repository asks once; the answer is kept in your config folder, which the audit, explain and report sessions can't write. The execute session has a free shell, though, and a prompt-injected PR could steer it into editing that file, `settings.json` or the state database: another reason to run execute only on PRs you trust.
 
 
 - The app never gets the checkout's `.env` or live keys; if the notes don't say how to avoid them, the agent stops and asks.

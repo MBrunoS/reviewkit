@@ -49,7 +49,7 @@ import { levelName, levelOverride, TOKEN_NOTE, type ReviewLevel } from './depth'
 import { describeEstimate, type ReviewEstimate } from './estimate'
 import { coverageOf } from './lite-misses'
 import { overriddenSettings, parseRunId, plannedSkips } from './runs'
-import { countsAsReview, purposeDefinition, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
+import { countsAsReview, levelTraits, purposeDefinition, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
 import { openRun, repoRoot } from './run-context'
 import { RUN_COMMANDS } from './cli'
 import { askPrCode } from './headless'
@@ -107,6 +107,8 @@ export function main(args: Args): void {
   if (testing) {
     const problem = testingOptionProblem({ level: override.level, startsAt: startLevels(TESTING_PURPOSE), sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === 'string' ? intent : undefined })
     if (problem) usageError(problem)
+    // Execute runs at Standard in v1 (#185): a QA run at Deep would have no execute.
+    if (override.level && !levelTraits(override.level).perStageSessions) usageError(`reviewkit run start: --${TESTING_FLAG} needs execute, which runs at Standard in v1, not at Deep; drop --${override.level}`)
   }
   // Incremental is the default: a follow-up review covers the commits since the last finished one.
   // A testing run always covers the whole change.

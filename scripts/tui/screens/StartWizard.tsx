@@ -5,8 +5,8 @@
  * run start …` sets the run up, then `reviewkit run drive <run>` runs it with
  * the person's own Claude Code or Codex, detached, so it goes on when the TUI
  * quits, and the review's Stages follow it. `c` copies the run start command
- * instead, to run in a terminal. QA can't start here yet: it needs execute,
- * which a run ReviewKit drives skips (#158). The preview runs in a child
+ * instead, to run in a terminal. QA starts here at Standard only: it needs
+ * execute, which runs at Standard in v1 and not at Deep (#185). The preview runs in a child
  * process (start-preview.ts), so the keys keep answering while git and gh work.
  */
 import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'

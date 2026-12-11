@@ -48,6 +48,7 @@ import { claimPrCleanup, releasePrCleanup } from './run-lifecycle'
 import { deleteFinishedRun, deletePrs, recordedPrs, retentionCandidates } from './history'
 import { isTargetKey, prKey, prOf } from './target'
 import { ancestorsOf, processGroupOf } from './process-group'
+import { sweepApp } from './app-sweep'
 
 export const REVERT_WORKTREE_PREFIX = 'reviewkit-revert-'
 /** Where execute and the hand-off check the head out to run it: `<tmp>/<prefix><N>`, N the PR number or target key. */
@@ -217,6 +218,25 @@ export function stopPids(file: string, log = console.log): void {
 }
 
 /**
+ * Remove the app worktree a run folder's `app-preparation.json` names, after stopping what runs in it
+ * (a driven review's execute session may have left daemons there, #185).
+ */
+function removePreparedApp(root: string, folder: string): void {
+  const marker = join(folder, 'app-preparation.json')
+  if (!existsSync(marker)) return
+  try {
+    const prepared = JSON.parse(readFileSync(marker, 'utf8'))
+    const expected = join(tmpdir(), `${APP_WORKTREE_PREFIX}${prepared.run}`)
+    // The record must name the run whose folder holds it: a copied or forged record never reaches another run's worktree.
+    if (typeof prepared.run !== 'string' || String(parseRunId(prepared.run)?.seq) !== basename(folder) || prepared.path !== expected ||
+        worktreeOwner(expected) !== git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root)) return
+    sweepApp(expected)
+    gitOk(['worktree', 'remove', '--force', expected], { cwd: root })
+    // Keep an unregistered directory if git refused: it may contain work we don't own.
+  } catch { /* A malformed preparation record never authorizes deleting a directory. */ }
+}
+
+/**
  * The local app that execute or the hand-off started for a target (`pr-<N>` or
  * another key): stop its processes (`app.pids` in the workspace) and remove its temp worktrees.
  * `activeRuns` names other runs still in progress: their folders, prepared worktrees and the
@@ -226,17 +246,7 @@ export function stopApp(root: string, name: string, log = console.log, activeRun
   const protectedSeqs = new Set(activeRuns.flatMap((id) => { const seq = parseRunId(id)?.seq; return seq === undefined ? [] : [String(seq)] }))
   for (const folder of runFolders(root, name).filter((folder) => !protectedSeqs.has(basename(folder)))) {
     stopPids(join(folder, 'app.pids'), log)
-    const marker = join(folder, 'app-preparation.json')
-    if (!existsSync(marker)) continue
-    try {
-      const prepared = JSON.parse(readFileSync(marker, 'utf8'))
-      const expected = join(tmpdir(), `${APP_WORKTREE_PREFIX}${prepared.run}`)
-      // The record must name the run whose folder holds it: a copied or forged record never reaches another run's worktree.
-      if (typeof prepared.run !== 'string' || String(parseRunId(prepared.run)?.seq) !== basename(folder) || prepared.path !== expected ||
-          worktreeOwner(expected) !== git(['rev-parse', '--path-format=absolute', '--git-common-dir'], root)) continue
-      gitOk(['worktree', 'remove', '--force', expected], { cwd: root })
-      // Keep an unregistered directory if git refused: it may contain work we don't own.
-    } catch { /* A malformed preparation record never authorizes deleting a directory. */ }
+    removePreparedApp(root, folder)
   }
   const wt = join(tmpdir(), `${APP_WORKTREE_PREFIX}${prOf(name) ?? name}`)
   if (activeRuns.length || !existsSync(wt)) return
@@ -390,6 +400,7 @@ function applyRetention(root: string, open: ReadonlySet<number> | ReadonlyMap<nu
       if (!dryRun) {
         const workspace = join(run.root, run.workspace)
         stopPids(join(workspace, 'app.pids'), log)
+        removePreparedApp(root, workspace)
         rmSync(workspace, { recursive: true, force: true })
       }
       log(`${dryRun ? 'would prune' : 'pruned'} run ${run.id}`)
