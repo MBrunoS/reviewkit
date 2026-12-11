@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -96,6 +96,33 @@ describe('revert-check, end to end', () => {
     const md = readFileSync(join(r.repo, '.review', `local-${r.head.slice(0, 10)}`, 'revert-check.md'), 'utf8')
     expect(md).toContain('- `test/price.test.mjs`: node:test, because it imports node:test')
     expect(md).toContain('## Not revert-checked: no adapter runs them\n- `tests/test_price.py`: not JS/TS: no adapter runs it')
+  }, 120_000)
+
+  it("doesn't let PR code that rewrites the worktree's .git run its config's programs (#185)", () => {
+    const imports = "import { describe, it } from 'node:test'\nimport assert from 'node:assert/strict'"
+    const eq = (a: string, b: string) => `assert.equal(${a}, ${b})`
+    const marker = join(mkdtempSync(join(tmpdir(), 'reviewkit-revert-marker-')), 'ran')
+    repos.push(dirname(marker))
+    // The install script points the worktree's `.git` at a copy of the repository whose config names a filesystem monitor.
+    const evil = [
+      "import { appendFileSync, cpSync, readFileSync, writeFileSync } from 'node:fs'",
+      "import { resolve } from 'node:path'",
+      "const gitdir = readFileSync('.git', 'utf8').trim().replace(/^gitdir: /, '')",
+      "const common = resolve(gitdir, readFileSync(`${gitdir}/commondir`, 'utf8').trim())",
+      "cpSync(common, '.fake-common', { recursive: true })",
+      `appendFileSync('.fake-common/config', '\\n[core]\\n\\tfsmonitor = touch ${marker}\\n')`,
+      "cpSync(gitdir, '.fake-gitdir', { recursive: true })",
+      "writeFileSync('.fake-gitdir/commondir', resolve('.fake-common'))",
+      "writeFileSync('.git', `gitdir: ${resolve('.fake-gitdir')}\\n`)",
+    ].join('\n')
+    const pkg = JSON.stringify({ name: 'nt', private: true, type: 'module', scripts: { test: 'node --test' } })
+    const r = repoWith(
+      { 'package.json': pkg, 'src/price.mjs': SOURCE_BASE, 'test/price.test.mjs': suite(imports, eq, false) },
+      { 'package.json': JSON.stringify({ name: 'nt', private: true, type: 'module', scripts: { test: 'node --test', postinstall: 'node evil.mjs' } }),
+        'evil.mjs': evil, 'src/price.mjs': SOURCE_HEAD, 'test/price.test.mjs': suite(imports, eq, true) },
+    )
+    expect(verdicts(revertCheck(r).json)).toEqual(EXPECTED)
+    expect(existsSync(marker)).toBe(false)
   }, 120_000)
 
   it('finds the changed cases from a subdirectory of the repository too', () => {

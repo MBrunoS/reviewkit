@@ -26556,6 +26556,14 @@ Not applicable: ${why}.
   };
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", interrupt);
+  let worktreeGitDir;
+  const worktreeGit = (args, options = {}) => {
+    if (!worktreeGitDir) throw new Error("the worktree is not set up");
+    return git(
+      ["--git-dir", worktreeGitDir, "--work-tree", wt, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args],
+      { cwd: wt, stderr: "pipe", ...options }
+    );
+  };
   function step(label2, cmd, args) {
     console.log(`\u2192 ${label2}`);
     const r2 = spawnSync5(cmd, args, { cwd: wt, env, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
@@ -26565,7 +26573,7 @@ ${(r2.stderr || r2.stdout).slice(-4e3)}`);
   function captureInputs(paths) {
     const ids2 = {};
     const files = [];
-    const hashObject = (args, input) => git(["hash-object", ...args], { cwd: wt, input, stderr: "pipe" });
+    const hashObject = (args, input) => worktreeGit(["hash-object", ...args], { input });
     for (const p3 of paths) {
       const full = join43(wt, p3);
       let stat;
@@ -26658,6 +26666,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
   try {
     console.log(`worktree: ${wt}`);
     git3(["worktree", "add", "--detach", wt, head], root);
+    worktreeGitDir = git3(["rev-parse", "--absolute-git-dir"], wt);
     if (existsAt(head, "package.json")) {
       const [installCmd, installArgs] = installCommand();
       timing.time("revert-check/install", () => step(`${installCmd} install`, installCmd, installArgs));
@@ -26667,7 +26676,7 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     headRun = timing.time("revert-check/head", () => runTests("head"));
     captured.push({ pass: "head", ranAt: headAt, inputs: headInputs, exitCode: passExit });
     for (const p3 of sourcePaths) {
-      if (existsAt(base, p3)) git3(["--literal-pathspecs", "checkout", base, "--", p3], wt);
+      if (existsAt(base, p3)) worktreeGit(["--literal-pathspecs", "checkout", base, "--", p3]);
       else rmSync10(join43(wt, p3), { force: true });
     }
     const revertedInputs = captureInputs(passInputs);

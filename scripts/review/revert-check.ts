@@ -357,6 +357,20 @@ export function main({ positionals, values }: Args): void {
   process.on('SIGINT', interrupt)
   process.on('SIGTERM', interrupt)
 
+  /**
+   * git for the worktree, run by this process after the PR's code has run in it (#185). The worktree's `.git`
+   * is a pointer file that code can rewrite to a git directory of its own, whose config names a
+   * `core.fsmonitor` or hooks that would then run as the person. So the git directory is read once, right
+   * after `worktree add` and before any PR code, and every later call names it, with hooks and the
+   * filesystem monitor off on the command line, which outranks any config file.
+   */
+  let worktreeGitDir: string | undefined
+  const worktreeGit = (args: string[], options: { input?: string | Buffer } = {}) => {
+    if (!worktreeGitDir) throw new Error('the worktree is not set up')
+    return runGit(['--git-dir', worktreeGitDir, '--work-tree', wt, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', ...args],
+      { cwd: wt, stderr: 'pipe', ...options })
+  }
+
   function step(label: string, cmd: string, args: string[]) {
     console.log(`→ ${label}`)
     const r = spawnSync(cmd, args, { cwd: wt, env, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
@@ -373,8 +387,7 @@ export function main({ positionals, values }: Args): void {
   function captureInputs(paths: string[]): Record<string, string | null> {
     const ids: Record<string, string | null> = {}
     const files: string[] = []
-    const hashObject = (args: string[], input?: Buffer) =>
-      runGit(['hash-object', ...args], { cwd: wt, input, stderr: 'pipe' })
+    const hashObject = (args: string[], input?: Buffer) => worktreeGit(['hash-object', ...args], { input })
     for (const p of paths) {
       const full = join(wt, p)
       let stat
@@ -477,6 +490,7 @@ export function main({ positionals, values }: Args): void {
   try {
     console.log(`worktree: ${wt}`)
     git(['worktree', 'add', '--detach', wt, head], root)
+    worktreeGitDir = git(['rev-parse', '--absolute-git-dir'], wt)
     if (existsAt(head, 'package.json')) {
       const [installCmd, installArgs] = installCommand()
       timing.time('revert-check/install', () => step(`${installCmd} install`, installCmd, installArgs))
@@ -490,7 +504,7 @@ export function main({ positionals, values }: Args): void {
     captured.push({ pass: 'head', ranAt: headAt, inputs: headInputs, exitCode: passExit })
 
     for (const p of sourcePaths) {
-      if (existsAt(base, p)) git(['--literal-pathspecs', 'checkout', base, '--', p], wt)
+      if (existsAt(base, p)) worktreeGit(['--literal-pathspecs', 'checkout', base, '--', p])
       else rmSync(join(wt, p), { force: true })
     }
     const revertedInputs = captureInputs(passInputs)
