@@ -49,10 +49,11 @@ import { levelName, levelOverride, TOKEN_NOTE, type ReviewLevel } from './depth'
 import { describeEstimate, type ReviewEstimate } from './estimate'
 import { coverageOf } from './lite-misses'
 import { overriddenSettings, parseRunId, plannedSkips } from './runs'
-import { countsAsReview, purposeDefinition, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
+import { countsAsReview, levelTraits, purposeDefinition, purposeOf, resolveProfile, startLevels, type Purpose } from './profiles'
 import { openRun, repoRoot } from './run-context'
 import { RUN_COMMANDS } from './cli'
-import { askPrCode, runsPrCode } from './headless'
+import { askPrCode } from './headless'
+import { runsPrCode } from './revert-job'
 import { assessScope, scopeFromIntent } from './scope'
 import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, limitsFor, unfinishedDays, type Host } from './settings'
@@ -106,6 +107,8 @@ export function main(args: Args): void {
   if (testing) {
     const problem = testingOptionProblem({ level: override.level, startsAt: startLevels(TESTING_PURPOSE), sinceLast: explicitSinceLast, uncommitted, intent: typeof intent === 'string' ? intent : undefined })
     if (problem) usageError(problem)
+    // Execute runs at Standard in v1 (#185): a QA run at Deep would have no execute.
+    if (override.level && !levelTraits(override.level).perStageSessions) usageError(`reviewkit run start: --${TESTING_FLAG} needs execute, which runs at Standard in v1, not at Deep; drop --${override.level}`)
   }
   // Incremental is the default: a follow-up review covers the commits since the last finished one.
   // A testing run always covers the whole change.
@@ -130,7 +133,7 @@ export function main(args: Args): void {
   try {
     const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, host, exclude, startedAt, ...(testing ? { testing } : {}), ...(post ? { post } : {}) })
     // On a terminal, ask once per repository before `run drive` runs the PR's code (#185).
-    if ('started' in result) askPrCode(root, !testing && result.started.mode === 'interactive' && runsPrCode(result.started))
+    if ('started' in result) askPrCode(root, result.started.mode === 'interactive' && runsPrCode(db, result.started))
     if (!('active' in result)) return
     const { active } = result
     const label = describeTarget(active.target)
@@ -472,6 +475,6 @@ export function startSummary(input: {
     `  tests: ${ofKind(files, 'test').length} files, ${lines('test')} lines\n` +
     `  generated (hidden): ${ofKind(files, 'generated').length} files, ${lines('generated')} lines` +
     (excluded.length ? `\n  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(', ')})` : '') +
-    // What runs it (#161): the launcher runs a headless start itself; QA needs execute, which it can't run yet.
-    (headless || input.testing ? '' : `\n  To run it: reviewkit run drive ${run.id}`)
+    // What runs it (#161): the launcher runs a headless start itself.
+    (headless ? '' : `\n  To run it: reviewkit run drive ${run.id}`)
 }

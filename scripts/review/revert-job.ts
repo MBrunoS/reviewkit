@@ -18,8 +18,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { kindOf, UNCOMMITTED_REVERT } from './target'
-import type { Run } from './run-records'
-import { profileOf } from './profiles'
+import { stagesOf, type Run } from './run-records'
+import type { Db } from './db'
+import { levelTraits, profileOf } from './profiles'
+import { loadSettings } from './settings'
 import type { StageRow, StageState } from './runs'
 import { HEADLESS_NO_PR_CODE } from './skip-reasons'
 
@@ -37,17 +39,25 @@ export function revertOff(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>
 }
 
 /**
+ * Whether a run would run PR code when driven, so `run start` and `run drive` should ask (#185): the revert
+ * check, or execute, which a run has while its execute stage is still to run and its level runs one.
+ */
+export const runsPrCode = (db: Db, run: Run): boolean =>
+  revertOff(run, loadSettings().stages.revertCheck) === undefined ||
+  (levelTraits(run.level).perStageSessions && stagesOf(db, run.key).some((row) => row.stage === 'execute' && row.state === 'pending'))
+
+/**
  * The one question the TUI, `run start` and `run drive` ask once per repository
  * before a review ReviewKit runs may run its PR code (#185). Only a yes is recorded.
  */
 export const prCodeQuestion = (repo: string): string =>
-  `Reviews in ${repo} will install the PR's dependencies and run its tests on your machine, outside any sandbox. Allow for this repository?`
+  `Reviews in ${repo} will install the PR's dependencies, run its tests and, where the project says how, start its app on your machine, outside any sandbox. Allow for this repository?`
 
 /** prCodeQuestion for one line, where the keys come first (the TUI's status bar): the repository is the one on screen. */
-export const PR_CODE_SHORT = "Run PR code unsandboxed on this machine? The PR's install and tests; asked once per repository."
+export const PR_CODE_SHORT = "Run PR code unsandboxed on this machine? The PR's install, tests and app; asked once per repository."
 
 /** What a no means, said where the question was asked. */
-export const PR_CODE_DECLINED = 'Not allowed: the review runs without the revert check, and asks again next time.'
+export const PR_CODE_DECLINED = 'Not allowed: the review runs without the revert check and execute, and asks again next time.'
 
 export interface Pinned { base: string; head: string }
 

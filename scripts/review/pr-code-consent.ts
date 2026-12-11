@@ -7,7 +7,8 @@
  * the state database: an agent session ReviewKit launches can write the
  * database's folder (Codex's `--add-dir`) and its workspace, and a
  * prompt-injected session must not be able to allow PR code itself. Neither
- * session can write the config folder. The repository is named by `repoKey`,
+ * session can write the config folder, except the execute session, which runs
+ * the PR's app with a free shell (#185). The repository is named by `repoKey`,
  * read from its git config, which no session can write either; a run's rows
  * in the database can be rewritten, so they don't name it.
  */

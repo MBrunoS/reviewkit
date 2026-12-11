@@ -101,6 +101,7 @@ export function levelProblem(level: 'auto' | ReviewLevel, target: TargetChoice, 
   const levels = startLevels(purpose)
   if (!levels.includes(level)) return `${purposeText(purpose)} runs at ${levels.map(levelName).join(', or ')}`
   if (isUnstated(target) && level !== UNSTATED_LEVEL) return `uncommitted work without an intent runs at ${levelName(UNSTATED_LEVEL)} only: give a one-line intent with the target`
+  if (purpose === TESTING_PURPOSE && level === 'deep') return QA_AT_DEEP
   return undefined
 }
 
@@ -209,17 +210,17 @@ export function startArgv(choice: StartChoice): string[] {
   return argv
 }
 
-/** Why the TUI can't run a QA run: it needs execute, which a run ReviewKit drives skips until #158 settles how it runs. */
-export const QA_NOT_YET = `${TESTING_NAME} needs execute, which a review ReviewKit runs can't do yet (#158)`
+/** Why QA can't be picked at Deep: execute runs at Standard in v1, and a run ReviewKit drives has no execute at Deep (#185). */
+export const QA_AT_DEEP = `${TESTING_NAME} needs execute, which runs at Standard in v1`
 
 /**
  * `run start`'s arguments for this choice, with the host that will drive it
  * pinned (`--host`), for the TUI to run (#161). Throws as startArgv does, and
- * for a choice a driven run can't do: QA, which needs execute.
+ * for a choice a driven run can't do: QA at Deep, which has no execute.
  */
 export function driveStartArgv(choice: StartChoice, host?: 'claude' | 'codex'): string[] {
   const argv = startArgv(choice)
-  if (needsExecute(choice.purpose)) throw new Error(`can't start: ${QA_NOT_YET}`)
+  if (needsExecute(choice.purpose) && choice.level === 'deep') throw new Error(`can't start: ${QA_AT_DEEP}`)
   return host ? [...argv, '--host', host] : argv
 }
 

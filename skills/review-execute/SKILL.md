@@ -23,7 +23,9 @@ With `purpose: "testing"`, require plan.md and the Running the app notes only. C
 
 Never drive a browser, change reviewed code, call an external service, load checkout .env, use live keys, or send requests to an existing development/staging/production server. Use only the app you start and its throwaway database. If notes cannot provide this isolation, stop and record the blocker (an interactive run may ask the reviewer).
 
-Create a detached worktree at meta.json's pinned head, never the run's `refs/review/` ref. `<N>` is the spec's `pr`, or its `target` key when it has no `pr`:
+In a review ReviewKit drives, the launcher already made the worktree and installed its dependencies, install scripts included: read `<ws>/app-preparation.json` for its `path` (use it as `$app`), `installed` and `limitations`, and skip the worktree command below. When `installed` is false, install the way the notes say. Never make another checkout.
+
+Otherwise create a detached worktree at meta.json's pinned head, never the run's `refs/review/` ref. `<N>` is the spec's `pr`, or its `target` key when it has no `pr`:
 
 ```bash
 app="${TMPDIR:-/tmp}/reviewkit-app-<N>"
@@ -50,4 +52,4 @@ Record each relied-on probe as command evidence: script command, status/key outp
 
 Write execute.md, normally about 30 lines, with pinned app SHA, verdict counts, defects, confirmed cases, inconclusive cases and optional `## Nearby leads`. Omit empty sections. Use categories.md and copyable finding fields: request/response, short evidence, consequence, fix and verified source link. A twice-reproduced defect in changed code meets the Blocker bar. Explain which audit finding each confirmed case answers, in words. The output must stand alone after probe files are trimmed. Read `references/example.md` only if an output example is needed.
 
-If the app failed to start, write that outcome and unchecked evidence rather than inventing results. Stop every PID in app.pids and remove that file before returning; leave the worktree for handoff. The coordinator validates output and completes the stage even when setup was inconclusive. Direct calls show execute.md, then run `"<cli>" cleanup --trim R --keep-audit --keep-execute`, reporting cleanup failures. Never post findings without explicit authorization.
+If the app failed to start, write that outcome and unchecked evidence rather than inventing results. Stop every PID in app.pids and remove that file before returning; leave the worktree. In a review ReviewKit drives, its launcher also stops whatever still runs in the worktree when your session ends, and leaves the worktree to the review's cleanup; a database server or container you started elsewhere is yours to stop. The coordinator validates output and completes the stage even when setup was inconclusive. Direct calls show execute.md, then run `"<cli>" cleanup --trim R --keep-audit --keep-execute`, reporting cleanup failures. Never post findings without explicit authorization.

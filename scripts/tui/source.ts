@@ -12,8 +12,8 @@ import { reviewProblems } from '../review/check-review'
 import { decideFindings } from '../review/findings'
 import { runStatus, targetFindings, type TargetFinding } from '../review/lifecycle'
 import { repoAnalytics, repoOverview, type RepoAnalytics, type RepoOverview } from '../review/overview'
-import { profileOf, type RunProfile } from '../review/profiles'
-import { liveJob, prCodeQuestion, revertOff } from '../review/revert-job'
+import { levelTraits, profileOf, type RunProfile } from '../review/profiles'
+import { liveJob, prCodeQuestion, revertOff, runsPrCode } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings, planReviews } from '../review/settings'
@@ -337,8 +337,8 @@ function driveOf(db: Db, run: Run, state: RunState, delivered: boolean): { kind:
     return { why: `run ${run.id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${run.id}\`` }
   }
   const profile = profileOf(run)
-  if (!profile.followsStageSettings && profile.stages.includes('execute')) {
-    return { why: `run ${run.id} is a ${profile.label ?? 'review'} run: it needs execute, which a review ReviewKit runs can't do yet` }
+  if (!profile.followsStageSettings && profile.stages.includes('execute') && !levelTraits(run.level).perStageSessions) {
+    return { why: `run ${run.id} is a ${profile.label ?? 'review'} run at Deep: it needs execute, which runs at Standard in v1` }
   }
   if (state === 'interrupted') return { kind: 'resume' }
   if (state === 'preparing') return { why: `run ${run.id} is preparing its workspace` }
@@ -407,6 +407,15 @@ function revertOf(run: Run, stages: { stage: Stage; state: string; reason?: stri
   if (run.state !== 'active' && run.state !== 'preparing') return { state: 'not run', text: 'no result in the workspace' }
   if (audit === 'pending' || audit === 'failed') return { state: 'waiting', text: 'starts before the audit' }
   return { state: 'not run', text: audit === 'skipped' ? 'no audit in this run' : `the audit is ${audit ?? 'absent'}` }
+}
+
+/** Whether the settings turn execute on, for a question asked before there is a run. */
+function executeSettingOn(): boolean {
+  try {
+    return loadSettings().stages.execute
+  } catch {
+    return DEFAULT_SETTINGS.stages.execute
+  }
 }
 
 /** The settings' revert check switch, for runs started before it was pinned in their config. */
@@ -810,7 +819,7 @@ export function openSource(root = repoRoot()): ReviewSource {
     },
     prCodeQuestion: (id) => {
       if (prCodeAcknowledged(root)) return undefined
-      if (id === undefined ? !settingOn : revertOff(known(id), settingOn) !== undefined) return undefined
+      if (id === undefined ? !settingOn && !executeSettingOn() : !runsPrCode(db, known(id))) return undefined
       return prCodeQuestion(basename(root))
     },
     allowPrCode: () => acknowledgePrCode(root),
