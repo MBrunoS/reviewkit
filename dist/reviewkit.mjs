@@ -22563,6 +22563,8 @@ function printSaved(outDir) {
     console.log(`revert check not applicable: ${report.reason}`);
     return;
   }
+  const notRan = report.headLoadErrors?.length ?? 0;
+  if (notRan > 0) console.log(notRan === (report.files?.length ?? 0) ? "revert check produced no results: no changed test file ran at the PR head" : `revert check partial result: ${notRan} changed test file(s) did not run at the PR head`);
   console.log(`${Object.entries(report.summary ?? {}).map(([k, n3]) => `${k}: ${n3}`).join("  ")}
 \u2192 ${join33(outDir, "revert-check.md")}`);
 }
@@ -22887,8 +22889,16 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
     }
     results = results.filter((r2) => g2.files.includes(r2.file));
     if (g2.runner === "bun") results = withBunFailures(results, output);
-    for (const f2 of g2.files) {
-      if (!results.some((r2) => r2.file === f2)) {
+    const missing = g2.files.filter((f2) => !results.some((r2) => r2.file === f2));
+    if (missing.length > 0 && ran.status !== 0 && g2.files.length > 1) {
+      console.log(`  ${RUNNER_LABEL[g2.runner]} exited ${ran.status ?? "on a signal"} and reported nothing for ${missing.length} of ${g2.files.length} file(s): running them one by one`);
+      return [...results, ...missing.flatMap((f2) => runGroup2({ ...g2, files: [f2] }, label2))];
+    }
+    for (const f2 of missing) {
+      if (ran.status !== 0) {
+        const tail = output.split("\n").filter((l2) => l2.trim()).slice(-8).join("\n");
+        results.push({ file: f2, cases: [], loadError: `${RUNNER_LABEL[g2.runner]} failed (exit ${ran.status ?? "signal"}) and ran no tests from this file: ${tail}`.slice(0, 600) });
+      } else {
         results.push({ file: f2, cases: [], loadError: `not collected: ${g2.config ?? `the ${RUNNER_LABEL[g2.runner]} defaults`} did not run this file (set revert.runners in .reviewkit/config.json)` });
       }
     }
@@ -22972,6 +22982,8 @@ ${ran.stdout ?? ""}`.trim() || String(ran.error ?? "");
       return { file, runner: RUNNER_LABEL[a2.runner], ...a2.config ? { config: a2.config } : {}, ...a2.command ? { command: a2.command } : {}, why: a2.why };
     }),
     headLoadErrors,
+    // True when no test file ran at the head: the summary's zeros then mean "no result", not "no findings".
+    ranNothing: headLoadErrors.length === runnable.length,
     e2eTests,
     notChecked,
     cases: rows,
@@ -22989,10 +23001,16 @@ ${notChecked.map((n3) => `- \`${n3.file}\`: ${n3.reason}`).join("\n")}
   }
   const list2 = (v, isNew) => pick(v, isNew).map((r2) => `- \`${r2.file}\` \u203A ${r2.name}${r2.evidence ? `
   > ${r2.evidence.split("\n")[0].slice(0, 200)}` : ""}`).join("\n") || "_none_";
+  const notRan = headLoadErrors.length === 0 ? "" : headLoadErrors.length === runnable.length ? `
+> **The revert check produced no results.** None of the ${runnable.length} changed test file(s) ran at the PR head, so there is no revert evidence for any test. Treat it as unavailable, not as tests that still pass.
+` : `
+> **Partial result.** ${headLoadErrors.length} of ${runnable.length} changed test file(s) did not run at the PR head and have no revert evidence (listed under "Files that did not run at head").
+`;
   writeFileSync11(
     join33(outDir, "revert-check.md"),
     [
       `# Revert check \u2014 ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
+      notRan,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). DB tests ${databaseUrl ? "ran on --database-url" : "did NOT run (no --database-url)"}.` + (schemaChanged && databaseUrl ? " **Schema changed: DB results are inconclusive (one database for both sides).**" : ""),
       `
 ## Runners
@@ -23020,12 +23038,16 @@ ${list2("broken-at-head")}`,
 ## still-passes, EDITED pre-existing cases (expected \u2014 regression guards)
 ${list2("still-passes", false)}`,
       headLoadErrors.length ? `
-## Files that failed to load at head
-${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}`).join("\n")}` : "",
+## Files that did not run at head
+${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split("\n")[0]}${e.error.includes("\n") ? `
+  \`\`\`
+${e.error.split("\n").slice(1).map((l2) => `  ${l2.replaceAll("`", "'")}`).join("\n")}
+  \`\`\`` : ""}`).join("\n")}` : "",
       notRunSection()
     ].join("\n") + "\n"
   );
-  console.log(`
+  console.log(`${notRan ? `
+${notRan.replace(/[>*]/g, "").trim()}` : ""}
 ${Object.entries(report.summary).map(([k, n3]) => `${k}: ${n3}`).join("  ")}
 \u2192 ${join33(outDir, "revert-check.md")}`);
   outcome = null;

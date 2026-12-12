@@ -146,6 +146,44 @@ describe('revert-check, end to end', () => {
     expect(json.reason).toMatch(/^no adapter can run its changed tests \(test\/a\.test\.mjs: no runner config/)
   }, 60_000)
 
+  // A runner whose setup throws writes a valid, empty report and exits 1, as vitest does when a
+  // globalSetup needs DATABASE_URL: it runs nothing, for the files that could run too.
+  const FAKE_RUNNER = [
+    "const { writeFileSync } = require('node:fs')",
+    "const [report, ...files] = process.argv.slice(2)",
+    "if (files.some((f) => /\\.db\\./.test(f))) { writeFileSync(report, '<testsuites></testsuites>'); console.error('global setup threw: DATABASE_URL is not set'); process.exit(1) }",
+    "writeFileSync(report, `<testsuites>${files.map((f) => `<testsuite name=\"${f}\" file=\"${f}\"><testcase name=\"adds\" classname=\"x\"/></testsuite>`).join('')}</testsuites>`)",
+  ].join('\n')
+  const fakeRunnerRepo = (tests: string[]) => repoWith(
+    {
+      'runner.cjs': FAKE_RUNNER,
+      '.reviewkit/config.json': JSON.stringify({ revert: { runners: [{ match: '^test/', command: 'node runner.cjs {report} {files}', format: 'junit' }] } }),
+      'src/price.mjs': SOURCE_BASE,
+    },
+    { 'src/price.mjs': SOURCE_HEAD, ...Object.fromEntries(tests.map((t) => [t, "it('adds', () => {})\n"])) },
+  )
+  const reportMd = (r: ReturnType<typeof repoWith>) => readFileSync(join(r.repo, '.review', `local-${r.head.slice(0, 10)}`, 'revert-check.md'), 'utf8')
+
+  it('runs the files one by one when a batched run fails, and says which could not run', () => {
+    const r = fakeRunnerRepo(['test/a.test.mjs', 'test/b.test.mjs', 'test/c.db.test.mjs'])
+    const { json, stdout } = revertCheck(r)
+    expect(verdicts(json)).toEqual([['x adds', 'still-passes', true], ['x adds', 'still-passes', true]])
+    expect(json.ranNothing).toBe(false)
+    expect(json.headLoadErrors).toEqual([{ file: 'test/c.db.test.mjs', error: expect.stringMatching(/failed \(exit 1\) and ran no tests from this file[^]*global setup threw/) }])
+    expect(json.headLoadErrors[0].error).not.toMatch(/not collected/)
+    expect(stdout).toMatch(/running them one by one/)
+    expect(reportMd(r)).toMatch(/Partial result\.\*\* 1 of 3 changed test file\(s\) did not run at the PR head/)
+  }, 120_000)
+
+  it('says the check produced no results when no changed test file could run', () => {
+    const r = fakeRunnerRepo(['test/a.db.test.mjs', 'test/b.db.test.mjs'])
+    const { json, stdout } = revertCheck(r)
+    expect(json).toMatchObject({ applicable: true, ranNothing: true, cases: [] })
+    expect(json.headLoadErrors).toHaveLength(2)
+    expect(stdout).toMatch(/The revert check produced no results/)
+    expect(reportMd(r)).toMatch(/The revert check produced no results\.\*\* None of the 2 changed test file/)
+  }, 120_000)
+
   const online = process.env.REVIEWKIT_E2E_INSTALL === '1'
   it.runIf(online)('runs a jest repository (installs jest)', () => {
     const eq = (a: string, b: string) => `expect(${a}).toBe(${b})`
