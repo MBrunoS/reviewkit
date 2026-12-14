@@ -1,0 +1,729 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-14T18:00:00Z",
+  "title": "Design System: ReviewKit",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "Night Desk",
+        "canonical": "oklch(0.165 0.018 292)",
+        "hex": "#0e0d16",
+        "tonalRamp": [
+          "#0b0a12",
+          "#26252f",
+          "#45434e",
+          "#666470",
+          "#898793",
+          "#aeacb9",
+          "#d1cfdc",
+          "#eeedfa"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Raised Panel",
+        "canonical": "oklch(0.2 0.021 292)",
+        "hex": "#16141f",
+        "tonalRamp": [
+          "#0b0913",
+          "#262530",
+          "#454350",
+          "#666471",
+          "#898795",
+          "#aeacbb",
+          "#d1cfde",
+          "#eeecfc"
+        ]
+      },
+      "surface-2": {
+        "role": "neutral",
+        "displayName": "Inset Chip",
+        "canonical": "oklch(0.235 0.024 292)",
+        "hex": "#1e1c29",
+        "tonalRamp": [
+          "#0b0914",
+          "#262431",
+          "#454351",
+          "#666473",
+          "#898797",
+          "#aeacbc",
+          "#d1cee0",
+          "#eeecfe"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "oklch(0.31 0.03 292)",
+        "hex": "#302e3e",
+        "tonalRamp": [
+          "#0b0917",
+          "#272434",
+          "#454254",
+          "#666376",
+          "#89869a",
+          "#aeabc0",
+          "#d1cee4",
+          "#eeebff"
+        ]
+      },
+      "line-soft": {
+        "role": "neutral",
+        "displayName": "Soft Hairline",
+        "canonical": "oklch(0.26 0.024 292)",
+        "hex": "#24222f",
+        "tonalRamp": [
+          "#0b0914",
+          "#262431",
+          "#454351",
+          "#666473",
+          "#898797",
+          "#aeacbc",
+          "#d1cee0",
+          "#eeecfe"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Paper White",
+        "canonical": "oklch(0.95 0.012 298)",
+        "hex": "#efedf6",
+        "tonalRamp": [
+          "#0c0a10",
+          "#27252c",
+          "#46444b",
+          "#67656c",
+          "#8a8890",
+          "#afacb5",
+          "#d2cfd8",
+          "#efedf6"
+        ]
+      },
+      "text-2": {
+        "role": "neutral",
+        "displayName": "Graphite",
+        "canonical": "oklch(0.8 0.025 295)",
+        "hex": "#bebbcd",
+        "tonalRamp": [
+          "#0c0915",
+          "#272432",
+          "#464351",
+          "#676373",
+          "#8a8697",
+          "#afabbd",
+          "#d2cee0",
+          "#efecfe"
+        ]
+      },
+      "text-3": {
+        "role": "neutral",
+        "displayName": "Slate",
+        "canonical": "oklch(0.67 0.035 294)",
+        "hex": "#9691a9",
+        "tonalRamp": [
+          "#0c0818",
+          "#272336",
+          "#464256",
+          "#676379",
+          "#8a859d",
+          "#afaac3",
+          "#d2cde6",
+          "#efebff"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Signal Lavender",
+        "canonical": "oklch(0.72 0.165 297)",
+        "hex": "#b18cff",
+        "tonalRamp": [
+          "#0f0421",
+          "#2b1b49",
+          "#4c3676",
+          "#6f54a5",
+          "#9473d7",
+          "#b996ff",
+          "#dbbdff",
+          "#f7ddff"
+        ],
+        "note": "Same colour as tui-accent."
+      },
+      "accent-strong": {
+        "role": "primary",
+        "displayName": "Signal Lavender, Lifted",
+        "canonical": "oklch(0.86 0.075 296)",
+        "hex": "#d6c9ff",
+        "tonalRamp": [
+          "#0c0913",
+          "#272432",
+          "#464156",
+          "#68617e",
+          "#8c83a8",
+          "#b1a6d4",
+          "#d5c8fd",
+          "#f2e6ff"
+        ],
+        "note": "Same value as tui-selected-muted; on output surfaces the lilac is credited to tui-selected-muted."
+      },
+      "on-accent": {
+        "role": "primary",
+        "displayName": "On Lavender",
+        "canonical": "oklch(0.193 0.026 294)",
+        "hex": "#15121f",
+        "tonalRamp": [
+          "#0c0915",
+          "#272432",
+          "#454352",
+          "#676374",
+          "#8a8698",
+          "#aeabbd",
+          "#d1cee1",
+          "#efecff"
+        ],
+        "note": "Same colour as tui-ground."
+      },
+      "good": {
+        "role": "status",
+        "displayName": "Pass Green",
+        "canonical": "oklch(0.79 0.131 162)",
+        "hex": "#5fd4a0",
+        "tonalRamp": [
+          "#001006",
+          "#032f1e",
+          "#165139",
+          "#2a7656",
+          "#419d75",
+          "#58c695",
+          "#81eab9",
+          "#aaffd8"
+        ],
+        "note": "Same colour as tui-good."
+      },
+      "blocker": {
+        "role": "category",
+        "displayName": "Blocker Red",
+        "canonical": "oklch(0.72 0.18 10)",
+        "hex": "#ff6b8b",
+        "tonalRamp": [
+          "#200005",
+          "#480b1c",
+          "#752337",
+          "#a53d54",
+          "#d85773",
+          "#ff7895",
+          "#ffa4ba",
+          "#ffc8da"
+        ]
+      },
+      "should": {
+        "role": "category",
+        "displayName": "Should-fix Amber",
+        "canonical": "oklch(0.82 0.127 75)",
+        "hex": "#f5b85f",
+        "tonalRamp": [
+          "#130900",
+          "#352206",
+          "#5a3f16",
+          "#825f29",
+          "#ac803e",
+          "#d9a352",
+          "#ffc572",
+          "#ffe49a"
+        ]
+      },
+      "improve": {
+        "role": "category",
+        "displayName": "Improvement Blue",
+        "canonical": "oklch(0.74 0.131 264)",
+        "hex": "#82aaff",
+        "tonalRamp": [
+          "#030a1e",
+          "#162545",
+          "#2e4370",
+          "#49649e",
+          "#6587cf",
+          "#84acff",
+          "#abd0ff",
+          "#ccefff"
+        ]
+      },
+      "follow": {
+        "role": "category",
+        "displayName": "Follow-up Grey",
+        "canonical": "oklch(0.7 0.03 294)",
+        "hex": "#9f9bb0",
+        "tonalRamp": [
+          "#0c0816",
+          "#272434",
+          "#464254",
+          "#676376",
+          "#8a869a",
+          "#aeabc0",
+          "#d2cee3",
+          "#efebff"
+        ]
+      },
+      "tui-ground": {
+        "role": "output-surface",
+        "displayName": "TUI Ground",
+        "canonical": "#15121f",
+        "hex": "#15121f",
+        "tonalRamp": [
+          "#030305",
+          "#07060b",
+          "#0c0a11",
+          "#100e17",
+          "#44414c",
+          "#737179",
+          "#a1a0a5",
+          "#d0d0d2"
+        ],
+        "description": "Body of install blocks and the terminal capture; text on the drench's white primary button."
+      },
+      "tui-text": {
+        "role": "capture",
+        "displayName": "TUI Text",
+        "canonical": "#e4def5",
+        "hex": "#e4def5",
+        "tonalRamp": [
+          "#222125",
+          "#504e56",
+          "#7d7a87",
+          "#aba6b8",
+          "#e9e5f7",
+          "#efebf9",
+          "#f4f2fb",
+          "#faf8fd"
+        ],
+        "description": "Terminal capture body text only."
+      },
+      "tui-text-strong": {
+        "role": "capture",
+        "displayName": "TUI Text Strong",
+        "canonical": "#f4f0ff",
+        "hex": "#f4f0ff",
+        "tonalRamp": [
+          "#252426",
+          "#555459",
+          "#86848c",
+          "#b7b4bf",
+          "#f6f3ff",
+          "#f8f6ff",
+          "#fbf9ff",
+          "#fdfcff"
+        ],
+        "description": "Bold text in the terminal capture only."
+      },
+      "tui-accent": {
+        "role": "capture",
+        "displayName": "TUI Lavender",
+        "canonical": "#b18cff",
+        "hex": "#b18cff",
+        "tonalRamp": [
+          "#1b1526",
+          "#3e3159",
+          "#614d8c",
+          "#8569bf",
+          "#c1a3ff",
+          "#d0baff",
+          "#e0d1ff",
+          "#efe8ff"
+        ],
+        "description": "The TUI accent inside the terminal capture; on the page the same value is accent."
+      },
+      "tui-muted": {
+        "role": "capture",
+        "displayName": "TUI Muted",
+        "canonical": "#8b84a6",
+        "hex": "#8b84a6",
+        "tonalRamp": [
+          "#151419",
+          "#312e3a",
+          "#4c495b",
+          "#68637c",
+          "#a29db8",
+          "#b9b5ca",
+          "#d1cedb",
+          "#e8e6ed"
+        ],
+        "description": "Muted text inside the terminal capture only."
+      },
+      "tui-border": {
+        "role": "output-surface",
+        "displayName": "TUI Border",
+        "canonical": "#4a4266",
+        "hex": "#4a4266",
+        "tonalRamp": [
+          "#0b0a0f",
+          "#1a1724",
+          "#292438",
+          "#38324c",
+          "#6e6885",
+          "#928ea3",
+          "#b7b3c2",
+          "#dbd9e0"
+        ],
+        "description": "The 1px border of every output surface and of keys."
+      },
+      "tui-pill": {
+        "role": "output-surface",
+        "displayName": "TUI Pill",
+        "canonical": "#3a2e66",
+        "hex": "#3a2e66",
+        "tonalRamp": [
+          "#09070f",
+          "#141024",
+          "#201938",
+          "#2c224c",
+          "#615885",
+          "#8982a3",
+          "#b0abc2",
+          "#d8d5e0"
+        ],
+        "description": "Filled title bar of every output surface; the fill of keys."
+      },
+      "tui-selected": {
+        "role": "output-surface",
+        "displayName": "TUI Selected Row",
+        "canonical": "#5b3fa8",
+        "hex": "#5b3fa8",
+        "tonalRamp": [
+          "#0e0919",
+          "#20163b",
+          "#32235c",
+          "#442f7e",
+          "#7c65b9",
+          "#9d8ccb",
+          "#bdb2dc",
+          "#ded9ee"
+        ],
+        "description": "The one drenched section's wall, the one selected row per panel, and the Copy button's hover fill."
+      },
+      "tui-selected-fg": {
+        "role": "output-surface",
+        "displayName": "TUI Selected Text",
+        "canonical": "#ffffff",
+        "hex": "#ffffff",
+        "tonalRamp": [
+          "#262626",
+          "#595959",
+          "#8c8c8c",
+          "#bfbfbf",
+          "#ffffff",
+          "#ffffff",
+          "#ffffff",
+          "#ffffff"
+        ],
+        "description": "Text on tui-selected (drench heading, selected row value, Copy hover) and the drench's primary button fill."
+      },
+      "tui-selected-muted": {
+        "role": "output-surface",
+        "displayName": "TUI Selected Muted",
+        "canonical": "#d6c9ff",
+        "hex": "#d6c9ff",
+        "tonalRamp": [
+          "#201e26",
+          "#4b4659",
+          "#766f8c",
+          "#a097bf",
+          "#ded4ff",
+          "#e6dfff",
+          "#efe9ff",
+          "#f7f4ff"
+        ],
+        "description": "Text in title bars, keys, the Copy button and the selected row's term; at 35% alpha, the Copy outline and the Sample data pill border."
+      },
+      "tui-good": {
+        "role": "capture",
+        "displayName": "TUI Good",
+        "canonical": "#5fd4a0",
+        "hex": "#5fd4a0",
+        "tonalRamp": [
+          "#0e2018",
+          "#214a38",
+          "#347558",
+          "#479f78",
+          "#7fddb3",
+          "#9fe5c6",
+          "#bfeed9",
+          "#dff6ec"
+        ],
+        "description": "The TUI good tone inside the capture; on the page the same value is good."
+      },
+      "tui-brand-pink": {
+        "role": "capture",
+        "displayName": "TUI Wordmark Pink",
+        "canonical": "#ff7ab2",
+        "hex": "#ff7ab2",
+        "tonalRamp": [
+          "#26121b",
+          "#592b3e",
+          "#8c4362",
+          "#bf5c86",
+          "#ff95c1",
+          "#ffafd1",
+          "#ffcae0",
+          "#ffe4f0"
+        ],
+        "description": "The pink end of the TUI wordmark gradient, inside the capture only."
+      },
+      "drench-lede": {
+        "role": "output-surface",
+        "displayName": "Drench Lede",
+        "canonical": "#ece6ff",
+        "hex": "#ece6ff",
+        "description": "The drenched section's lede and its primary button's hover fill.",
+        "tonalRamp": [
+          "#1f1c26",
+          "#3d3850",
+          "#5d5679",
+          "#7e75a1",
+          "#a199c6",
+          "#c4bde3",
+          "#ece6ff",
+          "#f8f5ff"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The single page headline."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section headings."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Sub-section headings and named items."
+      },
+      "subtitle": {
+        "displayName": "Subtitle",
+        "purpose": "Panel headings, table captions, small group headings, the wordmark."
+      },
+      "lede": {
+        "displayName": "Lede",
+        "purpose": "The paragraph under a headline."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Prose, held to 68ch."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Nav links, Copy buttons, title bars, tags, captions, notes, table headers."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Commands, paths, keys and real output only."
+      }
+    },
+    "shadows": [
+      {
+        "name": "install-lift",
+        "value": "0 24px 48px -24px oklch(0 0 0 / 0.6)",
+        "purpose": "The install block on the page ground."
+      },
+      {
+        "name": "drench-lift",
+        "value": "0 30px 60px -28px oklch(0 0 0 / 0.5)",
+        "purpose": "The install block on the drenched section; neutral, never a purple glow."
+      },
+      {
+        "name": "terminal-lift",
+        "value": "0 30px 60px -30px oklch(0 0 0 / 0.7)",
+        "purpose": "The full terminal capture."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "All state transitions, at 0.2s."
+      },
+      {
+        "name": "state-duration",
+        "value": "0.2s",
+        "purpose": "Hover, border and colour changes on buttons and Copy."
+      },
+      {
+        "name": "copied-hold",
+        "value": "2.2s",
+        "purpose": "How long Copy shows its result before resetting."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "stack",
+        "value": "60rem"
+      },
+      {
+        "name": "narrow",
+        "value": "44rem"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The page's main action; one per action group, and the accent's only fill.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Copy install command</button>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;min-height:2.75rem;padding:0 1.2rem;border-radius:9px;border:1px solid transparent;font:500 1rem/1 var(--font);cursor:pointer;transition:background .2s var(--ease),border-color .2s var(--ease),color .2s var(--ease),transform .2s var(--ease);background:var(--accent);color:var(--on-accent);}.ds-btn-primary:hover{background:var(--accent-strong);color:var(--on-accent);}.ds-btn-primary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}.ds-btn-primary:active{transform:translateY(1px);}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Quiet companion action beside a primary.",
+      "html": "<a class=\"ds-btn-secondary\" href=\"#\">Read the docs</a>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-btn-secondary{display:inline-flex;align-items:center;justify-content:center;min-height:2.75rem;padding:0 1.2rem;border-radius:9px;border:1px solid transparent;font:500 1rem/1 var(--font);cursor:pointer;transition:background .2s var(--ease),border-color .2s var(--ease),color .2s var(--ease),transform .2s var(--ease);text-decoration:none;background:var(--surface-2);color:var(--text);border-color:var(--line);}.ds-btn-secondary:hover{border-color:var(--text-3);}.ds-btn-secondary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;}.ds-btn-secondary:active{transform:translateY(1px);}"
+    },
+    {
+      "name": "Install Block",
+      "kind": "custom",
+      "refersTo": "code-block",
+      "description": "The install command on TUI Ground under a filled TUI Pill title bar, with the Copy button.",
+      "html": "<div class=\"ds-install\"><div class=\"ds-install-bar\"><span>Install</span><button class=\"ds-copy\" type=\"button\"><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><rect x=\"5.25\" y=\"5.25\" width=\"8\" height=\"8\" rx=\"1.5\"/><path d=\"M10.75 5.25V3.5a1.25 1.25 0 0 0-1.25-1.25H3.5A1.25 1.25 0 0 0 2.25 3.5v6a1.25 1.25 0 0 0 1.25 1.25h1.75\"/></svg><span>Copy</span></button></div><pre><span class=\"ds-prompt\">$ </span>curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash</pre></div>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-install{background:var(--tui-ground);border:1px solid var(--tui-border);border-radius:12px;overflow:hidden;box-shadow:0 24px 48px -24px oklch(0 0 0 / .6);font-family:var(--font);color:var(--text);text-align:left;}.ds-install-bar{display:flex;align-items:center;justify-content:space-between;padding:.5rem .7rem .5rem 1.1rem;background:var(--tui-pill);font-size:.875rem;font-weight:500;color:var(--tui-selected-muted);}.ds-install pre{margin:0;padding:1.1rem 1.1rem 1.2rem;overflow-x:auto;font:400 .9rem/1.7 var(--mono);color:var(--text);}.ds-prompt{color:var(--text-3);user-select:none;}.ds-copy{display:inline-flex;align-items:center;gap:.4rem;font:500 .875rem/1 var(--font);color:var(--tui-selected-muted);background:transparent;border:1px solid oklch(0.86 0.075 296 / .35);border-radius:9px;padding:.4rem .65rem;cursor:pointer;transition:color .2s var(--ease),border-color .2s var(--ease),background .2s var(--ease);}.ds-copy:hover{color:#fff;border-color:var(--tui-selected-muted);background:var(--tui-selected);}.ds-copy[data-state=\"done\"]{color:var(--good);border-color:var(--good);}.ds-copy:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:5px;}.ds-copy:active{transform:translateY(1px);}"
+    },
+    {
+      "name": "Terminal Capture",
+      "kind": "custom",
+      "refersTo": "terminal",
+      "description": "Real captured TUI output on TUI Ground under a filled TUI Pill title bar.",
+      "html": "<figure class=\"ds-terminal\"><div class=\"ds-terminal-bar\"><span>reviewkit · History</span><em>Sample data</em></div><pre>  <span class=\"ds-acc\">◆ reviewkit</span>         Review   PR #117 · 2 runs · deep\n<span class=\"ds-sel\">   ⌂  Home         │  › run 2   deep   cancelled   5721a53 </span></pre></figure>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-terminal{margin:0;background:var(--tui-ground);border:1px solid var(--tui-border);border-radius:12px;overflow:hidden;box-shadow:0 30px 60px -30px oklch(0 0 0 / .7);}.ds-terminal-bar{display:flex;align-items:center;gap:.5rem;padding:.65rem .9rem;background:var(--tui-pill);font:400 .875rem/1.4 var(--font);color:var(--tui-selected-muted);}.ds-terminal-bar span{font:400 .8rem/1.4 var(--mono);}.ds-terminal-bar em{margin-left:auto;font-style:normal;font-size:.78rem;border:1px solid oklch(0.86 0.075 296 / .35);border-radius:5px;padding:.1rem .55rem;}.ds-terminal pre{margin:0;padding:1rem 1.1rem 1.2rem;overflow-x:auto;font:400 .78rem/1.38 var(--mono);color:#e4def5;}.ds-acc{color:#b18cff;font-weight:600;}.ds-sel{background:#5b3fa8;color:#fff;}"
+    },
+    {
+      "name": "Evidence Panel with Selected Row",
+      "kind": "card",
+      "refersTo": "selected-row",
+      "description": "Structured output under a filled title bar; the one row carrying the proof is selected, as in the TUI.",
+      "html": "<figure class=\"ds-evidence\"><figcaption><span>From the review of ReviewKit PR #117</span><span>report.md</span></figcaption><dl><div><dt>Plan</dt><dd>21 cases, 14 high-risk</dd></div><div class=\"ds-sel\"><dt>Tests</dt><dd><span class=\"ds-hl\">15 detect the change on revert</span>; 15 only crash on missing new modules</dd></div><div><dt>Removed behaviour</dt><dd>2 not fully replaced</dd></div></dl></figure>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-evidence{margin:0;background:var(--surface);border:1px solid var(--tui-border);border-radius:12px;overflow:hidden;font-family:var(--font);color:var(--text);}.ds-evidence figcaption{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding:.7rem 1.1rem;background:var(--tui-pill);font-size:.875rem;color:var(--tui-selected-muted);}.ds-evidence dl{margin:0;padding:.4rem 0 .6rem;font-size:.9rem;}.ds-evidence dl>div{display:grid;grid-template-columns:8.5rem 1fr;gap:1rem;padding:.65rem 1.1rem;border-bottom:1px solid var(--line-soft);}.ds-evidence dl>div:last-child{border-bottom:0;}.ds-evidence dt{color:var(--text-3);font-family:var(--mono);font-size:.82rem;padding-top:.12rem;}.ds-evidence dd{margin:0;color:var(--text);}.ds-evidence .ds-sel{background:var(--tui-selected);border-bottom-color:transparent;}.ds-evidence .ds-sel dt{color:var(--tui-selected-muted);}.ds-evidence .ds-sel dd,.ds-evidence .ds-sel .ds-hl{color:#fff;}.ds-evidence .ds-sel .ds-hl{font-weight:600;}"
+    },
+    {
+      "name": "Report Finding",
+      "kind": "card",
+      "refersTo": "output-panel",
+      "description": "A report output panel: Raised Panel body, TUI Border edge, filled TUI Pill mono title bar, verdict and one finding.",
+      "html": "<figure class=\"ds-report\"><div class=\"ds-report-top\"><span>.review/pr-117/runs/2/report.md</span><span>excerpt</span></div><div class=\"ds-report-body\"><div class=\"ds-verdict\"><div class=\"ds-counts\"><span><i class=\"ds-dot ds-b\"></i>0 blockers</span><span><i class=\"ds-dot ds-s\"></i>2 should fix</span><span><i class=\"ds-dot ds-t\"></i>5 test improvements</span><span><i class=\"ds-dot ds-f\"></i>0 follow-ups</span></div>Nothing blocks; <strong>2 asks</strong> before approving</div><div class=\"ds-finding\"><span class=\"ds-tag\"><i class=\"ds-dot ds-s\"></i>Should fix</span><h4>Finishing a review no longer suggests init</h4><dl><dt>Evidence</dt><dd><code>skills/review-finish/SKILL.md:85</code></dd></dl></div></div></figure>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-report{margin:0;background:var(--surface);border:1px solid var(--tui-border);border-radius:12px;overflow:hidden;font-family:var(--font);color:var(--text);}.ds-report-top{display:flex;justify-content:space-between;gap:1rem;padding:.7rem 1.1rem;background:var(--tui-pill);font:400 .875rem/1.4 var(--mono);color:var(--tui-selected-muted);}.ds-report-body{padding:1.5rem;}.ds-verdict{padding:.8rem 1rem;border-radius:9px;background:var(--surface-2);border:1px solid var(--line-soft);font-size:.95rem;color:var(--text-2);}.ds-verdict strong{color:var(--text);font-weight:600;}.ds-counts{display:flex;flex-wrap:wrap;gap:.35rem 1rem;margin-bottom:.35rem;font:400 .82rem/1.4 var(--mono);}.ds-counts span,.ds-tag{display:inline-flex;align-items:center;gap:.4rem;}.ds-dot{width:.55rem;height:.55rem;border-radius:50%;display:inline-block;}.ds-b{background:var(--blocker);}.ds-s{background:var(--should);}.ds-t{background:var(--improve);}.ds-f{background:var(--follow);}.ds-finding{margin-top:1.4rem;padding-top:1.25rem;border-top:1px solid var(--line-soft);}.ds-tag{font-size:.875rem;font-weight:500;color:var(--should);}.ds-finding h4{margin:.5rem 0 0;font-size:1rem;font-weight:600;line-height:1.4;}.ds-finding dl{margin:.85rem 0 0;}.ds-finding dt{font-size:.875rem;font-weight:600;}.ds-finding dd{margin:.15rem 0 0;font-size:.92rem;color:var(--text-2);}.ds-finding code{font-family:var(--mono);font-size:.82rem;background:var(--surface-2);border:1px solid var(--line-soft);border-radius:5px;padding:.05em .35em;}"
+    },
+    {
+      "name": "Categories Table",
+      "kind": "custom",
+      "refersTo": "output-panel",
+      "description": "The four finding categories with their marks.",
+      "html": "<table class=\"ds-cat\"><thead><tr><th>Category</th><th>Means</th><th>You</th></tr></thead><tbody><tr><th><i class=\"ds-dot\" style=\"background:var(--blocker)\"></i>Blocker</th><td>Proven wrong or unsafe</td><td>Request changes</td></tr><tr><th><i class=\"ds-dot\" style=\"background:var(--should)\"></i>Should fix</th><td>Not proven right</td><td>Ask before approving</td></tr><tr><th><i class=\"ds-dot\" style=\"background:var(--improve)\"></i>Test improvement</th><td>Covered, but could be stronger</td><td>Author's call</td></tr><tr><th><i class=\"ds-dot\" style=\"background:var(--follow)\"></i>Follow-up</th><td>Real, but not this PR's job</td><td>File separately</td></tr></tbody></table>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-cat{width:100%;border-collapse:collapse;font:400 .95rem/1.6 var(--font);color:var(--text);}.ds-cat th,.ds-cat td{text-align:left;padding:.85rem .75rem .85rem 0;border-top:1px solid var(--line-soft);vertical-align:top;}.ds-cat thead th{color:var(--text-3);font-weight:500;font-size:.875rem;border-top:0;}.ds-cat tbody th{font-weight:600;white-space:nowrap;}.ds-cat td{color:var(--text-2);}.ds-dot{width:.55rem;height:.55rem;border-radius:50%;display:inline-block;margin-right:.5rem;}"
+    },
+    {
+      "name": "Inline Code and Keys",
+      "kind": "chip",
+      "refersTo": "inline-code",
+      "description": "Inline code on Inset Chip; keys in the TUI's pill purple with a uniform 1px border.",
+      "html": "<p class=\"ds-text\">Run <code class=\"ds-code\">reviewkit</code> and press <kbd class=\"ds-kbd\">n</kbd>. <a class=\"ds-link\" href=\"#\">Read the docs</a>.</p>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-text{font:400 1rem/1.6 var(--font);color:var(--text-2);}.ds-code{font-family:var(--mono);font-size:.92em;background:var(--surface-2);border:1px solid var(--line-soft);border-radius:5px;padding:.05em .35em;color:var(--text);white-space:nowrap;}.ds-kbd{display:inline-block;min-width:1.6em;padding:.05em .4em;border:1px solid var(--tui-border);border-radius:5px;background:var(--tui-pill);color:var(--tui-selected-muted);text-align:center;font:400 .85em/1.4 var(--mono);}.ds-link{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:.2em;}.ds-link:hover{color:var(--accent-strong);}.ds-link:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px;}.ds-link:active{color:var(--text);}"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "refersTo": "nav",
+      "description": "Sticky translucent top bar with text wordmark and links.",
+      "html": "<header class=\"ds-nav\"><a class=\"ds-wordmark\" href=\"#\">ReviewKit</a><ul><li><a href=\"#\">How it works</a></li><li><a href=\"#\">The report</a></li><li><a href=\"#\">Docs</a></li><li><a href=\"#\">GitHub</a></li></ul></header>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-nav{display:flex;align-items:center;justify-content:space-between;height:4rem;padding:0 1.5rem;background:oklch(0.165 0.018 292 / .86);backdrop-filter:saturate(140%) blur(10px);border-bottom:1px solid var(--line-soft);font-family:var(--font);}.ds-wordmark{color:var(--text);font-weight:600;font-size:1.125rem;letter-spacing:-.01em;text-decoration:none;}.ds-nav ul{display:flex;gap:1.75rem;list-style:none;margin:0;padding:0;font-size:.875rem;}.ds-nav ul a{color:var(--text-2);text-decoration:none;}.ds-nav a:hover{color:var(--text);}.ds-nav a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px;}.ds-nav a:active{color:var(--text);}"
+    },
+    {
+      "name": "Drenched Close",
+      "kind": "custom",
+      "refersTo": "section-drench",
+      "description": "The page's one drenched section: TUI selected-row purple wall to wall, white type, the install block and white primary button.",
+      "html": "<section class=\"ds-drench\"><h2>Try it on your next pull request</h2><p class=\"ds-lede\">Install, open a repository, run <code>reviewkit</code> and press <kbd>n</kbd>.</p><div class=\"ds-install\"><div class=\"ds-install-bar\"><span>Install</span><button class=\"ds-copy\" type=\"button\"><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><rect x=\"5.25\" y=\"5.25\" width=\"8\" height=\"8\" rx=\"1.5\"/><path d=\"M10.75 5.25V3.5a1.25 1.25 0 0 0-1.25-1.25H3.5A1.25 1.25 0 0 0 2.25 3.5v6a1.25 1.25 0 0 0 1.25 1.25h1.75\"/></svg><span>Copy</span></button></div><pre><span class=\"ds-prompt\">$ </span>curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash</pre></div><div class=\"ds-actions\"><button class=\"ds-btn ds-btn-primary\" type=\"button\">Copy install command</button><a class=\"ds-btn ds-btn-secondary\" href=\"#\">View on GitHub</a></div></section>",
+      "css": ":root{--bg:oklch(0.165 0.018 292);--surface:oklch(0.2 0.021 292);--surface-2:oklch(0.235 0.024 292);--line:oklch(0.31 0.03 292);--line-soft:oklch(0.26 0.024 292);--text:oklch(0.95 0.012 298);--text-2:oklch(0.8 0.025 295);--text-3:oklch(0.67 0.035 294);--accent:oklch(0.72 0.165 297);--accent-strong:oklch(0.86 0.075 296);--on-accent:oklch(0.193 0.026 294);--good:oklch(0.79 0.131 162);--should:oklch(0.82 0.127 75);--blocker:oklch(0.72 0.18 10);--improve:oklch(0.74 0.131 264);--follow:oklch(0.7 0.03 294);--tui-ground:#15121f;--tui-border:#4a4266;--tui-pill:#3a2e66;--tui-selected:#5b3fa8;--tui-selected-muted:#d6c9ff;--font:'Geist',ui-sans-serif,system-ui,sans-serif;--mono:'Geist Mono',ui-monospace,Menlo,monospace;--ease:cubic-bezier(0.16,1,0.3,1);}.ds-install{background:var(--tui-ground);border:1px solid var(--tui-border);border-radius:12px;overflow:hidden;box-shadow:0 24px 48px -24px oklch(0 0 0 / .6);font-family:var(--font);color:var(--text);text-align:left;}.ds-install-bar{display:flex;align-items:center;justify-content:space-between;padding:.5rem .7rem .5rem 1.1rem;background:var(--tui-pill);font-size:.875rem;font-weight:500;color:var(--tui-selected-muted);}.ds-install pre{margin:0;padding:1.1rem 1.1rem 1.2rem;overflow-x:auto;font:400 .9rem/1.7 var(--mono);color:var(--text);}.ds-prompt{color:var(--text-3);user-select:none;}.ds-copy{display:inline-flex;align-items:center;gap:.4rem;font:500 .875rem/1 var(--font);color:var(--tui-selected-muted);background:transparent;border:1px solid oklch(0.86 0.075 296 / .35);border-radius:9px;padding:.4rem .65rem;cursor:pointer;transition:color .2s var(--ease),border-color .2s var(--ease),background .2s var(--ease);}.ds-copy:hover{color:#fff;border-color:var(--tui-selected-muted);background:var(--tui-selected);}.ds-copy[data-state=\"done\"]{color:var(--good);border-color:var(--good);}.ds-copy:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:5px;}.ds-copy:active{transform:translateY(1px);}.ds-drench{background:var(--tui-selected);color:#fff;text-align:center;padding:clamp(5rem,10vw,8rem) 1.5rem;font-family:var(--font);}.ds-drench h2{margin:0;color:#fff;font-size:clamp(1.75rem,1.3rem + 1.6vw,2.5rem);font-weight:600;line-height:1.12;letter-spacing:-.025em;}.ds-lede{margin:1.5rem auto 0;max-width:40rem;color:#ece6ff;font-size:1rem;line-height:1.55;}.ds-lede code,.ds-lede kbd{font-family:var(--mono);font-size:.92em;background:oklch(0 0 0 / .22);border:1px solid oklch(1 0 0 / .28);border-radius:5px;padding:.05em .35em;color:#fff;}.ds-drench .ds-install{margin:2.5rem auto 0;max-width:52rem;border-color:oklch(0 0 0 / .35);box-shadow:0 30px 60px -28px oklch(0 0 0 / .5);}.ds-actions{display:flex;flex-wrap:wrap;gap:.75rem;justify-content:center;margin-top:1.75rem;}.ds-btn{display:inline-flex;align-items:center;justify-content:center;min-height:2.75rem;padding:0 1.2rem;border-radius:9px;border:1px solid transparent;font:500 1rem/1 var(--font);text-decoration:none;cursor:pointer;transition:background .2s var(--ease),border-color .2s var(--ease),color .2s var(--ease),transform .2s var(--ease);}.ds-btn:active{transform:translateY(1px);}.ds-btn-primary{background:#fff;color:var(--tui-ground);}.ds-btn-primary:hover{background:#ece6ff;}.ds-btn-secondary{background:oklch(0 0 0 / .18);border-color:oklch(1 0 0 / .35);color:#fff;}.ds-btn-secondary:hover{background:oklch(0 0 0 / .3);border-color:#fff;}.ds-drench :focus-visible{outline:2px solid #fff;outline-offset:3px;border-radius:5px;}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Shown Work",
+    "overview": "ReviewKit's pages play the dark developer-tool page straight, at the craft level of Linear and Graphite, and let the product's real output carry every claim. A claim about the revert check sits next to the report lines that show it; a claim about the terminal UI sits on a real capture of it. The page frames evidence: lifted panels, hairline borders, monospace for anything that came out of a terminal, and quiet type around it.\n\nThe world is a near-black, violet-tinted ground with two lifted surface steps, faintly lavender off-white text and a single lavender accent that means \"you can act here\" (links, focus, the main button). It is the same lavender the terminal UI uses for its accent, so the page and the terminal read as one product. The terminal UI's own purples dress everything that stands in for output (install blocks, evidence and report panels, the terminal capture, keys) and fill the one drenched section that closes the page, so the page carries the TUI's colour without spending its accent. The only other hues are the four finding-category marks and one green for a check that passed, and they mean the same thing on every page they appear. Everything else is spacing, weight and tone.\n\nIt refuses the AI-review hype version of this page: no sparkles, no glow, no gradient halos, no row of three icon cards. If a section needs a picture, it uses something ReviewKit actually printed.",
+    "keyCharacteristics": [
+      "Near-black violet-tinted ground, two lifted surfaces, hairline borders.",
+      "Faintly lavender off-white text in three tones; one lavender accent, shared with the TUI, for links, focus and the primary button.",
+      "Output surfaces wear the TUI's purples: a purple-bordered body under a filled purple title bar.",
+      "One drenched section per page, in the TUI's selected-row purple, wall to wall.",
+      "Four category marks in the TUI's tones (rose red, amber, blue, grey), used only for finding categories; one green for a passed check.",
+      "Geist for all prose and headings; Geist Mono only for commands, paths, keys and real output.",
+      "Real captured output is the illustration; there is no decorative imagery.",
+      "Flat surfaces separated by tone and hairlines; only terminal-like blocks cast a soft ambient shadow."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "Lavender (`accent`) is for things you can act on: links, focus, and the primary button, which is the accent's one fill. Outside the drenched section it is the page's only interactive colour, with one carve-out: a control inside an output surface's title bar (the Copy button) wears that bar's `tui-*` purples. A lavender on the page that is not a link, a focus ring, the selection or the primary button is a mistake. The `tui-*` purples are not the accent: they dress output surfaces and the drench, and never mark a link.",
+        "section": "colors"
+      },
+      {
+        "name": "The Category Colour Rule",
+        "body": "Red, amber, blue and grey belong to the four finding categories, always in that pairing, always as a small dot (0.55rem) beside the category's name, never as a fill or a decorative tint. The colour never stands in for the word.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Drench Rule",
+        "body": "A page has at most one drenched section: `tui-selected` wall to wall, white heading, Drench Lede body. On ReviewKit's home page it is the closing call to action. Every other section stays on Night Desk.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Selected Row Rule",
+        "body": "An output panel (evidence, report) marks at most one row as selected, the row that carries the proof, the way the TUI marks its cursor row: `tui-selected` fill, white value, `tui-selected-muted` term. The terminal capture is exempt: it shows whatever the TUI itself selected.",
+        "section": "colors"
+      },
+      {
+        "name": "The Mono Means Real Rule",
+        "body": "Geist Mono marks text a machine reads or printed: a command, a path, a key, a line of output. Never use it for page headings, page UI labels or decoration; inside an output panel, mono marks the output's own fields.",
+        "section": "typography"
+      },
+      {
+        "name": "The One Family Rule",
+        "body": "Headings and prose share Geist. Build hierarchy with size, weight 600 and tracking; don't add a display face.",
+        "section": "typography"
+      },
+      {
+        "name": "The Short Hero Rule",
+        "body": "The hero carries only the claim (the headline), the one-line mechanism (the lede) and the install, followed by its two buttons and a one-line note. Anything that explains goes to the top of the next section.",
+        "section": "layout"
+      },
+      {
+        "name": "The Terminals Float Rule",
+        "body": "Only command and terminal blocks cast shadows, and only the soft negative-spread drops above. Panels, cards, buttons and tables stay flat.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** prove claims with real ReviewKit output (a report excerpt, a terminal capture) and caption where it came from.",
+      "**Do** keep Geist Mono for commands, paths, keys and output only; everything else is Geist.",
+      "**Do** keep lavender (`accent`) for links, focus, selection and the primary button's fill, the four category colours for findings, always paired with the category's name, and green (`good`) for a passed check.",
+      "**Do** dress every output surface the same way: a `tui-border` edge, a `tui-pill` title bar in `tui-selected-muted` text, and a `tui-ground` or `surface` body.",
+      "**Do** keep the hero to the claim, the one-line mechanism and the install; move any explanation into the next section.",
+      "**Do** separate surfaces with tone and 1px hairlines (`line`, `line-soft`); reserve shadows for command and terminal blocks.",
+      "**Do** use the three radii as they stand: 12px panels, 9px controls, 5px inline code and keys.",
+      "**Do** keep prose at a 68ch measure and use Slate (`text-3`) as the dimmest text.",
+      "**Do** make every command block copyable without JavaScript: unselectable prompts, plain text in a `pre`.",
+      "**Do** run state changes on the shared ease (`cubic-bezier(0.16, 1, 0.3, 1)`) at 0.2s, and gate any entrance motion behind `prefers-reduced-motion: no-preference`."
+    ],
+    "donts": [
+      "**Don't** add sparkles, glow, gradient halos or a row of three icon cards; that is the AI-review hype page this world refuses.",
+      "**Don't** add decorative icons or illustration; glyphs appear only inside real captured output.",
+      "**Don't** use a category colour as a fill, a background tint or decoration, or let it replace the category's name.",
+      "**Don't** add a second accent hue, or use lavender (`accent`) on anything that is not a link, focus, the selection or the primary button's fill; the `tui-*` purples dress output surfaces (including controls in their title bars) and the drench, never a link.",
+      "**Don't** drench more than one section per page.",
+      "**Don't** select more than one row per output panel; the terminal capture keeps the TUI's own selections.",
+      "**Don't** put shadows on panels, cards, buttons or tables.",
+      "**Don't** set page headings, navigation or buttons in mono, and don't add kickers or eyebrows above headings.",
+      "**Don't** invent screenshots, testimonials or numbers; use a real capture or a real report excerpt, or nothing."
+    ]
+  }
+}
