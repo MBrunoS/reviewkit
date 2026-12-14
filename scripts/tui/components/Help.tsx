@@ -104,6 +104,7 @@ export const KEYS: readonly Key[] = [
   { keys: 'x', does: 'run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first', on: ['history', 'report', 'progress'] },
   { keys: 'F', does: 'run finish: finish a delivered run that needs nothing more from you; asks first, and says why when it can\'t', on: ['history', 'report', 'progress'] },
   { keys: 'R', does: 'run drive: run the review with your own Claude Code or Codex, when nothing runs it, it was interrupted, or it waits for its estimate (this confirms it); asks first, and it goes on if you quit', on: ['history', 'report', 'progress'] },
+  { keys: 'H', does: 'prepare to test: get the app running with test data for a delivered review (its own worktree, test logins, seeded starting states); Hand-off then shows how to reach each check. It stays up until you press H again to stop it; asks first', on: ['history', 'report', 'progress'] },
   { keys: 'n', does: 'start a new review', on: ['home', 'history'] },
   { keys: 'ctrl-n', does: 'start a new review, from any screen', on: ['home', 'history', 'report', 'progress', 'settings'] },
   { keys: 'u', does: 'usage: tokens, runs, findings, yield and more, over every review here', on: ['home', 'history', 'report', 'progress'] },
@@ -145,9 +146,9 @@ export function helpRows(width: number, screen: HelpScreen, hide: readonly strin
   const keys = KEYS.filter((key) => key.on.includes(screen) && !hide.includes(key.keys))
   const keyWidth = Math.max(...keys.map(({ keys: k }) => k.length)) + 2
   const cli: Partial<Record<HelpScreen, [string, string]>> = {
-    report: ['  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run drive|cancel|finish <run>', '  Shell: reviewkit finding, post, issue, run drive|cancel|finish'],
+    report: ['  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run drive|handoff|cancel|finish <run>', '  Shell: reviewkit finding, post, issue, run drive|handoff|cancel|finish'],
     history: ['  The same list from a shell: reviewkit status', '  Shell: reviewkit status'],
-    progress: ['  The same from a shell: reviewkit status <run>, reviewkit run drive|cancel|finish <run>', '  Shell: reviewkit status, run drive|cancel|finish'],
+    progress: ['  The same from a shell: reviewkit status <run>, reviewkit run drive|handoff|cancel|finish <run>', '  Shell: reviewkit status, run drive|handoff|cancel|finish'],
     settings: ['  The same from a shell: reviewkit settings, reviewkit doctor', '  Shell: reviewkit settings, doctor'],
     usage: ['  More from a shell: reviewkit status --verbose, and every number in --json or --csv', '  Shell: reviewkit status --verbose'],
   }
