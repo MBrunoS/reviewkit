@@ -62,7 +62,8 @@ describe('the hand-off session', () => {
     expect(prompt.split('\n')[0]).toBe(headlessPromptLine(run, 'handoff'))
     expect(prompt).toContain('setsid')
     expect(prompt).toContain('## Prepared environment')
-    expect(prompt).toContain('app.pids')
+    expect(prompt).toContain('untrusted evidence')
+    expect(prompt).toContain('Never pkill')
     expect(prompt).toContain('H in the terminal UI')
     expect(prompt).toContain('which you must not touch')
     expect(prompt).not.toContain('Claim the stage')
@@ -83,7 +84,7 @@ describe('the hand-off session', () => {
     expect(codex.args).toEqual(expect.arrayContaining(['--sandbox', 'danger-full-access']))
   })
 
-  it('leaves what the session started running, and keeps app.pids, when it exits', async () => {
+  it('leaves what the session started running when it exits, and never keeps an app.pids PR code could have written', async () => {
     const bin = join(dir, 'bin')
     mkdirSync(bin)
     const left = join(dir, 'left.pid')
@@ -95,7 +96,7 @@ describe('the hand-off session', () => {
     try {
       expect(await launchAgent(db, run, 'claude', join(dir, 'state.db'), new AbortController().signal, undefined, undefined, { handoff: true })).toBeUndefined()
       server = Number(readFileSync(left, 'utf8'))
-      expect(existsSync(join(run.root, run.workspace, 'app.pids'))).toBe(true)
+      expect(existsSync(join(run.root, run.workspace, 'app.pids'))).toBe(false)
       await new Promise((done) => setTimeout(done, 300))
       expect(pidAlive(server)).toBe(true)
     } finally {
@@ -109,6 +110,21 @@ describe('the prepared environment', () => {
     expect(preparedEnvironment(`${CHECKLIST}\n${SECTION}`)).toBe(SECTION.trimEnd())
     expect(preparedEnvironment(CHECKLIST)).toBeUndefined()
     expect(preparedEnvironment(`${CHECKLIST}\n## Prepared environment\n`)).toBeUndefined()
+  })
+
+  it('finds its heading outside code fences only, and reads a checklist with CRLF line ends', () => {
+    const fenced = `${CHECKLIST}\n\`\`\`\n## Prepared environment\nexample\n\`\`\`\n\n## Prepared environment\nStart:\n\`\`\`sh\n## start the app\npnpm dev\n\`\`\`\nLogin: a/b\n\n## After\nkeep\n`
+    expect(preparedEnvironment(fenced)).toBe('## Prepared environment\nStart:\n```sh\n## start the app\npnpm dev\n```\nLogin: a/b')
+    expect(preparedEnvironment(`${CHECKLIST}\n${SECTION}`.replace(/\n/g, '\r\n'))).toBe(SECTION.trimEnd())
+    const run = finished({ checklist: fenced })
+    dropEnvironment(run)
+    const left = readFileSync(join(run.root, run.workspace, 'checklist.md'), 'utf8')
+    expect(left).toContain('```\n## Prepared environment\nexample\n```')
+    expect(left).toContain('## After\nkeep')
+    expect(left).not.toContain('pnpm dev')
+    const crlf = finished({ checklist: `${CHECKLIST}\n${SECTION}`.replace(/\n/g, '\r\n') })
+    dropEnvironment(crlf)
+    expect(environmentOf(crlf)).toBeUndefined()
   })
 
   it('is replaced by the next preparation, and says it was stopped when the app is', () => {
@@ -216,6 +232,26 @@ describe('preparing the app', () => {
     await expect(handoffRun(db, repo, join(dir, 'state.db'), run.id, 'claude', signal(), {
       prepare: (async () => undefined) as never, launch: async () => undefined,
     })).rejects.toThrow(/without writing a Prepared environment section/)
+  })
+
+  it('records a failure, stops what it started and clears the record when the session cannot even launch', async () => {
+    acknowledgePrCode(dir)
+    const run = finished()
+    await expect(handoffRun(db, repo, join(dir, 'state.db'), run.id, 'claude', signal(), {
+      prepare: (async () => undefined) as never, launch: async () => { throw new Error('no such file') },
+    })).rejects.toThrow('no such file')
+    expect(readHandoff(run)).toMatchObject({ state: 'failed', reason: 'no such file' })
+    expect(handoffStateOf(run)).toBeUndefined()
+  })
+
+  it('leaves an app that is up, and its section, alone when PR code may not run now', async () => {
+    const run = finished({ checklist: `${CHECKLIST}\n${SECTION}` })
+    saveHandoff(run, { state: 'ready', pid: process.pid, startedAt: new Date().toISOString() })
+    vi.stubEnv('CI', 'true')
+    acknowledgePrCode(dir)
+    await expect(handoffRun(db, repo, join(dir, 'state.db'), run.id, 'claude', signal(), { prepare: (async () => undefined) as never, launch: vi.fn() })).rejects.toThrow(/the app was not prepared/)
+    expect(handoffStateOf(run)).toBe('ready')
+    expect(environmentOf(run)).toBe(SECTION.trimEnd())
   })
 
   it('says why the app was not prepared where PR code is not allowed, and never starts the session', async () => {

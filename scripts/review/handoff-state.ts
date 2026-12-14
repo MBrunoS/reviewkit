@@ -11,7 +11,6 @@ import { sweepApp } from './app-sweep'
 import { APP_WORKTREE_PREFIX } from './cleanup'
 import { closeoutLeft } from './finish-refusal'
 import { PREPARED_HEADING } from './handoff-prompt'
-import { sectionBody } from './markdown'
 import { pidAlive } from './revert-job'
 import type { Db } from './db'
 import type { Run } from './run-records'
@@ -45,9 +44,29 @@ export const saveHandoff = (run: Pick<Run, 'root' | 'workspace'>, record: Handof
 /** The app worktree the run's execute and hand-off share. */
 export const appWorktreeOf = (run: Pick<Run, 'id'>): string => join(tmpdir(), `${APP_WORKTREE_PREFIX}${run.id}`)
 
+/**
+ * Where the Prepared environment section sits in a checklist's lines: from its
+ * heading to the next `## ` heading, or the end. Headings inside a code fence
+ * are not headings (a start command's shell comment, a check's example), and
+ * the section keeps whatever its lines end with.
+ */
+function sectionOf(lines: string[]): { start: number; end: number } | undefined {
+  let fenced = false
+  let start = -1
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(?:```|~~~)/.test(lines[i])) { fenced = !fenced; continue }
+    if (fenced) continue
+    if (start < 0 && /^## Prepared environment\s*$/.test(lines[i])) start = i
+    else if (start >= 0 && /^## /.test(lines[i])) return { start, end: i }
+  }
+  return start < 0 ? undefined : { start, end: lines.length }
+}
+
 /** The "Prepared environment" section of a checklist (its heading included), or undefined when it has none or none says anything. */
 export function preparedEnvironment(checklist: string): string | undefined {
-  const body = sectionBody(checklist, String.raw`Prepared environment\s*$`)?.trim()
+  const lines = checklist.split('\n')
+  const at = sectionOf(lines)
+  const body = at && lines.slice(at.start + 1, at.end).join('\n').replace(/\r/g, '').trim()
   return body ? `${PREPARED_HEADING}\n${body}` : undefined
 }
 
@@ -105,9 +124,11 @@ export const STOPPED_NOTE = '_Stopped: this app is no longer running; prepare it
 function noteStopped(run: Pick<Run, 'root' | 'workspace'>): void {
   const file = join(run.root, run.workspace, 'checklist.md')
   try {
-    const text = readFileSync(file, 'utf8')
-    if (!preparedEnvironment(text) || text.includes(STOPPED_NOTE)) return
-    writeFileSync(file, text.replace(new RegExp(`^${PREPARED_HEADING}[ \\t]*\\n`, 'm'), () => `${PREPARED_HEADING}\n${STOPPED_NOTE}\n\n`))
+    const lines = readFileSync(file, 'utf8').split('\n')
+    const at = sectionOf(lines)
+    if (!at || lines.slice(at.start, at.end).some((line) => line.trim() === STOPPED_NOTE)) return
+    lines.splice(at.start + 1, 0, STOPPED_NOTE, '')
+    writeFileSync(file, lines.join('\n'))
   } catch { /* No checklist to note it in. */ }
 }
 
@@ -115,8 +136,10 @@ function noteStopped(run: Pick<Run, 'root' | 'workspace'>): void {
 export function dropEnvironment(run: Pick<Run, 'root' | 'workspace'>): void {
   const file = join(run.root, run.workspace, 'checklist.md')
   try {
-    const text = readFileSync(file, 'utf8')
-    const dropped = text.replace(new RegExp(`^${PREPARED_HEADING}[ \\t]*\\n[\\s\\S]*?(?=^## |(?![\\s\\S]))`, 'm'), '').trimEnd() + '\n'
-    if (dropped !== text) writeFileSync(file, dropped)
+    const lines = readFileSync(file, 'utf8').split('\n')
+    const at = sectionOf(lines)
+    if (!at) return
+    lines.splice(at.start, at.end - at.start)
+    writeFileSync(file, lines.join('\n'))
   } catch { /* No checklist, nothing to drop. */ }
 }

@@ -21,8 +21,8 @@
 import { join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
 import { prepareApp } from './app-prepare'
-import { AGENT_LOG, askPrCode, launchAgent, launcherSignals, prepareForExecute, unattendedProblem } from './headless'
-import { dropEnvironment, environmentOf, handoffRefusal, saveHandoff, stopHandoffApp } from './handoff-state'
+import { AGENT_LOG, askPrCode, launchAgent, launcherSignals, prCodeRefusal, prepareForExecute, unattendedProblem } from './headless'
+import { dropEnvironment, environmentOf, handoffRefusal, handoffStateOf, readHandoff, saveHandoff, stopHandoffApp } from './handoff-state'
 import { openRepoDb, type Db } from './db'
 import { dbPath } from './repo'
 import { Refused } from './run-lifecycle'
@@ -51,6 +51,9 @@ export async function handoffRun(db: Db, repo: number, database: string, id: str
   if (!run) throw new Refused(`no run ${id} in this repository`)
   const refused = handoffRefusal(db, run)
   if (refused) throw new Refused(refused)
+  // Before anything is stopped or replaced: where PR code may not run, an app that is up stays up.
+  const barred = prCodeRefusal(run)
+  if (barred) throw new Refused(`the app was not prepared: ${barred}`)
   const ws = join(run.root, run.workspace)
   // Prepared again: what the last preparation started goes first.
   stopHandoffApp(run)
@@ -62,15 +65,23 @@ export async function handoffRun(db: Db, repo: number, database: string, id: str
     saveHandoff(run, { state: 'failed', pid: process.pid, startedAt, endedAt: new Date().toISOString(), reason })
     throw new Error(reason)
   }
-  const skipped = await prepareForExecute(run, { signal, ...(prepare ? { prepare } : {}) })
-  if (skipped) return fail(`the app was not prepared: ${skipped}`)
-  // The record's `startedAt` spares what already ran in the worktree; the install above made none that stays.
-  const failure = await (launch ? launch(run, signal) : launchAgent(db, run, host, database, signal, undefined, join(ws, AGENT_LOG), { handoff: true }))
-  if (signal.aborted) return fail('stopped before the environment was ready')
-  const environment = environmentOf(run)
-  if (!environment) return fail(failure ? `the session stopped before the environment was ready: ${failure}` : 'the session ended without writing a Prepared environment section to checklist.md')
-  saveHandoff(run, { state: 'ready', pid: process.pid, startedAt, endedAt: new Date().toISOString(), ...(failure ? { reason: failure } : {}) })
-  return { run: id, status: 'ready', environment }
+  try {
+    const skipped = await prepareForExecute(run, { signal, ...(prepare ? { prepare } : {}) })
+    if (skipped) return fail(`the app was not prepared: ${skipped}`)
+    const failure = await (launch ? launch(run, signal) : launchAgent(db, run, host, database, signal, undefined, join(ws, AGENT_LOG), { handoff: true }))
+    if (signal.aborted) return fail('stopped before the environment was ready')
+    const environment = environmentOf(run)
+    if (!environment) return fail(failure ? `the session stopped before the environment was ready: ${failure}` : 'the session ended without writing a Prepared environment section to checklist.md')
+    saveHandoff(run, { state: 'ready', pid: process.pid, startedAt, endedAt: new Date().toISOString(), ...(failure ? { reason: failure } : {}) })
+    return { run: id, status: 'ready', environment }
+  } catch (error) {
+    // `fail` has recorded its own; anything else (a launch that threw) is recorded and cleaned up here.
+    if (readHandoff(run)?.state === 'preparing') {
+      stopHandoffApp(run)
+      saveHandoff(run, { state: 'failed', pid: process.pid, startedAt, endedAt: new Date().toISOString(), reason: (error as Error).message })
+    }
+    throw error
+  }
 }
 
 /** `reviewkit run handoff <run> [--stop]`: prepare the app for the reviewer to test by hand and leave it running, or stop it. */
@@ -87,6 +98,8 @@ export async function handoff({ positionals, values }: Args): Promise<void> {
     if (values.stop === true) {
       const run = getRun(db, repo, id)
       if (!run) throw new Error(`reviewkit run handoff refused: no run ${id} in this repository`)
+      // A preparation that is going would start the app again when its session ends: wait for it, or cancel the launcher.
+      if (handoffStateOf(run) === 'preparing') throw new Error(`reviewkit run handoff refused: the app for run ${id} is still being prepared; wait for it, or stop its launcher first`)
       const stopped = stopHandoffApp(run)
       console.log(stopped.length ? `run ${id}: stopped the app (${stopped.length} process${stopped.length === 1 ? '' : 'es'}); anything it started outside its worktree is yours to stop` : `run ${id}: no app was running`)
       return

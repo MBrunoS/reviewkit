@@ -37051,7 +37051,6 @@ import { join as join20 } from "node:path";
 var PREPARED_HEADING = "## Prepared environment";
 
 // scripts/review/handoff-state.ts
-init_markdown();
 init_revert_job();
 var HANDOFF_FILE = "handoff.json";
 var fileOf = (run3) => join20(run3.root, run3.workspace, HANDOFF_FILE);
@@ -37063,8 +37062,24 @@ function readHandoff(run3) {
     return void 0;
   }
 }
+function sectionOf(lines) {
+  let fenced = false;
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(?:```|~~~)/.test(lines[i])) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    if (start < 0 && /^## Prepared environment\s*$/.test(lines[i])) start = i;
+    else if (start >= 0 && /^## /.test(lines[i])) return { start, end: i };
+  }
+  return start < 0 ? void 0 : { start, end: lines.length };
+}
 function preparedEnvironment(checklist) {
-  const body = sectionBody(checklist, String.raw`Prepared environment\s*$`)?.trim();
+  const lines = checklist.split("\n");
+  const at3 = sectionOf(lines);
+  const body = at3 && lines.slice(at3.start + 1, at3.end).join("\n").replace(/\r/g, "").trim();
   return body ? `${PREPARED_HEADING}
 ${body}` : void 0;
 }
