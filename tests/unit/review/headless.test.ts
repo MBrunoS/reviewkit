@@ -43,6 +43,15 @@ it('launches headless Claude with user settings but without the advisor tool (#8
   expect(env.REVIEWKIT_HEADLESS_RUN).toBe('42-1')
 })
 
+it('tells every session how to search the code, and the execute session never to kill by name', () => {
+  const stage = agentLaunch(run(), 'claude', join(dir, 'state.db'), 'audit').args.at(-1)!
+  expect(stage).toContain("git grep -n -e PATTERN <sha> -- ':/'")
+  expect(stage).toContain('Grep and Glob tools find nothing of the code')
+  expect(stage).not.toContain('pkill')
+  const execute = agentLaunch(run(), 'claude', join(dir, 'state.db'), 'execute').args.at(-1)!
+  expect(execute).toContain('never pkill, killall or kill by name or pattern')
+})
+
 describe('credentials (#161)', () => {
   afterEach(() => vi.unstubAllEnvs())
 
@@ -816,6 +825,12 @@ describe('run drive (#161)', () => {
     expect(logTail(log, from)).toBe('two / three / four')
     expect(logTail(join(dir, 'missing.log'))).toBeUndefined()
   })
+
+  it('leaves the host\'s sign-in notice out of why a session stopped', () => {
+    const log = join(dir, 'agent.log')
+    writeFileSync(log, 'Warning: this sign-in can end at any time from now until 2026-12-16. Renewing it does not move that date.\nrate limit reached\n')
+    expect(logTail(log)).toBe('rate limit reached')
+  })
 })
 
 describe("the launcher's revert check (#185)", () => {
@@ -1100,6 +1115,21 @@ describe('an agent session\'s processes (#185)', () => {
       try { process.kill(left, 'SIGKILL') } catch { /* Gone. */ }
     }
   }, 30_000)
+
+  it('calls a session the person stopped stopped, not a failure carrying the log\'s last lines', async () => {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "Warning: this sign-in can end at any time"\nsleep 30\n', { mode: 0o755 })
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`)
+    const db = openDb(join(dir, 'state.db'))
+    try {
+      const stop = new AbortController()
+      const launched = launchAgent(db, run(), 'claude', join(dir, 'state.db'), stop.signal, undefined, join(dir, 'agent.log'))
+      await new Promise((done) => setTimeout(done, 300))
+      stop.abort()
+      expect(await launched).toBe('stopped')
+    } finally { db.close() }
+  })
 
   it('at session end stops the session\'s process group, signals no pid listed outside it, and deletes app.pids', async () => {
     const bin = join(dir, 'bin')

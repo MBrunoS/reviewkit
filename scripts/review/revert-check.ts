@@ -28,9 +28,11 @@
  *   crashed         passed at head, crashed after revert: missing export,
  *                   "is not a function"… (the runners don't typecheck) (weak)
  *   still-passes    passed at head AND after revert. For a NEW case this is
- *                   the finding — unless it's a deliberate negative control
- *                   that pins unchanged behaviour; the auditor judges which.
- *                   For an EDITED pre-existing case it's expected.
+ *                   usually a finding — unless it's a deliberate negative
+ *                   control or pins unchanged behaviour; the auditor judges
+ *                   which. An EDITED pre-existing case is usually an updated
+ *                   guard, but one whose assertion can't fail guards nothing:
+ *                   the auditor reads it either way.
  *   broken-at-head  failed before anything was reverted (env/flake)   (excluded)
  *   not-run         skipped at head (usually DB-gated without a DB)   (unknown)
  * e2e suites are listed, never run: they hit a running app, which only reverts
@@ -607,16 +609,18 @@ export function main({ positionals, values }: Args): void {
       `# Revert check — ${head.slice(0, 10)} vs ${base.slice(0, 10)}`,
       notRan,
       `Reverted ${sourcePaths.length} source file(s); ran ${runnable.length} test file(s). ` +
-        `DB tests ${databaseUrl ? 'ran on --database-url' : 'did NOT run (no --database-url)'}.` +
+        // Say it only when it matters: a run with no skipped case has nothing a database would have changed.
+        (databaseUrl ? 'DB tests ran on --database-url.'
+          : count('not-run') ? `${count('not-run')} case(s) were skipped, usually tests that need a database (no --database-url).` : '') +
         (schemaChanged && databaseUrl ? ' **Schema changed: DB results are inconclusive (one database for both sides).**' : ''),
       `\n## Runners\n${report.files.map((f) => `- \`${f.file}\`: ${f.runner}${f.config ? ` (${f.config})` : ''}, because ${f.why}`).join('\n')}`,
       `\n| verdict | cases |\n|---|---|\n${Object.entries(report.summary).map(([k, n]) => `| ${k} | ${n} |`).join('\n')}`,
-      `\n## still-passes, NEW cases — not testing the change, unless a deliberate negative control\n${list('still-passes', true)}`,
+      `\n## still-passes, NEW cases — pass with or without the change\nThese don't depend on the change. That is right for a deliberate negative control or for behaviour the change leaves alone; otherwise they don't test it. Read each assertion.\n${list('still-passes', true)}`,
       `\n## crashed — fail only because the code is missing (weak evidence)\n${list('crashed')}`,
       `\n## detects-change\n${list('detects-change')}`,
       `\n## not-run\n${list('not-run')}`,
       `\n## broken-at-head (excluded)\n${list('broken-at-head')}`,
-      `\n## still-passes, EDITED pre-existing cases (expected — regression guards)\n${list('still-passes', false)}`,
+      `\n## still-passes, EDITED pre-existing cases — pass with or without the change\nA guard updated for behaviour the change keeps is fine. An assertion that can never fail, such as one inside an \`if\` that doesn't run, guards nothing. Read each assertion.\n${list('still-passes', false)}`,
       headLoadErrors.length ? `\n## Files that did not run at head\n${headLoadErrors.map((e) => `- \`${e.file}\`: ${e.error.split('\n')[0]}${e.error.includes('\n') ? `\n  \`\`\`\n${e.error.split('\n').slice(1).map((l) => `  ${l.replaceAll('`', "'")}`).join('\n')}\n  \`\`\`` : ''}`).join('\n')}` : '',
       notRunSection(),
     ].join('\n') + '\n',

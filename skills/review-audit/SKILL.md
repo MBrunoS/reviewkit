@@ -45,7 +45,7 @@ Interpret revert verdicts:
 
 - detects-change: expectation failed after revert; verified.
 - crashed: missing symbol only proves invocation; flag only if this is the sole H-case test.
-- still-passes: an edited guard is expected; a new negative control is valid unless it alone claims to cover the change. A new test claiming changed behavior but passing without it is a finding; explain the missing assertion/layer.
+- still-passes: never judge it by the new/edited label alone; read the assertion. An edited guard of behaviour the change keeps is fine, but one whose assertion can't fail (inside a branch that doesn't run, or never reached) guards nothing. A new negative control, or a new test of behaviour the change leaves alone, is valid unless it alone claims to cover the change. A new test claiming changed behavior but passing without it is a finding; explain the missing assertion/layer.
 - not-run: unverified, never passing.
 - broken-at-head: mention environment/flake once; a PR-caused demonstrated defect may be a Blocker.
 - e2e: unverified here; consult CI, execute or a person for coverage.

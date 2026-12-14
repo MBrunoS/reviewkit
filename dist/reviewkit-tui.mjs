@@ -19639,7 +19639,7 @@ function declared(name, lines) {
   const code = lines.filter(({ path, text: text2 }) => !PROSE_FILE.test(path) && hasWord(text2, name));
   return !code.length || code.some(({ text: text2 }) => declares(text2, name));
 }
-function mechanicalChanges(diff2, paths, isNew = () => true) {
+function mechanicalChanges(diff2, paths, isNew = () => true, leftBehind = () => 0) {
   const entries = filesOf(diff2).map((file) => ({
     paths: [...new Set([file.from, file.to].filter((p) => p !== null))],
     head: file.to ?? file.from ?? "",
@@ -19666,6 +19666,11 @@ function mechanicalChanges(diff2, paths, isNew = () => true) {
   const fresh = (name) => {
     if (!checked.has(name)) checked.set(name, isNew(name));
     return checked.get(name);
+  };
+  const left = /* @__PURE__ */ new Map();
+  const stillUsed = (name) => {
+    if (!left.has(name)) left.set(name, leftBehind(name));
+    return left.get(name);
   };
   let components;
   for (; ; ) {
@@ -19694,7 +19699,8 @@ function mechanicalChanges(diff2, paths, isNew = () => true) {
     components = [...byRoot.values()].filter((group) => group.hunks.length >= 2);
     const stale = components.flatMap((group) => {
       const lines = group.hunks.flatMap(({ entry, hunk }) => hunk.removed.map((text2) => ({ path: entry.head, text: text2 })));
-      return [...group.names].filter((name) => !fresh(map.get(name)) || !declared(name, lines));
+      const replaced = (name) => lines.reduce((n, { text: text2 }) => n + identifiersOf(text2).filter((word2) => word2 === name).length, 0);
+      return [...group.names].filter((name) => !fresh(map.get(name)) || !declared(name, lines) || stillUsed(name) > 2 * replaced(name));
     });
     if (!stale.length) break;
     for (const name of stale) map.delete(name);
@@ -19721,10 +19727,10 @@ function mechanicalChanges(diff2, paths, isNew = () => true) {
   const quiet = /* @__PURE__ */ new Set();
   const open = [];
   for (const entry of entries) {
-    const left = entry.hunks.filter((hunk) => !collapsed.has(hunk));
-    places += entry.hunks.length ? left.length : 1;
-    for (const path of entry.paths) (entry.hunks.length && !left.length ? quiet : kept2).add(path);
-    if (left.length || !entry.hunks.length) open.push({ path: entry.head, hunks: left });
+    const left2 = entry.hunks.filter((hunk) => !collapsed.has(hunk));
+    places += entry.hunks.length ? left2.length : 1;
+    for (const path of entry.paths) (entry.hunks.length && !left2.length ? quiet : kept2).add(path);
+    if (left2.length || !entry.hunks.length) open.push({ path: entry.head, hunks: left2 });
   }
   return {
     groups: [...groups.filter((g) => !g.boundary), ...groups.filter((g) => g.boundary)],
@@ -24283,6 +24289,10 @@ function removalEvidence(file, rows) {
   const cite = (list2) => list2.map((row) => `row ${row.n}: ${row.known ? row.verdict : "unknown verdict"}`).join(", ");
   const open = numbered.filter((row) => (!row.known || !SETTLED_VERDICTS.includes(row.verdict)) && namesLoosely(spelled(row.text), file.path));
   if (open.length) return { reason: `Removed behaviour not fully replaced (explain ${cite(open)})` };
+  if (!file.removed && file.kind !== "docs" && file.kind !== "generated") {
+    const dropped = numbered.filter((row) => row.known && row.verdict === "Dropped on purpose" && namesLoosely(spelled(row.text), file.path));
+    if (dropped.length) return { reason: `Behaviour deliberately changed (explain ${cite(dropped)})` };
+  }
   if (!file.removed) return {};
   const settling = numbered.filter((row) => row.known && SETTLED_VERDICTS.includes(row.verdict)).map((row) => ({ row, at: pathLocations(spelled(baseCell(row.text)), file.path) })).filter(({ at: at3 }) => at3.length);
   const ranges = file.at === "base" ? void 0 : file.removedRanges;
@@ -24562,6 +24572,26 @@ var init_adapters = __esm({
   }
 });
 
+// scripts/review/unchecked-note.ts
+function uncheckedNote(items, text2) {
+  const line = (item) => `${text2(item.what)} (${REASON_TEXT[item.reason]})`;
+  if (!items.length) return "";
+  return items.length === 1 ? `Not checked: ${line(items[0])}` : `Not checked:
+${items.map((item) => `- ${line(item)}`).join("\n")}`;
+}
+var REASON_TEXT;
+var init_unchecked_note = __esm({
+  "scripts/review/unchecked-note.ts"() {
+    "use strict";
+    REASON_TEXT = {
+      limit: "stopped by a limit",
+      budget: "stopped by the token budget",
+      blocked: "blocked",
+      headless: "needs the running app or a person"
+    };
+  }
+});
+
 // scripts/review/report.ts
 import { randomUUID } from "node:crypto";
 import { existsSync as existsSync12, readFileSync as readFileSync13, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync5 } from "node:fs";
@@ -24590,8 +24620,22 @@ function deepReasons(blockers, gaps, outputs = {}) {
   return [
     ...blockers ? [`${blockers} blocker${blockers === 1 ? "" : "s"}`] : [],
     ...gaps ? [`${gaps} removed behaviour not fully replaced`] : [],
-    ...NEEDS_DEEP_BY.flatMap(({ stage, who: who2 }) => needsDeep(texts[stage]).map((line) => `${who2} flagged: ${line}`))
+    ...sameQuestions(NEEDS_DEEP_BY.flatMap(({ stage, who: who2 }) => needsDeep(texts[stage]).map((line) => ({ who: who2, line }))))
   ];
+}
+function sameQuestion(a, b) {
+  const [x, y] = [contentWords(a), contentWords(b)];
+  const shared = [...x].filter((word2) => y.has(word2)).length;
+  return shared >= 4 && shared / Math.max(x.size, y.size) >= 0.6;
+}
+function sameQuestions(flagged) {
+  const questions = [];
+  for (const { who: who2, line } of flagged) {
+    const seen = questions.find((question) => sameQuestion(question.line, line));
+    if (!seen) questions.push({ who: [who2], line });
+    else if (!seen.who.includes(who2)) seen.who.push(who2);
+  }
+  return questions.map(({ who: who2, line }) => `${who2.length > 1 ? `${who2.slice(0, -1).join(", ")} and ${who2.at(-1)}` : who2[0]} flagged: ${line}`);
 }
 function deepSuggestion(reasons) {
   return reasons.length ? `Deep suggested: ${plain2(reasons.join("; "))}. Rerun with --deep for per-hunk explanation, nearby search and verification of every claim.` : null;
@@ -24942,7 +24986,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
     inlineNote(stages),
     budgetNote(db, run3),
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain2(item.what)).join("; ")})` : "",
-    unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain2(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : "",
+    uncheckedNote(unchecked, plain2),
     hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `Independent verification: not run (${plain2(notRun)})` : "",
     hasExclusions ? `Excluded from verification: ${[
       `${excluded.unknownAttribution} with unknown producer attribution`,
@@ -25017,7 +25061,7 @@ function checklistFor(ws, prose, saved, label, recorded) {
   }
   return { checks: checks2, checklist };
 }
-var readIfThere, NEEDS_DEEP_BY, HEADLESS_NOTE, plain2, excerpt, LOCATIONS_SHOWN, locations, renameName, checksDefinedAgain, CODE_REVIEW_REPORT;
+var readIfThere, NEEDS_DEEP_BY, contentWords, HEADLESS_NOTE, plain2, excerpt, LOCATIONS_SHOWN, locations, renameName, checksDefinedAgain, CODE_REVIEW_REPORT;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -25037,6 +25081,7 @@ var init_report = __esm({
     init_settings();
     init_budget();
     init_evidence();
+    init_unchecked_note();
     init_reading_guide();
     init_manual_checklist();
     init_manual();
@@ -25054,6 +25099,7 @@ var init_report = __esm({
       { stage: "explain", who: "the explainer" },
       { stage: "audit", who: "the audit" }
     ];
+    contentWords = (line) => new Set((line.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).map((word2) => word2.replace(/s$/, "")));
     HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
     plain2 = (text2) => escapeInline(text2, { collapse: true, trim: true });
     excerpt = (text2) => text2.trim().replace(/\s+/g, " ");
@@ -25299,7 +25345,7 @@ function renderTestingRun(db, run3, ws, { subject, title: title3, prose, final, 
     inlineNote(stages),
     budgetNote(db, run3),
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain2(item.what)).join("; ")})` : "",
-    unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain2(item.what)} (${item.stage}, ${item.reason})`).join("; ")}` : ""
+    uncheckedNote(unchecked, plain2)
   ].filter(Boolean);
   const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title3}`, (list2) => withRecorded(db, run3, list2));
   Object.assign(review, {
@@ -25338,6 +25384,7 @@ var init_testing_report = __esm({
     init_budget();
     init_depth();
     init_evidence();
+    init_unchecked_note();
     init_findings();
     init_markdown();
     init_manual_checklist();
@@ -26567,7 +26614,7 @@ function manualCheckProblems(value) {
     if (!["web", "device", "staging"].includes(String(item.kind))) problems.push(`${prefix}.kind must be web, device or staging`);
     if (!steps(item.steps)) problems.push(`${prefix}.steps must list exact actions`);
     const broken = item.breakCondition;
-    if (item.result !== void 0 && (!record(item.result) || !["pending", "pass", "fail", "skip"].includes(String(item.result.status)) || typeof item.result.notes !== "string" || item.result.checkedBy !== void 0 && !text(item.result.checkedBy))) problems.push(`${prefix}.result needs status and notes`);
+    if (item.result !== void 0 && (!record(item.result) || !["pending", "pass", "fail", "skip"].includes(String(item.result.status)) || typeof item.result.notes !== "string" || item.result.checkedBy !== void 0 && !text(item.result.checkedBy))) problems.push(`${prefix}.result is optional (leave it out for a check nobody has run); when given it is {"status":"pending|pass|fail|skip","notes":"\u2026"}`);
     if (!record(broken) || ("notApplicable" in broken ? !text(broken.notApplicable) : !steps(broken.steps) || !text(broken.expected))) {
       problems.push(`${prefix}.breakCondition needs steps and expected, or a concrete notApplicable reason`);
     }
@@ -26579,7 +26626,7 @@ function checklistMarkdown(title3, checks2) {
   if (problems.length) throw new Error(problems.join("\n"));
   return [
     `# Manual testing: ${plain4(title3)}`,
-    "Preparation: use your own dev setup unless the hand-off below records a prepared environment. No app has been started by this checklist.",
+    "Preparation: use your own dev setup, unless a prepared environment is recorded at the end of this file. This checklist started no app.",
     "Record pass, fail or skip in Result and observations in Notes. Chat results take precedence. Staging checks run only after deployment with the reviewer\u2019s authorization.",
     ...checks2.map((check2) => [
       `## ${check2.id}: ${plain4(check2.title)} [${check2.risk}, ${check2.kind}]`,
@@ -37105,6 +37152,7 @@ function launchAgent(host, prompt, cwd2, env3 = process.env) {
 // scripts/review/log-tail.ts
 init_safe_text();
 import { readFileSync as readFileSync20 } from "node:fs";
+var SIGN_IN_WARNING = /^Warning: this sign-in can end at any time/;
 function logTail(log, from = 0, max = 400) {
   let text2;
   try {
@@ -37112,7 +37160,7 @@ function logTail(log, from = 0, max = 400) {
   } catch {
     return void 0;
   }
-  const lines = safeText(text2).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-3);
+  const lines = safeText(text2).split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !SIGN_IN_WARNING.test(line)).slice(-3);
   const tail = lines.join(" / ");
   return tail ? tail.length > max ? `\u2026${tail.slice(-max)}` : tail : void 0;
 }
@@ -39752,10 +39800,16 @@ function verdictBadges(review, width) {
   const verdict = review && verdictOf2(review);
   if (!verdict || !review || width < 70) return { width: 0 };
   const word2 = verdict.text.split(" \xB7 ")[0];
+  const mark = verdict.tone === "bad" ? "\u2717" : verdict.tone === "warn" ? "!" : "\u2713";
+  if (layoutOf(review) === "cases") return { node: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Badge, { tone: verdict.tone, bold: true, children: [
+    mark,
+    " ",
+    word2
+  ] }) }), width: badgeWidth(`x ${word2}`) };
   return {
     node: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Badge, { tone: verdict.tone, bold: true, children: [
-        verdict.tone === "bad" ? "\u2717" : verdict.tone === "warn" ? "!" : "\u2713",
+        mark,
         " ",
         word2
       ] }),
@@ -43214,7 +43268,19 @@ function planReview(request, sides) {
       return error.status === 1;
     }
   };
-  const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName);
+  const leftBehind = (name) => {
+    try {
+      const counts = sh("git", ["grep", "-I", "-w", "-F", "-c", "-e", name, head, "--"]).split("\n").filter(Boolean);
+      return counts.reduce((total, row) => {
+        const at3 = row.lastIndexOf(":");
+        const path = row.slice(head.length + 1, at3);
+        return classifyPath(path, cfg) === "generated" || isExcluded(path, excluded, cfg) ? total : total + (Number(row.slice(at3 + 1)) || 0);
+      }, 0);
+    } catch {
+      return 0;
+    }
+  };
+  const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName, leftBehind);
   const changes = changeSignals(mechanical);
   const localFile = (file) => {
     const path = join26(root, file);

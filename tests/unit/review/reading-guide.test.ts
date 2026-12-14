@@ -208,6 +208,15 @@ describe('removals (#121)', () => {
       expect(buildReadingGuide([file('src/my file.ts', { removed: true })], { removedBehaviour: [row(linked('src/my file.ts'), 'Replaced')] })[0].group).toBe('Skim')
     })
 
+    it('keeps Read closely a file whose lines were rewritten, not removed, that a Dropped on purpose row names', () => {
+      const rewritten = file('src/gate.ts', { removed: false })
+      expect(buildReadingGuide([rewritten], { removedBehaviour: [row(linked('src/gate.ts'), 'Dropped on purpose')] })[0]).toMatchObject({
+        group: 'Read closely', evidence: ['Behaviour deliberately changed (explain row 1: Dropped on purpose)'],
+      })
+      expect(buildReadingGuide([rewritten], { removedBehaviour: [row(linked('src/gate.ts'), 'Replaced')] })[0].group).toBe('Skim')
+      expect(buildReadingGuide([file('docs/gate.md', { kind: 'docs', removed: false })], { removedBehaviour: [row(linked('docs/gate.md'), 'Dropped on purpose')] })[0].group).toBe('Safe to skip')
+    })
+
     it('keeps Read closely for a gap, an unknown verdict, or a removal no row names', () => {
       const group = (rows: ReturnType<typeof row>[]) => buildReadingGuide([removing], { removedBehaviour: rows })[0]
       expect(group([row(linked('src/save.ts'), 'Replaced'), row(linked('src/save.ts'), 'Fewer situations')])).toMatchObject({

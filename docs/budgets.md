@@ -60,7 +60,7 @@ A headless Claude review at Standard runs at `--effort medium` for that session 
 
 ## What the report says
 
-The header gains up to three lines: **Review budget** (used against budget, and what happened), **Incomplete** (required work not done) and **Not checked** (everything unchecked, with stage and reason). `review.json` carries the same in `coverage`; `coverage.complete` is false when required work went unchecked, and a headless run's `--json` output returns `"complete": false`.
+The header gains up to three lines: **Review budget** (used against budget, and what happened), **Incomplete** (required work not done) and **Not checked** (everything unchecked, one line each, with why in words; `review.json` keeps the stage and the reason code). `review.json` carries the same in `coverage`; `coverage.complete` is false when required work went unchecked, and a headless run's `--json` output returns `"complete": false`.
 
 ## Measuring a change
 

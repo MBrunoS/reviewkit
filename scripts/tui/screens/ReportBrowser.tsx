@@ -800,8 +800,11 @@ export function verdictBadges(review: Review | undefined, width: number): { node
   const verdict = review && verdictOf(review)
   if (!verdict || !review || width < 70) return { width: 0 }
   const word = verdict.text.split(' · ')[0]
+  const mark = verdict.tone === 'bad' ? '✗' : verdict.tone === 'warn' ? '!' : '✓'
+  // A report that states its own outcome (a QA run's) has no findings, so its risk would always read L: leave it out.
+  if (layoutOf(review) === 'cases') return { node: <Text><Badge tone={verdict.tone} bold>{mark} {word}</Badge></Text>, width: badgeWidth(`x ${word}`) }
   return {
-    node: <Text><Badge tone={verdict.tone} bold>{verdict.tone === 'bad' ? '✗' : verdict.tone === 'warn' ? '!' : '✓'} {word}</Badge> <Badge tone={riskTone(review.verdict.risk)}>risk {review.verdict.risk}</Badge></Text>,
+    node: <Text><Badge tone={verdict.tone} bold>{mark} {word}</Badge> <Badge tone={riskTone(review.verdict.risk)}>risk {review.verdict.risk}</Badge></Text>,
     width: badgeWidth(`x ${word}`) + 1 + badgeWidth(`risk ${review.verdict.risk}`),
   }
 }

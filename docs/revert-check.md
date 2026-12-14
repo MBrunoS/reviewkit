@@ -44,8 +44,8 @@ Outside a PR, run it on any two commits: `reviewkit revert-check --base <rev> --
 | --- | --- | --- |
 | `detects-change` | Passed at head; an expectation failed after the revert | Verified |
 | `crashed` | Failed after the revert only because the new code doesn't exist at the base (missing export, "is not a function") | Weak: proves the code is called, not that it behaves. A finding only when it's the sole test of a high-risk case |
-| `still-passes`, new case | Passes either way | A finding, unless the auditor judges it a deliberate negative control ("stays 404") |
-| `still-passes`, edited case | An existing guard updated for the new behaviour | Expected; not reported |
+| `still-passes`, new case | Passes either way | A finding, unless the auditor judges it a deliberate negative control ("stays 404") or a test of behaviour the change leaves alone |
+| `still-passes`, edited case | An existing test changed by the PR; passes either way | Usually an updated guard, but the auditor reads the assertion: one that can't fail guards nothing |
 | `not-run` | Skipped at head, usually needs a database | Unverified, never "passing" |
 | `broken-at-head` | Failed before anything was reverted | Environment or flake, mentioned once |
 

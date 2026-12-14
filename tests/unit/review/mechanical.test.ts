@@ -89,6 +89,15 @@ describe('mechanical renames (#76)', () => {
     expect(mechanicalChanges(diff, pathsOf(diff), () => true).places).toBe(1)
   })
 
+  it('needs the old name gone: reading a new field in place of a live one at some uses is not a rename', () => {
+    const diff = diffOf(rename(files(8), 'sendPostService', 'sendInvoiceReminder'))
+    // 32 uses survive at the head, and the change replaced 8.
+    expect(mechanicalChanges(diff, pathsOf(diff), () => true, () => 32)).toMatchObject({ groups: [], places: 8 })
+    // A few missed uses are still a rename; the leftovers section lists them.
+    expect(mechanicalChanges(diff, pathsOf(diff), () => true, () => 3).places).toBe(1)
+    expect(mechanicalChanges(diff, pathsOf(diff), () => true, () => 16).places).toBe(1)
+  })
+
   it('needs the old name declared in the rename: pointing calls at another function is not a rename', () => {
     for (const [from, to] of [['floor', 'ceil'], ['toLowerCase', 'toUpperCase']]) {
       const diff = diffOf(files(6).map((path) => ({ path, removed: [`  return Math.${from}(v * 1.2)`], added: [`  return Math.${to}(v * 1.2)`] })))
