@@ -83,8 +83,56 @@ export function testingHeading(review: Review): string {
   return `# ${TESTING_NAME}: ${subjectLabel(review.subject)}, ${plain(review.title ?? '')}`
 }
 
-/** The QA report: the only Markdown view of a testing review. */
+/**
+ * The QA report: the only Markdown view of a testing review. v0.9 puts what the
+ * person must do first and keeps each case to a line; a v0.8 review keeps the
+ * layout it was saved with, so its report.md still matches (`renderTestingReviewV08`).
+ */
 export function renderTestingReview(review: Review): string {
+  if (review.specVersion === '0.8') return renderTestingReviewV08(review)
+  const all = byRisk(cases(review))
+  const manual = checks(review)
+  const presentation = review.presentation!
+  const outcome = (item: TestingCase) => outcomeOf(item, manual)
+  const detail = (item: TestingCase) => {
+    const check = item.manualCheck ? manual.find((c) => c.id === item.manualCheck) : undefined
+    return (item.evidence ?? (check?.result?.notes || '')).trim()
+  }
+  const line = (item: TestingCase, text: string) => `- **[${item.risk}] ${plain(item.title)}**: ${text}`
+  const failed = all.filter((item) => outcome(item) === 'failed')
+  const failedChecks = byRisk(manual.filter((check) => check.result?.status === 'fail' && !all.some((item) => item.manualCheck === check.id)))
+  // Probed on the app: what was sent and what came back, one line each.
+  const tried = all.filter((item) => item.probe !== 'notProbed' && outcome(item) !== 'failed')
+  // Settled by a person's pass on a check that covers the case; a fail is under Failed.
+  const byHand = all.filter((item) => item.probe === 'notProbed' && outcome(item) === 'worked')
+  const untested = all.filter((item) => outcome(item) === 'untested')
+  const pending = byRisk(pendingChecks(manual))
+  const bare = (text: string) => plain(text).replace(/[.\s]+$/, '')
+  const covers = (check: ManualCheck) => all.filter((item) => item.manualCheck === check.id).map((item) => plain(item.title))
+  const sections = [
+    `${testingHeading(review)}\n**${testingOutcome(review)}**`,
+    manual.length ? `${checksLine(review)}. [Manual testing checklist](checklist.md)` : undefined,
+    NOT_A_CODE_REVIEW,
+    presentation.header,
+    failed.length || failedChecks.length ? `## Failed\n${[
+      ...failed.map((item) => `- **[${item.risk}] ${plain(item.title)}**\n  **Scenario:** ${plain(item.scenario)}\n  **What happened:** ${plain(detail(item)).replace(/^Failed: /, '') || 'failed'}`),
+      ...failedChecks.map((check) => `- **[${check.risk}] ${check.id}: ${plain(check.title)}** (checked by hand)\n  **Expected:** ${plain(check.expected)}\n  **What happened:** ${plain(check.result?.notes || 'failed')}`),
+    ].join('\n')}` : undefined,
+    pending.length ? `## Needs you\n${pending.map((check) =>
+      `- **[${check.risk}] ${check.id}: ${plain(check.title)}** (${check.kind}). Expected: ${bare(check.expected)}${covers(check).length ? `. Covers: ${covers(check).map((title) => bare(title)).join('; ')}` : ''}.`).join('\n')}\n\nThe starting state and steps for each are in the checklist.` : undefined,
+    tried.length ? `## What was tried\n${tried.map((item) => line(item, `${OUTCOME_WORDS[outcome(item)]}${detail(item) ? `. ${plain(detail(item))}` : ''}`)).join('\n')}` : undefined,
+    byHand.length ? `## Checked by hand\n${byHand.map((item) => line(item, `${OUTCOME_WORDS[outcome(item)]}${detail(item) ? `. ${plain(detail(item))}` : ''}`)).join('\n')}` : undefined,
+    untested.length ? `## Not tested\n${untested.map((item) => line(item, detail(item) ? plain(detail(item)) : 'no reason was recorded')).join('\n')}` : undefined,
+    `## What it should do\n${(review.summary ?? []).map((line) => `- ${line}`).join('\n')}`,
+    presentation.stageNotes.filter(Boolean).length ? `## Coverage\n${presentation.stageNotes.filter(Boolean).join('\n\n')}` : undefined,
+    presentation.notes,
+    presentation.usage,
+  ]
+  return sections.filter(Boolean).join('\n\n') + '\n'
+}
+
+/** The v0.8 QA report, as saved reviews were rendered: its Markdown is compared byte for byte. */
+export function renderTestingReviewV08(review: Review): string {
   const all = byRisk(cases(review))
   const manual = checks(review)
   const presentation = review.presentation!
@@ -231,7 +279,7 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
   const budgetRow = budgetRowOf(db, run.key)
   const budgetTokens = tokensOf(db, run)
   const review: Review = {
-    specVersion: '0.8',
+    specVersion: '0.9',
     purpose: 'testing',
     reviewId: run.id,
     phase: final ? 'final' : 'draft',

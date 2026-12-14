@@ -67,14 +67,14 @@ function texts() {
 }
 
 /**
- * Saved reviews: each fixture under reviews-v0.7 and reviews-v0.8 at every stored level (and none),
+ * Saved reviews: each fixture under reviews-v0.7, reviews-v0.8 and reviews-v0.9 at every stored level (and none),
  * through everything that reads a review.json: its checks, the Markdown view, closeout and the adapters.
  * A level the schema refuses for a fixture records the refusal. The Lite
  * fixture also comes with a fast-approval verdict, which only a Lite review may carry.
  */
 function savedView(ref: (text: string) => string, dir: string): Record<string, unknown> {
   const view: Record<string, unknown> = {}
-  const sources: [string, string, Review][] = ['reviews-v0.7', 'reviews-v0.8'].flatMap((folder) =>
+  const sources: [string, string, Review][] = ['reviews-v0.7', 'reviews-v0.8', 'reviews-v0.9'].flatMap((folder) =>
     readdirSync(join(fixtures, folder)).filter((name) => name.endsWith('.json')).sort().map((file) =>
       [folder, file, JSON.parse(readFileSync(join(fixtures, folder, file), 'utf8')) as Review] as [string, string, Review]))
   const lite = structuredClone(sources.find(([, file]) => file === 'lite.json')![2])

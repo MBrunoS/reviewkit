@@ -8388,7 +8388,7 @@ var init_review_schema = __esm({
   "spec/review.schema.json"() {
     review_schema_default = {
       $schema: "http://json-schema.org/draft-07/schema#",
-      title: "ReviewKit review v0.1\u2013v0.8",
+      title: "ReviewKit review v0.1\u2013v0.9",
       type: "object",
       required: [
         "specVersion",
@@ -8425,7 +8425,8 @@ var init_review_schema = __esm({
                   "0.5",
                   "0.6",
                   "0.7",
-                  "0.8"
+                  "0.8",
+                  "0.9"
                 ]
               }
             }
@@ -8444,7 +8445,8 @@ var init_review_schema = __esm({
                   "0.5",
                   "0.6",
                   "0.7",
-                  "0.8"
+                  "0.8",
+                  "0.9"
                 ]
               }
             }
@@ -8471,7 +8473,8 @@ var init_review_schema = __esm({
                 enum: [
                   "0.6",
                   "0.7",
-                  "0.8"
+                  "0.8",
+                  "0.9"
                 ]
               }
             }
@@ -8538,7 +8541,8 @@ var init_review_schema = __esm({
               specVersion: {
                 enum: [
                   "0.7",
-                  "0.8"
+                  "0.8",
+                  "0.9"
                 ]
               }
             }
@@ -8584,7 +8588,10 @@ var init_review_schema = __esm({
           if: {
             properties: {
               specVersion: {
-                const: "0.8"
+                enum: [
+                  "0.8",
+                  "0.9"
+                ]
               }
             }
           },
@@ -8665,11 +8672,12 @@ var init_review_schema = __esm({
             "0.5",
             "0.6",
             "0.7",
-            "0.8"
+            "0.8",
+            "0.9"
           ]
         },
         purpose: {
-          description: "v0.8. What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
+          description: "v0.8 and v0.9. What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
           enum: [
             "codeReview",
             "testing"
@@ -9210,7 +9218,7 @@ var init_review_schema = __esm({
           }
         },
         testing: {
-          description: "v0.8 testing reviews: the plan's cases and what probing them on the running app showed.",
+          description: "v0.8 and v0.9 testing reviews: the plan's cases and what probing them on the running app showed.",
           type: "object",
           additionalProperties: false,
           required: [
@@ -16744,6 +16752,59 @@ function testingHeading(review) {
   return `# ${TESTING_NAME}: ${subjectLabel(review.subject)}, ${plain5(review.title ?? "")}`;
 }
 function renderTestingReview(review) {
+  if (review.specVersion === "0.8") return renderTestingReviewV08(review);
+  const all = byRisk(cases(review));
+  const manual = checks(review);
+  const presentation = review.presentation;
+  const outcome = (item) => outcomeOf(item, manual);
+  const detail = (item) => {
+    const check = item.manualCheck ? manual.find((c3) => c3.id === item.manualCheck) : void 0;
+    return (item.evidence ?? (check?.result?.notes || "")).trim();
+  };
+  const line = (item, text4) => `- **[${item.risk}] ${plain5(item.title)}**: ${text4}`;
+  const failed = all.filter((item) => outcome(item) === "failed");
+  const failedChecks2 = byRisk(manual.filter((check) => check.result?.status === "fail" && !all.some((item) => item.manualCheck === check.id)));
+  const tried = all.filter((item) => item.probe !== "notProbed" && outcome(item) !== "failed");
+  const byHand = all.filter((item) => item.probe === "notProbed" && outcome(item) === "worked");
+  const untested = all.filter((item) => outcome(item) === "untested");
+  const pending = byRisk(pendingChecks(manual));
+  const bare = (text4) => plain5(text4).replace(/[.\s]+$/, "");
+  const covers2 = (check) => all.filter((item) => item.manualCheck === check.id).map((item) => plain5(item.title));
+  const sections = [
+    `${testingHeading(review)}
+**${testingOutcome(review)}**`,
+    manual.length ? `${checksLine(review)}. [Manual testing checklist](checklist.md)` : void 0,
+    NOT_A_CODE_REVIEW,
+    presentation.header,
+    failed.length || failedChecks2.length ? `## Failed
+${[
+      ...failed.map((item) => `- **[${item.risk}] ${plain5(item.title)}**
+  **Scenario:** ${plain5(item.scenario)}
+  **What happened:** ${plain5(detail(item)).replace(/^Failed: /, "") || "failed"}`),
+      ...failedChecks2.map((check) => `- **[${check.risk}] ${check.id}: ${plain5(check.title)}** (checked by hand)
+  **Expected:** ${plain5(check.expected)}
+  **What happened:** ${plain5(check.result?.notes || "failed")}`)
+    ].join("\n")}` : void 0,
+    pending.length ? `## Needs you
+${pending.map((check) => `- **[${check.risk}] ${check.id}: ${plain5(check.title)}** (${check.kind}). Expected: ${bare(check.expected)}${covers2(check).length ? `. Covers: ${covers2(check).map((title) => bare(title)).join("; ")}` : ""}.`).join("\n")}
+
+The starting state and steps for each are in the checklist.` : void 0,
+    tried.length ? `## What was tried
+${tried.map((item) => line(item, `${OUTCOME_WORDS[outcome(item)]}${detail(item) ? `. ${plain5(detail(item))}` : ""}`)).join("\n")}` : void 0,
+    byHand.length ? `## Checked by hand
+${byHand.map((item) => line(item, `${OUTCOME_WORDS[outcome(item)]}${detail(item) ? `. ${plain5(detail(item))}` : ""}`)).join("\n")}` : void 0,
+    untested.length ? `## Not tested
+${untested.map((item) => line(item, detail(item) ? plain5(detail(item)) : "no reason was recorded")).join("\n")}` : void 0,
+    `## What it should do
+${(review.summary ?? []).map((line2) => `- ${line2}`).join("\n")}`,
+    presentation.stageNotes.filter(Boolean).length ? `## Coverage
+${presentation.stageNotes.filter(Boolean).join("\n\n")}` : void 0,
+    presentation.notes,
+    presentation.usage
+  ];
+  return sections.filter(Boolean).join("\n\n") + "\n";
+}
+function renderTestingReviewV08(review) {
   const all = byRisk(cases(review));
   const manual = checks(review);
   const presentation = review.presentation;
@@ -16887,7 +16948,7 @@ function renderTestingRun(db, run3, ws, { subject, title, prose, final, verifica
   const budgetRow = budgetRowOf(db, run3.key);
   const budgetTokens = tokensOf(db, run3);
   const review = {
-    specVersion: "0.8",
+    specVersion: "0.9",
     purpose: "testing",
     reviewId: run3.id,
     phase: final ? "final" : "draft",
@@ -18254,7 +18315,7 @@ function reviewProblems(input) {
   if (verdict.fastApproval) {
     const { outcome, reasons } = verdict.fastApproval;
     const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason));
-    if (!["0.6", "0.7", "0.8"].includes(input.specVersion) || !profile.fastApproval || subject.kind !== "pullRequest") {
+    if (!["0.6", "0.7", "0.8", "0.9"].includes(input.specVersion) || !profile.fastApproval || subject.kind !== "pullRequest") {
       problems.push("verdict.fastApproval requires a Lite pull request review");
     }
     if (!isDeepStrictEqual3(ordered, reasons) || outcome === "ready" !== (reasons.length === 0) || reasons.includes("blocker") !== findings.some(({ category }) => category === "Blocker") || reasons.includes("should-fix") !== findings.some(({ category }) => category === "Should fix") || outcome === "ready" && (input.coverage?.unchecked.length || input.coverage?.complete === false)) {
@@ -18263,7 +18324,7 @@ function reviewProblems(input) {
   }
   if (new Set(findings.map((f2) => f2.findingId)).size !== findings.length) problems.push("finding ids must be unique");
   if (input.coverage) {
-    if (!["0.4", "0.5", "0.6", "0.7", "0.8"].includes(input.specVersion)) problems.push("coverage requires specVersion 0.4 or later");
+    if (!["0.4", "0.5", "0.6", "0.7", "0.8", "0.9"].includes(input.specVersion)) problems.push("coverage requires specVersion 0.4 or later");
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push("coverage.complete must be false exactly when required work went unchecked");
     }
@@ -18467,8 +18528,8 @@ var init_check_review = __esm({
     init_manual_checklist();
     init_profiles();
     SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", uncommitted: "uncommitted" };
-    currentSpec = (version) => ["0.3", "0.4", "0.5", "0.6", "0.7", "0.8"].includes(version);
-    completeSpec = (version) => version === "0.7" || version === "0.8";
+    currentSpec = (version) => ["0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"].includes(version);
+    completeSpec = (version) => version === "0.7" || version === "0.8" || version === "0.9";
   }
 });
 

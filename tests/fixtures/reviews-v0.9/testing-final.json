@@ -1,0 +1,170 @@
+{
+  "specVersion": "0.9",
+  "purpose": "testing",
+  "reviewId": "7-1",
+  "phase": "final",
+  "mode": "interactive",
+  "subject": {
+    "repository": "example/tasks",
+    "kind": "pullRequest",
+    "pullRequest": 7,
+    "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "verdict": {
+    "blocking": false,
+    "counts": {
+      "Blocker": 0,
+      "Should fix": 0,
+      "Test improvement": 0,
+      "Follow-up": 0
+    },
+    "risk": "L",
+    "producedBy": {
+      "tool": "reviewkit",
+      "version": "0.2.0"
+    }
+  },
+  "findings": [],
+  "provenance": {},
+  "verification": {
+    "checked": 0,
+    "refuted": 0
+  },
+  "level": "standard",
+  "coverage": {
+    "complete": true,
+    "unchecked": [
+      {
+        "stage": "execute",
+        "what": "Probe the archive filter with a second tenant",
+        "reason": "limit",
+        "required": false
+      }
+    ],
+    "skipped": [
+      {
+        "stage": "explain",
+        "reason": "QA run: no code review"
+      },
+      {
+        "stage": "audit",
+        "reason": "QA run: no code review"
+      },
+      {
+        "stage": "nearby",
+        "reason": "QA run: no code review"
+      }
+    ]
+  },
+  "title": "Save tasks",
+  "summary": [
+    "Saving a task retries once after a timeout.",
+    "A retried save never creates a second task."
+  ],
+  "changes": [],
+  "readingGuide": [],
+  "manualChecks": [
+    {
+      "id": "M1",
+      "title": "Offline retry",
+      "risk": "H",
+      "kind": "web",
+      "startingState": "Editor signed in with an unsaved task.",
+      "steps": [
+        "Set Network to Offline",
+        "Save the task",
+        "Restore Online"
+      ],
+      "expected": "One task appears after the retry.",
+      "breakCondition": {
+        "steps": [
+          "Save twice quickly while offline"
+        ],
+        "expected": "Still one task; the error stays visible."
+      },
+      "result": {
+        "status": "fail",
+        "notes": "Two tasks appeared after reconnecting.",
+        "checkedBy": "Tester"
+      }
+    },
+    {
+      "id": "M2",
+      "title": "Saved banner wording",
+      "risk": "L",
+      "kind": "web",
+      "startingState": "Editor signed in.",
+      "steps": [
+        "Save a task"
+      ],
+      "expected": "The banner says Saved.",
+      "breakCondition": {
+        "notApplicable": "Static text with no condition to break."
+      },
+      "result": {
+        "status": "pass",
+        "notes": "Banner says Saved.",
+        "checkedBy": "Tester"
+      }
+    }
+  ],
+  "presentation": {
+    "stageNotes": [
+      "Not checked: Probe the archive filter with a second tenant (execute, limit)"
+    ],
+    "scopeUnknown": false
+  },
+  "testing": {
+    "cases": [
+      {
+        "id": "C1",
+        "title": "A timeout retries once",
+        "risk": "H",
+        "scenario": "Given a save that times out once, when the user saves, then one task is stored.",
+        "probe": "confirmed",
+        "evidence": "POST /tasks with a forced timeout returned 201 once; one row for the probe user."
+      },
+      {
+        "id": "C2",
+        "title": "Two timeouts report failure",
+        "risk": "H",
+        "scenario": "Given a save that times out twice, when the user saves, then an error is returned and nothing is stored.",
+        "probe": "defect",
+        "evidence": "POST /tasks returned 201 after two timeouts and two rows exist; expected 504 and no row."
+      },
+      {
+        "id": "C3",
+        "title": "Another tenant cannot read the task",
+        "risk": "H",
+        "scenario": "Given a task of tenant A, when tenant B requests it, then 404.",
+        "probe": "inconclusive",
+        "evidence": "The seed script cannot create a second tenant locally."
+      },
+      {
+        "id": "C4",
+        "title": "Offline save retries on reconnect",
+        "risk": "H",
+        "scenario": "Given the editor offline, when the user saves and reconnects, then one task appears.",
+        "probe": "notProbed",
+        "manualCheck": "M1"
+      },
+      {
+        "id": "C5",
+        "title": "Saved banner",
+        "risk": "L",
+        "scenario": "Given a save, then the banner says Saved.",
+        "probe": "notProbed",
+        "manualCheck": "M2"
+      },
+      {
+        "id": "C6",
+        "title": "Retry is logged",
+        "risk": "M",
+        "scenario": "Given a retried save, then one retry line is logged.",
+        "probe": "notProbed"
+      }
+    ]
+  },
+  "confirmedBy": "Tester"
+}
