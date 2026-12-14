@@ -36905,8 +36905,8 @@ init_check_review();
 init_findings();
 init_lifecycle();
 import { spawn as spawn2 } from "node:child_process";
-import { closeSync, existsSync as existsSync17, openSync, readFileSync as readFileSync21, statSync as statSync2 } from "node:fs";
-import { basename as basename3, join as join23 } from "node:path";
+import { closeSync, existsSync as existsSync18, openSync, readFileSync as readFileSync22, statSync as statSync2 } from "node:fs";
+import { basename as basename3, join as join24 } from "node:path";
 
 // scripts/review/overview.ts
 init_lifecycle();
@@ -37039,17 +37039,76 @@ init_run_context();
 init_runs();
 init_settings();
 init_finish_refusal();
+
+// scripts/review/handoff-state.ts
+import { existsSync as existsSync15, readFileSync as readFileSync17, rmSync as rmSync4, writeFileSync as writeFileSync6 } from "node:fs";
+init_app_sweep();
+init_cleanup();
+init_finish_refusal();
+import { join as join20 } from "node:path";
+
+// scripts/review/handoff-prompt.ts
+var PREPARED_HEADING = "## Prepared environment";
+
+// scripts/review/handoff-state.ts
+init_revert_job();
+var HANDOFF_FILE = "handoff.json";
+var fileOf = (run3) => join20(run3.root, run3.workspace, HANDOFF_FILE);
+function readHandoff(run3) {
+  try {
+    const value = JSON.parse(readFileSync17(fileOf(run3), "utf8"));
+    return value.state === "preparing" || value.state === "ready" || value.state === "failed" ? { state: value.state, pid: Number(value.pid), startedAt: String(value.startedAt), ...value.endedAt ? { endedAt: value.endedAt } : {}, ...value.reason ? { reason: value.reason } : {} } : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function sectionOf(lines) {
+  let fenced = false;
+  let start = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(?:```|~~~)/.test(lines[i])) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    if (start < 0 && /^## Prepared environment\s*$/.test(lines[i])) start = i;
+    else if (start >= 0 && /^## /.test(lines[i])) return { start, end: i };
+  }
+  return start < 0 ? void 0 : { start, end: lines.length };
+}
+function preparedEnvironment(checklist) {
+  const lines = checklist.split("\n");
+  const at3 = sectionOf(lines);
+  const body = at3 && lines.slice(at3.start + 1, at3.end).join("\n").replace(/\r/g, "").trim();
+  return body ? `${PREPARED_HEADING}
+${body}` : void 0;
+}
+function environmentOf(run3) {
+  try {
+    return preparedEnvironment(readFileSync17(join20(run3.root, run3.workspace, "checklist.md"), "utf8"));
+  } catch {
+    return void 0;
+  }
+}
+function handoffStateOf(run3) {
+  const record3 = readHandoff(run3);
+  if (!record3) return void 0;
+  if (record3.state === "ready") return "ready";
+  return record3.state === "preparing" && pidAlive(record3.pid) ? "preparing" : void 0;
+}
+
+// scripts/tui/source.ts
 init_db();
 
 // scripts/review/pr-code-consent.ts
 init_repo();
 init_settings();
-import { mkdirSync as mkdirSync5, readFileSync as readFileSync17, renameSync as renameSync3, writeFileSync as writeFileSync6 } from "node:fs";
-import { join as join20 } from "node:path";
-var prCodeConsentPath = (env3 = process.env) => join20(configDir(env3), "pr-code.json");
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync18, renameSync as renameSync3, writeFileSync as writeFileSync7 } from "node:fs";
+import { join as join21 } from "node:path";
+var prCodeConsentPath = (env3 = process.env) => join21(configDir(env3), "pr-code.json");
 function allowed(env3) {
   try {
-    const parsed = JSON.parse(readFileSync17(prCodeConsentPath(env3), "utf8"));
+    const parsed = JSON.parse(readFileSync18(prCodeConsentPath(env3), "utf8"));
     return parsed.allowed && typeof parsed.allowed === "object" ? parsed.allowed : {};
   } catch {
     return {};
@@ -37065,7 +37124,7 @@ function acknowledgePrCode(root, env3 = process.env) {
   const path = prCodeConsentPath(env3);
   mkdirSync5(configDir(env3), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync6(temporary, JSON.stringify({ allowed: { ...current, [key]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n");
+  writeFileSync7(temporary, JSON.stringify({ allowed: { ...current, [key]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n");
   renameSync3(temporary, path);
 }
 
@@ -37085,12 +37144,12 @@ init_skip_reasons();
 init_args();
 init_manual();
 import { spawnSync as spawnSync4 } from "node:child_process";
-import { existsSync as existsSync16, readFileSync as readFileSync19, realpathSync as realpathSync2 } from "node:fs";
-import { join as join22, relative as relative2 } from "node:path";
+import { existsSync as existsSync17, readFileSync as readFileSync20, realpathSync as realpathSync2 } from "node:fs";
+import { join as join23, relative as relative2 } from "node:path";
 
 // scripts/review/post.ts
-import { appendFileSync as appendFileSync2, existsSync as existsSync15, readdirSync as readdirSync3, readFileSync as readFileSync18 } from "node:fs";
-import { join as join21 } from "node:path";
+import { appendFileSync as appendFileSync2, existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync19 } from "node:fs";
+import { join as join22 } from "node:path";
 init_args();
 init_actions();
 init_check_review();
@@ -37125,9 +37184,9 @@ function reportOf(db, run3, state) {
     if (text2 === void 0) throw new Refused(`no finished report stored for run ${run3.id}`);
     return { text: text2, ...review ? { review, recordedIn: true } : {} };
   }
-  const ws = join21(run3.root, run3.workspace);
-  const legacy = join21(ws, "report.md");
-  if (existsSync15(join21(ws, "review.json")) && !(olderExport(join21(ws, "review.json")) && existsSync15(legacy))) {
+  const ws = join22(run3.root, run3.workspace);
+  const legacy = join22(ws, "report.md");
+  if (existsSync16(join22(ws, "review.json")) && !(olderExport(join22(ws, "review.json")) && existsSync16(legacy))) {
     let review;
     try {
       review = reviewOfRun(db, { ...run3, state });
@@ -37137,7 +37196,7 @@ function reportOf(db, run3, state) {
     const merged = recordedInto(db, { ...run3, state }, review);
     return { text: renderReview(merged), review: merged, recordedIn: true };
   }
-  if (existsSync15(legacy)) return { text: readFileSync18(legacy, "utf8") };
+  if (existsSync16(legacy)) return { text: readFileSync19(legacy, "utf8") };
   throw new Refused(`run ${run3.id} has no report to send`);
 }
 function runReportText(db, run3) {
@@ -37148,7 +37207,7 @@ function recordedInto(db, run3, review) {
 }
 function olderExport(file) {
   try {
-    const version = JSON.parse(readFileSync18(file, "utf8")).specVersion;
+    const version = JSON.parse(readFileSync19(file, "utf8")).specVersion;
     return version === void 0 || typeof version === "string" && !completeSpec(version);
   } catch {
     return false;
@@ -37179,10 +37238,10 @@ function repositoryOf(db, run3) {
 }
 function agentPrompt(db, run3, { root = toolRoot(), withReport = false } = {}) {
   assertHandable(db, run3);
-  const ws = join22(run3.root, run3.workspace);
+  const ws = join23(run3.root, run3.workspace);
   const file = (label, name, gone) => {
-    const path = join22(ws, name);
-    return existsSync16(path) ? `${label}: ${shown(path)} (${shown(relative2(run3.root, path))})` : `${label}: no longer in the workspace; ${gone}`;
+    const path = join23(ws, name);
+    return existsSync17(path) ? `${label}: ${shown(path)} (${shown(relative2(run3.root, path))})` : `${label}: no longer in the workspace; ${gone}`;
   };
   let checks2 = false;
   try {
@@ -37194,8 +37253,8 @@ function agentPrompt(db, run3, { root = toolRoot(), withReport = false } = {}) {
     `ReviewKit run ${run3.id}: ${describeTarget(run3.target)} in ${repositoryOf(db, run3)}, checked out at ${shown(run3.root)}.`,
     file("Report", "report.md", `\`reviewkit report ${run3.id} --show\` prints it`),
     file("Review data", "review.json", `\`reviewkit report ${run3.id} --show\` and \`reviewkit finding status ${run3.id}\` show it`),
-    ...existsSync16(join22(ws, "checklist.md")) ? [file("Manual checklist", "checklist.md", "")] : checks2 ? [`Manual checks: \`reviewkit manual ${run3.id}\` lists them`] : [],
-    `ReviewKit CLI: ${shown(join22(root, "bin", "reviewkit"))}`,
+    ...existsSync17(join23(ws, "checklist.md")) ? [file("Manual checklist", "checklist.md", "")] : checks2 ? [`Manual checks: \`reviewkit manual ${run3.id}\` lists them`] : [],
+    `ReviewKit CLI: ${shown(join23(root, "bin", "reviewkit"))}`,
     SKILL_LINE
   ];
   if (!withReport) return lines.join("\n");
@@ -37212,12 +37271,12 @@ function launchAgent(host, prompt, cwd2, env3 = process.env) {
 
 // scripts/review/log-tail.ts
 init_safe_text();
-import { readFileSync as readFileSync20 } from "node:fs";
+import { readFileSync as readFileSync21 } from "node:fs";
 var SIGN_IN_WARNING = /^Warning: this sign-in can end at any time/;
 function logTail(log, from = 0, max = 400) {
   let text2;
   try {
-    text2 = readFileSync20(log).subarray(from).toString("utf8");
+    text2 = readFileSync21(log).subarray(from).toString("utf8");
   } catch {
     return void 0;
   }
@@ -37235,6 +37294,7 @@ function summaryOf(run3, db) {
   const state = run3.state === "active" && leaseExpired(run3) ? "interrupted" : run3.state;
   const deliveredAt2 = db && state === "active" && closeoutLeft(db, run3) ? deliveryOf(db, run3) : void 0;
   const drive = db ? driveOf(db, run3, state, Boolean(deliveredAt2)) : void 0;
+  const handoff2 = state === "finished" || deliveredAt2 ? handoffStateOf(run3) : void 0;
   return {
     id: run3.id,
     head: run3.head,
@@ -37250,6 +37310,7 @@ function summaryOf(run3, db) {
     ...state === "active" && run3.waitingFor ? { waitingFor: run3.waitingFor } : {},
     ...state === "active" && run3.waitingFor && run3.waitingReason ? { waitingReason: run3.waitingReason } : {},
     ...deliveredAt2 ? { deliveredAt: deliveredAt2 } : {},
+    ...handoff2 ? { handoff: handoff2 } : {},
     ...state === "abandoned" && run3.disposition ? { disposition: run3.disposition } : {},
     ...drive ? "kind" in drive ? { drive: drive.kind } : { driveBlocked: drive.why } : {},
     ...drive && "kind" in drive && run3.config?.host ? { host: run3.config.host } : {},
@@ -37298,12 +37359,12 @@ function profileNote(profile, stage) {
 function revertOf(run3, stages, settingOn) {
   const off = revertOff(run3, settingOn);
   if (off) return { state: "off", text: off };
-  const ws = join23(run3.root, run3.workspace);
+  const ws = join24(run3.root, run3.workspace);
   try {
     if (liveJob(ws)) return { state: "running", text: "the PR's tests, with its source reverted" };
-    const file = join23(ws, "revert-check.json");
-    if (existsSync17(file)) {
-      const saved = JSON.parse(readFileSync21(file, "utf8"));
+    const file = join24(ws, "revert-check.json");
+    if (existsSync18(file)) {
+      const saved = JSON.parse(readFileSync22(file, "utf8"));
       if (saved.skipped === true) return { state: "off", text: saved.reason ?? "not run" };
       if (saved.applicable === false) return { state: "done", text: `not applicable: ${saved.reason ?? "no reason given"}` };
       const counts = Object.entries(saved.summary ?? {}).filter(([, n]) => typeof n === "number" && n > 0).map(([verdict, n]) => `${n} ${verdict}`);
@@ -37409,11 +37470,11 @@ function progressOf(db, run3, measured, settingOn) {
 function reviewOfRun2(db, run3) {
   const stored = reviewRecordOf(db, run3.key)?.review;
   if (stored?.findings) return stored;
-  const file = join23(run3.root, run3.workspace, "review.json");
-  if (!existsSync17(file)) return void 0;
+  const file = join24(run3.root, run3.workspace, "review.json");
+  if (!existsSync18(file)) return void 0;
   let review;
   try {
-    review = JSON.parse(readFileSync21(file, "utf8"));
+    review = JSON.parse(readFileSync22(file, "utf8"));
   } catch (error) {
     throw new Error(`reviewkit ui: run ${run3.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run3.id} --show\` prints its report`);
   }
@@ -37442,11 +37503,13 @@ function cliInChild(root, args, { bundle, timeoutMs = ACT_TIMEOUT_MS } = {}) {
   });
 }
 var DRIVE_LOG = "drive.log";
+var HANDOFF_LOG = "handoff.log";
 var DRIVE_SETTLE_MS = 3e3;
 var budgetArgs = (id, answer) => ["budget", id, ...answer === "finish" ? ["--finish"] : ["--continue", String(answer.continue)]];
-var driveArgs = (id, { host, confirm } = {}) => ["run", "drive", id, ...host ? ["--host", host] : [], ...confirm ? ["--confirm"] : []];
+var driveArgs = (id, { host, confirm, handoff: handoff2 } = {}) => ["run", handoff2 ? "handoff" : "drive", id, ...host ? ["--host", host] : [], ...confirm ? ["--confirm"] : []];
 function driveDetached(root, id, log, options = {}) {
   const { bundle, settleMs = DRIVE_SETTLE_MS } = options;
+  const command = options.handoff ? "reviewkit run handoff" : "reviewkit run drive";
   return new Promise((resolve4, reject) => {
     let args;
     let out;
@@ -37479,7 +37542,7 @@ function driveDetached(root, id, log, options = {}) {
         stdio: ["ignore", out, out]
       });
     } catch (error) {
-      return reject(new Error(`reviewkit run drive didn't start: ${error.message}`));
+      return reject(new Error(`${command} didn't start: ${error.message}`));
     } finally {
       closeSync(out);
     }
@@ -37488,14 +37551,14 @@ function driveDetached(root, id, log, options = {}) {
     timer.unref();
     child.once("error", (error) => settle(() => {
       clearTimeout(timer);
-      reject(new Error(`reviewkit run drive didn't start: ${error.message}`));
+      reject(new Error(`${command} didn't start: ${error.message}`));
     }));
     child.once("exit", (code, signal) => settle(() => {
       clearTimeout(timer);
       if (code === 0) return resolve4("done");
       const said2 = logTail(log, from);
-      const why = said2?.split(" / ").find((line) => /^reviewkit run drive/.test(line)) ?? said2 ?? `reviewkit run drive exited with ${signal ?? `status ${code}`}`;
-      reject(new Error(why.replace(/^reviewkit run drive(?: refused)?: /, "")));
+      const why = said2?.split(" / ").find((line) => /^reviewkit run (?:drive|handoff)/.test(line)) ?? said2 ?? `${command} exited with ${signal ?? `status ${code}`}`;
+      reject(new Error(why.replace(/^reviewkit run (?:drive|handoff)(?: refused)?: /, "")));
     }));
   });
 }
@@ -37577,7 +37640,8 @@ function openSource(root = repoRoot()) {
     }
     const checked = review?.manualChecks?.length ? { ...review, manualChecks: withRecorded(db, run3, review.manualChecks) } : review;
     const tasks = tasksText(openTasks(db, run3));
-    return { run: summaryOf(run3, db), review: checked, marks, ...tasks ? { tasks } : {} };
+    const environment = environmentOf(run3);
+    return { run: summaryOf(run3, db), review: checked, marks, ...tasks ? { tasks } : {}, ...environment ? { environment } : {} };
   };
   const mergedOf = (pr, { details = true } = {}) => {
     const view = targetFindings(db, repo, pr);
@@ -37699,11 +37763,16 @@ function openSource(root = repoRoot()) {
     drive: async (id, { budget, ...options } = {}) => {
       const run3 = known(id);
       if (budget) await cliInChild(root, budgetArgs(run3.id, budget));
-      return driveDetached(root, run3.id, join23(run3.root, run3.workspace, DRIVE_LOG), options);
+      return driveDetached(root, run3.id, join24(run3.root, run3.workspace, DRIVE_LOG), options);
     },
-    prCodeQuestion: (id) => {
+    handoff: async (id, { stop, ...options } = {}) => {
+      const run3 = known(id);
+      if (stop) return cliInChild(root, ["run", "handoff", run3.id, "--stop"]).then(() => "done");
+      return driveDetached(root, run3.id, join24(run3.root, run3.workspace, HANDOFF_LOG), { ...options, handoff: true });
+    },
+    prCodeQuestion: (id, always = false) => {
       if (prCodeAcknowledged(root)) return void 0;
-      if (id === void 0 ? !settingOn && !executeSettingOn() : !runsPrCode(db, known(id))) return void 0;
+      if (!always && (id === void 0 ? !settingOn && !executeSettingOn() : !runsPrCode(db, known(id)))) return void 0;
       return prCodeQuestion(basename3(root));
     },
     allowPrCode: () => acknowledgePrCode(root),
@@ -37795,6 +37864,17 @@ function safeSource(source) {
         }
       );
     },
+    ...source.handoff ? {
+      handoff: (id, options) => {
+        try {
+          return source.handoff(id, options).catch((error) => {
+            throw new Error(safeText(error instanceof Error ? error.message : String(error)));
+          });
+        } catch (error) {
+          return Promise.reject(new Error(safeText(error instanceof Error ? error.message : String(error))));
+        }
+      }
+    } : {},
     ...source.drive ? {
       drive: (id, options) => {
         try {
@@ -37807,7 +37887,7 @@ function safeSource(source) {
       }
     } : {},
     ...source.planLoad ? { planLoad: (host) => clean2(() => source.planLoad(host)) } : {},
-    ...source.prCodeQuestion ? { prCodeQuestion: (id) => clean2(() => source.prCodeQuestion(id)) } : {},
+    ...source.prCodeQuestion ? { prCodeQuestion: (id, always) => clean2(() => source.prCodeQuestion(id, always)) } : {},
     ...source.allowPrCode ? { allowPrCode: () => clean2(() => source.allowPrCode()) } : {},
     ...source.preview ? {
       preview: (request) => source.preview(request).then(
@@ -38135,6 +38215,7 @@ var KEYS = [
   { keys: "x", does: "run cancel: cancel the run still going (on Runs, the selected one), keeping its work; asks first", on: ["history", "report", "progress"] },
   { keys: "F", does: "run finish: finish a delivered run that needs nothing more from you; asks first, and says why when it can't", on: ["history", "report", "progress"] },
   { keys: "R", does: "run drive: run the review with your own Claude Code or Codex, when nothing runs it, it was interrupted, or it waits for its estimate (this confirms it); asks first, and it goes on if you quit", on: ["history", "report", "progress"] },
+  { keys: "H", does: "prepare to test: get the app running with test data for a delivered review (its own worktree, test logins, seeded starting states); Hand-off then shows how to reach each check. It stays up until you press H again to stop it; asks first", on: ["history", "report", "progress"] },
   { keys: "n", does: "start a new review", on: ["home", "history"] },
   { keys: "ctrl-n", does: "start a new review, from any screen", on: ["home", "history", "report", "progress", "settings"] },
   { keys: "u", does: "usage: tokens, runs, findings, yield and more, over every review here", on: ["home", "history", "report", "progress"] },
@@ -38174,9 +38255,9 @@ function helpRows(width, screen, hide = []) {
   const keys = KEYS.filter((key) => key.on.includes(screen) && !hide.includes(key.keys));
   const keyWidth = Math.max(...keys.map(({ keys: k }) => k.length)) + 2;
   const cli = {
-    report: ["  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run drive|cancel|finish <run>", "  Shell: reviewkit finding, post, issue, run drive|cancel|finish"],
+    report: ["  The same from a shell: reviewkit finding file|dismiss|reopen <run> <id>, reviewkit manual <run>, reviewkit post|issue <run>, reviewkit run drive|handoff|cancel|finish <run>", "  Shell: reviewkit finding, post, issue, run drive|handoff|cancel|finish"],
     history: ["  The same list from a shell: reviewkit status", "  Shell: reviewkit status"],
-    progress: ["  The same from a shell: reviewkit status <run>, reviewkit run drive|cancel|finish <run>", "  Shell: reviewkit status, run drive|cancel|finish"],
+    progress: ["  The same from a shell: reviewkit status <run>, reviewkit run drive|handoff|cancel|finish <run>", "  Shell: reviewkit status, run drive|handoff|cancel|finish"],
     settings: ["  The same from a shell: reviewkit settings, reviewkit doctor", "  Shell: reviewkit settings, doctor"],
     usage: ["  More from a shell: reviewkit status --verbose, and every number in --json or --csv", "  Shell: reviewkit status --verbose"]
   };
@@ -38660,7 +38741,7 @@ var import_react42 = __toESM(require_react(), 1);
 
 // scripts/tui/editor.ts
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { existsSync as existsSync18, realpathSync as realpathSync3 } from "node:fs";
+import { existsSync as existsSync19, realpathSync as realpathSync3 } from "node:fs";
 import { basename as basename4, isAbsolute as isAbsolute3, relative as relative3, resolve as resolve3 } from "node:path";
 function editorCommand(env3, file, at3) {
   const line = typeof at3 === "number" && Number.isInteger(at3) && at3 > 0 ? at3 : 1;
@@ -38677,7 +38758,7 @@ function checkoutFile(root, path) {
   };
   const file = resolve3(root, path);
   if (!inside(root, file)) return { problem: `${path} is outside this repository; not opening it.` };
-  if (!existsSync18(file)) return { problem: `${path} isn't in this checkout (${root}).` };
+  if (!existsSync19(file)) return { problem: `${path} isn't in this checkout (${root}).` };
   if (!inside(realpathSync3(root), realpathSync3(file))) return { problem: `${path} leads outside this repository; not opening it.` };
   return { file };
 }
@@ -38717,6 +38798,10 @@ function planCrowded(load, host, kind) {
 // scripts/tui/run-commands.tsx
 init_revert_job();
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
+function handoffRefusalOf(run3) {
+  if (run3.handoff === "preparing") return `the app for run ${run3.id} is being prepared`;
+  return run3.state === "finished" || run3.state === "active" && run3.deliveredAt ? void 0 : `run ${run3.id} has no delivered report yet: the app is prepared for a delivered review`;
+}
 function driveRefusal(run3) {
   if (run3.drive) return void 0;
   return run3.driveBlocked ?? `run ${run3.id} is ${run3.state}: there is nothing to run`;
@@ -38748,14 +38833,15 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
   const { active } = useShell();
   const finishReason = (0, import_react41.useMemo)(finishWhy, [run3?.id, run3?.state, active, stamp]);
   const driveWhy = () => !run3 ? "no run" : !source.drive ? "nothing can run a review from here" : driveRefusal(run3);
-  const why = (command) => !run3 ? "no run" : command === "cancel" ? cancelRefusal(run3) : command === "drive" ? driveWhy() : finishReason;
+  const handoffWhy = () => !run3 ? "no run" : !source.handoff ? "nothing can prepare an app from here" : handoffRefusalOf(run3);
+  const why = (command) => !run3 ? "no run" : command === "cancel" ? cancelRefusal(run3) : command === "drive" ? driveWhy() : command === "handoff" ? handoffWhy() : finishReason;
   const ask = (command) => {
     if (!run3) return;
     if (busy) return setToast({ text: "still running the last command" });
-    const refused = command === "cancel" ? cancelRefusal(run3) : command === "drive" ? driveWhy() : finishWhy();
-    if (refused) return setToast({ text: `can't ${command === "drive" ? "run it" : command}: ${refused}`, tone: "warn" });
+    const refused = command === "cancel" ? cancelRefusal(run3) : command === "drive" ? driveWhy() : command === "handoff" ? handoffWhy() : finishWhy();
+    if (refused) return setToast({ text: `can't ${command === "drive" ? "run it" : command === "handoff" ? "prepare it" : command}: ${refused}`, tone: "warn" });
     const crowded = command === "drive" && run3.host ? planCrowded(source.planLoad?.(run3.host), run3.host)?.short : void 0;
-    setAsking({ id: run3.id, command, ...command === "drive" ? { drive: run3.drive, ...run3.budget ? { budget: run3.budget } : {} } : {}, ...crowded ? { crowded } : {} });
+    setAsking({ id: run3.id, command, ...command === "handoff" && run3.handoff === "ready" ? { stop: true } : {}, ...command === "drive" ? { drive: run3.drive, ...run3.budget ? { budget: run3.budget } : {} } : {}, ...crowded ? { crowded } : {} });
   };
   const driveIt = (id, kind, budget) => {
     if (!source.drive) return;
@@ -38779,6 +38865,36 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
     if (consent) return setAsking({ id, command: "drive", drive: kind, consent, ...budget ? { answer: budget } : {} });
     driveIt(id, kind, budget);
   };
+  const prepareIt = (id) => {
+    if (!source.handoff) return;
+    setBusy(true);
+    setToast({ text: `preparing the app for run ${id}\u2026` });
+    source.handoff(id).then((how) => {
+      setToast({ text: how === "done" ? `run ${id}: the app is ready; see Hand-off` : `preparing the app for run ${id}: it goes on if you quit; Hand-off shows how to reach it when it is ready`, tone: "good" });
+      onChanged();
+    }).catch((error) => {
+      setToast({ text: `can't prepare it: ${error.message}`, tone: "bad" });
+      onChanged();
+    }).finally(() => setBusy(false));
+  };
+  const stopIt = (id) => {
+    if (!source.handoff) return;
+    setBusy(true);
+    source.handoff(id, { stop: true }).then(() => {
+      setToast({ text: `run ${id}: the app is stopped`, tone: "good" });
+      onChanged();
+    }).catch((error) => setToast({ text: `can't stop it: ${error.message}`, tone: "bad" })).finally(() => setBusy(false));
+  };
+  const prepareOrAsk = (id) => {
+    let consent;
+    try {
+      consent = source.prCodeQuestion?.(id, true);
+    } catch {
+      consent = void 0;
+    }
+    if (consent) return setAsking({ id, command: "handoff", consent });
+    prepareIt(id);
+  };
   const act = (id, command) => {
     setBusy(true);
     setToast({ text: `${command === "cancel" ? "cancelling" : "finishing"} run ${id}\u2026` });
@@ -38800,6 +38916,11 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
             return true;
           }
         }
+        if (asking.command === "handoff") {
+          if (answer === "y") prepareIt(asking.id);
+          else setToast({ text: `run ${asking.id} left as it is` });
+          return true;
+        }
         if (answer === "y" || answer === "n") driveIt(asking.id, asking.drive, asking.answer);
         else setToast({ text: `run ${asking.id} left as it is` });
         return true;
@@ -38811,7 +38932,8 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
         return true;
       }
       if ((input === "y" || input === "Y") && !key.ctrl && !key.meta) {
-        if (asking.command === "drive") driveOrAsk(asking.id, asking.drive);
+        if (asking.command === "handoff") (asking.stop ? stopIt : prepareOrAsk)(asking.id);
+        else if (asking.command === "drive") driveOrAsk(asking.id, asking.drive);
         else act(asking.id, asking.command);
       } else setToast({ text: `run ${asking.id} left as it is` });
       return true;
@@ -38829,14 +38951,23 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
       ask("drive");
       return true;
     }
+    if (input === "H") {
+      ask("handoff");
+      return true;
+    }
     return false;
   };
   const commands2 = run3 ? [
     { id: "run-cancel", label: `Cancel run ${run3.id}`, key: "x", reason: why("cancel"), run: () => ask("cancel") },
     { id: "run-finish", label: `Finish run ${run3.id}`, key: "F", reason: why("finish"), run: () => ask("finish") },
+    { id: "run-handoff", label: run3.handoff === "ready" ? `Stop the app of run ${run3.id}` : `Prepare to test run ${run3.id}`, key: "H", reason: why("handoff"), run: () => ask("handoff") },
     { id: "run-drive", label: run3.drive === "resume" ? `Run ${run3.id} again` : run3.drive === "confirm" ? `Confirm and run ${run3.id}` : run3.drive === "budget" ? `Answer run ${run3.id}'s budget and run it on` : `Run ${run3.id} with your agent`, key: "R", reason: why("drive"), run: () => ask("drive") }
   ] : [];
-  const prompt = !asking ? void 0 : asking.consent ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
+  const prompt = !asking ? void 0 : asking.consent ? asking.command === "handoff" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "y" }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " allow \xB7 other key no \xB7 " }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: PR_CODE_SHORT })
+  ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "y" }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " allow \xB7 " }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "n" }),
@@ -38846,7 +38977,7 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: `${asking.crowded ? `${asking.crowded}. ` : ""}${budgetAsk(asking.budget)}` }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " \xB7 other key no" })
   ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: asking.command === "cancel" ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === "drive" ? `${asking.crowded ? `${asking.crowded}. ` : ""}${DRIVE_ASK[asking.drive ?? "start"](asking.id)}` : `Finish run ${asking.id}?` }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { bold: true, children: asking.command === "cancel" ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === "handoff" ? asking.stop ? `Stop the app of run ${asking.id}?` : `Prepare run ${asking.id} to test by hand? It stays up until H stops it.` : asking.command === "drive" ? `${asking.crowded ? `${asking.crowded}. ` : ""}${DRIVE_ASK[asking.drive ?? "start"](asking.id)}` : `Finish run ${asking.id}?` }),
     " ",
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: ACCENT, children: "y" }),
     /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Text, { color: MUTED, children: " yes \xB7 any other key no" })
@@ -39032,10 +39163,21 @@ function guideSections(review) {
     };
   });
 }
-function handoffSections(review) {
+function handoffSections(review, environment) {
   const { cases: cases2, checks: checks2 } = handoff(review);
+  const prepared = environment?.split("\n").slice(1).map((line) => line.trim()).filter(Boolean) ?? [];
   const checkGlyph = (status) => CHECK_GLYPH[status ?? "pending"] ?? " ";
   return [
+    ...prepared.length ? [{
+      heading: "Prepared environment",
+      items: [{
+        id: "environment",
+        title: "Prepared environment",
+        search: prepared,
+        head: (selected) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: selected, children: prepared.find((line) => !line.startsWith("_")) ?? "Prepared environment" }),
+        details: () => prepared.map((text2, i) => ({ label: i === 0 ? "App" : "", text: text2 }))
+      }]
+    }] : [],
     {
       heading: "Cases",
       items: cases2.map(({ item, outcome, word: word2 }) => ({
@@ -39309,7 +39451,7 @@ function sectionsOf2(tab, target, width, stagesRun) {
   if (!review) return [];
   if (tab === "Summary") return summarySections(review);
   if (tab === "Reading guide") return guideSections(review);
-  if (tab === "Hand-off" || tab === "Manual checks") return handoffSections(review);
+  if (tab === "Hand-off" || tab === "Manual checks") return handoffSections(review, target.latest?.environment);
   return [];
 }
 function emptyText(tab, target, filter) {
@@ -40599,8 +40741,8 @@ init_path_rules();
 // scripts/review/workspaces.ts
 init_proc();
 init_scope();
-import { lstatSync as lstatSync2, readFileSync as readFileSync22 } from "node:fs";
-import { join as join24, posix as posix2 } from "node:path";
+import { lstatSync as lstatSync2, readFileSync as readFileSync23 } from "node:fs";
+import { join as join25, posix as posix2 } from "node:path";
 var ROOT_UNIT = ".";
 var MANIFEST = "package.json";
 var PNPM_WORKSPACE = "pnpm-workspace.yaml";
@@ -40611,8 +40753,8 @@ function workspaceFiles(root, revision) {
 function readManifest(root, file, revision) {
   try {
     if (revision) return git(["show", `${revision}:${file}`], { cwd: root, trim: false, maxBuffer: 1024 * 1024 });
-    const path = join24(root, file);
-    if (lstatSync2(path).isFile()) return readFileSync22(path, "utf8");
+    const path = join25(root, file);
+    if (lstatSync2(path).isFile()) return readFileSync23(path, "utf8");
   } catch {
   }
 }
@@ -41481,9 +41623,9 @@ init_proc();
 init_repo();
 init_settled();
 init_target();
-import { copyFileSync, existsSync as existsSync19, mkdtempSync as mkdtempSync3, rmSync as rmSync4, statSync as statSync3, utimesSync } from "node:fs";
+import { copyFileSync, existsSync as existsSync20, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync3, utimesSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { join as join25 } from "node:path";
+import { join as join26 } from "node:path";
 var TargetUnresolved = class extends Error {
 };
 var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
@@ -41617,11 +41759,11 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
   let tree;
   if (staged && !privateIndex) tree = run3(["write-tree"]);
   else {
-    const dir = mkdtempSync3(join25(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
+    const dir = mkdtempSync3(join26(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
     try {
       const index = run3(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-      const copy = join25(dir, "index");
-      if (existsSync19(index)) {
+      const copy = join26(dir, "index");
+      if (existsSync20(index)) {
         const stat = statSync3(index);
         copyFileSync(index, copy);
         utimesSync(copy, stat.atime, stat.mtime);
@@ -41630,7 +41772,7 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
       if (!staged) run3(["add", "-A", "--", ":/"], env3);
       tree = run3(["write-tree"], env3);
     } finally {
-      rmSync4(dir, { recursive: true, force: true });
+      rmSync5(dir, { recursive: true, force: true });
     }
   }
   if (tree === run3(["rev-parse", `${parent}^{tree}`])) {
@@ -43087,9 +43229,9 @@ init_depth();
 init_paths();
 init_proc();
 init_self();
-import { existsSync as existsSync21, mkdtempSync as mkdtempSync4, rmSync as rmSync5 } from "node:fs";
+import { existsSync as existsSync22, mkdtempSync as mkdtempSync4, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { join as join27 } from "node:path";
+import { join as join28 } from "node:path";
 init_repo();
 init_run_context();
 
@@ -43134,8 +43276,8 @@ function chooseBaseline(input) {
 // scripts/review/start-plan.ts
 init_config();
 init_depth();
-import { existsSync as existsSync20, readFileSync as readFileSync23 } from "node:fs";
-import { join as join26 } from "node:path";
+import { existsSync as existsSync21, readFileSync as readFileSync24 } from "node:fs";
+import { join as join27 } from "node:path";
 
 // scripts/review/estimate.ts
 init_depth();
@@ -43278,12 +43420,12 @@ function planReview(request, sides) {
   step("baseline");
   const db = sides.db;
   const last = sinceLast && db ? lastFinished(db.db, db.repo, Number(pr)) : void 0;
-  const previousDir = last && join26(last.root, last.workspace);
+  const previousDir = last && join27(last.root, last.workspace);
   const record3 = last && db ? reviewRecordOf(db.db, last.key) : void 0;
   const readPrevious = (file) => {
     if (!previousDir) return void 0;
     try {
-      return readFileSync23(join26(previousDir, file), "utf8");
+      return readFileSync24(join27(previousDir, file), "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -43308,7 +43450,7 @@ function planReview(request, sides) {
   if (found && found.head === head) {
     if (!request.stopWhenUnchanged) unchangedSince = found;
     else {
-      const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join26(found.root, found.workspace, "report.md");
+      const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join27(found.root, found.workspace, "report.md");
       log(`${label} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}` + (headless ? "" : `
   Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`));
       return { unchanged: found };
@@ -43344,8 +43486,8 @@ function planReview(request, sides) {
   const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName, leftBehind);
   const changes = changeSignals(mechanical);
   const localFile = (file) => {
-    const path = join26(root, file);
-    return existsSync20(path) ? readFileSync23(path, "utf8") : "";
+    const path = join27(root, file);
+    return existsSync21(path) ? readFileSync24(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
@@ -43460,7 +43602,7 @@ init_process_group();
 init_process_group();
 function readOnlyDb(root) {
   const path = dbPath();
-  if (!existsSync21(path)) return void 0;
+  if (!existsSync22(path)) return void 0;
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   const db = new DatabaseSync(path);
   try {
@@ -43605,7 +43747,7 @@ function previewInChild2(root, input, signal, bundle, timeoutMs = PREVIEW_TIMEOU
   let objects;
   let env3;
   try {
-    objects = mkdtempSync4(join27(tmpdir3(), "reviewkit-preview-objects-"));
+    objects = mkdtempSync4(join28(tmpdir3(), "reviewkit-preview-objects-"));
     env3 = previewEnv(root, objects);
   } catch (error) {
     return Promise.reject(error);
@@ -43615,7 +43757,7 @@ function previewInChild2(root, input, signal, bundle, timeoutMs = PREVIEW_TIMEOU
     selfArgs(["internal", "preview-start", JSON.stringify(input)], bundle),
     { cwd: root, env: env3, signal, timeoutMs, maxBuffer: MAX_OUTPUT }
   ).then(({ code, stdout, stderr, error, stopped }) => {
-    rmSync5(objects, { recursive: true, force: true });
+    rmSync6(objects, { recursive: true, force: true });
     if (stopped) throw new Error(`the preview ${stopped}`);
     if (error || code !== 0) throw new Error(firstLine2(stderr, error?.message ?? `the preview exited with ${code}`));
     try {

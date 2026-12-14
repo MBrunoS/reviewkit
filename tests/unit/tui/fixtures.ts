@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { findingCounts, type Mark, type Review } from '../../../scripts/tui/model'
-import type { Decision, MergedFinding, OpenedRun, ReviewSource, RunCommand, RunSummary, SendRequest, TargetSummary } from '../../../scripts/tui/source'
+import type { Decision, MergedFinding, OpenedRun, HandoffOptions, ReviewSource, RunCommand, RunSummary, SendRequest, TargetSummary } from '../../../scripts/tui/source'
 
 const fixtures = join(__dirname, '..', '..', 'fixtures', 'reviews-v0.8')
 export const codeReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'code-review.json'), 'utf8'))
@@ -53,6 +53,9 @@ export interface FixtureRun {
   createdAt?: string
   /** What the finished run still asks of you (#158), as the source words it. */
   tasks?: string
+  /** The app a hand-off prepared: its state, and the Prepared environment section it wrote. */
+  handoff?: 'preparing' | 'ready'
+  environment?: string
 }
 
 /**
@@ -71,6 +74,7 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
   const decisions: { id: string; findingIds: string[]; decision: Decision; reason?: string; kind?: string }[] = []
   const acted: { id: string; command: RunCommand }[] = []
   const checked: { id: string; checkId: string; status: string; note?: string }[] = []
+  const handoffs: { id: string; options?: HandoffOptions }[] = []
   const previewed: SendRequest[] = []
   const sent: { request: SendRequest; token: string }[] = []
   const marks = new Map<string, Map<string, Mark>>()
@@ -83,6 +87,7 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
       ...(review.purpose === 'testing' ? { label: 'QA', codeFindings: false } : { codeFindings: true }),
       createdAt: run.createdAt ?? '2026-11-20T09:40:00.000Z', finishedAt: state === 'finished' ? finishedAt ?? '2026-11-20T10:00:00.000Z' : null, findings: state === 'finished' ? review.findings.length : 0,
       head: run.head ?? review.subject.head,
+      ...(run.handoff ? { handoff: run.handoff } : {}),
     }
   }
   const seqOf = (id: string) => Number(id.split('-').pop())
@@ -91,7 +96,7 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
     const run = runs.find((r) => r.id === id)
     if (!run) throw new Error(`no run ${id}`)
     if ((run.state ?? 'finished') !== 'finished') throw new Error(`run ${id} is ${run.state}`)
-    return { run: summary(run), review: run.review, marks: new Map(marks.get(id)), ...(run.tasks ? { tasks: run.tasks } : {}) }
+    return { run: summary(run), review: run.review, marks: new Map(marks.get(id)), ...(run.tasks ? { tasks: run.tasks } : {}), ...(run.environment ? { environment: run.environment } : {}) }
   }
   const ref = (run: FixtureRun) => ({ id: run.id, head: run.head ?? run.review.subject.head })
   const source: ReviewSource = {
@@ -177,6 +182,10 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
       acted.push({ id, command })
       return [`run ${id}: ${command === 'cancel' ? 'cancelled' : 'finished'}`]
     },
+    async handoff(id, options) {
+      handoffs.push({ id, ...(options ? { options } : {}) })
+      return 'running'
+    },
     // What post|issue --json would print: a body made from the request, so a test can tell what was previewed.
     async preview(request) {
       previewed.push(request)
@@ -196,7 +205,7 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
     },
     close() {},
   }
-  return { source, decisions, acted, checked, previewed, sent }
+  return { source, decisions, acted, checked, previewed, sent, handoffs }
 }
 
 /**

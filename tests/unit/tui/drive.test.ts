@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDb } from '../../../scripts/review/db'
 import { planCrowded } from '../../../scripts/tui/plan-load'
-import { budgetAsk, driveRefusal, raisedBudget } from '../../../scripts/tui/run-commands'
+import { budgetAsk, driveRefusal, handoffRefusalOf, raisedBudget } from '../../../scripts/tui/run-commands'
 import { BUDGET_WAIT } from '../../../scripts/review/run-lifecycle'
 import { budgetArgs, driveArgs, driveDetached, openSource, type RunSummary } from '../../../scripts/tui/source'
 import { makeRepo, seedActive, step } from './seed'
@@ -194,7 +194,49 @@ describe('run drive, detached from the TUI (#161)', () => {
     expect(existsSync(marker)).toBe(true)
   })
 
+  it('runs run handoff the same way, and says its refusal in its own words', async () => {
+    const log = join(dir, 'handoff.log')
+    const said = bundle(`console.log(JSON.stringify({ args: process.argv.slice(2) }))`)
+    await expect(driveDetached(root, '7-1', log, { handoff: true, host: 'codex', bundle: said })).resolves.toBe('done')
+    expect(JSON.parse(readFileSync(log, 'utf8')).args).toEqual(['run', 'handoff', '7-1', '--host', 'codex'])
+    expect(driveArgs('7-1', { handoff: true })).toEqual(['run', 'handoff', '7-1'])
+    const refuses = bundle(`console.error('reviewkit run handoff refused: the app was not prepared: CI'); process.exit(1)`)
+    await expect(driveDetached(root, '7-1', log, { handoff: true, bundle: refuses })).rejects.toThrow(/^the app was not prepared: CI$/)
+    const missing = bundle('process.exit(3)')
+    await expect(driveDetached(root, '7-1', join(dir, 'other.log'), { handoff: true, bundle: missing })).rejects.toThrow(/^reviewkit run handoff exited with status 3$/)
+  })
+
   it('says so when it can\'t write the log', async () => {
     await expect(driveDetached(root, '7-1', join(dir, 'missing', 'drive.log'), { bundle: bundle('') })).rejects.toThrow(/can't write/)
+  })
+})
+
+describe('which runs H can prepare (the app for a delivered review)', () => {
+  it('takes a finished review and a delivered one still open, and not one still being prepared or without its report', () => {
+    expect(handoffRefusalOf({ id: '7-1', state: 'finished' })).toBeUndefined()
+    expect(handoffRefusalOf({ id: '7-1', state: 'active', deliveredAt: '2026-11-20T10:00:00.000Z' })).toBeUndefined()
+    // An app that is up is stopped by the same key.
+    expect(handoffRefusalOf({ id: '7-1', state: 'finished', handoff: 'ready' })).toBeUndefined()
+    expect(handoffRefusalOf({ id: '7-1', state: 'finished', handoff: 'preparing' })).toBe('the app for run 7-1 is being prepared')
+    expect(handoffRefusalOf({ id: '7-1', state: 'active' })).toMatch(/has no delivered report yet/)
+    expect(handoffRefusalOf({ id: '7-1', state: 'abandoned' })).toMatch(/has no delivered report yet/)
+  })
+
+  it('reads what a preparation left: its state, and the section it wrote', () => {
+    const run = seedActive(dbFile, root)
+    sql("UPDATE runs SET state = 'finished' WHERE key = ?", run.key)
+    const ws = join(run.root, run.workspace)
+    mkdirSync(ws, { recursive: true })
+    expect(listed(run.id).handoff).toBeUndefined()
+    writeFileSync(join(ws, 'handoff.json'), JSON.stringify({ state: 'ready', pid: process.pid, startedAt: new Date().toISOString() }))
+    writeFileSync(join(ws, 'checklist.md'), '# Manual testing\n\n## Prepared environment\nApp: http://localhost:4100\n')
+    expect(listed(run.id).handoff).toBe('ready')
+    const source = openSource(root)
+    try {
+      expect(source.open(run.id).environment).toBe('## Prepared environment\nApp: http://localhost:4100')
+    } finally { source.close() }
+    // A preparation whose launcher died is neither going nor up.
+    writeFileSync(join(ws, 'handoff.json'), JSON.stringify({ state: 'preparing', pid: 2 ** 22 + 12345, startedAt: new Date().toISOString() }))
+    expect(listed(run.id).handoff).toBeUndefined()
   })
 })

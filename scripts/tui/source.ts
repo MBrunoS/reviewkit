@@ -18,6 +18,7 @@ import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings, planReviews } from '../review/settings'
 import { closeoutLeft, finishRefusal, openTasks, tasksText } from '../review/finish-refusal'
+import { environmentOf, handoffStateOf } from '../review/handoff-state'
 import { openRepoDb, type Db } from '../review/db'
 import { acknowledgePrCode, prCodeAcknowledged } from '../review/pr-code-consent'
 import { activeRuns, getRun, launched, launchedRuns, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run, type WaitingFor } from '../review/run-records'
@@ -76,6 +77,8 @@ export interface RunSummary {
   drive?: DriveKind
   /** For a run stopped at its budget checkpoint (`drive: 'budget'`): its budget, what it used, and the optional work left. */
   budget?: BudgetWait
+  /** What the app a hand-off (H) prepared is doing: still being prepared, or up. Unset: none. */
+  handoff?: 'preparing' | 'ready'
   /** Why `R` can't run it, as `run drive` would refuse it, for a run still going that it can't run. */
   driveBlocked?: string
   /** The host its run start pinned, which `run drive` runs it on, for a run `R` can run. */
@@ -91,6 +94,8 @@ export interface OpenedRun {
   marks: Map<string, Mark>
   /** What the finished run still asks of you, in words ("1 manual check (M2) · post requested"), when anything (#158). It doesn't keep the run open. */
   tasks?: string
+  /** What a hand-off (H) wrote in the checklist: its Prepared environment section. */
+  environment?: string
 }
 
 /** A decision on a finding, or undoing one (`finding reopen`). */
@@ -170,6 +175,9 @@ export type BudgetAnswer = { continue: number } | 'finish'
  */
 export interface DriveOptions { host?: Host; confirm?: boolean; budget?: BudgetAnswer }
 
+/** What `reviewkit run handoff` takes from the TUI: the host (else the run's own), or `stop`, which stops the app it prepared. */
+export type HandoffOptions = Pick<DriveOptions, 'host'> & { stop?: boolean }
+
 /**
  * The reviews ReviewKit runs now on one host, in every repository, and how
  * many may run at once on a plan before the TUI asks first (#161,
@@ -242,15 +250,22 @@ export interface ReviewSource {
    * run a review (a fixture may stub it).
    */
   drive?(id: string, options?: DriveOptions): Promise<DriveStarted>
+  /**
+   * `reviewkit run handoff <id>`, detached like `drive`: it makes the app ready for a
+   * person to test a delivered review by hand, and leaves it running until they stop
+   * it (`stop`, a quick child command). Its output goes to the run's workspace (HANDOFF_LOG). Absent where nothing can.
+   */
+  handoff?(id: string, options?: HandoffOptions): Promise<DriveStarted>
   /** What runs on `host` now, and the plan path's limit (#161): the start wizard and R ask first at the limit. Absent: they don't. */
   planLoad?(host: Host): PlanLoad
   /**
    * The question the start wizard and R ask before a review ReviewKit runs may
    * run this repository's PR code (#185), or undefined: once a person allowed
-   * it, or with `id`, for a run that would run none (its revert check is off).
+   * it, or with `id`, for a run that would run none (its revert check is off); `always`
+   * asks even then, for what runs PR code whatever the run's own switches say (a hand-off).
    * Absent: they don't ask, and the run records why it ran none.
    */
-  prCodeQuestion?(id?: string): string | undefined
+  prCodeQuestion?(id?: string, always?: boolean): string | undefined
   /** Record that a person allowed it, after a y to prCodeQuestion's question. A no records nothing. */
   allowPrCode?(): void
   /**
@@ -300,6 +315,7 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
   const state = run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state
   const deliveredAt = db && state === 'active' && closeoutLeft(db, run) ? deliveryOf(db, run) : undefined
   const drive = db ? driveOf(db, run, state, Boolean(deliveredAt)) : undefined
+  const handoff = state === 'finished' || deliveredAt ? handoffStateOf(run) : undefined
   return {
     id: run.id, head: run.head, state, pr: run.pr, target: run.target,
     subject: run.pr > 0 ? `PR #${run.pr}` : run.target, level: run.level,
@@ -307,6 +323,7 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
     ...(state === 'active' && run.waitingFor ? { waitingFor: run.waitingFor } : {}),
     ...(state === 'active' && run.waitingFor && run.waitingReason ? { waitingReason: run.waitingReason } : {}),
     ...(deliveredAt ? { deliveredAt } : {}),
+    ...(handoff ? { handoff } : {}),
     ...(state === 'abandoned' && run.disposition ? { disposition: run.disposition } : {}),
     ...(drive ? ('kind' in drive ? { drive: drive.kind } : { driveBlocked: drive.why }) : {}),
     ...(drive && 'kind' in drive && run.config?.host ? { host: run.config.host } : {}),
@@ -550,6 +567,9 @@ export function cliInChild(root: string, args: string[], { bundle, timeoutMs = A
 /** The log `run drive`'s own output goes to when the TUI starts it, in the run's workspace beside the agent's (headless.ts's AGENT_LOG). */
 export const DRIVE_LOG = 'drive.log'
 
+/** The log `run handoff`'s own output goes to when the TUI starts it, in the run's workspace. */
+export const HANDOFF_LOG = 'handoff.log'
+
 /** How long a detached `run drive` is watched for a refusal before the TUI leaves it to run. */
 export const DRIVE_SETTLE_MS = 3000
 
@@ -561,8 +581,8 @@ export const budgetArgs = (id: string, answer: BudgetAnswer): string[] =>
   ['budget', id, ...(answer === 'finish' ? ['--finish'] : ['--continue', String(answer.continue)])]
 
 /** `run drive`'s arguments for `id` with these options. */
-export const driveArgs = (id: string, { host, confirm }: DriveOptions = {}): string[] =>
-  ['run', 'drive', id, ...(host ? ['--host', host] : []), ...(confirm ? ['--confirm'] : [])]
+export const driveArgs = (id: string, { host, confirm, handoff }: DriveOptions & { handoff?: boolean } = {}): string[] =>
+  ['run', handoff ? 'handoff' : 'drive', id, ...(host ? ['--host', host] : []), ...(confirm ? ['--confirm'] : [])]
 
 /**
  * `reviewkit run drive <id>` detached from the TUI (#161): its own process
@@ -573,8 +593,9 @@ export const driveArgs = (id: string, { host, confirm }: DriveOptions = {}): str
  * last (a refusal), and otherwise it is left to run, and the run's progress
  * says the rest. It runs without a session's variables, with the TUI as origin.
  */
-export function driveDetached(root: string, id: string, log: string, options: DriveOptions & { bundle?: string; settleMs?: number } = {}): Promise<DriveStarted> {
+export function driveDetached(root: string, id: string, log: string, options: DriveOptions & { bundle?: string; settleMs?: number; handoff?: boolean } = {}): Promise<DriveStarted> {
   const { bundle, settleMs = DRIVE_SETTLE_MS } = options
+  const command = options.handoff ? 'reviewkit run handoff' : 'reviewkit run drive'
   return new Promise((resolve, reject) => {
     let args: string[]
     let out: number
@@ -600,7 +621,7 @@ export function driveDetached(root: string, id: string, log: string, options: Dr
         detached: true, windowsHide: true, stdio: ['ignore', out, out],
       })
     } catch (error) {
-      return reject(new Error(`reviewkit run drive didn't start: ${(error as Error).message}`))
+      return reject(new Error(`${command} didn't start: ${(error as Error).message}`))
     } finally {
       // The child has its own copy of the descriptor, if it started.
       closeSync(out)
@@ -608,13 +629,13 @@ export function driveDetached(root: string, id: string, log: string, options: Dr
     child.unref()
     const timer = setTimeout(() => settle(() => resolve('running')), settleMs)
     timer.unref()
-    child.once('error', (error) => settle(() => { clearTimeout(timer); reject(new Error(`reviewkit run drive didn't start: ${error.message}`)) }))
+    child.once('error', (error) => settle(() => { clearTimeout(timer); reject(new Error(`${command} didn't start: ${error.message}`)) }))
     child.once('exit', (code, signal) => settle(() => {
       clearTimeout(timer)
       if (code === 0) return resolve('done')
       const said = logTail(log, from)
-      const why = said?.split(' / ').find((line) => /^reviewkit run drive/.test(line)) ?? said ?? `reviewkit run drive exited with ${signal ?? `status ${code}`}`
-      reject(new Error(why.replace(/^reviewkit run drive(?: refused)?: /, '')))
+      const why = said?.split(' / ').find((line) => /^reviewkit run (?:drive|handoff)/.test(line)) ?? said ?? `${command} exited with ${signal ?? `status ${code}`}`
+      reject(new Error(why.replace(/^reviewkit run (?:drive|handoff)(?: refused)?: /, '')))
     }))
   })
 }
@@ -705,7 +726,8 @@ export function openSource(root = repoRoot()): ReviewSource {
     // A check's result recorded after the report (`reviewkit manual`, #158) is the one to show.
     const checked = review?.manualChecks?.length ? { ...review, manualChecks: withRecorded(db, run, review.manualChecks) } : review
     const tasks = tasksText(openTasks(db, run))
-    return { run: summaryOf(run, db), review: checked, marks, ...(tasks ? { tasks } : {}) }
+    const environment = environmentOf(run)
+    return { run: summaryOf(run, db), review: checked, marks, ...(tasks ? { tasks } : {}), ...(environment ? { environment } : {}) }
   }
   /**
    * A target's findings, merged (targetFindings), each with its details from
@@ -817,9 +839,14 @@ export function openSource(root = repoRoot()): ReviewSource {
       if (budget) await cliInChild(root, budgetArgs(run.id, budget))
       return driveDetached(root, run.id, join(run.root, run.workspace, DRIVE_LOG), options)
     },
-    prCodeQuestion: (id) => {
+    handoff: async (id, { stop, ...options } = {}) => {
+      const run = known(id)
+      if (stop) return cliInChild(root, ['run', 'handoff', run.id, '--stop']).then(() => 'done' as const)
+      return driveDetached(root, run.id, join(run.root, run.workspace, HANDOFF_LOG), { ...options, handoff: true })
+    },
+    prCodeQuestion: (id, always = false) => {
       if (prCodeAcknowledged(root)) return undefined
-      if (id === undefined ? !settingOn && !executeSettingOn() : !runsPrCode(db, known(id))) return undefined
+      if (!always && (id === undefined ? !settingOn && !executeSettingOn() : !runsPrCode(db, known(id)))) return undefined
       return prCodeQuestion(basename(root))
     },
     allowPrCode: () => acknowledgePrCode(root),
@@ -917,6 +944,15 @@ export function safeSource(source: ReviewSource): ReviewSource {
         (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
       )
     },
+    ...(source.handoff ? {
+      handoff: (id: string, options?: HandoffOptions) => {
+        try {
+          return source.handoff!(id, options).catch((error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) })
+        } catch (error) {
+          return Promise.reject(new Error(safeText(error instanceof Error ? error.message : String(error))))
+        }
+      },
+    } : {}),
     ...(source.drive ? {
       drive: (id: string, options?: DriveOptions) => {
         try {
@@ -927,7 +963,7 @@ export function safeSource(source: ReviewSource): ReviewSource {
       },
     } : {}),
     ...(source.planLoad ? { planLoad: (host: Host) => clean(() => source.planLoad!(host)) } : {}),
-    ...(source.prCodeQuestion ? { prCodeQuestion: (id?: string) => clean(() => source.prCodeQuestion!(id)) } : {}),
+    ...(source.prCodeQuestion ? { prCodeQuestion: (id?: string, always?: boolean) => clean(() => source.prCodeQuestion!(id, always)) } : {}),
     ...(source.allowPrCode ? { allowPrCode: () => clean(() => source.allowPrCode!()) } : {}),
     ...(source.preview ? {
       preview: (request: SendRequest) => source.preview!(request).then(

@@ -139,10 +139,22 @@ export function guideSections(review: Review): Section[] {
   })
 }
 
-export function handoffSections(review: Review): Section[] {
+export function handoffSections(review: Review, environment?: string): Section[] {
   const { cases, checks } = handoff(review)
+  // What H prepared, as the checklist records it: one row, with each line of it under the selected row.
+  const prepared = environment?.split('\n').slice(1).map((line) => line.trim()).filter(Boolean) ?? []
   const checkGlyph = (status: string | undefined) => CHECK_GLYPH[(status ?? 'pending') as keyof typeof CHECK_GLYPH] ?? ' '
   return [
+    ...(prepared.length ? [{
+      heading: 'Prepared environment',
+      items: [{
+        id: 'environment',
+        title: 'Prepared environment',
+        search: prepared,
+        head: (selected: boolean) => <Text bold={selected}>{prepared.find((line) => !line.startsWith('_')) ?? 'Prepared environment'}</Text>,
+        details: (): Detail[] => prepared.map((text, i) => ({ label: i === 0 ? 'App' : '', text })),
+      }],
+    }] : []),
     {
       heading: 'Cases',
       items: cases.map(({ item, outcome, word }) => ({

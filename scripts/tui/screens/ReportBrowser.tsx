@@ -201,7 +201,7 @@ function sectionsOf(tab: string, target: OpenedTarget, width: number, stagesRun:
   if (!review) return []
   if (tab === 'Summary') return summarySections(review)
   if (tab === 'Reading guide') return guideSections(review)
-  if (tab === 'Hand-off' || tab === 'Manual checks') return handoffSections(review)
+  if (tab === 'Hand-off' || tab === 'Manual checks') return handoffSections(review, target.latest?.environment)
   return []
 }
 
