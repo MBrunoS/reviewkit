@@ -16763,7 +16763,7 @@ function renderTestingReview(review) {
   };
   const line = (item, text4) => `- **[${item.risk}] ${plain5(item.title)}**: ${text4}`;
   const failed = all.filter((item) => outcome(item) === "failed");
-  const failedChecks2 = byRisk(manual.filter((check) => check.result?.status === "fail" && !all.some((item) => item.manualCheck === check.id)));
+  const failedChecks2 = byRisk(manual.filter((check) => check.result?.status === "fail" && !failed.some((item) => item.manualCheck === check.id)));
   const tried = all.filter((item) => item.probe !== "notProbed" && outcome(item) !== "failed");
   const byHand = all.filter((item) => item.probe === "notProbed" && outcome(item) === "worked");
   const untested = all.filter((item) => outcome(item) === "untested");
@@ -16780,7 +16780,7 @@ function renderTestingReview(review) {
 ${[
       ...failed.map((item) => `- **[${item.risk}] ${plain5(item.title)}**
   **Scenario:** ${plain5(item.scenario)}
-  **What happened:** ${plain5(detail(item)).replace(/^Failed: /, "") || "failed"}`),
+  **What happened:** ${plain5(detail(item)) || "failed"}`),
       ...failedChecks2.map((check) => `- **[${check.risk}] ${check.id}: ${plain5(check.title)}** (checked by hand)
   **Expected:** ${plain5(check.expected)}
   **What happened:** ${plain5(check.result?.notes || "failed")}`)

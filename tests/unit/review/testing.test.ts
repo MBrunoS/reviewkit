@@ -277,7 +277,9 @@ describe('the testing review contract (v0.8)', () => {
   })
 
   it('lays a v0.9 report out as what to do, what was tried and what was not tested, with every case named', () => {
-    const report = renderReview(JSON.parse(readFileSync(join(fixtures, 'reviews-v0.9', 'testing.json'), 'utf8')))
+    const review = JSON.parse(readFileSync(join(fixtures, 'reviews-v0.9', 'testing.json'), 'utf8'))
+    const report = renderReview(review)
+    for (const item of review.testing.cases) expect(report, item.title).toContain(item.title)
     const order = ['## Failed', '## Needs you', '## What was tried', '## Not tested', '## What it should do']
     expect(order.map((heading) => report.indexOf(heading))).toEqual([...order.map((heading) => report.indexOf(heading))].sort((a, b) => a - b))
     expect(order.every((heading) => report.includes(heading))).toBe(true)

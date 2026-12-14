@@ -3,7 +3,7 @@
  * the running app showed, and the checks left for a person. A testing run's
  * report profile selects it (`TESTING_REPORT`, #122), as a code review's selects
  * report.ts. Apart from `renderTestingRun`, which writes a run's report, it is
- * pure: a complete v0.8 testing review in, Markdown or closeout lines out. It
+ * pure: a complete v0.8 or v0.9 testing review in, Markdown or closeout lines out. It
  * never prints a code-review verdict: a testing review looks for no findings,
  * so "nothing blocks" would be a claim it can't make (NOT_A_CODE_REVIEW says so instead).
  */
@@ -100,7 +100,7 @@ export function renderTestingReview(review: Review): string {
   }
   const line = (item: TestingCase, text: string) => `- **[${item.risk}] ${plain(item.title)}**: ${text}`
   const failed = all.filter((item) => outcome(item) === 'failed')
-  const failedChecks = byRisk(manual.filter((check) => check.result?.status === 'fail' && !all.some((item) => item.manualCheck === check.id)))
+  const failedChecks = byRisk(manual.filter((check) => check.result?.status === 'fail' && !failed.some((item) => item.manualCheck === check.id)))
   // Probed on the app: what was sent and what came back, one line each.
   const tried = all.filter((item) => item.probe !== 'notProbed' && outcome(item) !== 'failed')
   // Settled by a person's pass on a check that covers the case; a fail is under Failed.
@@ -115,7 +115,7 @@ export function renderTestingReview(review: Review): string {
     NOT_A_CODE_REVIEW,
     presentation.header,
     failed.length || failedChecks.length ? `## Failed\n${[
-      ...failed.map((item) => `- **[${item.risk}] ${plain(item.title)}**\n  **Scenario:** ${plain(item.scenario)}\n  **What happened:** ${plain(detail(item)).replace(/^Failed: /, '') || 'failed'}`),
+      ...failed.map((item) => `- **[${item.risk}] ${plain(item.title)}**\n  **Scenario:** ${plain(item.scenario)}\n  **What happened:** ${plain(detail(item)) || 'failed'}`),
       ...failedChecks.map((check) => `- **[${check.risk}] ${check.id}: ${plain(check.title)}** (checked by hand)\n  **Expected:** ${plain(check.expected)}\n  **What happened:** ${plain(check.result?.notes || 'failed')}`),
     ].join('\n')}` : undefined,
     pending.length ? `## Needs you\n${pending.map((check) =>
@@ -203,7 +203,7 @@ export function testingCheckOf(review: Review) {
   }
 }
 
-/** The cross-field rules a v0.8 testing review must meet beyond its schema. */
+/** The cross-field rules a v0.8 or v0.9 testing review must meet beyond its schema. */
 export function testingReviewProblems(review: Review): string[] {
   const problems: string[] = []
   const all = cases(review)
@@ -243,7 +243,7 @@ export function testingReportProblems(report: string, review: Review): string[] 
 const TESTING_ONLY_FIELDS: (keyof Prose)[] = ['details', 'focusReasons', 'settled', 'explainerDisagreements', 'trivial', 'liteChecks']
 
 /**
- * A testing run's report (#59): a v0.8 review with its cases and manual
+ * A testing run's report (#59): a v0.8 or v0.9 review with its cases and manual
  * checks, and no findings. Called inside renderReport's transaction. A testing
  * run sends nothing to a verifier, so its verifier input is an empty batch.
  */

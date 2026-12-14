@@ -49,7 +49,7 @@ Manual checks: 2 (0 failed, 0 passed, 2 pending or skipped)
 Not a code review: the code and its tests were not reviewed, and no code findings were looked for.
 ```
 
-Sections: **Failed** (what went wrong), **What it should do**, **Cases** (each case, how it was checked, the result), **Check by hand** (links `checklist.md`; record pass, fail or skip there or tell the agent) and **Coverage** (what wasn't checked and why).
+Sections: **Failed** (what went wrong), **Needs you** (the checks still open, riskiest first; the starting state and steps are in `checklist.md`, where you record pass, fail or skip, or tell the agent), **What was tried** (one line per probe), **Checked by hand** (cases a person's pass settled), **Not tested** (with the reason), **What it should do** and **Coverage** (what wasn't checked and why). Every case is named in one of them.
 
 "Couldn't tell" and "not tested" never mean the case works. A QA report never says "nothing blocks": it looked for no code problems.
 
