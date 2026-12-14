@@ -50,11 +50,21 @@ Reviews started from the TUI (or `run start` then `run drive`) run execute at St
 
 ## The hand-off
 
-A review ReviewKit runs gets no hand-off session: after the report, ReviewKit records the hand-off as done, and manual checks wait on the report's Manual checks tab. The text below is what a hand-off in your own agent session does.
+A review ReviewKit runs gets no hand-off session on its own: after the report, ReviewKit records the hand-off as done, and manual checks wait on the report's Manual checks tab. Asking for the app is a separate step, [`H`](#prepare-the-app-to-test-by-hand-h). The text below is what a hand-off in your own agent session does.
 
 After the draft report, the hand-off applies your preparation choice. For running checks it starts the app, creates a login per role, turns on the PR's feature flag for the review user only, seeds each check's data, and adds deep links and a **"break a condition"** step to `checklist.md`. Mobile checks get a bundler command pointed at the app's LAN address (stop it before finishing). Checks that need a real third-party call are listed as "check on staging after deploy".
 
 Record results in `checklist.md` or with `reviewkit manual <run> <check> --result pass|fail|skip`; the run doesn't wait for them. The app stops when the review finishes, or sooner with `reviewkit cleanup <N>`.
+
+## Prepare the app to test by hand (H)
+
+Manual testing is what the hand-off is for, so a review ReviewKit runs can do it when you ask. In the TUI, `H` on a delivered review (or `reviewkit run handoff <run>`) does this, in the review's own worktree and never your dev setup:
+
+1. ReviewKit makes and installs the app worktree, as before execute (`app-prepare.ts`). Same rules as execute: only where you allowed PR code, never in CI, install scripts on.
+2. A session with no host sandbox and no Bash guard, as execute's, follows your Running the app notes: it starts the app on free ports with a throwaway database, creates a test login per role, seeds each check's starting state (`probes/handoff-<slug>.sh`, rerunnable) and checks each deep link. It starts each process detached so that it outlives the session.
+3. It appends **Prepared environment** to `checklist.md`: the directory, start command, ports, logins, and for each prepared check its deep link and seed script. Hand-off (or Manual checks) shows it as its first row. It changes nothing else: the report and `review.json` stay as they were, and it never puts a password or temporary URL in them.
+
+The app **stays up until you stop it**: press `H` again, or `reviewkit run handoff <run> --stop`. Stopping ends every process of yours running in the app worktree that started after the preparation began, and notes it under Prepared environment. A database server or container the notes start elsewhere is not found: the section says how to stop it. `reviewkit cleanup` stops it too, and preparing again replaces the section. Nothing stops it when you quit the TUI or finish the review. `app.pids` is never read for this: PR code can write it.
 
 ## Safety
 
@@ -72,6 +82,7 @@ Record results in `checklist.md` or with `reviewkit manual <run> <check> --resul
 | `skills/review-execute/`, `skills/review-handoff/` | The two stages |
 | `scripts/review/prepare.ts` | Pinned worktree and dependency install, in your own agent session |
 | `scripts/review/app-prepare.ts`, `app-sweep.ts` | A review ReviewKit runs: the launcher's worktree and install, and stopping what execute leaves in it |
+| `scripts/review/handoff-drive.ts`, `handoff-state.ts`, `handoff-prompt.ts` | `H`: `run handoff`, its record and stop, and the session's prompt |
 | `scripts/review/manual-checklist.ts` | Checklist validation and rendering |
 | `scripts/review/config.ts` | `projectRunsApp()`: gates execute on the Running the app notes |
 | `scripts/review/cleanup.ts` | `stopApp()`: stops `app.pids` processes and removes the worktree |

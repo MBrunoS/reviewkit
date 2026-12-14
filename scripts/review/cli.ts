@@ -71,7 +71,7 @@ const levelFlags = { lite: flag, standard: flag, deep: flag, quick: flag } as co
 /** `reviewkit help`'s one row for ending a run: cancel it, or finish a delivered one. */
 const END_ROW: HelpRow = { name: 'run cancel|finish', summary: 'cancel a run and keep its work, or finish a delivered one that needs nothing' }
 /** Its one row for running a review yourself: set it up, then run it with your agent (#161). */
-const RUN_ROW: HelpRow = { name: 'run start|drive', summary: 'set up a review of a PR, commits or your changes, then run it with your agent' }
+const RUN_ROW: HelpRow = { name: 'run start|drive|handoff', summary: 'set up a review, run it with your agent, then get its app running to test' }
 
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
@@ -126,6 +126,14 @@ export const RUN_COMMANDS: Record<string, Command> = {
     options: { host: value, confirm: flag, 'take-over': flag, json: flag },
     load: async () => ({ main: (await import('./headless')).drive }),
   },
+  handoff: {
+    usage: 'run handoff <run> [--stop] [--host claude|codex] [--json]',
+    summary: 'get the app running with test data for a delivered review, so you can test it by hand; --stop stops it',
+    audience: 'user',
+    row: RUN_ROW,
+    options: { host: value, json: flag, stop: flag },
+    load: async () => ({ main: (await import('./handoff-drive')).handoff }),
+  },
   finish: {
     usage: 'run finish <run>',
     summary: 'finish a delivered review that needs nothing more from you',
@@ -179,7 +187,7 @@ const SEND_ROW: HelpRow = { name: 'post|issue', summary: 'show what a PR comment
 
 export const COMMANDS: Record<string, Command | CommandGroup> = {
   run: {
-    usage: 'run <start|drive|cancel|finish> [options]',
+    usage: 'run <start|drive|handoff|cancel|finish> [options]',
     summary: 'start or manage a review run',
     subcommands: RUN_COMMANDS,
   },
