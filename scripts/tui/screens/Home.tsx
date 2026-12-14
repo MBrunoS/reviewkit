@@ -67,7 +67,7 @@ function Wordmark({ width }: { width: number }) {
   )
 }
 
-export function Home({ runs, latest, canStart, canSettings, width, height, onStart, onFollow, onReport, onHistory, onSettings }: {
+export function Home({ runs, latest, canStart, canSettings, width, height, onStart, onFollow, onReport, onHistory, onSettings, release }: {
   /** The runs still going, then the finished ones, newest first. */
   runs: RunSummary[]
   /** The latest finished review, for its verdict. */
@@ -81,6 +81,8 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
   onReport: (id: string) => void
   onHistory: () => void
   onSettings: () => void
+  /** A newer ReviewKit release, in one line, when there is one (update.ts). */
+  release?: string
 }) {
   const { exit } = useApp()
   const { active } = useShell()
@@ -184,6 +186,7 @@ export function Home({ runs, latest, canStart, canSettings, width, height, onSta
           if (!spaced) return [row]
           return [gap(`gap:${entry.kind}`, i ? fill(i - 1) : undefined, fill(i)), row, ...(i === entries.length - 1 ? [gap('gap:end', fill(i))] : [])]
         })}
+        {release ? <Box marginTop={1} flexShrink={0}><Text color={C.info} wrap="truncate-end">{truncate(release, body.width - 2)}</Text></Box> : null}
       </Box>
     </Shell>
   )

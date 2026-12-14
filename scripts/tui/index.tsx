@@ -19,6 +19,10 @@ import { keptCommands, keptGroups, waitingMessage } from '../review/process-grou
 import { openStarter } from './start-preview'
 import { openSetup } from './setup'
 import { MODE, PLAIN, screenColors } from './theme'
+import { checkForUpdate, updateNotice } from '../review/update'
+
+/** Home's line about a newer release: the day-old answer, or one `git ls-remote` (update.ts). */
+const releaseLine = () => checkForUpdate().then(({ info }) => (info ? updateNotice(info).replace(/`/g, '') : undefined))
 
 export { previewChild } from './start-preview'
 
@@ -54,7 +58,7 @@ export async function main({ positionals }: Args): Promise<void> {
       process.stdout.write(screenColors.set)
       process.once('exit', restore)
     }
-    const app = render(<App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} home={named === undefined} repo={repoName(source.root)} />, {
+    const app = render(<App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} home={named === undefined} repo={repoName(source.root)} release={releaseLine} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

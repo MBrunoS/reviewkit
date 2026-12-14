@@ -109,6 +109,18 @@ function runner(root, env) {
     throw new Error(`the runner runs git and gh, not ${cmd}`);
   };
 }
+function runAsync(cmd, args, { cwd, env = process.env, signal, timeout = GH_TIMEOUT_MS, maxBuffer = MAX_BUFFER } = {}) {
+  const childEnv = cmd === "gh" ? { ...env, GH_PROMPT_DISABLED: "1" } : env;
+  return new Promise((resolve7, reject) => {
+    execFile(cmd, args, { cwd: cwd ?? topOf(process.cwd()), encoding: "utf8", timeout, maxBuffer, signal, env: childEnv }, (error, stdout2, stderr) => {
+      if (!error) return resolve7(stdout2);
+      const code = typeof error.code === "string" ? error.code : void 0;
+      const status2 = typeof error.code === "number" ? error.code : null;
+      const why = error.killed && !signal?.aborted ? `timed out after ${duration(timeout)}` : firstLine(stderr) ?? error.message;
+      reject(new ProcError(described(cmd, args), why, status2, stdout2, stderr, code));
+    });
+  });
+}
 function onPath(program, env = process.env) {
   return (env.PATH ?? "").split(delimiter).some((dir) => {
     if (!dir) return false;
@@ -10386,6 +10398,9 @@ function runDetails(db, run3, stages) {
     finishedAt: run3.finishedAt
   };
 }
+function launchedRuns(db, now2 = Date.now()) {
+  return allRows(db.prepare("SELECT * FROM runs WHERE state = 'active' AND headless_lease_until > ? ORDER BY created_at, key"), now2).map(toRun);
+}
 var toRun, launched, launcherHandoff, HANDOFF_HELD, leaseExpired, sha256, workspaceFrom;
 var init_run_records = __esm({
   "scripts/review/run-records.ts"() {
@@ -15057,8 +15072,8 @@ function attribute(streams, pr, startedBy, run3) {
   };
   const timelines = /* @__PURE__ */ new Map();
   for (const slice of review.slices) {
-    const { stream: s, events, main: main26 } = slice;
-    const first = slice.stage ?? (main26 ? "setup" : null);
+    const { stream: s, events, main: main27 } = slice;
+    const first = slice.stage ?? (main27 ? "setup" : null);
     const timeline = first && events.length ? [[events[0].ts, first]] : [];
     timelines.set(slice, timeline);
     let stage = first;
@@ -30210,17 +30225,191 @@ var init_init = __esm({
   }
 });
 
+// scripts/review/update.ts
+var update_exports = {};
+__export(update_exports, {
+  CHECK_TTL_MS: () => CHECK_TTL_MS,
+  checkForUpdate: () => checkForUpdate,
+  checkPath: () => checkPath,
+  compareVersions: () => compareVersions,
+  installKind: () => installKind,
+  installRoot: () => installRoot,
+  installedVersion: () => installedVersion,
+  isFresh: () => isFresh,
+  main: () => main23,
+  newestRelease: () => newestRelease,
+  parseVersion: () => parseVersion,
+  readCheck: () => readCheck,
+  updateFrom: () => updateFrom,
+  updateNotice: () => updateNotice
+});
+import { spawnSync as spawnSync9 } from "node:child_process";
+import { existsSync as existsSync33, mkdirSync as mkdirSync12, readFileSync as readFileSync40, writeFileSync as writeFileSync16 } from "node:fs";
+import { dirname as dirname13, join as join49 } from "node:path";
+function parseVersion(text4) {
+  const m3 = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(text4.trim());
+  return m3 ? [Number(m3[1]), Number(m3[2]), Number(m3[3])] : void 0;
+}
+function compareVersions(a2, b3) {
+  const x2 = parseVersion(a2);
+  const y2 = parseVersion(b3);
+  if (!x2 || !y2) return 0;
+  for (let i2 = 0; i2 < 3; i2++) if (x2[i2] !== y2[i2]) return x2[i2] - y2[i2];
+  return 0;
+}
+function newestRelease(lsRemote2) {
+  let best;
+  for (const line of lsRemote2.split("\n")) {
+    const ref = line.split("	")[1]?.trim();
+    const tag = ref?.startsWith("refs/tags/") ? ref.slice("refs/tags/".length) : void 0;
+    if (!tag || tag.endsWith("^{}") || !parseVersion(tag)) continue;
+    const version = tag.replace(/^v/, "");
+    if (!best || compareVersions(version, best) > 0) best = version;
+  }
+  return best;
+}
+function installRoot() {
+  if (compiled) return void 0;
+  try {
+    return dirname13(dirname13(cliBundle()));
+  } catch {
+    return void 0;
+  }
+}
+function installedVersion(root = installRoot()) {
+  if (!root) return void 0;
+  try {
+    return JSON.parse(readFileSync40(join49(root, "package.json"), "utf8")).version;
+  } catch {
+    return void 0;
+  }
+}
+function installKind(root = installRoot()) {
+  if (!root || !existsSync33(join49(root, ".git"))) return "other";
+  return gitOk(["symbolic-ref", "--quiet", "HEAD"], { cwd: root, timeout: CHECK_TIMEOUT_MS }) ? "clone" : "managed";
+}
+function readCheck(path2 = checkPath()) {
+  try {
+    const record3 = JSON.parse(readFileSync40(path2, "utf8"));
+    return typeof record3.checkedAt === "string" ? record3 : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function writeCheck(record3, path2 = checkPath()) {
+  try {
+    mkdirSync12(dirname13(path2), { recursive: true });
+    writeFileSync16(path2, JSON.stringify(record3) + "\n");
+  } catch {
+  }
+}
+function isFresh(record3, now2 = Date.now()) {
+  if (!record3) return false;
+  const at3 = Date.parse(record3.checkedAt);
+  return Number.isFinite(at3) && now2 - at3 < CHECK_TTL_MS && at3 <= now2;
+}
+function updateFrom(current, record3) {
+  if (!current || !record3?.latest) return void 0;
+  return compareVersions(record3.latest, current) > 0 ? { current, latest: record3.latest } : void 0;
+}
+function updateNotice(info) {
+  return `ReviewKit ${info.latest} is available (you have ${info.current}): run \`reviewkit update\``;
+}
+function lsRemote(root) {
+  return runAsync("git", ["ls-remote", "--tags", "--refs", "origin"], { cwd: root, timeout: CHECK_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).then((out) => out, () => void 0);
+}
+async function checkForUpdate({ force = false, root = installRoot(), now: now2 = Date.now(), ask = lsRemote, path: path2 = checkPath() } = {}) {
+  const current = installedVersion(root);
+  if (!root || installKind(root) !== "managed") return { current };
+  let record3 = readCheck(path2);
+  if (force || !isFresh(record3, now2)) {
+    const out = await ask(root);
+    if (out !== void 0) {
+      record3 = { checkedAt: new Date(now2).toISOString(), ...newestRelease(out) ? { latest: newestRelease(out) } : {} };
+      writeCheck(record3, path2);
+    }
+  }
+  return { info: updateFrom(current, record3), record: record3, current };
+}
+function reviewsRunning() {
+  const path2 = dbPath();
+  if (!existsSync33(path2)) return [];
+  try {
+    const db = openDb(path2);
+    try {
+      return launchedRuns(db).map((run3) => `${run3.id} in ${run3.root}`);
+    } finally {
+      db.close();
+    }
+  } catch {
+    return [];
+  }
+}
+async function main23({ values: values2 }) {
+  const root = installRoot();
+  const kind = installKind(root);
+  const current = installedVersion(root) ?? "unknown";
+  if (values2.check) {
+    if (kind !== "managed") {
+      console.log(`ReviewKit ${current}. ${kind === "clone" ? `This is a clone on a branch (${root}); \`git pull\` there to update.` : "This installation updates the way it was installed."}`);
+      return;
+    }
+    const { info, record: record3 } = await checkForUpdate({ force: true, root });
+    if (info) console.log(updateNotice(info));
+    else if (record3) console.log(`ReviewKit ${current} is the newest release.`);
+    else {
+      console.log(`ReviewKit ${current}. Couldn't reach ${root}'s origin to check for a newer release.`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+  if (kind === "other" || !root) {
+    console.error("reviewkit update: this installation isn't a git checkout. Update it the way you installed it (a plugin updates through its host).");
+    process.exitCode = 1;
+    return;
+  }
+  if (kind === "clone") {
+    console.error(`reviewkit update: ${root} is a clone on a branch, so it's yours to update: \`git -C ${root} pull\`, then \`${join49(root, "install.sh")} --yes\`. Or switch to the managed install with the install line:
+  curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash`);
+    process.exitCode = 1;
+    return;
+  }
+  const running2 = reviewsRunning();
+  if (running2.length) {
+    console.error(`reviewkit update: ${running2.length === 1 ? "a review is" : `${running2.length} reviews are`} running (${running2.join("; ")}). Update once ${running2.length === 1 ? "it finishes" : "they finish"}, so no review switches versions halfway.`);
+    process.exitCode = 1;
+    return;
+  }
+  const r2 = spawnSync9("bash", [join49(root, "install.sh"), "--update", "--yes"], { stdio: "inherit" });
+  if (r2.status !== 0) process.exitCode = r2.status ?? 1;
+}
+var CHECK_TTL_MS, CHECK_TIMEOUT_MS, checkPath;
+var init_update = __esm({
+  "scripts/review/update.ts"() {
+    "use strict";
+    init_db();
+    init_repo();
+    init_proc();
+    init_run_records();
+    init_self();
+    CHECK_TTL_MS = 24 * 60 * 60 * 1e3;
+    CHECK_TIMEOUT_MS = 8e3;
+    checkPath = (env = process.env) => join49(dataDir(env), "release-check.json");
+  }
+});
+
 // scripts/review/doctor.ts
 var doctor_exports = {};
 __export(doctor_exports, {
   diagnose: () => diagnose,
-  main: () => main23,
+  main: () => main24,
+  releaseCheck: () => releaseCheck,
   render: () => render2,
   systemProbe: () => systemProbe
 });
-import { execFileSync, spawnSync as spawnSync9 } from "node:child_process";
-import { existsSync as existsSync33, readFileSync as readFileSync40 } from "node:fs";
-import { join as join49 } from "node:path";
+import { execFileSync, spawnSync as spawnSync10 } from "node:child_process";
+import { existsSync as existsSync34, readFileSync as readFileSync41 } from "node:fs";
+import { join as join50 } from "node:path";
 function diagnose(p3) {
   const checks2 = [];
   const add = (c3) => checks2.push(c3);
@@ -30250,9 +30439,18 @@ function diagnose(p3) {
   add(agents.length ? { name: "agents", status: "ok", detail: `${agents.join(" and ")} on PATH` } : { name: "agents", status: "note", detail: "neither claude nor codex is on PATH", fix: "install Claude Code or Codex: `run drive` and the plugin need one" });
   for (const host of agents) add(billCheck(p3, host));
   if (p3.skills) skillCheck(p3.skills(), add);
+  if (p3.release) add(releaseCheck(p3.release));
   const s = p3.settings();
   add(s.error ? { name: "settings", status: "fail", detail: s.error, fix: `fix or remove ${s.path}, then run \`reviewkit settings init\`` } : s.exists ? { name: "settings", status: "ok", detail: s.path } : { name: "settings", status: "note", detail: "not created yet; defaults apply", fix: "run `reviewkit settings init`, or start a review: the first one creates them" });
   return checks2;
+}
+function releaseCheck(r2) {
+  const name = "reviewkit";
+  const version = `ReviewKit ${r2.current ?? "(unknown version)"}`;
+  if (r2.info) return { name, status: "note", detail: `${version}; ${r2.info.latest} is available`, fix: "run `reviewkit update`" };
+  if (r2.kind === "clone") return { name, status: "ok", detail: `${version}, a clone on a branch: \`git pull\` there to update` };
+  if (r2.kind === "other") return { name, status: "ok", detail: version };
+  return r2.checked ? { name, status: "ok", detail: `${version}, the newest release` } : { name, status: "ok", detail: `${version}; couldn't check for a newer release` };
 }
 function billCheck(p3, host) {
   const path2 = detectAuthPath(host, p3.env ?? {}, (file, args) => (p3.runAll ?? p3.run)(file, args));
@@ -30284,8 +30482,8 @@ function skillCheck(installs, add) {
   }
 }
 function repoChecks(p3, root, add) {
-  const configFile = join49(root, CONFIG_PATH);
-  const hasNotes = p3.exists(join49(root, PROJECT_NOTES_PATH));
+  const configFile = join50(root, CONFIG_PATH);
+  const hasNotes = p3.exists(join50(root, PROJECT_NOTES_PATH));
   if (p3.exists(configFile)) {
     let errors;
     try {
@@ -30297,7 +30495,7 @@ function repoChecks(p3, root, add) {
   } else {
     add(hasNotes ? { name: "project", status: "ok", detail: PROJECT_NOTES_PATH } : { name: "project", status: "note", detail: "no .reviewkit/ files; reviews use the defaults", fix: "optional: `reviewkit init` drafts notes and config so reviews know this project" });
   }
-  const pkgFile = join49(root, "package.json");
+  const pkgFile = join50(root, "package.json");
   if (!p3.exists(pkgFile)) {
     add({ name: "tests", status: "warn", detail: "no package.json: the revert check runs JavaScript and TypeScript tests only", fix: "reviews still plan, explain and audit; a runner that writes JUnit XML can be set in config.json `revert.runners`" });
     return;
@@ -30349,15 +30547,15 @@ function systemProbe(env = process.env) {
     },
     env,
     runAll(file, args) {
-      const r2 = spawnSync9(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15e3, env });
+      const r2 = spawnSync10(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 15e3, env });
       if (r2.error) return { ok: false, out: "" };
       return { ok: r2.status === 0, out: `${r2.stdout ?? ""}${r2.stderr ?? ""}`.trim() };
     },
-    exists: existsSync33,
-    read: (path2) => readFileSync40(path2, "utf8"),
+    exists: existsSync34,
+    read: (path2) => readFileSync41(path2, "utf8"),
     skills: () => skillInstalls(env),
     unsettled(root) {
-      if (!existsSync33(dbPath(env))) return [];
+      if (!existsSync34(dbPath(env))) return [];
       const { db, repo } = openRepoDb(root);
       try {
         let days;
@@ -30372,7 +30570,7 @@ function systemProbe(env = process.env) {
     },
     settings() {
       const path2 = settingsPath(env);
-      if (!existsSync33(path2)) return { path: path2, exists: false };
+      if (!existsSync34(path2)) return { path: path2, exists: false };
       try {
         loadSettings(env);
         return { path: path2, exists: true };
@@ -30382,8 +30580,11 @@ function systemProbe(env = process.env) {
     }
   };
 }
-function main23({ values: values2 }) {
-  const checks2 = diagnose(systemProbe());
+async function main24({ values: values2 }) {
+  const root = installRoot();
+  const kind = installKind(root);
+  const { info, record: record3, current } = await checkForUpdate({ root });
+  const checks2 = diagnose({ ...systemProbe(), release: { current, kind, info, checked: Boolean(record3) } });
   if (values2.json) console.log(JSON.stringify({ ready: !checks2.some((c3) => c3.status === "fail"), checks: checks2 }, null, 2));
   else console.log(render2(checks2, Boolean(process.stdout.isTTY) && !process.env.NO_COLOR));
   if (checks2.some((c3) => c3.status === "fail")) process.exitCode = 1;
@@ -30401,6 +30602,7 @@ var init_doctor = __esm({
     init_db();
     init_agent_guide();
     init_auth_path();
+    init_update();
     MIN_NODE = [22, 13];
     HOST_NAME = { claude: "Claude Code", codex: "Codex" };
     GLYPH = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
@@ -30412,14 +30614,14 @@ var init_doctor = __esm({
 var prepare_exports = {};
 __export(prepare_exports, {
   installerCodeSettings: () => installerCodeSettings,
-  main: () => main24,
+  main: () => main25,
   preparationPlan: () => preparationPlan,
   takeLock: () => takeLock
 });
-import { spawnSync as spawnSync10 } from "node:child_process";
-import { closeSync as closeSync4, existsSync as existsSync34, mkdirSync as mkdirSync12, openSync as openSync4, readFileSync as readFileSync41, rmSync as rmSync11, writeFileSync as writeFileSync16 } from "node:fs";
+import { spawnSync as spawnSync11 } from "node:child_process";
+import { closeSync as closeSync4, existsSync as existsSync35, mkdirSync as mkdirSync13, openSync as openSync4, readFileSync as readFileSync42, rmSync as rmSync11, writeFileSync as writeFileSync17 } from "node:fs";
 import { tmpdir as tmpdir8 } from "node:os";
-import { join as join50 } from "node:path";
+import { join as join51 } from "node:path";
 function installerCodeSettings(manager, config) {
   if (manager !== "yarn") return [];
   return [
@@ -30451,13 +30653,13 @@ function preparationPlan(manifest, files, config = {}) {
 function takeLock(lock) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      mkdirSync12(lock);
-      writeFileSync16(join50(lock, "pid"), `${process.pid}
+      mkdirSync13(lock);
+      writeFileSync17(join51(lock, "pid"), `${process.pid}
 `);
       return;
     } catch (error) {
       if (error.code !== "EEXIST") throw error;
-      const pid = Number((existsSync34(join50(lock, "pid")) ? readFileSync41(join50(lock, "pid"), "utf8") : "").trim());
+      const pid = Number((existsSync35(join51(lock, "pid")) ? readFileSync42(join51(lock, "pid"), "utf8") : "").trim());
       if (!Number.isInteger(pid) || pid <= 0 || alive(pid)) break;
       rmSync11(lock, { recursive: true, force: true });
     }
@@ -30472,25 +30674,25 @@ function alive(pid) {
     return error.code === "EPERM";
   }
 }
-function main24({ positionals, values: values2 }) {
+function main25({ positionals, values: values2 }) {
   if (positionals.length !== 1) usageError("usage: reviewkit prepare <run> [--install]");
   const { db, run: run3 } = openRun(positionals[0]);
   try {
     if (run3.state !== "active") throw new Error(`run ${run3.id} is ${run3.state}`);
     if (launched(run3) || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error(`${run3.mode === "headless" ? "headless Phase A" : "a review ReviewKit runs"} does not prepare or execute PR code`);
     if (run3.waitingFor === "confirmation") throw new Error(`run ${run3.id} is awaiting confirmation`);
-    const ws = join50(run3.root, run3.workspace);
-    const lock = join50(ws, "prepare.lock");
+    const ws = join51(run3.root, run3.workspace);
+    const lock = join51(ws, "prepare.lock");
     takeLock(lock);
     const timing = new SpanLog();
     const began = (/* @__PURE__ */ new Date()).toISOString();
     let outcome = "failed";
     try {
-      const path2 = join50(tmpdir8(), `${APP_WORKTREE_PREFIX}${run3.id}`);
-      const marker = join50(ws, "app-preparation.json");
+      const path2 = join51(tmpdir8(), `${APP_WORKTREE_PREFIX}${run3.id}`);
+      const marker = join51(ws, "app-preparation.json");
       const git3 = (args, cwd = run3.root) => git(args, { cwd, stderr: "pipe" });
-      const prior = existsSync34(marker) ? JSON.parse(readFileSync41(marker, "utf8")) : void 0;
-      const reused = existsSync34(path2);
+      const prior = existsSync35(marker) ? JSON.parse(readFileSync42(marker, "utf8")) : void 0;
+      const reused = existsSync35(path2);
       if (reused) {
         const common = git3(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
         if (worktreeOwner(path2) !== common || git3(["rev-parse", "HEAD"], path2) !== run3.head || prior?.run !== run3.id || prior.head !== run3.head || prior.path !== path2) {
@@ -30506,23 +30708,23 @@ function main24({ positionals, values: values2 }) {
         installed: reused && prior?.installed === true,
         limitations: ["App not started; database, logins, flags and seed data are not prepared."]
       };
-      writeFileSync16(marker, JSON.stringify(result, null, 2) + "\n");
-      const manifestPath = join50(path2, "package.json");
-      if (!existsSync34(manifestPath)) result.limitations.push("No root package.json; dependency installation and startup need project instructions.");
+      writeFileSync17(marker, JSON.stringify(result, null, 2) + "\n");
+      const manifestPath = join51(path2, "package.json");
+      if (!existsSync35(manifestPath)) result.limitations.push("No root package.json; dependency installation and startup need project instructions.");
       else {
-        const readConfig = (file) => existsSync34(join50(path2, file)) ? readFileSync41(join50(path2, file), "utf8") : void 0;
+        const readConfig = (file) => existsSync35(join51(path2, file)) ? readFileSync42(join51(path2, file), "utf8") : void 0;
         result.plan = preparationPlan(
-          JSON.parse(readFileSync41(manifestPath, "utf8")),
-          Object.values(LOCKFILES).flat().filter((file) => existsSync34(join50(path2, file))),
+          JSON.parse(readFileSync42(manifestPath, "utf8")),
+          Object.values(LOCKFILES).flat().filter((file) => existsSync35(join51(path2, file))),
           { yarnrcYml: readConfig(".yarnrc.yml"), yarnrc: readConfig(".yarnrc") }
         );
         if (values2.install && !result.installed && result.plan.blocked) {
           result.limitations.push(`Dependency installation refused: ${result.plan.blocked}. Inspect that file, then install yourself if you trust it.`);
         } else if (values2.install && !result.installed) {
-          const log2 = openSync4(join50(ws, "prepare-install.log"), "w", 384);
+          const log2 = openSync4(join51(ws, "prepare-install.log"), "w", 384);
           try {
             const installStarted = (/* @__PURE__ */ new Date()).toISOString();
-            const installed2 = spawnSync10(result.plan.manager, result.plan.install, { cwd: path2, stdio: ["ignore", log2, log2], timeout: 3e5 });
+            const installed2 = spawnSync11(result.plan.manager, result.plan.install, { cwd: path2, stdio: ["ignore", log2, log2], timeout: 3e5 });
             result.installed = installed2.status === 0;
             timing.spans.push({ name: "prepare/install", startedAt: installStarted, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome: result.installed ? null : "failed" });
             if (!result.installed) result.limitations.push(`Dependency installation failed (${installed2.error?.message ?? `exit ${installed2.status}`}); see prepare-install.log.`);
@@ -30533,7 +30735,7 @@ function main24({ positionals, values: values2 }) {
         if (!result.installed && !result.plan.blocked) result.limitations.push("Dependencies are not installed; rerun prepare with --install after selecting worktree preparation.");
         result.limitations.push(...result.plan.limitations);
       }
-      writeFileSync16(marker, JSON.stringify(result, null, 2) + "\n");
+      writeFileSync17(marker, JSON.stringify(result, null, 2) + "\n");
       outcome = null;
       console.log(JSON.stringify(result));
     } finally {
@@ -30561,11 +30763,11 @@ var init_prepare = __esm({
 var bash_guard_exports = {};
 __export(bash_guard_exports, {
   bashRefusal: () => bashRefusal,
-  main: () => main25,
+  main: () => main26,
   parsePipeline: () => parsePipeline
 });
-import { readFileSync as readFileSync42 } from "node:fs";
-import { join as join51 } from "node:path";
+import { readFileSync as readFileSync43 } from "node:fs";
+import { join as join52 } from "node:path";
 function wordAt(line, at3) {
   let text4 = "";
   let quoted = false;
@@ -30722,7 +30924,7 @@ function commandRefusal(words, cli) {
   }
   return void 0;
 }
-function bashRefusal(line, cli = join51(toolRoot(), "bin", "reviewkit")) {
+function bashRefusal(line, cli = join52(toolRoot(), "bin", "reviewkit")) {
   try {
     for (const words of parsePipeline(line)) {
       const reason = commandRefusal(words, cli);
@@ -30734,10 +30936,10 @@ function bashRefusal(line, cli = join51(toolRoot(), "bin", "reviewkit")) {
     throw error;
   }
 }
-function main25() {
+function main26() {
   let refusal2;
   try {
-    const event = JSON.parse(readFileSync42(0, "utf8"));
+    const event = JSON.parse(readFileSync43(0, "utf8"));
     if (event.tool_name !== "Bash") return;
     const command = event.tool_input?.command;
     refusal2 = typeof command === "string" ? bashRefusal(command) : "the call has no command";
@@ -30779,8 +30981,8 @@ async function openTui(args) {
     process.exit(2);
   }
   if (process.env.NO_COLOR) process.env.FORCE_COLOR = "0";
-  const { main: main26 } = await loadTui();
-  await main26(args);
+  const { main: main27 } = await loadTui();
+  await main27(args);
 }
 function opensTui() {
   if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.TERM === "dumb" || process.env.CI) return false;
@@ -30896,8 +31098,8 @@ async function run2(argv) {
 usage: reviewkit ${command.usage}`);
     process.exit(2);
   }
-  const { main: main26 } = await command.load();
-  await main26(args);
+  const { main: main27 } = await command.load();
+  await main27(args);
 }
 async function runCli(argv) {
   try {
@@ -31153,6 +31355,13 @@ var init_cli = __esm({
         audience: "user",
         options: { json: flag },
         load: () => Promise.resolve().then(() => (init_doctor(), doctor_exports))
+      },
+      update: {
+        usage: "update [--check]",
+        summary: "update to the newest release; --check only says whether there is one",
+        audience: "user",
+        options: { check: flag },
+        load: () => Promise.resolve().then(() => (init_update(), update_exports))
       },
       cleanup: {
         usage: "cleanup [<pr>\u2026 | --all] [--dry-run] | cleanup <pr>\u2026 --history [--dry-run] | cleanup --purge [--history] [--dry-run] | cleanup --retention [--dry-run] | cleanup --trim <run> [--keep-review|--keep-audit [--keep-execute]] [--dry-run]",

@@ -18,11 +18,12 @@ Around that core, other stages explain the diff against what the PR says it does
 You need git, Node 22.13+, the [`gh` CLI](https://cli.github.com/) logged in, and Claude Code or Codex.
 
 ```bash
-git clone git@github.com:MBrunoS/reviewkit.git ~/reviewkit
-~/reviewkit/install.sh
+curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash
 cd your-repository
 reviewkit
 ```
+
+`reviewkit update` (or the same line again) updates to the newest release; `reviewkit doctor` and the TUI say when one is out.
 
 `reviewkit` opens the terminal UI: press `n` to start a review, follow it, read the report and finish it there. Press `a` on a review to hand it to your agent and talk it through. See [Getting started](docs/getting-started.md).
 

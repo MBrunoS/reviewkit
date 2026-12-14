@@ -113,6 +113,18 @@ When a bug the review should have caught turns up, record the PR, the bug, which
 - **`reviewkit init`** hasn't yet started the review-init skill in a real agent session.
 - **Interactive plugin-host reviews** need a manual smoke test. `check trace` hasn't been run on one, and `status --verbose` hasn't measured an interactive Codex review.
 
+## Releases
+
+Users install and update from release tags: the install line checks out the newest `v*` tag (`git tag --sort=-v:refname`), never `main`. To release:
+
+1. Bump the version in `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and the Claude marketplace entry, and rebuild the bundle (`pnpm build`); CI checks `dist/` is current.
+2. Commit, then tag that commit `v<version>` and push the tag: `git tag v0.3.0 && git push origin v0.3.0`.
+3. Check the update path from a clean `HOME`: run the install line, which should report `→ reviewkit v<old> → v<new>`.
+
+A release must still open what older releases left behind (the state database, `.review/` runs, settings): upgrade old data when it's read, never require a fresh start.
+
+Until the first tag exists, the install line follows the default branch.
+
 ## Plugin releases
 
 Keep `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and the Claude marketplace entry on the same version, and rebuild the bundle. In Claude Code, run `claude plugin validate .`; in Codex, install from the repo marketplace. Start a review in the TUI and press `a` to discuss it with each agent. Change a host model in settings and check the next spec picks it up. Check that a declined post sends nothing.

@@ -55,6 +55,8 @@ Per-screen keys:
 
 Five numbered entries: **1** start a new review, **2** follow the running review (or finish/answer the one waiting for you), **3** open the latest report, **4** history, **5** settings. An entry with nothing behind it is greyed out with why.
 
+When a newer ReviewKit release is out, a line under the entries says so and names `reviewkit update`. The check asks GitHub at most once a day and never holds Home up.
+
 ## History
 
 One row per target: every run of a PR is one review. Rows are in two sections, **Still going** (a run going or interrupted) and **Finished**, latest first. Each row shows the target, run count, latest level and state, and its findings now (`3 open · 1 dismissed · 2 resolved`). A pane under the list has the selected review's runs. `enter` opens the review.

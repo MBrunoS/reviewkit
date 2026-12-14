@@ -50,6 +50,22 @@ function fits(frame: string, { columns, rows }: Size) {
 const selected = (frame: string) => frame.split('\n').find((line) => /› \d  /.test(line)) ?? ''
 
 describe('Home', () => {
+  it('says a newer release is out, once the check answers, and says nothing without one', async () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    source.active = () => []
+    const size = { columns: 100, rows: 30 }
+    const told = render(<App source={source} home starter={starter} repo="shop · main" size={size} release={async () => 'ReviewKit 0.3.0 is available (you have 0.2.0): run reviewkit update'} />)
+    await settle()
+    const frame = stripVTControlCharacters(told.lastFrame() ?? '')
+    expect(frame).toContain('ReviewKit 0.3.0 is available (you have 0.2.0): run reviewkit update')
+    fits(frame, size)
+    told.unmount()
+    const quiet = render(<App source={source} home starter={starter} repo="shop · main" size={size} release={async () => undefined} />)
+    await settle()
+    expect(stripVTControlCharacters(quiet.lastFrame() ?? '')).not.toContain('is available')
+    quiet.unmount()
+  })
+
   it('opens on its first entry, with the latest report\'s verdict, under the wordmark and the question', async () => {
     const { app, frame } = open({ columns: 100, rows: 30 })
     await settle()
