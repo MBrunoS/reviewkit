@@ -267,12 +267,25 @@ describe('history stays code-review only', () => {
 
 describe('the testing review contract (v0.8)', () => {
   it('validates the fixtures and renders them byte-for-byte', () => {
-    for (const name of ['testing', 'testing-final']) {
-      const review = JSON.parse(readFileSync(join(fixtures, 'reviews-v0.8', `${name}.json`), 'utf8'))
+    // v0.8 keeps the layout it was saved with; v0.9 puts what the person must do first.
+    for (const folder of ['reviews-v0.8', 'reviews-v0.9']) for (const name of ['testing', 'testing-final']) {
+      const review = JSON.parse(readFileSync(join(fixtures, folder, `${name}.json`), 'utf8'))
       expect(reviewProblems(review)).toEqual([])
-      expect(renderReview(review)).toBe(readFileSync(join(fixtures, 'reviews-v0.8', `${name}.md`), 'utf8'))
+      expect(renderReview(review)).toBe(readFileSync(join(fixtures, folder, `${name}.md`), 'utf8'))
       expect(testingReportProblems(renderReview(review), review)).toEqual([])
     }
+  })
+
+  it('lays a v0.9 report out as what to do, what was tried and what was not tested, with every case named', () => {
+    const review = JSON.parse(readFileSync(join(fixtures, 'reviews-v0.9', 'testing.json'), 'utf8'))
+    const report = renderReview(review)
+    for (const item of review.testing.cases) expect(report, item.title).toContain(item.title)
+    const order = ['## Failed', '## Needs you', '## What was tried', '## Not tested', '## What it should do']
+    expect(order.map((heading) => report.indexOf(heading))).toEqual([...order.map((heading) => report.indexOf(heading))].sort((a, b) => a - b))
+    expect(order.every((heading) => report.includes(heading))).toBe(true)
+    expect(report).not.toContain('| Risk | Case |')
+    expect(report).toContain('[Manual testing checklist](checklist.md)')
+    expect(report).toContain('Not tested\n- **[M] Retry is logged**: no reason was recorded')
   })
 
   it('still reads every older record', () => {
@@ -503,7 +516,7 @@ describe('the CLI', () => {
     const rendered = invoke(['report', run.id])
     expect(rendered.status, rendered.stderr).toBe(0)
     const review = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
-    expect(review).toMatchObject({ specVersion: '0.8', purpose: 'testing', findings: [], level: 'standard' })
+    expect(review).toMatchObject({ specVersion: '0.9', purpose: 'testing', findings: [], level: 'standard' })
     expect(review.coverage.skipped.map((row: { stage: string }) => row.stage)).toEqual(['explain', 'audit', 'nearby'])
     expect(readFileSync(join(ws, 'report.md'), 'utf8')).toBe(renderReview(review))
     expect(existsSync(join(ws, 'checklist.md'))).toBe(true)
