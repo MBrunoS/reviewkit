@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ReviewKit review v0.1\u2013v0.8",
+  "title": "ReviewKit review v0.1\u2013v0.9",
   "type": "object",
   "required": [
     "specVersion",
@@ -37,7 +37,8 @@
               "0.5",
               "0.6",
               "0.7",
-              "0.8"
+              "0.8",
+              "0.9"
             ]
           }
         }
@@ -56,7 +57,8 @@
               "0.5",
               "0.6",
               "0.7",
-              "0.8"
+              "0.8",
+              "0.9"
             ]
           }
         }
@@ -83,7 +85,8 @@
             "enum": [
               "0.6",
               "0.7",
-              "0.8"
+              "0.8",
+              "0.9"
             ]
           }
         }
@@ -150,7 +153,8 @@
           "specVersion": {
             "enum": [
               "0.7",
-              "0.8"
+              "0.8",
+              "0.9"
             ]
           }
         }
@@ -196,7 +200,10 @@
       "if": {
         "properties": {
           "specVersion": {
-            "const": "0.8"
+            "enum": [
+              "0.8",
+              "0.9"
+            ]
           }
         }
       },
@@ -277,11 +284,12 @@
         "0.5",
         "0.6",
         "0.7",
-        "0.8"
+        "0.8",
+        "0.9"
       ]
     },
     "purpose": {
-      "description": "v0.8. What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
+      "description": "v0.8 and v0.9. What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
       "enum": [
         "codeReview",
         "testing"
@@ -822,7 +830,7 @@
       }
     },
     "testing": {
-      "description": "v0.8 testing reviews: the plan's cases and what probing them on the running app showed.",
+      "description": "v0.8 and v0.9 testing reviews: the plan's cases and what probing them on the running app showed.",
       "type": "object",
       "additionalProperties": false,
       "required": [
