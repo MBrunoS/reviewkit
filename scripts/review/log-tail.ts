@@ -7,6 +7,9 @@
 import { readFileSync } from 'node:fs'
 import { safeText } from './safe-text'
 
+/** Claude's notice that the sign-in ends soon: printed at every start, never why a session stopped. */
+const SIGN_IN_WARNING = /^Warning: this sign-in can end at any time/
+
 /**
  * What a process printed last, from byte `from` of its log: its last lines,
  * one line of plain text, for a stopped run's reason. A host that hits its
@@ -15,7 +18,7 @@ import { safeText } from './safe-text'
 export function logTail(log: string, from = 0, max = 400): string | undefined {
   let text: string
   try { text = readFileSync(log).subarray(from).toString('utf8') } catch { return undefined }
-  const lines = safeText(text).split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(-3)
+  const lines = safeText(text).split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !SIGN_IN_WARNING.test(line)).slice(-3)
   const tail = lines.join(' / ')
   return tail ? (tail.length > max ? `…${tail.slice(-max)}` : tail) : undefined
 }

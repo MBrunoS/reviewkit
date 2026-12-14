@@ -141,6 +141,7 @@ const baseCell = (row: string) => row.split('|').slice(1, -1)[0] ?? ''
  * - A row with a gap or an unknown verdict that names the file anywhere, as the old code or its
  *   replacement, by full path or by file name alone, keeps it Read closely, even when no hunk counts
  *   as a removal. A settling verdict not spelled `Verdict: …` counts as unknown.
+ * - A file with rewritten lines, none removed, that a Dropped on purpose row names stays Read closely: the PR changes that behaviour on purpose.
  * - A removal is settled only by Replaced, Mechanical or Dropped on purpose rows whose base cell links
  *   this file at the removing hunk's lines; a deleted file, or a run from before #121 with no ranges,
  *   needs a settled base-cell link to the file. Any removing hunk left over keeps it Read closely.
@@ -152,6 +153,12 @@ function removalEvidence(file: ReadingFile, rows: RemovedBehaviourRow[]): { reas
   const cite = (list: typeof numbered) => list.map((row) => `row ${row.n}: ${row.known ? row.verdict : 'unknown verdict'}`).join(', ')
   const open = numbered.filter((row) => (!row.known || !SETTLED_VERDICTS.includes(row.verdict)) && namesLoosely(spelled(row.text), file.path))
   if (open.length) return { reason: `Removed behaviour not fully replaced (explain ${cite(open)})` }
+  // Lines rewritten in place, not removed, leave nothing to match a row's base link to: a file such a row names
+  // is where the PR deliberately changes behaviour, and a reviewer judges that, whatever the row says.
+  if (!file.removed && file.kind !== 'docs' && file.kind !== 'generated') {
+    const dropped = numbered.filter((row) => row.known && row.verdict === 'Dropped on purpose' && namesLoosely(spelled(row.text), file.path))
+    if (dropped.length) return { reason: `Behaviour deliberately changed (explain ${cite(dropped)})` }
+  }
   if (!file.removed) return {}
   const settling = numbered.filter((row) => row.known && SETTLED_VERDICTS.includes(row.verdict))
     .map((row) => ({ row, at: pathLocations(spelled(baseCell(row.text)), file.path) }))

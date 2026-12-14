@@ -33,7 +33,7 @@ import { riskPathRules, type ReviewLevel } from './depth'
 import { estimateReview, type ReviewEstimate } from './estimate'
 import type { RouteRecord } from './lite-misses'
 import { mechanicalChanges, type MechanicalChanges } from './mechanical'
-import { excludePatterns, excludeProblem } from './paths'
+import { classifyPath, excludePatterns, excludeProblem, isExcluded } from './paths'
 import { gitOk } from './proc'
 import { DEFAULT_PURPOSE, resolveProfile, type Layout, type Purpose, type RunProfile } from './profiles'
 import { ratesFrom, type Rates } from './rates'
@@ -260,7 +260,19 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
       return (error as { status?: number }).status === 1 // any other failure keeps the rename out
     }
   }
-  const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName)
+  // How many lines still use an old name at the head, outside generated and excluded files (as the leftovers section counts them):
+  // a rename leaves few, a new field read in its place leaves the old field's own uses.
+  const leftBehind = (name: string) => {
+    try {
+      const counts = sh('git', ['grep', '-I', '-w', '-F', '-c', '-e', name, head, '--']).split('\n').filter(Boolean)
+      return counts.reduce((total, row) => {
+        const at = row.lastIndexOf(':')
+        const path = row.slice(head.length + 1, at)
+        return classifyPath(path, cfg) === 'generated' || isExcluded(path, excluded, cfg) ? total : total + (Number(row.slice(at + 1)) || 0)
+      }, 0)
+    } catch { return 0 } // no match, or a failed search: keep the rename, and the leftovers section says what it found
+  }
+  const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName, leftBehind)
   const changes = changeSignals(mechanical)
   const localFile = (file: string) => {
     const path = join(root, file)

@@ -2164,7 +2164,7 @@ describe('structured reports', () => {
     expect(report).toContain(`Raised again over an earlier [review thread](${thread})`)
     expect(report).toMatch(new RegExp(`## Also noted\n- Already raised in review: Retrying can create a second task\\. · \\[review thread\\]\\(${thread.replace(/[.?/]/g, '\\$&')}\\)`))
     expect(report).toContain('- Not a problem here, per non-findings entry “Unawaited saves in scripts”: The save in the import script is not awaited.')
-    expect(report).toMatch(/Not checked: review comments context: \d+ characters omitted by budget\.limits\.commentsChars \(report, limit\)/)
+    expect(report).toMatch(/Not checked: review comments context: \d+ characters omitted by budget\.limits\.commentsChars \(stopped by a limit\)/)
 
     for (const [bad, message] of [
       [{ settled: [{ what: 'x', nonFinding: 'Unawaited saves' }] }, 'settled[0] nonFinding must be the exact heading of a non-findings entry'],
@@ -3506,7 +3506,7 @@ describe('evidence and budgets, through the bundle', () => {
     })
     const report = artifact(r.id, 'report.md')
     expect(report).toContain('Incomplete: required work was not done (the migration rollback)')
-    expect(report).toContain('Not checked: retry after a lost response (audit, limit); the migration rollback (audit, blocked)')
+    expect(report).toContain('Not checked:\n- retry after a lost response (stopped by a limit)\n- the migration rollback (blocked)')
     step('check', 'review', r.id)
     step('check', 'report', r.id)
 

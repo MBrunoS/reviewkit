@@ -18,6 +18,7 @@ import { scopeFinding, SCOPE_UNKNOWN } from './scope'
 import { runVerificationModels, runVerifyStage, type Host } from './settings'
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { uncheckedOf } from './evidence'
+import { uncheckedNote } from './unchecked-note'
 import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderExplanation, readingFiles, type ReadingEntry, type ReadingFile } from './reading-guide'
 import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, failedChecks, failedText, type ManualCheck } from './manual-checklist'
 import { withRecorded } from './manual'
@@ -139,8 +140,28 @@ export function deepReasons(blockers: number, gaps: number, outputs: string | Pa
   return [
     ...(blockers ? [`${blockers} blocker${blockers === 1 ? '' : 's'}`] : []),
     ...(gaps ? [`${gaps} removed behaviour not fully replaced`] : []),
-    ...NEEDS_DEEP_BY.flatMap(({ stage, who }) => needsDeep(texts[stage]).map((line) => `${who} flagged: ${line}`)),
+    ...sameQuestions(NEEDS_DEEP_BY.flatMap(({ stage, who }) => needsDeep(texts[stage]).map((line) => ({ who, line })))),
   ]
+}
+
+const contentWords = (line: string) => new Set((line.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).map((word) => word.replace(/s$/, '')))
+
+/** Whether two lines ask the same question in different words: they share most of their words, whichever is longer. */
+function sameQuestion(a: string, b: string): boolean {
+  const [x, y] = [contentWords(a), contentWords(b)]
+  const shared = [...x].filter((word) => y.has(word)).length
+  return shared >= 4 && shared / Math.max(x.size, y.size) >= 0.6
+}
+
+/** One reason per question, naming everyone who raised it, in the order the stages ran. */
+function sameQuestions(flagged: { who: string; line: string }[]): string[] {
+  const questions: { who: string[]; line: string }[] = []
+  for (const { who, line } of flagged) {
+    const seen = questions.find((question) => sameQuestion(question.line, line))
+    if (!seen) questions.push({ who: [who], line })
+    else if (!seen.who.includes(who)) seen.who.push(who)
+  }
+  return questions.map(({ who, line }) => `${who.length > 1 ? `${who.slice(0, -1).join(', ')} and ${who.at(-1)}` : who[0]} flagged: ${line}`)
 }
 
 /** The "Deep suggested" header line, or null when nothing calls for Deep. */
@@ -163,6 +184,11 @@ function readProse(ws: string): Prose {
   for (const field of ['summary', 'header', 'notes', 'usage', 'trivial'] as const) {
     const text = prose[field]
     if (text === undefined) continue
+    // An optional field left empty says nothing: read it as left out, not as a mistake.
+    if (typeof text === 'string' && !text.trim() && (field === 'header' || field === 'notes' || field === 'usage')) {
+      delete prose[field]
+      continue
+    }
     if (typeof text !== 'string' || !text.trim()) throw new Error(`report-prose.json: ${field} must be non-empty text`)
     if (generatedHeading.test(text) || text.split(/\r?\n/).some((line) => FAST_APPROVAL_HEADING.test(line.trim()))) throw new Error(`report-prose.json: ${field} contains a generated report heading or verdict`)
   }
@@ -634,7 +660,7 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
     inlineNote(stages),
     budgetNote(db, run),
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain(item.what)).join('; ')})` : '',
-    unchecked.length ? `Not checked: ${unchecked.map((item) => `${plain(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
+    uncheckedNote(unchecked, plain),
     hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted`
       : notRun ? `Independent verification: not run (${plain(notRun)})` : '',
     hasExclusions ? `Excluded from verification: ${[

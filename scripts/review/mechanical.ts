@@ -227,7 +227,9 @@ function declared(name: string, lines: { path: string; text: string }[]): boolea
  * name the base already had (`max → min`) points uses at another thing, so
  * it is not a rename.
  */
-export function mechanicalChanges(diff: string, paths: string[], isNew: (name: string) => boolean = () => true): MechanicalChanges {
+export function mechanicalChanges(
+  diff: string, paths: string[], isNew: (name: string) => boolean = () => true, leftBehind: (name: string) => number = () => 0,
+): MechanicalChanges {
   const entries: Entry[] = filesOf(diff).map((file) => ({
     paths: [...new Set([file.from, file.to].filter((p): p is string => p !== null))],
     head: file.to ?? file.from ?? '',
@@ -259,6 +261,11 @@ export function mechanicalChanges(diff: string, paths: string[], isNew: (name: s
     if (!checked.has(name)) checked.set(name, isNew(name))
     return checked.get(name)!
   }
+  const left = new Map<string, number>()
+  const stillUsed = (name: string) => {
+    if (!left.has(name)) left.set(name, leftBehind(name))
+    return left.get(name)!
+  }
   let components: { hunks: typeof hunks; names: Set<string> }[]
   for (;;) {
     // Union the renames that share a mechanical hunk: `fooBar → fooBaz` and `FooBar → FooBaz` are one rename.
@@ -288,7 +295,11 @@ export function mechanicalChanges(diff: string, paths: string[], isNew: (name: s
     // A rename's new name is new, and the group's own removed lines declare its old one.
     const stale = components.flatMap((group) => {
       const lines = group.hunks.flatMap(({ entry, hunk }) => hunk.removed.map((text) => ({ path: entry.head, text })))
-      return [...group.names].filter((name) => !fresh(map.get(name)!) || !declared(name, lines))
+      // Far more uses of the old name survive at the head than the group replaced: a new field or setting read in its
+      // place at some uses (`oldFlag → newFlag` where `oldFlag` is still live), not a rename. A few missed uses
+      // stay a rename, and the leftovers section lists them.
+      const replaced = (name: string) => lines.reduce((n, { text }) => n + identifiersOf(text).filter((word) => word === name).length, 0)
+      return [...group.names].filter((name) => !fresh(map.get(name)!) || !declared(name, lines) || stillUsed(name) > 2 * replaced(name))
     })
     if (!stale.length) break
     for (const name of stale) map.delete(name)
