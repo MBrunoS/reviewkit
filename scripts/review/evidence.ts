@@ -127,7 +127,7 @@ export function parseEvidence(input: unknown): EvidenceInput {
   if (typeof stage !== 'string' || !isStage(stage)) throw new Error('stage must name the stage recording this evidence')
   const allow = (fields: string[]) => {
     const extra = Object.keys(rest).find((key) => !fields.includes(key))
-    if (extra) throw new Error(`unknown ${String(kind)} evidence field: ${extra}`)
+    if (extra) throw new Error(`unknown ${String(kind)} evidence field: ${extra}; a ${String(kind)} item takes only kind, stage, ${fields.join(', ')}`)
   }
   const supports = rest.supports === undefined ? {} : { supports: text(rest.supports, 'supports') }
   switch (kind) {

@@ -40,7 +40,7 @@ export function manualCheckProblems(value: unknown): string[] {
     if (!steps(item.steps)) problems.push(`${prefix}.steps must list exact actions`)
     const broken = item.breakCondition
     if (item.result !== undefined && (!record(item.result) || !['pending', 'pass', 'fail', 'skip'].includes(String(item.result.status)) ||
-        typeof item.result.notes !== 'string' || (item.result.checkedBy !== undefined && !text(item.result.checkedBy)))) problems.push(`${prefix}.result needs status and notes`)
+        typeof item.result.notes !== 'string' || (item.result.checkedBy !== undefined && !text(item.result.checkedBy)))) problems.push(`${prefix}.result is optional (leave it out for a check nobody has run); when given it is {"status":"pending|pass|fail|skip","notes":"…"}`)
     if (!record(broken) || ('notApplicable' in broken ? !text(broken.notApplicable) : !steps(broken.steps) || !text(broken.expected))) {
       problems.push(`${prefix}.breakCondition needs steps and expected, or a concrete notApplicable reason`)
     }
@@ -55,7 +55,7 @@ export function checklistMarkdown(title: string, checks: ManualCheck[]): string 
   if (problems.length) throw new Error(problems.join('\n'))
   return [
     `# Manual testing: ${plain(title)}`,
-    'Preparation: use your own dev setup unless the hand-off below records a prepared environment. No app has been started by this checklist.',
+    'Preparation: use your own dev setup, unless a prepared environment is recorded at the end of this file. This checklist started no app.',
     'Record pass, fail or skip in Result and observations in Notes. Chat results take precedence. Staging checks run only after deployment with the reviewer’s authorization.',
     ...checks.map((check) => [
       `## ${check.id}: ${plain(check.title)} [${check.risk}, ${check.kind}]`,

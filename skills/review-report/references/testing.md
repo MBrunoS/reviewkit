@@ -9,9 +9,9 @@ Read `"<cli>" status R --json`, then plan.md, execute.md (when execute ran) and 
   - `id`: C1, C2, … in your order. Don't reuse the plan's IDs.
   - `title` and `scenario`: one line each. The scenario is Given/When/Then, in words.
   - `probe`: `confirmed`, `defect` or `inconclusive`, as execute.md judged the case; `notProbed` when execute didn't probe it.
-  - `evidence`: required unless `notProbed`. Say what the probe showed: request, status and the relevant result. For `inconclusive`, say what stopped it.
+  - `evidence`: required unless `notProbed`. Say what the probe showed: request, status and the relevant result. For `inconclusive`, say what stopped it. A `notProbed` case needs a `manualCheck`, or evidence saying why nobody tested it (for example that it needs the worker, which the run had no way to start).
   - `manualCheck`: the M-number of the check that covers a case a person has to try.
-- `manualChecks` (required whenever a person still needs to check something): the same objects the code-review report writes, with starting state, steps, expected result and broken condition. Write one for each case a probe couldn't settle that a person can: UI, device, staging, or an inconclusive probe. No accepted hand-off is needed: describe the tester's own setup.
+- `manualChecks` (required whenever a person still needs to check something): the same objects the code-review report writes, with starting state, steps, expected result and broken condition. Write one for each case a probe couldn't settle that a person can: UI, device, staging, or an inconclusive probe. No accepted hand-off is needed: describe the tester's own setup. Leave out `result`: it is for a check a person has already run, and a check without it is pending.
 - `header`, `notes` (optional): extra lines, or Markdown sections such as `## Verified`. No verdict, no "nothing blocks", and none of the generated headings (Failed, What it should do, Cases, Check by hand, Coverage).
 
 The report must stand alone after trim: no stage file names, plan IDs, probe paths, temporary URLs or passwords. Describe cases in words.

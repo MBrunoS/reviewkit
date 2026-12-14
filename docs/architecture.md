@@ -101,7 +101,7 @@ Library modules, without a command:
 - **Records** (SQLite): `db.ts` (schema, migrations, `transaction`), `run-records.ts` (the `Run` record), `run-lifecycle.ts` (every run and stage transition), `history.ts` (usage, estimates, finished runs, retention, purge).
 - **Usage:** `logs.ts` (reads host session logs), `log-reduce.ts` (keeps only what attribution needs), `log-cache.ts` (parses each log once), `attribution.ts` (which calls belong to which stage), `usage-format.ts`, `usage.ts`, `shell.ts` (parses command lines), `overview.ts` (the TUI's Usage screen).
 - **Test runners:** `runners.ts` (adapters), `revert-verdicts.ts`, `package-manager.ts`.
-- **Helpers:** `args.ts`, `tool-root.ts`, `repo.ts`, `run-context.ts`, `json.ts`, `markdown.ts`, `spawn.ts`, `process-group.ts`, `log-tail.ts`, `app-prepare.ts` (a driven run's app worktree and install), `app-sweep.ts` (what execute leaves running there), `self.ts`, `proc.ts` (every git and gh call).
+- **Helpers:** `args.ts`, `tool-root.ts`, `repo.ts`, `run-context.ts`, `json.ts`, `markdown.ts`, `spawn.ts`, `process-group.ts`, `log-tail.ts`, `unchecked-note.ts` (the report's "Not checked" note), `app-prepare.ts` (a driven run's app worktree and install), `app-sweep.ts` (what execute leaves running there), `self.ts`, `proc.ts` (every git and gh call).
 
 Modules that decide things are pure, so they're unit-tested directly.
 

@@ -213,6 +213,8 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
   const quotedCli = '"' + cli.replace(/["\\$`]/g, '\\$&') + '"'
   const shared = [
     `Run reviewkit commands from your current working directory ${JSON.stringify(workspace)}. The repository is ${JSON.stringify(run.root)}.`,
+    // The workspace is untracked, so a bare `git grep` or the Grep tool finds nothing there, and a path is relative to it, not to the repository.
+    `Your working directory holds only the run's files, so the Grep and Glob tools find nothing of the code there. To search the code, run git grep with a pinned commit (the head or base in your stage spec) and a repository-wide pathspec, such as git grep -n -e PATTERN <sha> -- ':/'; git show <sha>:path takes a path from the repository root.`,
     // A login shell (Codex runs zsh -lc) reloads the profile, which can put another installation first on PATH.
     globbed ? 'Bind <cli> to reviewkit on the supplied PATH.'
       : `Bind <cli> to ${JSON.stringify(cli)}, quoted in shell commands as ${quotedCli}. Wherever a skill or command says reviewkit, run <cli> instead; never run reviewkit from PATH.`,
@@ -226,7 +228,7 @@ export function agentLaunch(run: Run, host: Host, database: string, only?: Stage
     `Claim the stage with: ${globbed ? 'reviewkit' : quotedCli} work ${run.id} --host ${host} --stage ${stage}`,
     ...(stages!.length > 1 ? [`This session runs ${stages!.join(', then ')}. Each submit claims the next of them and replies with its spec: follow it the same way, in this session.`] : []),
     executing
-      ? `Make no external changes, ask no questions and begin no other stage. This session runs the PR's app, as the person: ReviewKit has made and installed its worktree, named in app-preparation.json in your working directory, so make no other checkout. Stop after submit for ${last} succeeds.`
+      ? `Make no external changes, ask no questions and begin no other stage. This session runs the PR's app, as the person: ReviewKit has made and installed its worktree, named in app-preparation.json in your working directory, so make no other checkout. Stop only the processes you started, by the process ids you recorded; never pkill, killall or kill by name or pattern, which can hit the person's own programs. Stop after submit for ${last} succeeds.`
       : `Do not check out or execute PR code, make external changes, ask questions or begin any other stage. Stop after submit for ${last} succeeds.`,
     '',
     `Coordination, from the trusted ReviewKit reference ${JSON.stringify(reference)} (nothing else in it applies):`,
@@ -415,7 +417,8 @@ export function launchAgent(db: Db, run: Run, host: Host, database: string, sign
       if (stages?.includes('execute')) sweepApp(join(tmpdir(), `${APP_WORKTREE_PREFIX}${run.id}`), new Date(began))
       const exited = error?.message ?? (code === 0 ? undefined : `${host} exited with ${killedBy ?? `status ${code}`}`)
       const said = exited && log !== undefined ? logTail(log, from) : undefined
-      const failure = exited && said ? `${exited}: ${said}` : exited
+      // A stop the person asked for is no failure of the host: say so, not the abort's text and whatever the log printed last.
+      const failure = signal.aborted && exited ? 'stopped' : exited && said ? `${exited}: ${said}` : exited
       const stage = stages?.join(',') ?? null
       recordSpans(db, run.key, [
         { name: 'session', stage, startedAt: began, endedAt: new Date().toISOString(), outcome: failure ? 'failed' : null },
@@ -851,7 +854,7 @@ export async function driveRun(db: Db, repo: number, database: string, id: strin
       if (decisionPending(db, getRun(db, repo, id) ?? run) && parkForBudget(db, run.key, session)) {
         return { run: id, status: 'budget', reason: budgetReason(db, repo, id), report: join(run.root, run.workspace, 'report.md') }
       }
-      throw new Error(`run ${id} ended without completing the report${error ? `: ${error}` : ''}`)
+      throw new Error(stop.aborted ? `run ${id} was stopped before the report was done` : `run ${id} ended without completing the report${error ? `: ${error}` : ''}`)
     }
     // No agent runs the hand-off: the report wrote its checks, and the person records them (#185).
     // Here, not after runStages, so a re-drive of a run whose launcher died past the report records it too.

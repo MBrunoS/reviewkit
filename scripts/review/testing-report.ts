@@ -14,6 +14,7 @@ import { citationsOf, copiedTextProblem, GITHUB_ORIGIN } from './check-report'
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
 import { isStoredLevel } from './depth'
 import { uncheckedOf } from './evidence'
+import { uncheckedNote } from './unchecked-note'
 import { findingsOf } from './findings'
 import { escapeInline } from './markdown'
 import { manualCheckProblems, pendingChecks, type ManualCheck } from './manual-checklist'
@@ -36,7 +37,7 @@ export interface TestingCase {
   /** Given/When/Then, in words. */
   scenario: string
   probe: ProbeResult
-  /** What the probe showed: required unless the case was not probed. */
+  /** What the probe showed: required unless the case was not probed, then the reason it wasn't, unless a manual check covers it (the report guide asks for one or the other). */
   evidence?: string
   /** The manual check (M-number) that covers the case, when a person checks it. */
   manualCheck?: string
@@ -257,7 +258,7 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
     inlineNote(stages),
     budgetNote(db, run),
     unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => reportText(item.what)).join('; ')})` : '',
-    unchecked.length ? `Not checked: ${unchecked.map((item) => `${reportText(item.what)} (${item.stage}, ${item.reason})`).join('; ')}` : '',
+    uncheckedNote(unchecked, reportText),
   ].filter(Boolean)
   const { checks, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title}`, (list) => withRecorded(db, run, list))
   Object.assign(review, {
