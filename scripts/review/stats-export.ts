@@ -247,7 +247,7 @@ export interface StatsExport {
   repositories: string[]
   runs: StatsRun[]
   /**
-   * Filed, dismissed and resolved per rule and per model (finding-lifecycle.md).
+   * Filed, dismissed and resolved per rule and per model (docs/the-report.md).
    * Each row's `dismissedByKind` splits `dismissed` by kind; added after
    * version 1 shipped, so older documents may lack it.
    */
@@ -259,7 +259,7 @@ export interface StatsExport {
   stageYield?: StageYield
   /**
    * Entries to suggest for the project's non-findings list: the same point
-   * dismissed as contradicted or decided on two or more PRs (finding-lifecycle.md).
+   * dismissed as contradicted or decided on two or more PRs (docs/the-report.md).
    * Added after version 1 shipped, so older documents may lack it.
    */
   nonFindingSuggestions?: NonFindingSuggestion[]
