@@ -14,7 +14,7 @@ A running stage records items with `reviewkit evidence add <run> --json` (one it
 | `source` | A line range at the run's head, base or merge base; the CLI reads the excerpt and keeps the blob hash | The file is unchanged at that revision, even across runs |
 | `command` | Command, exit code, short output, environment, directory, and hashes of the files it depends on | Same run, inputs unchanged in that directory, and an environment the reader confirms with `--environment`; otherwise `unconfirmed` |
 | `revert-check` | One pass (`head` or `reverted`) from `revert-check.json`, with the inputs it pinned | Same run, inputs matching what the pass pinned, confirmed environment. Stored as a `command` item |
-| `unchecked` | Work a limit, the budget, a blocker or a headless run stopped, and whether it was required | Open until `evidence resolve` closes it with newer valid evidence. The report shows open items |
+| `unchecked` | Work a limit, the budget or a blocker stopped, and whether it was required | Open until `evidence resolve` closes it with newer valid evidence. The report shows open items |
 
 Rules the CLI enforces:
 
@@ -46,21 +46,15 @@ A run fixes its limits at start and keeps them in its config snapshot, so `revie
 - **What it can't promise:** a running stage can overshoot; there is no hard cap. If usage can't be measured, the state is `unmeasured` and the review continues.
 - **What stops:** only optional investigation, nearby and execute, each recorded as `unchecked` with reason `budget`. Plan, explain, audit and the report always run, and proven findings always reach the report.
 
-When the budget is spent and optional work remains:
-
-| Mode | What happens |
-| --- | --- |
-| Interactive | The run waits for a person: `reviewkit budget <run> --continue <tokens>` or `reviewkit budget <run> --finish` (the TUI's Stages shows both). A new budget asks again only when it too is spent |
-| Run by ReviewKit (`run drive`, the TUI) | The launcher stops and leaves the run waiting for your decision. In the TUI, `R` asks: `c` raises the budget by another budget's worth, `f` stops optional work; either runs it on. Or answer with `reviewkit budget` and run `reviewkit run drive <run>` again |
-| Headless (older ReviewKit only) | `budget.headless` applies and the run never waits: `skip-optional` skips nearby and execute, `continue` keeps going and records the overrun |
+When the budget is spent and optional work remains, the launcher stops and leaves the run waiting for your decision. In the TUI, `R` asks: `c` raises the budget by another budget's worth, `f` stops optional work; either runs it on. Or answer with `reviewkit budget` and run `reviewkit run drive <run>` again.
 
 `reviewkit budget <run>` shows the status. `--finish` also stops optional work before the budget is spent.
 
-A headless Claude review at Standard runs at `--effort medium` for that session only, and every headless Claude review runs without the advisor tool.
+A Claude review at Standard runs at `--effort medium`, and every Claude review runs without the advisor tool.
 
 ## What the report says
 
-The header gains up to three lines: **Review budget** (used against budget, and what happened), **Incomplete** (required work not done) and **Not checked** (everything unchecked, one line each, with why in words; `review.json` keeps the stage and the reason code). `review.json` carries the same in `coverage`; `coverage.complete` is false when required work went unchecked, and a headless run's `--json` output returns `"complete": false`.
+The header gains up to three lines: **Review budget** (used against budget, and what happened), **Incomplete** (required work not done) and **Not checked** (everything unchecked, one line each, with why in words; `review.json` keeps the stage and the reason code). `review.json` carries the same in `coverage`; `coverage.complete` is false when required work went unchecked, and `run drive --json` returns `"complete": false`.
 
 ## Measuring a change
 

@@ -8,13 +8,13 @@ ReviewKit is **instructions plus scripts**:
 - **Skills** (Markdown) tell an agent how to run each stage.
 - **Scripts** (TypeScript), called through one command, do everything that must be exact: diffs, path classification, the revert check, report validation, cleanup.
 
-It is not a service, a CI check or a bot. It runs in your own Claude Code or Codex session with your `gh` login, and nothing leaves your machine without your yes.
+It is not a service, a CI check or a bot. It runs your own Claude Code or Codex with your `gh` login, and nothing leaves your machine without your yes.
 
 ## The pieces
 
 | Path | What it is |
 | --- | --- |
-| `skills/review-pr/headless.md` | What the headless launcher's sessions follow: the `work`/`submit` loop (Deep) or one stage per session (Lite, Standard) |
+| `skills/review-pr/headless.md` | What the launcher's sessions follow: the `work`/`submit` loop (Deep) or one stage per session (Lite, Standard) |
 | `skills/review-report/` | Report consolidation. Closeout has no skill: `run finish` and delivery do it |
 | `skills/review-pr/categories.md` | Finding categories, the evidence bar, comment format. Read by every stage that writes findings |
 | `skills/review-pr/finding-examples.md` | Worked examples and caps, read only by the report and Lite |
@@ -24,7 +24,7 @@ It is not a service, a CI check or a bot. It runs in your own Claude Code or Cod
 | `skills/*/agents/openai.yaml` | Makes each skill invocable in Codex |
 | `scripts/review/stage-spec.ts` | Stage specs: output contracts and model routing per host |
 | `scripts/review/profiles.ts` | One run profile per purpose and level: stages, skills, inputs, limits, instructions, history rules and report profile (`report.ts` for code reviews, `testing-report.ts` for QA). Every other module asks it instead of checking purpose or level ([Run profiles](#run-profiles)) |
-| `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` | Host manifests and marketplace catalogs |
+| `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` | Plugin manifests and marketplace catalogs (they ship the `reviewkit` skill) |
 | `hooks/` | Quiet SessionStart setup |
 | `bin/reviewkit` | The command every skill runs: plain `node` on the bundle |
 | `dist/reviewkit.mjs` | The scripts bundled by `pnpm build`. Committed, so a review needs no `node_modules` |
@@ -46,8 +46,8 @@ Skills call `reviewkit` by name, not by path: the coordinator puts its installat
 | `reviewkit run cancel <run>` | `run-start.ts` | Cancels a run, keeping its work |
 | `reviewkit run drive <run> [--host claude\|codex] [--confirm] [--take-over] [--json]` | `headless.ts`, `run-lifecycle.ts` | Runs a set-up review to its report with the person's own Claude Code or Codex, through the headless launcher's sessions. The run stays interactive. Standard runs execute after the launcher installs the PR's app worktree (once the repository allowed PR code); Deep skips it. Once the report is done it records the hand-off begun and done under its own claim, with no agent, then prints `closeout`'s "Waiting for you" line for checks left (`waiting` with `--json`). Agent output goes to `agent.log`. `--confirm` confirms a waiting estimate; `--take-over` takes a run someone is partway through. At a spent budget with optional work left it stops and leaves the run waiting for `reviewkit budget`'s answer (`waiting_for = 'budget'`), then runs it on. Refused in CI without an API key |
 | `reviewkit run handoff <run> [--stop] [--host claude\|codex] [--json]` | `handoff-drive.ts`, `handoff-state.ts`, `handoff-prompt.ts` | Gets the app of a delivered review running with test data for manual testing (the TUI's `H`): the launcher prepares the app worktree, an unguarded session starts the app detached, creates logins, seeds each check and appends "Prepared environment" to `checklist.md`. No stage and no change to the report. The app stays up until `--stop` (or `reviewkit cleanup`). Writes `handoff.json` in the workspace |
-| `reviewkit run finish <run>` | `run-finish.ts`, `finish-refusal.ts` | Finishes a delivered review or headless draft that's ready, with what it left undone. Renders `report --final`, records usage and finding statuses. Never posts or files |
-| `reviewkit work <run> --host claude\|codex [--stage <stage>]` | `work.ts` | Claims a ready stage and returns its spec and evidence ledger, or says why nothing can begin ([Coarse operations](#coarse-operations-work-and-submit)) |
+| `reviewkit run finish <run>` | `run-finish.ts`, `finish-refusal.ts` | Finishes a delivered review that's ready, with what it left undone. Renders `report --final`, records usage and finding statuses. Never posts or files |
+| `reviewkit work <run> --host claude\|codex [--stage <stage>]` | `work.ts` | Claims a ready stage and returns its spec and evidence ledger, or says why nothing can begin ([Coarse operations](#work-and-submit)) |
 | `reviewkit submit <run> <stage> --attempt <id> [--model <id>] (--host claude\|codex \| --no-claim)` | `work.ts`, `settle.ts` | Checks a claimed stage's output, completes it, then claims the next stage. After the report, settles the delivery |
 | `reviewkit next <run> [--json]` | `stage.ts` | The stages that can begin now, or `done`. Also the budget checkpoint |
 | `reviewkit stage begin\|done\|fail <run> <stage>`, `stage skip <run> <stage>… --reason <why>` | `stage.ts` | Moves a run through its stages, refusing steps out of order. `done` and `fail` take `--attempt <id>` |
@@ -120,7 +120,7 @@ Each review is a **run**, recorded in a database. Its id is `<N>-<seq>`, such as
 
 - **Targets** (`target.ts`): a PR (`pr-<N>`), a commit (`commit-<sha12>`), a range (`range-<base12>-<head12>`) or uncommitted work. The key names the folder `.review/<key>/` and the ref `refs/review/<key>`.
 - **One active run per target, base and head**, enforced by a unique index. `--replace` replaces the run for the same comparison; `--replace-run R` names one. `reviewkit run cancel R` abandons a run but keeps its findings and usage.
-- **Ownership.** Only the launcher (`run drive`) owns a run. It holds a lease and passes its id to its agents as `REVIEWKIT_SESSION`; every lifecycle step checks it, so a stale worker can't settle a resumed run. `reviewkit run drive R` resumes an interrupted one. Interactive runs belong to no session.
+- **Ownership.** The launcher (`run drive`) owns a run. It holds a lease and passes its id to its agents as `REVIEWKIT_SESSION`; every lifecycle step checks it, so a stale worker can't settle a resumed run. `reviewkit run drive R` resumes an interrupted one.
 - **Stages.** Each run has eight stages (`STAGES` in `runs.ts`), each `pending`, `running`, `done`, `failed` or `skipped`. What each needs first (`PREREQUISITES`):
 
   | Stage | Needs done or skipped first |
@@ -142,7 +142,7 @@ Each review is a **run**, recorded in a database. Its id is `<N>-<seq>`, such as
 Closeout (`finish`) is no session's stage. Delivery, `reviewkit run finish`, the TUI's `F` and the sweep close runs out, all through `finishRun` in `run-finish.ts`.
 
 - **On delivery.** When `submit` leaves only closeout, the run is finished at once: final report, usage, finding statuses. Anything left undone (a hand-off) is named in the reason. Only a final report that won't render leaves the run waiting for the reviewer.
-- **The sweep.** Every start and a plain `reviewkit cleanup` run `sweepRuns`. A run waiting or idle for `retention.unfinishedDays` (default 7), or whose PR closed or moved on, is settled: a delivered review or headless draft is finished with what it left undone; anything else is abandoned as `stale`. `cleanup --dry-run` and `doctor` list what it would do.
+- **The sweep.** Every start and a plain `reviewkit cleanup` run `sweepRuns`. A run waiting or idle for `retention.unfinishedDays` (default 7), or whose PR closed or moved on, is settled: a delivered review is finished with what it left undone; anything else is abandoned as `stale`. `cleanup --dry-run` and `doctor` list what it would do.
 - **Later tasks don't hold a run open.** Pending manual checks, unfiled issue drafts and a requested post are tasks, done with `reviewkit manual`, `issue` and `post` on a delivered or finished run. `closeout <run>` lists them. A draft or post can be declined.
 - **Driven runs.** `run drive` records the hand-off done itself after the report, on every path to letting go of the run (a re-drive past the report too), so delivery settles it as any other. At Standard it also runs execute (and QA, at Standard): after the audit, the launcher makes the app worktree and installs into it with install scripts on (`app-prepare.ts`), then starts execute's session, which follows the project's notes to start the app and probe it. That session has no host sandbox and keeps no Bash guard. When it ends, the launcher stops its process group and whatever else runs in the app worktree (`app-sweep.ts`). Deep skips execute in v1 ([#185](https://github.com/MBrunoS/reviewkit/issues/185)).
 
@@ -275,22 +275,13 @@ reviewkit cleanup --purge --history   # also remove this repository's finished r
 
 `cleanup --purge` affects only the current repository's records, plus the shared log cache. A review running elsewhere breaks if you purge.
 
-## Plugin dispatch contract
+## Stage specs
 
-`reviewkit stage spec <run> <stage> --host claude|codex --json` returns version 1 of a stage's spec: run, base and head, absolute workspace and CLI paths, execution mode, model and effort, limits and token budget, evidence ledger commands, skill path, inputs and output contract. It reads settings on every request and changes no state.
+`reviewkit stage spec <run> <stage> --host claude|codex --json` returns version 1 of a stage's spec: run, base and head, absolute workspace and CLI paths, execution mode, model and effort, limits and token budget, evidence ledger commands, skill path, inputs and output contract. It reads settings on every request and changes no state. `next` and `work` use the dependency graph in `runs.ts`; nothing else duplicates it. GitHub writes always need explicit, text-specific confirmation.
 
-`next` and `work` use the dependency graph in `runs.ts`; a plugin never duplicates it. The coordinator owns the lifecycle (`work`, `submit`, `stage begin/done/fail`); workers never call it. The coordinator starts subagent workers before inline work, and waits on completion events, not polling. A host that can't run a worker on the requested model runs the stage inline and says so. GitHub writes always need explicit, text-specific confirmation.
+### Work and submit
 
-Packaging references: [Claude Code plugin reference](https://code.claude.com/docs/en/plugins-reference), [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins).
-
-### Coarse operations: work and submit
-
-The coordinator drives a review with two calls per stage. The fine-grained commands (`next`, `stage spec`, `stage begin`, `evidence list`, `stage done`) remain for manual use.
-
-| Owner | What it does |
-| --- | --- |
-| Host agent | Starts each call, dispatches workers, does the analysis, talks to the reviewer, approves external actions |
-| CLI, inside a call | State transitions, ownership checks, the budget checkpoint, stage order, the spec, the evidence ledger, output checks, persistence |
+A stage's session drives it with two calls: `work` and `submit`. The CLI does the state transitions, ownership checks, the budget checkpoint, stage order, the spec, the evidence ledger, output checks and persistence; the agent does the analysis. The fine-grained commands (`next`, `stage spec`, `stage begin`, `evidence list`, `stage done`) remain for manual use.
 
 - **`work R --host H [--stage S]`** checks ownership and the budget, then claims a pending stage (preferring subagent stages, so workers start first) and returns one line of JSON: the attempt, the `submit` command, other ready and running stages, and the spec with its evidence ledger. A failed stage is claimed only when named. When nothing is claimed, `status` says why: `running`, `held`, `waiting`, `blocked`, `decision`, `done`, `preparing`, `finished`, `abandoned` or `interrupted`.
 - **`submit R S --attempt A`** checks ownership and the attempt, then the output (and for the report, the review checks), and completes the stage only under attempt A. A failed check leaves it running. Then it claims the next stage unless `--no-claim`. A repeated submit is answered as a repeat, with the same claim, so a lost reply leaves no orphaned stage.

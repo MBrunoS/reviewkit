@@ -65,7 +65,3 @@ Test files are `*.test.*`, `*.spec.*` and each runner's own conventions. The rep
 ## Database tests
 
 Tests that skip without a database come back `not-run`. `reviewkit revert-check --database-url <url>` runs them against a local database you name. It refuses a non-local host and the URL in the repository's `.env`. When the PR changes the schema, database results are marked inconclusive, since both passes share one database.
-
-## Tests
-
-`tests/unit/review/runners.test.ts` covers runner detection and result parsing. `tests/unit/review/revert-check.test.ts` runs the whole check on throwaway repositories; jest, vitest, mocha and JUnit cases need `REVIEWKIT_E2E_INSTALL=1`.

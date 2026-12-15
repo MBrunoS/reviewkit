@@ -23,14 +23,7 @@ Every installation shares `~/.config/reviewkit/settings.json` (or `$REVIEWKIT_CO
 
 ### The plugins (optional)
 
-The Claude Code and Codex plugins give your agent the `reviewkit` skill without a terminal install, for discussing reviews only. Reviews still start in the terminal UI, which needs the install above.
-
-```text
-/plugin marketplace add MBrunoS/reviewkit
-/plugin install reviewkit@reviewkit
-```
-
-In Codex, run `codex plugin marketplace add MBrunoS/reviewkit`, then install ReviewKit from the desktop app's Plugins directory. For local development, open a clone of this repository as a trusted project: `.agents/plugins/marketplace.json` points at it, and the app finds it after a restart.
+The Claude Code and Codex plugins ship the `reviewkit` skill, for discussing reviews only; reviews still start in the terminal UI, which needs the install above. In Claude Code: `/plugin marketplace add MBrunoS/reviewkit`, then `/plugin install reviewkit@reviewkit`. In Codex: `codex plugin marketplace add MBrunoS/reviewkit`, then install it from the Plugins directory.
 
 ## Review a PR
 
@@ -41,7 +34,9 @@ reviewkit run start <N>         # set the review up
 reviewkit run drive <run>       # run it with your own Claude Code or Codex
 ```
 
-A review takes a few minutes, runs no PR code except the [revert check](revert-check.md) (asked once per repository), and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md`. `.review/` is added to `.git/info/exclude`, so `git status` stays clean.
+A review takes a few minutes and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md`. `.review/` is added to `.git/info/exclude`, so `git status` stays clean.
+
+A review **runs the PR's code**: its revert check installs the dependencies and runs the changed tests, and Standard and QA also start its app. The first review in a repository asks once. Do this only for PRs you'd check out and test yourself ([Safety](running-the-app.md#safety)).
 
 Then:
 
@@ -99,29 +94,17 @@ It also offers [ReviewKit's PR template](pr-template.md) if the repository has n
 
 ## Update
 
-`reviewkit doctor` and the terminal UI's Home say when a newer release is out (they ask GitHub at most once a day). Then:
+`reviewkit doctor` and the terminal UI's Home say when a newer release is out (checked at most once a day). Then run:
 
 ```bash
 reviewkit update
 ```
 
-It moves `~/.reviewkit` to the newest release and re-runs the installer with your last answers. It waits while a review is running, so no review switches versions halfway. `reviewkit update --check` only says whether there is a newer release.
-
-Running the install line again does the same:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash
-```
-
-Either way, links and copied skills match the new version, and your settings are kept. To install a particular release, set `REVIEWKIT_REF` (for example `REVIEWKIT_REF=v0.3.0`) before `bash`.
-
-If you installed from a clone of your own (the old `git clone … ~/reviewkit` instructions), either keep it and run `git pull` then `./install.sh --yes` there, or run the install line once: it moves your links to `~/.reviewkit`, and you can delete the old clone.
-
-Update the plugins through their host and start a new session.
+It moves `~/.reviewkit` to the newest release and re-runs the installer with your last answers, waiting while a review is running. `reviewkit update --check` only says whether there is a newer release. Running the install line again does the same. Your settings are kept. To pin a release, set `REVIEWKIT_REF` (for example `REVIEWKIT_REF=v0.3.0`) before `bash`. Update the plugins through their host.
 
 ## Uninstall
 
-Remove the plugin through its host. For a manual installation:
+Remove the plugins through their host. Then:
 
 ```bash
 ~/.reviewkit/install.sh --uninstall

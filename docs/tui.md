@@ -8,7 +8,7 @@ reviewkit ui 42       # PR 42's review: the stages of a run still going, else it
 reviewkit ui 42-3     # PR 42's review with run 42-3 selected
 ```
 
-Plain `reviewkit` in a terminal inside a repository opens it too. Without a terminal, outside a repository, with `TERM=dumb` or with `CI` set, plain `reviewkit` prints the help instead. Hooks and headless runs never see the TUI.
+Plain `reviewkit` in a terminal inside a repository opens it too. Without a terminal, outside a repository, with `TERM=dumb` or with `CI` set, plain `reviewkit` prints the help instead. Hooks and `run drive` never see the TUI.
 
 ## Screens and keys
 
@@ -111,11 +111,11 @@ When a run you watched on Stages finishes, the review opens its report on the fi
 
 Shows what `reviewkit status <run>` would, live:
 
-- each stage's state (pending, running, done, skipped with reason, failed) and time. In a run ReviewKit runs, the launcher records the hand-off done, with no agent, at the moment the report ended: its manual checks wait on the report's Manual checks tab;
+- each stage's state (pending, running, done, skipped with reason, failed) and time. The hand-off is recorded done with no agent when the report ends: its manual checks wait on the report's Manual checks tab;
 - where the run is, with setup and script time ([Where the time goes](review-comparison.md#where-the-time-goes));
 - input tokens from the host logs against the run's soft budget ([Budgets](budgets.md));
 - the [revert check](revert-check.md);
-- a budget checkpoint when one is due. A run ReviewKit runs stops there and `R` answers it; any other shows the commands: `reviewkit budget <run> --continue <tokens>` or `--finish`. A headless run from an older ReviewKit follows its `budget.headless` setting instead.
+- a budget checkpoint when one is due: the run stops there and `R` answers it (or `reviewkit budget <run> --continue <tokens>` / `--finish`).
 
 Select a stage for its details: model, attempts, tokens, why it was skipped or failed. A run nothing is running says so; `R` runs it. If no stage has run for two hours, a line suggests `F` or `x`.
 
@@ -154,9 +154,8 @@ On Runs these act on the selected run; elsewhere on the review's run still going
 | Key | Does | Same as |
 |---|---|---|
 | `x` | Cancel a run that is going, preparing or interrupted. Its work is kept | `reviewkit run cancel <run>` |
-| `F` | Finish a delivered run or headless draft whose report is done. Open manual checks, issue drafts and a requested post stay as tasks | `reviewkit run finish <run>` |
-| `R` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, one awaiting estimate confirmation, or one stopped at its budget checkpoint, which `c` (raise the budget by another budget's worth) or `f` (stop optional work) answers. Not for headless drafts from an older ReviewKit (cancel those) or QA runs | `reviewkit budget <run> --continue <tokens>\|--finish`, then `reviewkit run drive <run> [--confirm]` |
-
+| `F` | Finish a delivered run whose report is done. Open manual checks, issue drafts and a requested post stay as tasks | `reviewkit run finish <run>` |
+| `R` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, or one stopped at its budget checkpoint, which `c` (raise the budget by another budget's worth) or `f` (stop optional work) answers | `reviewkit budget <run> --continue <tokens>\|--finish`, then `reviewkit run drive <run>` |
 | `H` | Prepare to test: get the app running with test data for a delivered review, and show how to reach each manual check on Hand-off (or Manual checks). Pressed again while the app is up, it stops it | `reviewkit run handoff <run> [--stop]` |
 
 `R` and `H` run outside the TUI, like the wizard, so they go on if you quit. A refusal shows in the status bar. `H` asks once per repository before PR code runs here, like `R`; see [Prepare the app to test by hand](running-the-app.md#prepare-the-app-to-test-by-hand-h).

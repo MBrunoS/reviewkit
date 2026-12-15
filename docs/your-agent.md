@@ -4,7 +4,7 @@ ReviewKit owns the run; the agent you already use (Claude Code, Codex, desktop o
 
 ## Handing a run over
 
-`reviewkit guide run <run>` prints a short prompt for that run. In the TUI, `a` copies it and `A` opens `claude` or `codex` with it ([tui.md](tui.md#handing-a-review-to-your-agent)). Closeout, `reviewkit run finish` and headless reviews end with the command that prints it.
+`reviewkit guide run <run>` prints a short prompt for that run. In the TUI, `a` copies it and `A` opens `claude` or `codex` with it ([tui.md](tui.md#handing-a-review-to-your-agent)). Closeout and `reviewkit run finish` end with the command that prints it.
 
 ```
 ReviewKit run 42-3: PR #42 in github.com/acme/app, checked out at /home/me/app.
@@ -34,15 +34,13 @@ Only when you ask:
 | File an issue draft | `reviewkit issue <run> <draft>`, the same way |
 | Record a filing or dismissal, or undo one | `reviewkit finding file`, `reviewkit finding dismiss`, `reviewkit finding reopen` |
 | Record a manual check | `reviewkit manual <run> <check-id> --result pass\|fail\|skip --note "<what you saw>"` |
-| "I fixed it, check again" | A new review: `reviewkit run start <N>` then `reviewkit run drive <run>` in the background or with a long timeout (`run drive` again continues one), or it asks you to start one |
+| "I fixed it, check again" | It asks you to start a new review in `reviewkit` (`n`, or `R` for an interrupted one). It doesn't start reviews itself |
 
 It never drives the review lifecycle (runs, stages, findings, budgets), never edits `.review/`, and never posts or files except through `post` and `issue`.
 
 ## What a run still asks of you
 
-A run finishes once its report is delivered; manual checks, issue drafts and a requested post remain as tasks. `reviewkit closeout <run>` lists them under `Waiting for you:`, and the TUI shows them. The agent offers each once. To drop one: `reviewkit issue <run> <draft> --decline` or `reviewkit post <run> --decline`. A headless draft still needs you to finish it.
-
-The plugins still coordinate commit, range, uncommitted and QA reviews from a session until ReviewKit can run them alone ([Delivered runs](architecture.md#delivered-runs-finish-wait-or-expire)).
+A run finishes once its report is delivered; manual checks, issue drafts and a requested post remain as tasks. `reviewkit closeout <run>` lists them under `Waiting for you:`, and the TUI shows them. The agent offers each once. To drop one: `reviewkit issue <run> <draft> --decline` or `reviewkit post <run> --decline`.
 
 ## Never without your yes
 

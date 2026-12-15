@@ -4,7 +4,7 @@ New to ReviewKit? Read these in order. (`tests/unit/review/docs.test.ts` checks 
 
 ## Using ReviewKit
 
-- [Getting started](getting-started.md): install, first review, headless and CI, setting up a repository
+- [Getting started](getting-started.md): install, first review, setting up a repository
 - [Choosing a review](choosing-a-review.md): target, level, and code review or QA
 - [How it works](how-it-works.md): the idea, the stages, and the rules behind the findings
 - [Reading the report](the-report.md): the verdict, finding categories and sections

@@ -42,9 +42,13 @@ The review writes a **draft report**. Read it, then finish it with `reviewkit ru
   | Test improvement | Covered, but could be stronger | Author's call |
   | Follow-up | Real, but not this PR's job | File separately |
 
-- **A manual testing checklist** for what only a person can check, with steps and expected results.
+- **A manual testing checklist** for what only a person can check, with steps and expected results. `H` in the terminal UI gets the app running with test data for it.
 
 See [Reading the report](docs/the-report.md).
+
+### A review runs the PR's code
+
+To tell whether a test proves anything, a review installs the PR's dependencies and runs its changed tests, and at Standard starts its app. That runs the PR's code **as you, with no sandbox**: it can read your home folder and use the network. It is the trust you give a branch you check out and test, so use ReviewKit on your own and your colleagues' PRs, not strangers'. The first review in a repository asks once; the answer is kept in your config folder. Nothing runs in CI. Details: [Running the app](docs/running-the-app.md#safety).
 
 ## How deep it goes
 
@@ -53,8 +57,8 @@ ReviewKit picks a level from the size and risk of the change; you can override i
 | Level | When | What runs |
 | --- | --- | --- |
 | **Lite** | Small, low-risk changes | One pass over the diff |
-| **Standard** | Most changes | Blind test plan, audit with revert check, claims check |
-| **Deep** | Risk paths (auth, migrations, payments…) or broad changes | Standard plus per-hunk explanation, nearby-bug search, verification of every unproven claim |
+| **Standard** | Most changes | Blind test plan, audit with revert check, claims check, and probes of untested high-risk cases on a running copy of the app (when your notes say how to run it) |
+| **Deep** | Risk paths (auth, migrations, payments…) or broad changes | Standard minus the app probes, plus per-hunk explanation, nearby-bug search, verification of every unproven claim |
 
 Run it again after new commits and it reviews only those (`--full` reviews everything). See [Choosing a review](docs/choosing-a-review.md).
 

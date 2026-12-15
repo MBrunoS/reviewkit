@@ -13,44 +13,13 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs, and scripts/
 
 **Rebuild after changing `scripts/review/` or `scripts/tui/`, and commit `dist/` with it.** `reviewkit` runs the bundle, not the sources. CI (`.github/workflows/ci.yml`) fails when the committed bundle is out of date; `esbuild` is pinned because its output changes between versions. To run from the sources: `pnpm exec tsx scripts/review/entry.ts <command> …`.
 
-| Tests | Cover |
-| --- | --- |
-| `tests/unit/review/paths.test.ts` | Path kinds, with and without a config; mobile platforms |
-| `tests/unit/review/runners.test.ts` | Runner detection, commands and result parsers (`tests/fixtures/runners/`) |
-| `tests/unit/review/revert-check.test.ts` | The revert check end to end on throwaway repositories. jest, vitest, mocha and JUnit commands need `REVIEWKIT_E2E_INSTALL=1` (they install from npm) |
-| `tests/unit/review/revert-job.test.ts` | When `work` starts the revert check, reusing a saved result, the workspace lock |
-| `tests/unit/review/signals.test.ts` | Diff parsing, env vars, changed symbols, removed behaviour, signal rules |
-| `tests/unit/review/check-report.test.ts` | The report validator |
-| `tests/unit/review/check-config.test.ts` | Config validation and classification warnings |
-| `tests/unit/review/settings.test.ts` | Settings location, merging, which stages run |
-| `tests/unit/review/cleanup.test.ts` | Cleanup, trimming, stopping a local app, leftover worktrees |
-| `tests/unit/review/cli.test.ts` | The committed bundle in a temp repository: commands, flag errors, a run through its stages, cleanup and purge, `post` and `issue` through a stand-in `gh` |
-| `tests/unit/review/runs.test.ts` | Allowed and refused stage steps, next stages, run ids, up-front skips |
-| `tests/unit/review/stats.test.ts` | The stats export: JSON and CSV, filters, older runs, schema validation |
-| `tests/unit/review/timings.test.ts` | Run timings and their place in the stats export |
-| `tests/unit/review/trace-check.test.ts` | `check trace` on Claude Code and Codex logs in `tests/fixtures/traces/`: one clean review and one breaking each rule, per host |
-| `tests/unit/review/logs-cache.test.ts` | The host log cache: same results as uncached parsing, appends, invalidation, concurrent saves, pruning |
-| `tests/unit/review/actions.test.ts` | The action log: origins, ordering, deletion, migration |
-| `tests/unit/review/manual.test.ts` | Recording manual check results after the report |
-| `tests/unit/review/post.test.ts` | `post` and `issue` against a stand-in `gh api`: preview, token, send once, lost answers, refusals |
-| `tests/unit/review/state.test.ts` | The database: run numbering, joining, replacing, concurrent processes, usage history, deletion |
-| `tests/unit/review/pr-template.test.ts` | The shipped PR template matches ReviewKit's own and the default `trivialCheckbox` |
-| `tests/unit/review/docs.test.ts` | The docs against the code: commands and flags, the Scripts table, stage prerequisites, database tables, modules, default settings, `project.md` sections, routing thresholds, the report header |
-| `tests/unit/review/depth.test.ts`, `routing-signals.test.ts` | Routing: change regions, caps, Lite limits, risk paths, the reason's wording |
-| `tests/unit/review/agent-guide.test.ts` | `guide run` and `guide agent`, and the reviewkit skill check |
-| `tests/unit/tui/browser.test.tsx` | The report browser at 100×30 and 60×20: keys, filtering, deciding findings, posting only after a preview. Snapshots |
-| `tests/unit/tui/drive.test.ts` | Which runs `R` and `H` can act on, and `run drive` and `run handoff` detached |
-| `tests/unit/review/handoff.test.ts` | `H`: the hand-off session's launch, its record, the prepared environment, and stopping the app |
-| `tests/unit/tui/source.test.ts` | The TUI's data on a real database: decisions, change detection, posting through the CLI |
-| `tests/unit/tui/refresh.test.tsx` | Reloading when another process changes the database |
-| `tests/unit/tui/start.test.ts` | The start wizard's choices as `run start` arguments, hostile input refused |
-| `tests/unit/tui/start-preview.test.ts` | The start preview writes nothing and agrees with what `run start` records |
-| `tests/unit/tui/start-wizard.test.tsx` | The start wizard rendered step by step. Snapshots |
-| `tests/unit/tui/history-settings.test.tsx` | History, settings and doctor screens, checked against the CLI |
-| `tests/unit/tui/usage.test.tsx` | The Usage screen, checked against `status --verbose` |
-| `tests/unit/tui/bundle.test.ts` | No Ink or React in `dist/reviewkit.mjs`; startup time |
-| `tests/unit/tui/pty.test.ts` | The built TUI in a pseudo-terminal (needs python3; skipped otherwise) |
-| `tests/unit/install/install.test.ts` | The installer's plan, install, re-run and uninstall in a temp folder |
+Tests live in `tests/unit/review/` (the scripts), `tests/unit/tui/` (the TUI) and `tests/unit/install/` (the installer), named after the module they cover. A few are worth knowing:
+
+- **`cli.test.ts`** runs the committed bundle in a temp repository: commands, flag errors, a driven run through its stages, cleanup, and `post` and `issue` through a stand-in `gh`. **Run `pnpm build` before `pnpm test`.**
+- **`revert-check.test.ts`** runs the whole check on throwaway repositories. jest, vitest, mocha and JUnit cases need `REVIEWKIT_E2E_INSTALL=1` (they install from npm).
+- **`docs.test.ts`** checks the docs against the code: commands and flags, the Scripts table, stage prerequisites, database tables, modules, default settings, `project.md` sections, routing thresholds, the report header.
+- **`pty.test.ts`** runs the built TUI in a pseudo-terminal (needs python3; skipped otherwise).
+- **`trace-check.test.ts`** runs `check trace` on the logs in `tests/fixtures/traces/`.
 
 `tests/fixtures/review-config.json` uses every config field.
 
@@ -87,7 +56,7 @@ Skills are prose. A real review is the test; afterwards, `reviewkit check trace 
 | `subagents` | The spec said `subagent` for explain or nearby, but the coordinator did the work, or read the output before the subagent finished |
 | `no-polling` | The coordinator runs `sleep` or `watch`, or repeats a call three times in a row |
 | `worker-lifecycle` | A subagent runs `reviewkit stage begin`, `done` or `fail`, `work` or `submit` |
-| `outside-workspace` | A headless run writes outside its workspace |
+| `outside-workspace` | A driven run writes outside its workspace |
 
 It exits 1 on violations; `--json` adds call counts. Run it after any review that changed a skill, or went wrong.
 
@@ -112,7 +81,6 @@ When a bug the review should have caught turns up, record the PR, the bug, which
 - **`reviewkit post` and `reviewkit issue`** are tested only against a stand-in `gh`.
 - **The installer's prompts** are tested only through `--yes` and `--dry-run`.
 - **`reviewkit init`** hasn't yet started the review-init skill in a real agent session.
-- **Interactive plugin-host reviews** need a manual smoke test. `check trace` hasn't been run on one, and `status --verbose` hasn't measured an interactive Codex review.
 
 ## Releases
 
@@ -120,12 +88,8 @@ Users install and update from release tags: the install line checks out the newe
 
 1. Bump the version in `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and the Claude marketplace entry, and rebuild the bundle (`pnpm build`); CI checks `dist/` is current.
 2. Commit, then tag that commit `v<version>` and push the tag: `git tag v0.3.0 && git push origin v0.3.0`.
-3. Check the update path from a clean `HOME`: run the install line, which should report `→ reviewkit v<old> → v<new>`.
+3. Check the update path from a clean `HOME`: run the install line, which should report `→ reviewkit v<old> → v<new>`. In Claude Code, `claude plugin validate .` checks the plugin.
 
 A release must still open what older releases left behind (the state database, `.review/` runs, settings): upgrade old data when it's read, never require a fresh start.
 
 Until the first tag exists, the install line follows the default branch.
-
-## Plugin releases
-
-Keep `package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` and the Claude marketplace entry on the same version, and rebuild the bundle. In Claude Code, run `claude plugin validate .`; in Codex, install from the repo marketplace. Start a review in the TUI and press `a` to discuss it with each agent. Change a host model in settings and check the next spec picks it up. Check that a declined post sends nothing.
