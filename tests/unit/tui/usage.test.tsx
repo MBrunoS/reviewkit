@@ -529,8 +529,9 @@ describe('usage', () => {
     // Below 80 columns esc goes back down the screens: to the review.
     expect(await press(KEY.escape)).not.toContain('reviewkit  usage')
     // The palette lists it where there is no sidebar.
-    expect(await press(KEY.ctrlP)).toContain('Go to usage')
-    expect(await press('u', 's', 'a', 'g', 'e', KEY.enter)).toContain('reviewkit  usage')
+    // The palette is longer than the screen (a review has run commands too): filter to find it.
+    expect(await press(KEY.ctrlP, 'u', 's', 'a', 'g', 'e')).toContain('Go to usage')
+    expect(await press(KEY.enter)).toContain('reviewkit  usage')
     close()
   })
 

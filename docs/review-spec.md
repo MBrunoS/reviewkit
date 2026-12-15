@@ -1,4 +1,4 @@
-# ReviewKit review spec v0.1–v0.8
+# ReviewKit review spec v0.1–v0.9
 
 A review describes one pull request, commit, commit range or uncommitted change at one reviewed commit. The machine-readable contract is [review.schema.json](../spec/review.schema.json); see the [example review](../tests/fixtures/review.json).
 
@@ -74,7 +74,7 @@ Add an `Expected paths` heading with a bullet list to the PR description or a li
 
 The PR description wins; otherwise linked issues must agree. Without a clear list, scope isn't checked. A changed path outside the list produces one medium-risk **Should fix** with `rule: "scope:expected-paths"` and no line or quote.
 
-Version history: v0.1 unscoped, v0.2 scoped, v0.3 verification, v0.4 `coverage`, v0.5 `level` and `coverage.skipped`, v0.6 `subject.kind`, v0.7 complete content (below), v0.8 testing reviews.
+Version history: v0.1 unscoped, v0.2 scoped, v0.3 verification, v0.4 `coverage`, v0.5 `level` and `coverage.skipped`, v0.6 `subject.kind`, v0.7 complete content (below), v0.8 testing reviews, v0.9 the same with a QA report that leads with what to do (below).
 
 ## Complete review content (v0.7)
 
@@ -123,9 +123,9 @@ reviewkit export 42-2 --inline-review --publish
 
 Publishing needs a checkout of the same repository and `gh` with write access. GitHub references: [pending reviews](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request), [check runs](https://docs.github.com/en/rest/checks/runs#create-a-check-run), [SARIF support](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support).
 
-## Testing reviews (v0.8)
+## Testing reviews (v0.8, v0.9)
 
-A [QA mode](testing-a-change.md) run tests a change without reviewing its code, and writes v0.8: v0.7 plus a required `purpose` (`codeReview` or `testing`). Code reviews stay v0.7. It's a new version, not an optional field, because a v0.7 consumer would read a testing review's empty findings as a clean code review, so it must refuse v0.8 instead.
+A [QA mode](testing-a-change.md) run tests a change without reviewing its code, and writes v0.9 (v0.8 before the QA report was reordered; both stay valid and each renders its own layout, so a saved v0.8 `report.md` still matches). The two differ only in the Markdown view. Where the text below says v0.8, it holds for v0.9 too. A v0.9 report reads: the outcome line, **Failed**, **Needs you** (each pending manual check with what to expect and the cases it covers), **What was tried** (one line per probed case, with what the probe showed), **Checked by hand**, **Not tested** (each case with its reason), **What it should do**, and coverage. A case's Given/When/Then stays in `review.json` and the TUI. Both are v0.7 plus a required `purpose` (`codeReview` or `testing`). Code reviews stay v0.7. It's a new version, not an optional field, because a v0.7 consumer would read a testing review's empty findings as a clean code review, so it must refuse v0.8 and v0.9 instead.
 
 | Field | Contract |
 | --- | --- |
@@ -137,6 +137,6 @@ A [QA mode](testing-a-change.md) run tests a change without reviewing its code, 
 | `level` | `standard` or `deep` |
 | `manualChecks`, `presentation`, `coverage` | As in v0.7. `coverage.skipped` lists explain, audit and nearby |
 
-No view of a testing review prints a verdict. `export --github-check` makes a neutral check named "ReviewKit QA". `--sarif` and `--inline-review` refuse it: an empty SARIF upload reads as clean. Fixtures: [draft](../tests/fixtures/reviews-v0.8/testing.json), [final with results](../tests/fixtures/reviews-v0.8/testing-final.json).
+No view of a testing review prints a verdict. `export --github-check` makes a neutral check named "ReviewKit QA". `--sarif` and `--inline-review` refuse it: an empty SARIF upload reads as clean. Fixtures: [draft](../tests/fixtures/reviews-v0.9/testing.json), [final with results](../tests/fixtures/reviews-v0.9/testing-final.json) (the v0.8 layout: [draft](../tests/fixtures/reviews-v0.8/testing.json), [final](../tests/fixtures/reviews-v0.8/testing-final.json)).
 
 Testing runs aren't code-review history: incremental reviews, finding lifecycle, estimates and stage yield ignore them.

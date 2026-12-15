@@ -398,7 +398,8 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
           renameSync(staging, outDir)
           installedDir = outDir
           if (owner?.owner === 'unknown') markWorkspaceOwner(prDir)
-          for (const cut of cuts) recordUnchecked(db, run.key, 'plan', cut, 'limit')
+          // A QA run reads no callers, so a cut of them is no gap in what it checked.
+          for (const cut of cuts) if (!(testing && cut.startsWith('callers context:'))) recordUnchecked(db, run.key, 'plan', cut, 'limit')
           for (const cut of reportCuts) recordUnchecked(db, run.key, 'report', cut, 'limit')
           writeFileSync(join(outDir, 'meta.json'), JSON.stringify({ run: run.id, ...meta }, null, 2) + '\n')
           recordArtifactHashes(db, run, hashes)

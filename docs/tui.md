@@ -157,7 +157,9 @@ On Runs these act on the selected run; elsewhere on the review's run still going
 | `F` | Finish a delivered run or headless draft whose report is done. Open manual checks, issue drafts and a requested post stay as tasks | `reviewkit run finish <run>` |
 | `R` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, one awaiting estimate confirmation, or one stopped at its budget checkpoint, which `c` (raise the budget by another budget's worth) or `f` (stop optional work) answers. Not for headless drafts from an older ReviewKit (cancel those) or QA runs | `reviewkit budget <run> --continue <tokens>\|--finish`, then `reviewkit run drive <run> [--confirm]` |
 
-`R` runs outside the TUI, like the wizard, so it goes on if you quit. A refusal shows in the status bar.
+| `H` | Prepare to test: get the app running with test data for a delivered review, and show how to reach each manual check on Hand-off (or Manual checks). Pressed again while the app is up, it stops it | `reviewkit run handoff <run> [--stop]` |
+
+`R` and `H` run outside the TUI, like the wizard, so they go on if you quit. A refusal shows in the status bar. `H` asks once per repository before PR code runs here, like `R`; see [Prepare the app to test by hand](running-the-app.md#prepare-the-app-to-test-by-hand-h).
 
 ## Settings and doctor
 

@@ -105,6 +105,18 @@ it('says how many files the run excluded from the diffs, in a full and a trivial
 })
 
 describe('deepReasons', () => {
+  it('lists a question the stages each raised once, naming who raised it', () => {
+    const reasons = deepReasons(0, 0, {
+      plan: '## Needs Deep\n- Whether mobile phone edits that go through the offline outbox carry the new flag, or silently drop a turned-off switch\n',
+      explain: '## Needs Deep\n- Whether mobile phone edits that go through the offline outbox (sync model) carry the new flag, or silently drop a turned-off switch\n- Whether the public API should edit the new flag\n',
+      audit: '## Needs Deep\n- Whether phone edits through the mobile offline outbox carry the new flag or silently drop a switch turned off\n',
+    })
+    expect(reasons).toEqual([
+      'the planner, the explainer and the audit flagged: Whether mobile phone edits that go through the offline outbox carry the new flag, or silently drop a turned-off switch',
+      'the explainer flagged: Whether the public API should edit the new flag',
+    ])
+  })
+
   it('suggests Deep only for a Blocker, a removed-behaviour gap or the explainer\'s Needs Deep list', () => {
     expect(deepReasons(0, 0, '## What the diff does\nSaves.\n## Needs Deep\nnone\n')).toEqual([])
     expect(deepReasons(0, 0, '## Needs Deep\n- _none_\n## Nearby leads\n- src/a.ts:1')).toEqual([])

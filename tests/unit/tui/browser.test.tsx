@@ -599,6 +599,77 @@ describe('run commands on a review', () => {
   })
 })
 
+describe('H: prepare to test (the app for a delivered review)', () => {
+  const ENVIRONMENT = '## Prepared environment\nApp: http://localhost:4100, login ana@example.test\nM1: http://localhost:4100/tasks/3'
+  const qa = (over: Partial<FixtureRun> = {}) => fixtureSource([{ id: '7-1', review: qaReview(), ...over }])
+
+  it('asks first, then starts the preparation, and says it goes on if you quit', async () => {
+    const { source, handoffs } = qa()
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    expect(await press('H')).toContain('Prepare run 7-1 to test by hand? It stays up until H stops it. y yes')
+    expect(await press('n')).toContain('run 7-1 left as it is')
+    expect(handoffs).toEqual([])
+    await press('H')
+    expect(await press('y')).toContain('preparing the app for run 7-1')
+    expect(handoffs).toEqual([{ id: '7-1' }])
+    app.unmount()
+  })
+
+  it('asks before PR code runs here for the first time, and goes on only with a y', async () => {
+    const { source, handoffs } = qa()
+    const questions: unknown[][] = []
+    source.prCodeQuestion = (...args) => { questions.push(args); return 'Allow PR code for this repository?' }
+    source.allowPrCode = vi.fn()
+    const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    await press('H')
+    expect(await press('y')).toContain('y allow · other key no')
+    expect(questions).toEqual([['7-1', true]])
+    // There is no preparing it without PR code: n is no answer.
+    expect(await press('n')).toContain('run 7-1 left as it is')
+    expect(handoffs).toEqual([])
+    await press('H', 'y', 'y')
+    expect(source.allowPrCode).toHaveBeenCalledTimes(1)
+    expect(handoffs).toEqual([{ id: '7-1' }])
+    app.unmount()
+  })
+
+  it('stops the app when it is up, and says why when it is still being prepared', async () => {
+    const up = qa({ handoff: 'ready' })
+    const app = render(<App source={up.source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    const view = drive(app)
+    await settle()
+    expect(await view.press('H')).toContain('Stop the app of run 7-1? y yes')
+    await view.press('y')
+    expect(up.handoffs).toEqual([{ id: '7-1', options: { stop: true } }])
+    app.unmount()
+
+    const busy = qa({ handoff: 'preparing' })
+    const second = render(<App source={busy.source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    const again = drive(second)
+    await settle()
+    expect(await again.press('H')).toContain("can't prepare it: the app for run 7-1 is being prepared")
+    expect(busy.handoffs).toEqual([])
+    second.unmount()
+
+  })
+
+  it('shows what was prepared, first on Hand-off', async () => {
+    const { source } = qa({ environment: ENVIRONMENT })
+    const app = render(<App source={source} initial={{ pr: 7 }} size={{ columns: 120, rows: 40 }} />)
+    const { frame, press } = drive(app)
+    await settle()
+    await press('1')
+    const shown = frame()
+    expect(shown).toMatch(/Prepared environment[\s\S]*App: http:\/\/localhost:4100, login ana@example.test[\s\S]*Cases/)
+    expect(shown).toContain('M1: http://localhost:4100/tasks/3')
+    app.unmount()
+  })
+})
+
 describe('keys with ctrl in a prompt', () => {
   it('picks no dismissal kind on ctrl-n or ctrl-d, and confirms no run command on ctrl-y', async () => {
     const going: FixtureRun = { id: '7-3', review: codeReview(), state: 'active', createdAt: '2026-11-22T08:15:00.000Z' }

@@ -38,7 +38,7 @@ export type CodeFinding = Omit<Finding, 'evidence'> & FindingText & {
 type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>> & FindingText
 
 export interface Review extends Partial<ReviewContent> {
-  specVersion: '0.1' | '0.2' | '0.3' | '0.4' | '0.5' | '0.6' | '0.7' | '0.8'
+  specVersion: '0.1' | '0.2' | '0.3' | '0.4' | '0.5' | '0.6' | '0.7' | '0.8' | '0.9'
   /** v0.8: what the review is for: `codeReview`, or the name of the purpose that isn't one (profiles.ts), such as `testing` (#59). spec/review.schema.json lists them. */
   purpose?: 'codeReview' | RecordedPurpose
   /** v0.8 testing reviews: the plan's cases and what probing them showed. */
@@ -96,9 +96,9 @@ export function subjectLabel({ kind, pullRequest, base, head }: Review['subject'
 }
 
 /** v0.3 and later exclude disputed findings from the verdict and carry verification. */
-const currentSpec = (version: Review['specVersion']) => ['0.3', '0.4', '0.5', '0.6', '0.7', '0.8'].includes(version)
+const currentSpec = (version: Review['specVersion']) => ['0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9'].includes(version)
 /** v0.7 and later carry complete content: the delivery source. */
-export const completeSpec = (version: Review['specVersion']) => version === '0.7' || version === '0.8'
+export const completeSpec = (version: Review['specVersion']) => version === '0.7' || version === '0.8' || version === '0.9'
 
 export function verdictOf(
   findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[],
@@ -130,7 +130,7 @@ export function reviewProblems(input: unknown): string[] {
   if (verdict.fastApproval) {
     const { outcome, reasons } = verdict.fastApproval
     const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason))
-    if (!['0.6', '0.7', '0.8'].includes(input.specVersion) || !profile.fastApproval || subject.kind !== 'pullRequest') {
+    if (!['0.6', '0.7', '0.8', '0.9'].includes(input.specVersion) || !profile.fastApproval || subject.kind !== 'pullRequest') {
       problems.push('verdict.fastApproval requires a Lite pull request review')
     }
     if (!isDeepStrictEqual(ordered, reasons) ||
@@ -143,7 +143,7 @@ export function reviewProblems(input: unknown): string[] {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
   if (input.coverage) {
-    if (!['0.4', '0.5', '0.6', '0.7', '0.8'].includes(input.specVersion)) problems.push('coverage requires specVersion 0.4 or later')
+    if (!['0.4', '0.5', '0.6', '0.7', '0.8', '0.9'].includes(input.specVersion)) problems.push('coverage requires specVersion 0.4 or later')
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push('coverage.complete must be false exactly when required work went unchecked')
     }

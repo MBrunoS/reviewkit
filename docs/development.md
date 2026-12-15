@@ -39,7 +39,8 @@ pnpm build       # bundles scripts/review/ into dist/reviewkit.mjs, and scripts/
 | `tests/unit/review/depth.test.ts`, `routing-signals.test.ts` | Routing: change regions, caps, Lite limits, risk paths, the reason's wording |
 | `tests/unit/review/agent-guide.test.ts` | `guide run` and `guide agent`, and the reviewkit skill check |
 | `tests/unit/tui/browser.test.tsx` | The report browser at 100×30 and 60×20: keys, filtering, deciding findings, posting only after a preview. Snapshots |
-| `tests/unit/tui/drive.test.ts` | Which runs `R` can run, and `run drive` detached |
+| `tests/unit/tui/drive.test.ts` | Which runs `R` and `H` can act on, and `run drive` and `run handoff` detached |
+| `tests/unit/review/handoff.test.ts` | `H`: the hand-off session's launch, its record, the prepared environment, and stopping the app |
 | `tests/unit/tui/source.test.ts` | The TUI's data on a real database: decisions, change detection, posting through the CLI |
 | `tests/unit/tui/refresh.test.tsx` | Reloading when another process changes the database |
 | `tests/unit/tui/start.test.ts` | The start wizard's choices as `run start` arguments, hostile input refused |

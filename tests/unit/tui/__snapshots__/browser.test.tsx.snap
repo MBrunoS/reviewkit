@@ -320,7 +320,7 @@ exports[`report browser at 60×20 > shows a code review: verdict, findings, an e
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa caseExpanded 1`] = `
-"◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                       ✗ QA, not a code review
   ⌂ │  Hand-off 8   Reading guide 0   Runs 1   Stages
 ▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   ↺ │  ● Cases 6
@@ -353,7 +353,7 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa checkExpanded 1`] = `
-"◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                       ✗ QA, not a code review
   ⌂ │  Hand-off 8   Reading guide 0   Runs 1   Stages
 ▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   ↺ │  ● Cases 6
@@ -386,7 +386,7 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa guide 1`] = `
-"◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                       ✗ QA, not a code review
   ⌂ │  Hand-off 8   Reading guide 0   Runs 1   Stages
 ▌ ▤ │  ─────────────━━━━━━━━━━━━━━━───────────────────────────────────────────────────────────────
   ↺ │  No reading guide for this run.
@@ -419,7 +419,7 @@ exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded c
 `;
 
 exports[`report browser at 100×30 > shows a QA run: the hand-off, an expanded case and a manual check > 100x30 qa handoff 1`] = `
-"◆ reviewkit  review  ›  PR #7 · standard · Save tasks              ✗ QA, not a code review   risk L
+"◆ reviewkit  review  ›  PR #7 · standard · Save tasks                       ✗ QA, not a code review
   ⌂ │  Hand-off 8   Reading guide 0   Runs 1   Stages
 ▌ ▤ │  ━━━━━━━━━━─────────────────────────────────────────────────────────────────────────────────
   ↺ │  ● Cases 6
@@ -605,6 +605,7 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │    A                   open Claude Code or Codex here with that prompt; the review is back …
     │    x                   run cancel: cancel the run still going (on Runs, the selected one), …
     │    F                   run finish: finish a delivered run that needs nothing more from you;…
+    │    H                   prepare to test: get the app running with test data for a delivered …
     │    u                   usage: tokens, runs, findings, yield and more, over every review here
     │    r                   history: every review here, finished or still going
     │    esc                 clear the filter, else back to the list, else fold the row, else the…
@@ -612,7 +613,6 @@ exports[`report browser at 100×30 > shows a code review: verdict, findings, an 
     │    tab                 move between the list and the details pane under it
     │    esc (sidebar)       in the sidebar: back to the screen; enter opens the selected one
     │    ?                   this help; esc or ? closes it
-    │    q, Ctrl-C           quit; a review goes on without it
  HELP  ↑/↓ scroll · esc close · ? help · q quit"
 `;
 

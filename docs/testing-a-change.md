@@ -26,7 +26,7 @@ reviewkit run start: --qa needs a "## Running the app" section in .reviewkit/pro
 
 Ask a developer to add it, or run `reviewkit init`, which drafts it when the repository shows every step.
 
-QA mode runs at Standard, from the TUI's start wizard or with `reviewkit run start --qa` then `reviewkit run drive`. At Deep it doesn't run in v1. Like the revert check, it runs the PR's code on your machine with no sandbox, so the first review in a repository asks once ([Running the app](running-the-app.md#safety)): ReviewKit installs the PR's dependencies, install scripts included, in a worktree of its own, then an agent session follows your notes to start the app and probe it. It never runs in CI.
+QA mode runs at Standard, from the TUI's start wizard or with `reviewkit run start --qa` then `reviewkit run drive`. At Deep it doesn't run in v1. Press `H` on the delivered report to get the app running with test data and a deep link per check ([Prepare the app to test by hand](running-the-app.md#prepare-the-app-to-test-by-hand-h)). Like the revert check, it runs the PR's code on your machine with no sandbox, so the first review in a repository asks once ([Running the app](running-the-app.md#safety)): ReviewKit installs the PR's dependencies, install scripts included, in a worktree of its own, then an agent session follows your notes to start the app and probe it. It never runs in CI.
 
 ## What runs
 
@@ -49,7 +49,7 @@ Manual checks: 2 (0 failed, 0 passed, 2 pending or skipped)
 Not a code review: the code and its tests were not reviewed, and no code findings were looked for.
 ```
 
-Sections: **Failed** (what went wrong), **What it should do**, **Cases** (each case, how it was checked, the result), **Check by hand** (links `checklist.md`; record pass, fail or skip there or tell the agent) and **Coverage** (what wasn't checked and why).
+Sections: **Failed** (what went wrong), **Needs you** (the checks still open, riskiest first; the starting state and steps are in `checklist.md`, where you record pass, fail or skip, or tell the agent), **What was tried** (one line per probe), **Checked by hand** (cases a person's pass settled), **Not tested** (with the reason), **What it should do** and **Coverage** (what wasn't checked and why). Every case is named in one of them.
 
 "Couldn't tell" and "not tested" never mean the case works. A QA report never says "nothing blocks": it looked for no code problems.
 
@@ -57,4 +57,4 @@ Sections: **Failed** (what went wrong), **What it should do**, **Cases** (each c
 
 With your yes, the agent posts the QA report as a PR comment. `reviewkit closeout <run>` prints a summary. `reviewkit export <run> --github-check` produces a neutral check named "ReviewKit QA", separate from the code review's. SARIF and inline review comments are refused for a QA review.
 
-In `review.json`, a QA review is version 0.8 with `purpose: "testing"` ([review spec](review-spec.md#testing-reviews-v08)).
+In `review.json`, a QA review is version 0.9 (0.8 before the report was reordered) with `purpose: "testing"` ([review spec](review-spec.md#testing-reviews-v08-v09)).
