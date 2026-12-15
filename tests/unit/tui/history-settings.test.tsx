@@ -437,7 +437,11 @@ describe('the setup source against the CLI', () => {
     mkdirSync(agents)
     writeFileSync(join(agents, 'claude'), `#!/bin/sh\ncase "$1" in --version) echo 2.1.0;; auth) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}';; esac\n`, { mode: 0o755 })
     writeFileSync(join(agents, 'codex'), `#!/bin/sh\ncase "$1" in --version) echo codex 0.50;; login) echo 'Logged in using ChatGPT' >&2;; esac\n`, { mode: 0o755 })
-    const env = { ...GIT_ENV, PATH: `${repo.tools}:${agents}:${process.env.PATH}`, HOME: dir, TMPDIR: dir, REVIEWKIT_CONFIG_DIR: config, REVIEWKIT_STATE_DB: state }
+    // A checkout left on a detached HEAD counts as a managed install (CI checks out that way), and doctor saves the day's
+    // release check in the data folder; that cache is the one thing it may write, so it gets a folder made before the snapshot.
+    const data = join(dir, 'data')
+    mkdirSync(data)
+    const env = { ...GIT_ENV, PATH: `${repo.tools}:${agents}:${process.env.PATH}`, HOME: dir, TMPDIR: dir, REVIEWKIT_CONFIG_DIR: config, REVIEWKIT_STATE_DB: state, REVIEWKIT_DATA_DIR: data }
     const cli = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { cwd: repo.root, env: { ...process.env, ...env }, encoding: 'utf8' })
     restore = useEnv(env)
     const before = { files: readdirSync(dir).sort(), status: repo.git('status', '--porcelain', '--ignored') }

@@ -32,7 +32,7 @@ It is not a service, a CI check or a bot. It runs in your own Claude Code or Cod
 | `scripts/review/` | The scripts (below) |
 | `scripts/tui/` | The TUI, in Ink and React ([tui.md](tui.md)): `index.tsx` (entry), `app.tsx` (screen stack and sidebar), `screens/`, `components/` (shell, panes, command palette), `theme.ts`, `clipboard.ts`, `notify.ts` (the bell and desktop notification when a watched review finishes), `targets.ts` (what the start wizard lists), `settings-form.ts`, `model.ts` (view model over `review.json`), `source.ts` (database access and CLI child processes), `run-commands.tsx`, `history.ts`, `progress.ts`, `start.ts`, `start-preview.ts` and `plan-load.ts` (start wizard; `plan-load.ts` is the plan path's limit, which `R` asks with too), `editor.ts`, `setup.ts` (settings and doctor), `devtools-stub.ts` |
 | `scripts/install/` | The installer ([Installer](#installer)) |
-| `install.sh` | Checks prerequisites and starts the installer |
+| `install.sh` | Run from the install line: fetches `~/.reviewkit` at the newest release tag. From a checkout: checks prerequisites and starts the installer; `--update` first moves the checkout to the newest release |
 | `templates/pull_request_template.md` | The PR template ReviewKit ships ([pr-template.md](pr-template.md)) |
 | `.github/pull_request_template.md` | ReviewKit's own copy, kept identical by `tests/unit/review/pr-template.test.ts` |
 
@@ -81,6 +81,7 @@ Skills call `reviewkit` by name, not by path: the coordinator puts its installat
 | `reviewkit issue <run> [<draft>] [--confirm <token> \| --decline] [--json]` | `post.ts` | Lists issue drafts or previews one with a token; `--confirm <token>` files it once; `--decline` drops it |
 | `reviewkit guide agent`, `guide run <run> [--with-report]` | `agent-guide.ts` | Hands a review to your own agent ([your-agent.md](your-agent.md)). `guide agent` prints the agent's rules; `guide run` prints the prompt for one run |
 | `reviewkit doctor [--json]` | `doctor.ts` | Checks this machine and repository are ready, including the reviewkit skill and whether each host bills a plan or an API key (`auth-path.ts`, [who pays](../README.md#who-pays-for-a-review)) |
+| `reviewkit update [--check]` | `update.ts` | Moves a managed install to the newest release tag through `install.sh --update`, refusing while a review runs; `--check` reads the newest tag with `git ls-remote`. The same check, cached a day in the data folder, feeds doctor and the TUI's Home |
 | `reviewkit render <review.json> [--out <file>]`, `closeout <run\|review.json>` | `delivery.ts` | Renders a `review.json` without the database, and prints the closeout: verdict, asks, report path ([review-spec.md](review-spec.md)) |
 | `reviewkit export <run\|review.json> --sarif\|--github-check\|--inline-review [--out <file>] [--publish]` | `adapters.ts` | SARIF, a neutral check or a pending inline review ([review-spec.md](review-spec.md#delivery-adapters)) |
 | `reviewkit prepare <run> [--install]` | `prepare.ts` | Prepares a pinned manual-testing worktree, optionally with dependencies ([running-the-app.md](running-the-app.md)) |

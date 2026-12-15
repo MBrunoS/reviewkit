@@ -38627,7 +38627,7 @@ function Wordmark({ width }) {
   const last = WORDMARK[0].length - 1;
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { flexDirection: "column", alignItems: "center", children: WORDMARK.map((row, r) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { bold: true, children: MODE === "truecolor" && !PLAIN ? [...row].map((ch, i) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: mix(GRADIENT[0], GRADIENT[1], i / last), children: ch }, i)) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: C.brand, children: row }) }, r)) });
 }
-function Home({ runs, latest, canStart, canSettings, width, height, onStart, onFollow, onReport, onHistory, onSettings }) {
+function Home({ runs, latest, canStart, canSettings, width, height, onStart, onFollow, onReport, onHistory, onSettings, release }) {
   const { exit } = useApp();
   const { active } = useShell();
   const going = runs.find((run3) => run3.state !== "finished" && waitsForYou(run3)) ?? runs.find((run3) => run3.state !== "finished");
@@ -38729,7 +38729,8 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
       const gap2 = (key, above, below) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: buttonWidth, height: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(HalfRow, { width: buttonWidth, above, below }) }, key);
       if (!spaced) return [row];
       return [gap2(`gap:${entry.kind}`, i ? fill(i - 1) : void 0, fill(i)), row, ...i === entries.length - 1 ? [gap2("gap:end", fill(i))] : []];
-    })
+    }),
+    release ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginTop: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: C.info, wrap: "truncate-end", children: truncate(release, body.width - 2) }) }) : null
   ] }) });
 }
 function commands(entries, open) {
@@ -40988,6 +40989,103 @@ function readAuthPath(host, env3, signal) {
   });
 }
 
+// scripts/review/update.ts
+init_db();
+init_repo();
+init_proc();
+init_run_records();
+init_self();
+import { existsSync as existsSync20, mkdirSync as mkdirSync6, readFileSync as readFileSync24, writeFileSync as writeFileSync8 } from "node:fs";
+import { dirname as dirname6, join as join26 } from "node:path";
+var CHECK_TTL_MS = 24 * 60 * 60 * 1e3;
+var CHECK_TIMEOUT_MS = 8e3;
+function parseVersion(text2) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(text2.trim());
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : void 0;
+}
+function compareVersions(a, b) {
+  const x = parseVersion(a);
+  const y = parseVersion(b);
+  if (!x || !y) return 0;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}
+function newestRelease(lsRemote2) {
+  let best;
+  for (const line of lsRemote2.split("\n")) {
+    const ref = line.split("	")[1]?.trim();
+    const tag = ref?.startsWith("refs/tags/") ? ref.slice("refs/tags/".length) : void 0;
+    if (!tag || tag.endsWith("^{}") || !parseVersion(tag)) continue;
+    const version = tag.replace(/^v/, "");
+    if (!best || compareVersions(version, best) > 0) best = version;
+  }
+  return best;
+}
+function installRoot() {
+  if (compiled) return void 0;
+  try {
+    return dirname6(dirname6(cliBundle()));
+  } catch {
+    return void 0;
+  }
+}
+function installedVersion(root = installRoot()) {
+  if (!root) return void 0;
+  try {
+    return JSON.parse(readFileSync24(join26(root, "package.json"), "utf8")).version;
+  } catch {
+    return void 0;
+  }
+}
+function installKind(root = installRoot()) {
+  if (!root || !existsSync20(join26(root, ".git"))) return "other";
+  return gitOk(["symbolic-ref", "--quiet", "HEAD"], { cwd: root, timeout: CHECK_TIMEOUT_MS }) ? "clone" : "managed";
+}
+var checkPath = (env3 = process.env) => join26(dataDir(env3), "release-check.json");
+function readCheck(path = checkPath()) {
+  try {
+    const record3 = JSON.parse(readFileSync24(path, "utf8"));
+    return typeof record3.checkedAt === "string" ? record3 : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function writeCheck(record3, path = checkPath()) {
+  try {
+    mkdirSync6(dirname6(path), { recursive: true });
+    writeFileSync8(path, JSON.stringify(record3) + "\n");
+  } catch {
+  }
+}
+function isFresh(record3, now2 = Date.now()) {
+  if (!record3) return false;
+  const at3 = Date.parse(record3.checkedAt);
+  return Number.isFinite(at3) && now2 - at3 < CHECK_TTL_MS && at3 <= now2;
+}
+function updateFrom(current, record3) {
+  if (!current || !record3?.latest) return void 0;
+  return compareVersions(record3.latest, current) > 0 ? { current, latest: record3.latest } : void 0;
+}
+function updateNotice(info) {
+  return `ReviewKit ${info.latest} is available (you have ${info.current}): run \`reviewkit update\``;
+}
+function lsRemote(root) {
+  return runAsync("git", ["ls-remote", "--tags", "--refs", "origin"], { cwd: root, timeout: CHECK_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }).then((out) => out, () => void 0);
+}
+async function checkForUpdate({ force = false, root = installRoot(), now: now2 = Date.now(), ask = lsRemote, path = checkPath() } = {}) {
+  const current = installedVersion(root);
+  if (!root || installKind(root) !== "managed") return { current };
+  let record3 = readCheck(path);
+  if (force || !isFresh(record3, now2)) {
+    const out = await ask(root);
+    if (out !== void 0) {
+      record3 = { checkedAt: new Date(now2).toISOString(), ...newestRelease(out) ? { latest: newestRelease(out) } : {} };
+      writeCheck(record3, path);
+    }
+  }
+  return { info: updateFrom(current, record3), record: record3, current };
+}
+
 // scripts/review/doctor.ts
 var GLYPH2 = { ok: "\u2713", warn: "!", fail: "\u2717", note: "\xB7" };
 var COLOUR = { ok: 32, warn: 33, fail: 31, note: 2 };
@@ -41623,9 +41721,9 @@ init_proc();
 init_repo();
 init_settled();
 init_target();
-import { copyFileSync, existsSync as existsSync20, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync3, utimesSync } from "node:fs";
+import { copyFileSync, existsSync as existsSync21, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync3, utimesSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { join as join26 } from "node:path";
+import { join as join27 } from "node:path";
 var TargetUnresolved = class extends Error {
 };
 var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
@@ -41759,11 +41857,11 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
   let tree;
   if (staged && !privateIndex) tree = run3(["write-tree"]);
   else {
-    const dir = mkdtempSync3(join26(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
+    const dir = mkdtempSync3(join27(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
     try {
       const index = run3(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-      const copy = join26(dir, "index");
-      if (existsSync20(index)) {
+      const copy = join27(dir, "index");
+      if (existsSync21(index)) {
         const stat = statSync3(index);
         copyFileSync(index, copy);
         utimesSync(copy, stat.atime, stat.mtime);
@@ -43229,9 +43327,9 @@ init_depth();
 init_paths();
 init_proc();
 init_self();
-import { existsSync as existsSync22, mkdtempSync as mkdtempSync4, rmSync as rmSync6 } from "node:fs";
+import { existsSync as existsSync23, mkdtempSync as mkdtempSync4, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
-import { join as join28 } from "node:path";
+import { join as join29 } from "node:path";
 init_repo();
 init_run_context();
 
@@ -43276,8 +43374,8 @@ function chooseBaseline(input) {
 // scripts/review/start-plan.ts
 init_config();
 init_depth();
-import { existsSync as existsSync21, readFileSync as readFileSync24 } from "node:fs";
-import { join as join27 } from "node:path";
+import { existsSync as existsSync22, readFileSync as readFileSync25 } from "node:fs";
+import { join as join28 } from "node:path";
 
 // scripts/review/estimate.ts
 init_depth();
@@ -43420,12 +43518,12 @@ function planReview(request, sides) {
   step("baseline");
   const db = sides.db;
   const last = sinceLast && db ? lastFinished(db.db, db.repo, Number(pr)) : void 0;
-  const previousDir = last && join27(last.root, last.workspace);
+  const previousDir = last && join28(last.root, last.workspace);
   const record3 = last && db ? reviewRecordOf(db.db, last.key) : void 0;
   const readPrevious = (file) => {
     if (!previousDir) return void 0;
     try {
-      return readFileSync24(join27(previousDir, file), "utf8");
+      return readFileSync25(join28(previousDir, file), "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -43450,7 +43548,7 @@ function planReview(request, sides) {
   if (found && found.head === head) {
     if (!request.stopWhenUnchanged) unchangedSince = found;
     else {
-      const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join27(found.root, found.workspace, "report.md");
+      const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join28(found.root, found.workspace, "report.md");
       log(`${label} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}` + (headless ? "" : `
   Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`));
       return { unchanged: found };
@@ -43486,8 +43584,8 @@ function planReview(request, sides) {
   const mechanical = mechanicalChanges(capture.routingDiff, capture.routedPaths, newName, leftBehind);
   const changes = changeSignals(mechanical);
   const localFile = (file) => {
-    const path = join27(root, file);
-    return existsSync21(path) ? readFileSync24(path, "utf8") : "";
+    const path = join28(root, file);
+    return existsSync22(path) ? readFileSync25(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
@@ -43602,7 +43700,7 @@ init_process_group();
 init_process_group();
 function readOnlyDb(root) {
   const path = dbPath();
-  if (!existsSync22(path)) return void 0;
+  if (!existsSync23(path)) return void 0;
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   const db = new DatabaseSync(path);
   try {
@@ -43747,7 +43845,7 @@ function previewInChild2(root, input, signal, bundle, timeoutMs = PREVIEW_TIMEOU
   let objects;
   let env3;
   try {
-    objects = mkdtempSync4(join28(tmpdir3(), "reviewkit-preview-objects-"));
+    objects = mkdtempSync4(join29(tmpdir3(), "reviewkit-preview-objects-"));
     env3 = previewEnv(root, objects);
   } catch (error) {
     return Promise.reject(error);
@@ -43850,8 +43948,19 @@ function defaultTab(target, run3) {
   const newest = target.runs.at(-1);
   return newest && going_(newest) ? STAGES3 : targetTabs(target)[0];
 }
-function App2({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy, notify: notifyWith }) {
+function App2({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy, notify: notifyWith, release }) {
   const notifyFinished = notifyWith ?? notify;
+  const [newRelease, setNewRelease] = (0, import_react48.useState)(void 0);
+  (0, import_react48.useEffect)(() => {
+    let live2 = true;
+    release?.().then((line) => {
+      if (live2) setNewRelease(line);
+    }, () => {
+    });
+    return () => {
+      live2 = false;
+    };
+  }, [release]);
   const source = (0, import_react48.useMemo)(() => safeSource(given), [given]);
   const starter = (0, import_react48.useMemo)(() => givenStarter && safeStarter(givenStarter), [givenStarter]);
   const setup = (0, import_react48.useMemo)(() => givenSetup && safeSetup(givenSetup), [givenSetup]);
@@ -44173,7 +44282,8 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           onFollow: follow,
           onReport: report,
           onHistory: pick,
-          onSettings: () => settings?.()
+          onSettings: () => settings?.(),
+          release: newRelease
         }
       );
     }
@@ -44237,6 +44347,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
 init_runs();
 init_process_group();
 var import_jsx_runtime17 = __toESM(require_jsx_runtime(), 1);
+var releaseLine = () => checkForUpdate().then(({ info }) => info ? updateNotice(info).replace(/`/g, "") : void 0);
 function repoName(root) {
   const name = basename5(root);
   let head = "";
@@ -44267,7 +44378,7 @@ async function main3({ positionals }) {
       process.stdout.write(screenColors.set);
       process.once("exit", restore);
     }
-    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime17.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, home: named === void 0, repo: repoName(source.root) }), {
+    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime17.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, home: named === void 0, repo: repoName(source.root), release: releaseLine }), {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

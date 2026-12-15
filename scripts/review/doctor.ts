@@ -23,6 +23,7 @@ import { describeSettled, sweepRuns } from './settle'
 import { openRepoDb } from './db'
 import { skillInstalls, type SkillInstall } from './agent-guide'
 import { describeAuthPath, detectAuthPath, type AuthHost } from './auth-path'
+import { checkForUpdate, installKind, installRoot, type InstallKind, type UpdateInfo } from './update'
 
 export type CheckStatus = 'ok' | 'warn' | 'fail' | 'note'
 
@@ -55,6 +56,18 @@ export interface Probe {
   runAll?(file: string, args: string[]): { ok: boolean; out: string }
   /** Where the reviewkit skill is installed for each host, and whether it is this installation's (agent-guide.ts). Absent: not checked. */
   skills?(): SkillInstall[]
+  /** This installation's version and whether a newer release exists (update.ts). Absent: not checked. */
+  release?: Release
+}
+
+/** What the doctor knows about this installation's release. */
+export interface Release {
+  current?: string
+  kind: InstallKind
+  /** A newer release, when there is one. */
+  info?: UpdateInfo
+  /** Whether origin's releases could be read (now or within the last day). */
+  checked: boolean
 }
 
 const MIN_NODE: [number, number] = [22, 13]
@@ -103,6 +116,7 @@ export function diagnose(p: Probe): Check[] {
   for (const host of agents) add(billCheck(p, host))
 
   if (p.skills) skillCheck(p.skills(), add)
+  if (p.release) add(releaseCheck(p.release))
 
   const s = p.settings()
   add(s.error
@@ -112,6 +126,18 @@ export function diagnose(p: Probe): Check[] {
       : { name: 'settings', status: 'note', detail: 'not created yet; defaults apply', fix: 'run `reviewkit settings init`, or start a review: the first one creates them' })
 
   return checks
+}
+
+/** Which ReviewKit this is, and whether a newer release is out (#51). A note at most: an old release still reviews. */
+export function releaseCheck(r: Release): Check {
+  const name = 'reviewkit'
+  const version = `ReviewKit ${r.current ?? '(unknown version)'}`
+  if (r.info) return { name, status: 'note', detail: `${version}; ${r.info.latest} is available`, fix: 'run `reviewkit update`' }
+  if (r.kind === 'clone') return { name, status: 'ok', detail: `${version}, a clone on a branch: \`git pull\` there to update` }
+  if (r.kind === 'other') return { name, status: 'ok', detail: version }
+  return r.checked
+    ? { name, status: 'ok', detail: `${version}, the newest release` }
+    : { name, status: 'ok', detail: `${version}; couldn't check for a newer release` }
 }
 
 const HOST_NAME = { claude: 'Claude Code', codex: 'Codex' } as const
@@ -274,8 +300,11 @@ export function systemProbe(env: NodeJS.ProcessEnv = process.env): Probe {
   }
 }
 
-export function main({ values }: Args): void {
-  const checks = diagnose(systemProbe())
+export async function main({ values }: Args): Promise<void> {
+  const root = installRoot()
+  const kind = installKind(root)
+  const { info, record, current } = await checkForUpdate({ root })
+  const checks = diagnose({ ...systemProbe(), release: { current, kind, info, checked: Boolean(record) } })
   if (values.json) console.log(JSON.stringify({ ready: !checks.some((c) => c.status === 'fail'), checks }, null, 2))
   else console.log(render(checks, Boolean(process.stdout.isTTY) && !process.env.NO_COLOR))
   if (checks.some((c) => c.status === 'fail')) process.exitCode = 1
