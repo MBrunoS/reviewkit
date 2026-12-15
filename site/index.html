@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ReviewKit: know what to ask before you approve a pull request</title>
+  <meta name="description" content="A skeptical second read for the PRs you review. Your own Claude Code or Codex reviews a pull request and hands you a report: a verdict, findings with evidence, and what to test by hand. It never posts without your yes.">
+  <meta name="theme-color" content="#0e0d16">
+  <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=4">
+  <script>document.documentElement.classList.add('js')</script>
+  <script src="copy.js?v=4" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav">
+    <div class="wrap">
+      <a class="wordmark" href="./">ReviewKit</a>
+      <nav aria-label="Main">
+        <ul>
+          <li><a href="#report">The report</a></li>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="https://github.com/MBrunoS/reviewkit/tree/main/docs">Docs</a></li>
+          <li><a href="https://github.com/MBrunoS/reviewkit">GitHub</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <h1 id="hero-title">Know what to ask before you approve</h1>
+      <p class="lede">Your own Claude Code or Codex reviews the pull request and hands you a report: what's wrong, what isn't proven, and what to test by hand.</p>
+      <div class="install">
+        <div class="install-bar"><span>Install</span><button class="copy" type="button" data-copy="install-top"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.25" y="5.25" width="8" height="8" rx="1.5"/><path d="M10.75 5.25V3.5a1.25 1.25 0 0 0-1.25-1.25H3.5A1.25 1.25 0 0 0 2.25 3.5v6a1.25 1.25 0 0 0 1.25 1.25h1.75"/></svg><span>Copy</span></button></div>
+        <pre id="install-top"><span class="prompt">$ </span><span class="cmd">curl -fsSL https://raw.githubusercontent.com/<wbr>MBrunoS/reviewkit/main/install.sh | bash</span></pre>
+      </div>
+      <div class="actions">
+        <button class="btn btn-primary js-only" type="button" data-copy="install-top">Copy install command</button>
+        <a class="btn btn-primary no-js" href="https://github.com/MBrunoS/reviewkit#quick-start">Get started</a>
+        <a class="btn btn-secondary" href="https://github.com/MBrunoS/reviewkit/tree/main/docs">Read the docs</a>
+      </div>
+      <p class="note">JavaScript and TypeScript on GitHub · your own Claude Code or Codex · never posts without your yes</p>
+    </section>
+
+    <section class="section" id="report" aria-labelledby="report-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="report-title">What you get back</h2>
+          <p>One report, verdict first. Findings in four categories, each with what happens, the evidence and a fix, ready to paste as a PR comment. A reading guide for every changed file, and a checklist of what only a person can test.</p>
+        </div>
+        <div class="report-grid">
+          <figure class="report">
+            <div class="report-top"><span>.review/pr-116/runs/1/report.md</span><span>excerpt</span></div>
+            <div class="report-body">
+              <h3>Review: PR #116, Strengthen reviewer focus and manual testing</h3>
+              <div class="verdict">
+                <div class="counts"><span><i class="dot b"></i>Blockers 1</span><span><i class="dot s"></i>Should fix 7</span><span><i class="dot t"></i>Test improvements 3</span><span><i class="dot f"></i>Follow-ups 1</span></div>
+                <strong>Recommend requesting changes</strong>
+              </div>
+              <div class="finding">
+                <span class="tag tag-blocker"><i class="dot b"></i>Blocker</span>
+                <h4>Preparing a pnpm or Yarn 2+ pull request runs code from the pull request on the reviewer's machine</h4>
+                <dl>
+                  <div><dt>What happens</dt><dd><code>prepare --install</code> says lifecycle scripts are disabled, but for pnpm a <code>.pnpmfile.cjs</code> in the PR still runs, because <code>--ignore-scripts</code> doesn't disable pnpmfile hooks. Reproduced with pnpm 10.13.1: the install exits 0 and the pnpmfile's marker file exists.</dd></div>
+                  <div><dt>Evidence</dt><dd><code>scripts/review/prepare.ts:29-31</code> runs the package manager in the PR worktree with only lifecycle scripts disabled.</dd></div>
+                  <div><dt>Why this is a blocker</dt><dd>A hostile PR gets code execution with the reviewer's credentials, possibly while the review is still running.</dd></div>
+                  <div><dt>Fix</dt><dd>Add <code>--ignore-pnpmfile</code> for pnpm; for Yarn 2+, refuse or ask when <code>.yarnrc.yml</code> sets <code>yarnPath</code> or plugins. Add a test with a pnpmfile that writes a marker and assert it is absent.</dd></div>
+                </dl>
+              </div>
+            </div>
+            <figcaption class="report-foot">A real review of ReviewKit's own PR #116, trimmed for length.</figcaption>
+          </figure>
+
+          <div>
+            <table class="categories">
+              <caption>Every finding has a category</caption>
+              <thead><tr><th scope="col">Category</th><th scope="col">Means</th><th scope="col">You</th></tr></thead>
+              <tbody>
+                <tr><th scope="row"><i class="dot b"></i>Blocker</th><td>Proven wrong or unsafe</td><td>Request changes</td></tr>
+                <tr><th scope="row"><i class="dot s"></i>Should fix</th><td>Not proven right</td><td>Ask before approving</td></tr>
+                <tr><th scope="row"><i class="dot t"></i>Test improvement</th><td>Covered, but could be stronger</td><td>Author's call</td></tr>
+                <tr><th scope="row"><i class="dot f"></i>Follow-up</th><td>Real, but not this PR's job</td><td>File separately</td></tr>
+              </tbody>
+            </table>
+            <p class="table-note">A Blocker needs proof: a failing scenario at <code>path:line</code>, a test result or a probe. A suspicion is a Should fix worded "verify".</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="how" aria-labelledby="how-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="how-title">It doesn't take the author's word for it</h2>
+          <p>A PR's tests were written by its author, so they test what the author thought of. Read them first and you tend to miss the same cases. At Standard and Deep, ReviewKit asks two questions separately.</p>
+        </div>
+        <div class="split">
+          <div>
+            <h3>What should be tested?</h3>
+            <p>The planner writes a test plan from the PR's intent and its source diff, <strong>without reading the PR's tests</strong>.</p>
+          </div>
+          <div>
+            <h3>Is it tested?</h3>
+            <p>The auditor maps the PR's tests to that plan. A high-risk case with no test becomes something to ask before approving.</p>
+          </div>
+        </div>
+
+        <div class="revert">
+          <div>
+            <h3>The revert check proves it</h3>
+            <div class="prose">
+              <p>A test that passes with the change and without it doesn't test the change. ReviewKit takes the change away, reruns the PR's tests, and reports which ones notice.</p>
+              <p>It also checks the PR's claims against the diff, accounts for every behaviour the PR removes, and has a different model re-check its own unproven findings.</p>
+            </div>
+          </div>
+          <figure class="evidence">
+            <figcaption><span>From the review of ReviewKit PR #116</span><span class="mono">report.md</span></figcaption>
+            <dl>
+              <div><dt>Intent</dt><dd>clear, 4 acceptance criteria</dd></div>
+              <div><dt>Plan</dt><dd>19 cases, 11 high-risk</dd></div>
+              <div class="sel"><dt>Tests</dt><dd>9 detect the change on revert</dd></div>
+              <div><dt>Verification</dt><dd>2 findings checked by a second model, 0 refuted</dd></div>
+            </dl>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="decide" aria-labelledby="decide-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="decide-title">You decide</h2>
+          <p>ReviewKit is advisory. It never approves, merges, comments or files anything without your yes.</p>
+        </div>
+        <div class="facts">
+          <div>
+            <h3>Posting shows you first</h3>
+            <p>Post the whole review or one finding with <kbd>P</kbd> or <kbd>p</kbd>. You see the exact text before it goes to the PR, and it goes only when you confirm.</p>
+          </div>
+          <div>
+            <h3>Dismiss what you disagree with</h3>
+            <p>Copy a finding with <kbd>c</kbd>, dismiss it with <kbd>d</kbd>, or open its <code>path:line</code> in your editor with <kbd>e</kbd>.</p>
+          </div>
+          <div>
+            <h3>Talk it through</h3>
+            <p><kbd>a</kbd> hands the review to Claude Code or Codex to explain a finding, soften its wording, or check it again.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="tui" aria-labelledby="tui-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="tui-title">In your terminal, as deep as the change needs</h2>
+          <p>Run <code>reviewkit</code> in a repository and press <kbd>n</kbd>. It reviews pull requests, commits, ranges and uncommitted work. Quit at any time; a running review goes on.</p>
+        </div>
+        <figure class="terminal">
+          <div class="terminal-bar"><i></i><i></i><i></i><span>reviewkit · History</span><em>Sample data</em></div>
+          <pre role="img" aria-label="The ReviewKit terminal UI on its History screen: eleven finished reviews with their levels, open, resolved and dismissed findings, and the selected review's runs. Sample data."> <span class="grad">◆ </span><span class="grad1">review</span><span class="grad2">kit</span>        <span class="bor">│</span> <span class="b">History</span>
+                    <span class="bor">│</span> <span class="acc">Reviews · 11</span>                                                             <span class="mut">last active first</span>
+   ⌂  Home          <span class="bor">│</span> <span class="acc">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
+   ▤  Review        <span class="bor">│</span> ● <span class="b">Finished</span><span class="mut"> 11</span>
+ <span class="acc">▌</span><span class="pill acc b"> ↺  History       </span><span class="bor">│</span> <span class="sel">› </span><span class="sel b">PR #4448         </span><span class="sel">3 runs  </span><span class="sel">standard  </span><span class="sel">finished  </span><span class="sel">8 open</span><span class="sel selmut"> · </span><span class="sel">9 resolved</span><span class="sel">            </span><span class="sel">Dec 11 19:29</span>
+   ∑  Usage         <span class="bor">│</span>   PR #4457         <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>5 open                         <span class="mut">Dec 10 13:02</span>
+   ⚙  Settings      <span class="bor">│</span>   b57c287..655aa59 <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>5 open                         <span class="mut">Dec 10 12:33</span>
+                    <span class="bor">│</span>   PR #4453         <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>6 open                         <span class="mut">Dec  9 20:18</span>
+                    <span class="bor">│</span>   PR #4422         <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>1 open<span class="mut"> · </span>2 dismissed           <span class="mut">Dec  9 13:03</span>
+                    <span class="bor">│</span>   PR #4305         <span class="mut">2 runs  </span><span class="mut">deep      </span><span class="mut">finished  </span><span class="good">✓ 6 dismissed</span>                  <span class="mut">Dec  9 12:55</span>
+                    <span class="bor">│</span>   PR #4232         <span class="mut">2 runs  </span><span class="mut">deep      </span><span class="mut">finished  </span>7 open<span class="mut"> · </span>12 resolved           <span class="mut">Dec  9 12:10</span>
+                    <span class="bor">│</span>   bb2f1cc..18a4f37 <span class="mut">1 run   </span><span class="mut">standard  </span><span class="mut">finished  </span>1 open<span class="mut"> · </span>6 dismissed           <span class="mut">Dec  8 20:27</span>
+                    <span class="bor">│</span>   PR #4403         <span class="mut">1 run   </span><span class="mut">standard  </span><span class="mut">finished  </span>4 open<span class="mut"> · </span>4 dismissed           <span class="mut">Dec  8 14:51</span>
+                    <span class="bor">│</span>   PR #4394         <span class="mut">1 run   </span><span class="mut">lite      </span><span class="mut">finished  </span><span class="good">✓ 2 resolved</span>                   <span class="mut">Dec  8 14:44</span>
+                    <span class="bor">│</span>   PR #4310         <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>5 open                         <span class="mut">Dec  8 14:38</span>
+                    <span class="bor">│</span>
+                    <span class="bor">│</span> <span class="mut">PR #4448 · runs</span>                                                        <span class="mut">8 open · 9 resolved</span>
+                    <span class="bor">│</span> <span class="bor">──────────────────────────────────────────────────────────────────────────────────────────</span>
+<span class="mut">  storefront</span>        <span class="bor">│</span> run 3<span class="mut"> · </span>standard<span class="mut"> · </span>finished<span class="mut"> · </span>ceefd21<span class="mut"> · </span>8 findings<span class="mut"> · </span>Dec 11 19:29
+<span class="mut">  4412-checkout  </span>   <span class="bor">│</span> run 2<span class="mut"> · </span>deep<span class="mut"> · </span>cancelled<span class="mut"> · </span>ceefd21<span class="mut"> · </span>Dec 11 19:14
+                    <span class="bor">│</span> run 1<span class="mut"> · </span>deep<span class="mut"> · </span>finished<span class="mut"> · </span>0e56426<span class="mut"> · </span>11 findings<span class="mut"> · </span>Dec 10 12:48
+<span class="badge"> BROWSE </span> <span class="acc">↑/↓</span><span class="mut"> move</span><span class="mut"> · </span><span class="acc">enter</span><span class="mut"> open</span><span class="mut"> · </span><span class="acc">n</span><span class="mut"> new review</span><span class="mut"> · </span><span class="acc">s</span><span class="mut"> settings</span><span class="mut"> · </span><span class="acc">?</span><span class="mut"> help</span><span class="mut"> · </span><span class="acc">q</span><span class="mut"> quit</span>                                <span class="mut">1/11</span></pre>
+        </figure>
+        <div class="levels">
+          <div class="level"><h3>Lite</h3><p class="when">Small, low-risk changes</p><p class="what">One pass over the diff, with the same categories and proof rule.</p></div>
+          <div class="level"><h3>Standard</h3><p class="when">Most changes</p><p class="what">Blind test plan, audit with the revert check, and the claims check.</p></div>
+          <div class="level"><h3>Deep</h3><p class="when">Risk paths (auth, migrations, payments) or broad changes</p><p class="what">Standard plus per-hunk explanation, a search for nearby bugs, and a second model re-checking every code-backed Should fix.</p></div>
+        </div>
+        <p class="levels-note">ReviewKit picks the level from the size and risk of the change; you can override it. Review again after new commits and it reviews only those. For testers, QA mode plans the cases and probes the riskiest on a private copy of the app.</p>
+      </div>
+    </section>
+
+    <section class="section" id="before" aria-labelledby="before-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="before-title">Before you install</h2>
+        </div>
+        <div class="facts">
+          <div>
+            <h3>You need</h3>
+            <ul>
+              <li>git and Node 22.13 or later</li>
+              <li>the <code>gh</code> CLI, logged in</li>
+              <li>Claude Code or Codex</li>
+              <li>a JavaScript or TypeScript repository on GitHub</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Who pays for a review</h3>
+            <p>A review starts your installed <code>claude</code> or <code>codex</code> CLI, which bills your signed-in plan or, if one is set, your API key. <code>reviewkit doctor</code> says which, and what would stop a review.</p>
+          </div>
+          <div>
+            <h3>Limits</h3>
+            <p>The revert check needs a JS or TS test runner (vitest, jest, node:test, mocha, bun test, or JUnit XML). Other languages get a weaker review. It runs the PR's code as you, with no sandbox and never in CI, once you allow it for the repository.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="close drench" aria-labelledby="close-title">
+      <div class="wrap">
+        <h2 id="close-title">Try it on the next PR you review</h2>
+        <p class="lede">Install, open a repository, run <code>reviewkit</code> and press <kbd>n</kbd>. Update later with <code>reviewkit update</code>.</p>
+        <div class="install">
+        <div class="install-bar"><span>Install</span><button class="copy" type="button" data-copy="install-bottom"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.25" y="5.25" width="8" height="8" rx="1.5"/><path d="M10.75 5.25V3.5a1.25 1.25 0 0 0-1.25-1.25H3.5A1.25 1.25 0 0 0 2.25 3.5v6a1.25 1.25 0 0 0 1.25 1.25h1.75"/></svg><span>Copy</span></button></div>
+        <pre id="install-bottom"><span class="prompt">$ </span><span class="cmd">curl -fsSL https://raw.githubusercontent.com/<wbr>MBrunoS/reviewkit/main/install.sh | bash</span></pre>
+      </div>
+        <div class="actions">
+          <button class="btn btn-primary js-only" type="button" data-copy="install-bottom">Copy install command</button>
+          <a class="btn btn-primary no-js" href="https://github.com/MBrunoS/reviewkit#quick-start">Get started</a>
+          <a class="btn btn-secondary" href="https://github.com/MBrunoS/reviewkit">View on GitHub</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="wrap">
+      <span>ReviewKit · a skeptical second read for the PRs you review</span>
+      <ul>
+        <li><a href="https://github.com/MBrunoS/reviewkit/tree/main/docs">Docs</a></li>
+        <li><a href="https://github.com/MBrunoS/reviewkit/blob/main/docs/getting-started.md">Getting started</a></li>
+        <li><a href="https://github.com/MBrunoS/reviewkit">GitHub</a></li>
+      </ul>
+    </div>
+  </footer>
+  <p class="sr-status" role="status" aria-live="polite" id="copy-status"></p>
+</body>
+</html>

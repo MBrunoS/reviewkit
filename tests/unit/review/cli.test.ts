@@ -194,7 +194,7 @@ describe('the bundled CLI', () => {
     const audience = (wanted: string) => COMMAND_REGISTRY.filter((entry) => entry.audience === wanted).map((entry) => entry.name)
     expect(audience('user')).toEqual([
       'run start', 'run cancel', 'run drive', 'run handoff', 'run finish', 'status', 'ui', 'report --show', 'finding file', 'finding dismiss', 'finding reopen', 'finding status', 'manual', 'post', 'issue',
-      'guide agent', 'guide run', 'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'cleanup',
+      'guide agent', 'guide run', 'check config', 'compare', 'revert-check --base', 'export', 'init', 'settings', 'doctor', 'update', 'cleanup',
     ])
     expect(audience('agent')).toEqual([
       'status --record', 'report', 'finding add', 'finding update', 'finding remove', 'finding resolved',

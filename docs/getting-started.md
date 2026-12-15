@@ -14,11 +14,10 @@ Install ReviewKit, run your first review, and fit it to a repository.
 ## Install
 
 ```bash
-git clone git@github.com:MBrunoS/reviewkit.git ~/reviewkit
-~/reviewkit/install.sh
+curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash
 ```
 
-It links `reviewkit` into a bin directory (default `~/.local/bin`) and the skills into your agents' directories, including the `reviewkit` skill your agent uses to discuss a review. `--yes` reuses earlier answers, `--dry-run` previews.
+It fetches ReviewKit into `~/.reviewkit` (or `$REVIEWKIT_HOME`), checks out the newest release and runs the installer. It links `reviewkit` into a bin directory (default `~/.local/bin`) and the skills into your agents' directories, including the `reviewkit` skill your agent uses to discuss a review. `--yes` reuses earlier answers, `--dry-run` previews.
 
 Every installation shares `~/.config/reviewkit/settings.json` (or `$REVIEWKIT_CONFIG_DIR`, or `$XDG_CONFIG_HOME/reviewkit`).
 
@@ -100,14 +99,33 @@ It also offers [ReviewKit's PR template](pr-template.md) if the repository has n
 
 ## Update
 
-Update the plugin through its host and start a new session; your settings are kept. For a manual installation, `git pull` in the clone.
+`reviewkit doctor` and the terminal UI's Home say when a newer release is out (they ask GitHub at most once a day). Then:
+
+```bash
+reviewkit update
+```
+
+It moves `~/.reviewkit` to the newest release and re-runs the installer with your last answers. It waits while a review is running, so no review switches versions halfway. `reviewkit update --check` only says whether there is a newer release.
+
+Running the install line again does the same:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash
+```
+
+Either way, links and copied skills match the new version, and your settings are kept. To install a particular release, set `REVIEWKIT_REF` (for example `REVIEWKIT_REF=v0.3.0`) before `bash`.
+
+If you installed from a clone of your own (the old `git clone … ~/reviewkit` instructions), either keep it and run `git pull` then `./install.sh --yes` there, or run the install line once: it moves your links to `~/.reviewkit`, and you can delete the old clone.
+
+Update the plugins through their host and start a new session.
 
 ## Uninstall
 
 Remove the plugin through its host. For a manual installation:
 
 ```bash
-~/reviewkit/install.sh --uninstall
+~/.reviewkit/install.sh --uninstall
+rm -rf ~/.reviewkit
 ```
 
 Your `settings.json` is kept. To remove what reviews left in a repository (workspaces, review refs, temporary worktrees), first run `reviewkit cleanup --purge` there; add `--history` to also drop its finished reviews from the state database. To remove all of ReviewKit's data, delete its data folder (`$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`).

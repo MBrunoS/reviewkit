@@ -325,6 +325,13 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     options: { json: flag },
     load: () => import('./doctor'),
   },
+  update: {
+    usage: 'update [--check]',
+    summary: 'update to the newest release; --check only says whether there is one',
+    audience: 'user',
+    options: { check: flag },
+    load: () => import('./update'),
+  },
   cleanup: {
     usage: 'cleanup [<pr>… | --all] [--dry-run] | cleanup <pr>… --history [--dry-run] | cleanup --purge [--history] [--dry-run] | cleanup --retention [--dry-run] | cleanup --trim <run> [--keep-review|--keep-audit [--keep-execute]] [--dry-run]',
     summary: 'remove review workspaces; --purge removes all that reviews left here',

@@ -73,7 +73,7 @@ function defaultTab(target: OpenedTarget, run?: string): string {
  * anything else (a shell, an agent, a run) changed the database, and read
  * again when it did (`changeMark`).
  */
-export function App({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy, notify: notifyWith }: {
+export function App({ source: given, starter: givenStarter, setup: givenSetup, initial, start, home, repo, size, pollMs, measureMs, copy, notify: notifyWith, release }: {
   source: ReviewSource
   starter?: Starter
   setup?: SetupSource
@@ -89,8 +89,17 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
   copy?: (text: string, name: string) => Copied
   /** How the terminal is told a review you watched finished (notify.ts); tests give their own. */
   notify?: (text: string) => void
+  /** Whether a newer ReviewKit release is out, as one line for Home (update.ts); tests give their own. Absent: not checked. */
+  release?: () => Promise<string | undefined>
 }) {
   const notifyFinished = notifyWith ?? notify
+  // A newer release is said once, on Home, when the check answers; it never holds anything up.
+  const [newRelease, setNewRelease] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    let live = true
+    release?.().then((line) => { if (live) setNewRelease(line) }, () => {})
+    return () => { live = false }
+  }, [release])
   // Everything the screens draw from the source and the starter passes through sanitize, here, once.
   const source = useMemo(() => safeSource(given), [given])
   const starter = useMemo(() => givenStarter && safeStarter(givenStarter), [givenStarter])
@@ -426,6 +435,7 @@ export function App({ source: given, starter: givenStarter, setup: givenSetup, i
           onReport={report}
           onHistory={pick}
           onSettings={() => settings?.()}
+          release={newRelease}
         />
       )
     }
