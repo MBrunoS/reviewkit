@@ -63,17 +63,17 @@ One row per target: every run of a PR is one review. Rows are in two sections, *
 
 ## Usage
 
-Seven read-only tabs with the numbers `reviewkit status --verbose` prints and `status --json` exports ([stats-export.md](stats-export.md)):
+Seven read-only tabs with the numbers `reviewkit status --verbose` prints and `status --json` exports ([measuring.md](measuring.md)):
 
 | Tab | Shows |
 |---|---|
 | Tokens | Input tokens of finished runs, overall and per level, by stage |
 | Runs | Every run by state, and per level |
 | Findings | Each finding once per PR: filed, dismissed (by kind), resolved, open |
-| Yield | Accepted findings per 1k input tokens by level and stage ([review-comparison.md](review-comparison.md#findings-per-token-by-stage)) |
+| Yield | Accepted findings per 1k input tokens by level and stage ([measuring.md](measuring.md#findings-per-token-by-stage)) |
 | Rules | Outcomes and dismissal rate per rule and per source model |
 | Stages | How often each stage ran, failed and was skipped, with reasons |
-| Lite | Routed vs overridden levels, Lite reviews followed by deeper ones, and Lite misses ([review-comparison.md](review-comparison.md#lite-misses)) |
+| Lite | Routed vs overridden levels, Lite reviews followed by deeper ones, and Lite misses ([measuring.md](measuring.md#lite-misses)) |
 
 A measurement a run never recorded is left out and counted, never shown as zero. For per-run numbers and trends, use `reviewkit status --json` or `reviewkit status --csv runs`.
 
@@ -112,7 +112,7 @@ When a run you watched on Stages finishes, the review opens its report on the fi
 Shows what `reviewkit status <run>` would, live:
 
 - each stage's state (pending, running, done, skipped with reason, failed) and time. The hand-off is recorded done with no agent when the report ends: its manual checks wait on the report's Manual checks tab;
-- where the run is, with setup and script time ([Where the time goes](review-comparison.md#where-the-time-goes));
+- where the run is, with setup and script time ([Where the time goes](measuring.md#where-the-time-goes));
 - input tokens from the host logs against the run's soft budget ([Budgets](budgets.md));
 - the [revert check](revert-check.md);
 - a budget checkpoint when one is due: the run stops there and `R` answers it (or `reviewkit budget <run> --continue <tokens>` / `--finish`).

@@ -63,11 +63,11 @@ Override with `--lite`, `--standard` or `--deep` (at most one); the run records 
 
 Every level writes `report.md` and a valid `review.json` (`level`, and `coverage.skipped` for stages not run), and finishes the same way.
 
-**Estimate.** Before starting, the TUI shows the estimated input tokens against your usual review at that level ([how it's built](review-comparison.md#estimate-against-actual)).
+**Estimate.** Before starting, the TUI shows the estimated input tokens against your usual review at that level ([how it's built](measuring.md#estimate-against-actual)).
 
 **Incremental reviews.** Reviewing a PR again after new commits is incremental: it reviews from the last completed head and updates the saved findings, carrying forward those the new commits don't touch. It routes on the new commits alone. It falls back to a full review when the previous head isn't an ancestor or the merge base changed. With no new commits nothing starts, and the CLI says where the fixes are (local commits to review with `--range`, or uncommitted changes for `--uncommitted`). `--full`, or a level flag at an already-reviewed head, reviews the whole PR again.
 
-To measure a routing or model change, save `reviewkit status <run> --verbose --json` per run and [compare](review-comparison.md).
+To measure a routing or model change, save `reviewkit status <run> --verbose --json` per run and [compare](measuring.md).
 
 ## The flow
 

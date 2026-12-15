@@ -20,8 +20,7 @@ New to ReviewKit? Read these in order. (`tests/unit/review/docs.test.ts` checks 
 ## Cost and data
 
 - [Budgets and evidence reuse](budgets.md): investigation limits and the token budget
-- [Compare review runs](review-comparison.md): usage, timing and cost estimates
-- [Exports](stats-export.md): `review.json`, adapters, and the stats JSON and CSV
+- [Measuring and exporting](measuring.md): cost, comparing runs, and the stats JSON and CSV
 - [The review contract](review-spec.md): the versioned `review.json` format
 
 ## Working on ReviewKit

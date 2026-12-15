@@ -58,4 +58,4 @@ The header gains up to three lines: **Review budget** (used against budget, and 
 
 ## Measuring a change
 
-Don't claim a saving from one run. Pin the same PR, base and head, change one setting, record usage with `reviewkit status <run> --verbose --record`, and compare with `reviewkit compare <before> <after>`. A person still has to judge whether findings were lost. See [Compare review runs](review-comparison.md).
+Don't claim a saving from one run. Pin the same PR, base and head, change one setting, record usage with `reviewkit status <run> --verbose --record`, and compare with `reviewkit compare <before> <after>`. A person still has to judge whether findings were lost. See [Compare review runs](measuring.md#compare-review-runs).

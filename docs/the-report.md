@@ -89,7 +89,7 @@ Definitions: `skills/review-pr/categories.md`. Examples: `skills/review-pr/findi
 
 ## The review in a terminal
 
-`reviewkit ui [<run|pr>]`, or plain `reviewkit`, shows the review full screen: verdict, summary (what the PR does and how it's built), findings by category, reading guide and, for QA, the hand-off. Keys file or dismiss findings; `c`/`C` copy one or all as Markdown. See [tui.md](tui.md). To use a review elsewhere, read, `render` or `export` its `review.json` ([stats-export.md](stats-export.md#the-integration-surface)).
+`reviewkit ui [<run|pr>]`, or plain `reviewkit`, shows the review full screen: verdict, summary (what the PR does and how it's built), findings by category, reading guide and, for QA, the hand-off. Keys file or dismiss findings; `c`/`C` copy one or all as Markdown. See [tui.md](tui.md). To use a review elsewhere, read, `render` or `export` its `review.json` ([measuring.md](measuring.md#the-integration-surface)).
 
 ## What a review costs
 
@@ -109,7 +109,7 @@ explain  claude  claude-sonnet-5-5     3   115k       10k          5k        100
 - Server-tool calls (such as the advisor) get their own row. Stages are approximate: a call counts toward the stage whose instructions were last opened; work before the first stage is `setup`.
 - `--line` prints the footer line, `--json` the measurements. Exit status 1 means no measurements.
 
-To compare two runs or estimate API cost, see [Compare review runs](review-comparison.md).
+To compare two runs or estimate API cost, see [Compare review runs](measuring.md#compare-review-runs).
 
 ## For maintainers
 

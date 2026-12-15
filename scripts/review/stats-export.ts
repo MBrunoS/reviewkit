@@ -1,7 +1,7 @@
 /**
  * The stats export: finished reviews as one versioned document, and as flat
  * CSV tables for spreadsheets. Unlike the state database, the document is a
- * public contract: spec/stats.schema.json and docs/stats-export.md.
+ * public contract: spec/stats.schema.json and docs/measuring.md.
  *
  *   statsExport(db, filter)   the document (version 1), for `status --json` and the TUI's Usage screen
  *   statsCsv(doc, kind)       one table of it: runs, stages or findings

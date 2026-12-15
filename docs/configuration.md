@@ -50,7 +50,7 @@ Plan, explain, audit and the report always run.
   | `nearby` | The nearby search | `haiku` | `gpt-6-luna` |
   | `verify` | The finding verifier | `haiku` | `gpt-6-luna` |
 
-- **Rates:** `rates` is the absolute path of a rates file in the `compare --rates` format ([Compare review runs](review-comparison.md)). When set, `run start` adds an API-equivalent amount to its estimate. A file that doesn't parse is reported and ignored.
+- **Rates:** `rates` is the absolute path of a rates file in the `compare --rates` format ([Optional API-equivalent estimate](measuring.md#optional-api-equivalent-estimate)). When set, `run start` adds an API-equivalent amount to its estimate. A file that doesn't parse is reported and ignored.
 
 ```bash
 printf '%s' '{"stages":{"verifyFindings":false}}' | reviewkit settings set --json

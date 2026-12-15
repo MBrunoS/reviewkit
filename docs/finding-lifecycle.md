@@ -125,7 +125,7 @@ Suggestions appear:
 
 - after the `reviewkit finding dismiss` that makes a point repeat;
 - under **Suggested non-findings** in `reviewkit status --verbose`;
-- in `nonFindingSuggestions` in `reviewkit status --json` ([stats-export.md](stats-export.md)).
+- in `nonFindingSuggestions` in `reviewkit status --json` ([measuring.md](measuring.md)).
 
 ReviewKit never writes the file. Add the entry yourself if it holds, and keep its heading: a suggestion whose heading is already in the file isn't shown again.
 
@@ -136,6 +136,6 @@ reviewkit status --verbose
 reviewkit status --json
 ```
 
-For each rule and each model that raised it, `status --verbose` counts this repository's findings by latest decision (filed, dismissed by kind) and whether they were resolved. A finding counts once per PR; unattributed findings count under `unknown`. In `--json` these are under `findingOutcomes`, narrowed by `--pr`, `--since` and `--all-repos` ([stats-export.md](stats-export.md)). Accepted findings per 1k tokens, by level and stage: [review-comparison.md](review-comparison.md#findings-per-token-by-stage).
+For each rule and each model that raised it, `status --verbose` counts this repository's findings by latest decision (filed, dismissed by kind) and whether they were resolved. A finding counts once per PR; unattributed findings count under `unknown`. In `--json` these are under `findingOutcomes`, narrowed by `--pr`, `--since` and `--all-repos` ([measuring.md](measuring.md)). Accepted findings per 1k tokens, by level and stage: [measuring.md](measuring.md#findings-per-token-by-stage).
 
 These inform judgments about precision; they aren't a quality score. A resolved finding may have been fixed for another reason.
