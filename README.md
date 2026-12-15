@@ -1,17 +1,19 @@
 # ReviewKit
 
-ReviewKit helps a person review a pull request. You start a review in its terminal UI; your own Claude Code or Codex studies the change and hands you a short report: where to look closely, what is wrong or unproven, and what you still need to test by hand. It is advisory: it never approves, merges, comments or files anything without your yes.
+ReviewKit reviews a pull request with your own Claude Code or Codex, and spends your tokens where the risk is. You start a review in its terminal UI; it sizes the work to the change, runs the PR's tests to prove what matters, and hands you a short report: where to look closely, what is wrong or unproven, what it did not check, and what you still need to test by hand. It is advisory: it never approves, merges, comments or files anything without your yes.
 
 It works on **JavaScript and TypeScript repositories** hosted on GitHub.
 
-## The idea
+## Why it is built this way
 
-A PR's own tests were written by its author, so they test what the author thought of. A reviewer who reads them first tends to miss the same cases. ReviewKit splits the review in two:
+Some AI review tools run many agents and keep the findings several of them agree on. That is a fine way to review code if you have the budget for it. ReviewKit is for people who pay for their own tokens:
 
-1. **What should be tested?** A planner writes a test plan from the PR's intent and its source diff, **without reading the PR's tests**.
-2. **Is it tested?** An auditor maps the PR's tests to that plan, and the **revert check** reruns them with the change taken away to prove they actually depend on it.
+- **One agent, sized to the change.** A small, low-risk change gets one pass over the diff; auth, migrations and payments get the deep review. The TUI shows the token estimate before it starts.
+- **Bounded, and it says so.** Optional investigation has limits and an optional token budget. When one runs out, the report lists what went unchecked instead of silently stopping. Re-running after new commits reviews only those commits.
+- **Proof by running, not by voting.** A PR's own tests were written by its author, so they test what the author thought of. A planner writes the test plan from the PR's intent and source diff **without reading the PR's tests**, an auditor maps the tests to that plan, and the **revert check** reruns them with the change taken away to prove they depend on it. The revert check runs on your machine and uses no agent tokens.
+- **Measured.** `reviewkit compare` shows tokens and time per stage for any two reviews.
 
-Around that core, other stages explain the diff against what the PR says it does, check what behaviour it removed, and look for older bugs nearby. Everything ends in one report. See [How it works](docs/how-it-works.md).
+Around that core, other stages explain the diff against what the PR says it does, check what behaviour it removed, and look for older bugs nearby. Everything ends in one report. See [How it works](docs/how-it-works.md) and [Budgets](docs/budgets.md).
 
 ## Quick start
 

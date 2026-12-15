@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ReviewKit: know what to ask before you approve a pull request</title>
-  <meta name="description" content="A skeptical second read for the PRs you review. Your own Claude Code or Codex reviews a pull request and hands you a report: a verdict, findings with evidence, and what to test by hand. It never posts without your yes.">
+  <title>ReviewKit: AI code review that spends your tokens where the risk is</title>
+  <meta name="description" content="Pull request review sized to the change and run on your own Claude Code or Codex plan. One agent, bounded work, an estimate first, and a report that says what it did not check. It never posts without your yes.">
   <meta name="theme-color" content="#0e0d16">
   <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css?v=4">
@@ -18,6 +18,7 @@
       <a class="wordmark" href="./">ReviewKit</a>
       <nav aria-label="Main">
         <ul>
+          <li><a href="#spend">Your tokens</a></li>
           <li><a href="#report">The report</a></li>
           <li><a href="#how">How it works</a></li>
           <li><a href="https://github.com/MBrunoS/reviewkit/tree/main/docs">Docs</a></li>
@@ -29,8 +30,8 @@
 
   <main id="main">
     <section class="hero wrap" aria-labelledby="hero-title">
-      <h1 id="hero-title">Know what to ask before you approve</h1>
-      <p class="lede">Your own Claude Code or Codex reviews the pull request and hands you a report: what's wrong, what isn't proven, and what to test by hand.</p>
+      <h1 id="hero-title">Spend your tokens where the risk is</h1>
+      <p class="lede">ReviewKit sizes a pull request review to the change, uses your own Claude Code or Codex plan, and proves what matters by running the PR's tests. You get a report that says what it found and what it didn't check.</p>
       <div class="install">
         <div class="install-bar"><span>Install</span><button class="copy" type="button" data-copy="install-top"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.25" y="5.25" width="8" height="8" rx="1.5"/><path d="M10.75 5.25V3.5a1.25 1.25 0 0 0-1.25-1.25H3.5A1.25 1.25 0 0 0 2.25 3.5v6a1.25 1.25 0 0 0 1.25 1.25h1.75"/></svg><span>Copy</span></button></div>
         <pre id="install-top"><span class="prompt">$ </span><span class="cmd">curl -fsSL https://raw.githubusercontent.com/<wbr>MBrunoS/reviewkit/main/install.sh | bash</span></pre>
@@ -40,7 +41,31 @@
         <a class="btn btn-primary no-js" href="https://github.com/MBrunoS/reviewkit#quick-start">Get started</a>
         <a class="btn btn-secondary" href="https://github.com/MBrunoS/reviewkit/tree/main/docs">Read the docs</a>
       </div>
-      <p class="note">JavaScript and TypeScript on GitHub · your own Claude Code or Codex · never posts without your yes</p>
+      <p class="note">One agent, not a panel · JavaScript and TypeScript on GitHub · never posts without your yes</p>
+    </section>
+
+    <section class="section" id="spend" aria-labelledby="spend-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="spend-title">A review shouldn't cost more than the change</h2>
+          <p>Running several agents and keeping what they agree on is a fine way to review code if you have the budget for it. If you pay for your own tokens, you want the review spent where the risk is, and you want to see what it cost and what it skipped.</p>
+        </div>
+        <div class="facts">
+          <div>
+            <h3>Sized to the change</h3>
+            <p>A small, low-risk change gets one pass over the diff. Auth, migrations and payments get the deep review. ReviewKit picks the level from the size and risk, shows the token estimate before it starts, and you can override it.</p>
+          </div>
+          <div>
+            <h3>Bounded, and honest about it</h3>
+            <p>Optional investigation has limits and an optional token budget. When one runs out, the work stops and the report lists what went unchecked. A re-run after new commits reviews only those commits.</p>
+          </div>
+          <div>
+            <h3>Proof by running, not by voting</h3>
+            <p>One agent plans the tests blind, and the revert check runs the PR's tests with the change removed to see which ones notice. That takes your CPU, not more tokens.</p>
+          </div>
+        </div>
+        <p class="levels-note">It runs on the <code>claude</code> or <code>codex</code> you already have, billed to your plan or API key. <code>reviewkit compare</code> shows tokens and time per stage for any two reviews.</p>
+      </div>
     </section>
 
     <section class="section" id="report" aria-labelledby="report-title">
@@ -236,7 +261,7 @@
 
   <footer class="footer">
     <div class="wrap">
-      <span>ReviewKit · a skeptical second read for the PRs you review</span>
+      <span>ReviewKit · pull request review that spends your tokens where the risk is</span>
       <ul>
         <li><a href="https://github.com/MBrunoS/reviewkit/tree/main/docs">Docs</a></li>
         <li><a href="https://github.com/MBrunoS/reviewkit/blob/main/docs/getting-started.md">Getting started</a></li>

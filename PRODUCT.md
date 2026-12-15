@@ -9,7 +9,7 @@ web
 The web surface is a planned public landing page. The product itself is a terminal UI (Ink, `reviewkit`) plus a markdown report; the landing page explains and installs that product, it does not replace it.
 
 ## Users
-Individual developers who review other people's pull requests on GitHub, in JavaScript and TypeScript repositories, and already use Claude Code or Codex. They are about to approve or request changes on a PR and want a skeptical second opinion: where to read closely, what is wrong or unproven, and what they still have to test by hand. They live in a terminal and an editor.
+Individual developers who review other people's pull requests on GitHub, in JavaScript and TypeScript repositories, and already use Claude Code or Codex. They are about to approve or request changes on a PR and want a second opinion that spends their own tokens well: where to read closely, what is wrong or unproven, and what they still have to test by hand. They live in a terminal and an editor.
 
 ## Product Purpose
 ReviewKit helps a person review a pull request. They start a review in its terminal UI; their own Claude Code or Codex studies the change and hands back a short report with a verdict line, a reading guide (Read closely / Skim / Safe to skip), findings ready to paste as PR comments, and a manual testing checklist. Success is a reviewer who catches what the PR's own tests miss, spends their attention where it matters, and decides faster with evidence.
@@ -17,7 +17,11 @@ ReviewKit helps a person review a pull request. They start a review in its termi
 The landing page's job: make a developer understand the idea in seconds and get to `install.sh` and `reviewkit`.
 
 ## Positioning
-A PR's own tests were written by its author, so they test what the author thought of. ReviewKit splits the review in two:
+Chosen Dec 15 2026: **AI review that spends your tokens where the risk is.** Large vendors pitch many agents whose agreeing findings count; that suits a company with budget. ReviewKit is for the individual who pays for their own plan or API key: one agent, sized to the change (Lite, Standard, Deep), a token estimate before it starts, bounded optional work, a report that lists what went unchecked, and proof by running the PR's tests rather than by voting. Other AI review products exist, so do not pitch "AI reviews your PR"; pitch the spend and the proof.
+
+Do not claim it is cheaper than anything until a real measurement (`reviewkit compare` on real reviews) is on hand. Deep is not cheap; the claim is "spent where it matters, and visible".
+
+The method behind it: A PR's own tests were written by its author, so they test what the author thought of. ReviewKit splits the review in two:
 1. **What should be tested?** A planner writes a test plan from the PR's intent and source diff **without reading the PR's tests**.
 2. **Is it tested?** An auditor maps the PR's tests to that plan, and the **revert check** reruns them with the change taken away to prove they actually depend on it.
 
@@ -39,7 +43,7 @@ It runs on the reviewer's own agent and plan, and it is advisory: it never appro
 - Open: landing page hosting, domain and stack are not decided.
 
 ## Brand Commitments
-- Tagline: "A skeptical second read for the PRs you review." Landing headline: "Know what to ask before you approve." The job is "tell me what to ask before I approve"; the blind plan and the revert check are proof of the method, not the headline (positioning chosen Dec 2026).
+- Landing headline: "Spend your tokens where the risk is." The blind plan and the revert check are the proof of the method, not the headline. Replaces the earlier "Know what to ask before you approve" and "A skeptical second read for the PRs you review" (changed Dec 15 2026).
 - Proof on the page comes from real reports (ReviewKit's own PR #116 Blocker today). Don't promote the reading guide as triage until it sorts files in real reports.
 - Name: ReviewKit.
 - Voice: plain words, short sentences, no jargon or hype; say what it does and what it doesn't. The README and `docs/` are the reference.
