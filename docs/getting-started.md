@@ -77,7 +77,7 @@ Any GitHub repository works with no setup, but a review then doesn't know your c
 
 ## Update and uninstall
 
-`reviewkit doctor` and the TUI's Home say when a release is out. `reviewkit update` moves `~/.reviewkit` to it, keeping your settings and waiting while a review runs (`--check` only looks). To pin a release, set `REVIEWKIT_REF=v0.3.0` before the install line.
+`reviewkit doctor` and the TUI's Home say when a release is out. `reviewkit update` moves `~/.reviewkit` to it, keeping your settings, and refusing while a review runs (`--check` only looks). To pin a release, set `REVIEWKIT_REF=v0.3.0` before the install line.
 
 ```bash
 ~/.reviewkit/install.sh --uninstall && rm -rf ~/.reviewkit

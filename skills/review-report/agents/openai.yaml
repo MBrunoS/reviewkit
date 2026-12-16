@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review: report"
+  short_description: "Consolidate structured findings and render the report for an existing run"
+  default_prompt: "Run the review-report skill for the existing run."
+policy:
+  allow_implicit_invocation: false

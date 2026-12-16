@@ -1,6 +1,6 @@
 ---
 name: review-plan
-description: Reviewer-side test planner for a PR. Derives the test cases a change needs from its stated intent and its source diff, without looking at the PR's own tests. Run before review-audit. Use when asked to plan tests for, or start reviewing, a PR by number.
+description: Reviewer-side test planner for a PR. Derives the test cases a change needs from its stated intent and its source diff, without looking at the PR's own tests. Run before review-audit. ReviewKit's launcher runs it; it is not started from a person's request to review a PR.
 user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>

@@ -1,6 +1,6 @@
 ---
 name: review-explain
-description: Reviewer-side explainer for a PR. Describes what the diff does before reading the stated intent, then compares the two, maps each part of the diff to the intent, flags code the intent doesn't explain, checks the PR template's claims against facts pulled from the diff, and notes leads on pre-existing bugs nearby for review-nearby. Use when asked to explain, or start reviewing, a PR by number.
+description: Reviewer-side explainer for a PR. Describes what the diff does before reading the stated intent, then compares the two, maps each part of the diff to the intent, flags code the intent doesn't explain, checks the PR template's claims against facts pulled from the diff, and notes leads on pre-existing bugs nearby for review-nearby. ReviewKit's launcher runs it; it is not started from a person's request to review a PR.
 user-invocable: false
 disable-model-invocation: true
 argument-hint: <run-id | pr-number>
