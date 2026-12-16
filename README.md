@@ -66,3 +66,7 @@ To tell whether a test proves anything, a review installs the PR's dependencies 
 ## Documentation
 
 `reviewkit help` lists every command. The [documentation index](docs/README.md) lists every doc in reading order; start with [Getting started](docs/getting-started.md).
+
+## License and contributing
+
+ReviewKit is open source under the [Apache License 2.0](LICENSE), copyright 2026 Maurício Bruno da Silva. See [Contributing](CONTRIBUTING.md) before you open a pull request, and [Security](SECURITY.md) to report a vulnerability.
