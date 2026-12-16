@@ -19789,6 +19789,7 @@ var init_package = __esm({
       name: "reviewkit",
       version: "0.2.0",
       private: true,
+      license: "Apache-2.0",
       type: "module",
       packageManager: "pnpm@10.29.2",
       engines: {
