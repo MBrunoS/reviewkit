@@ -2518,7 +2518,7 @@
    "generatedAt": "2026-06-01T12:00:00.000Z",
    "generatedBy": {
     "tool": "reviewkit",
-    "version": "0.2.0"
+    "version": "0.3.0"
    },
    "filters": {
     "since": null,
@@ -7525,7 +7525,7 @@
     "generatedAt": "2026-06-01T12:00:00.000Z",
     "generatedBy": {
      "tool": "reviewkit",
-     "version": "0.2.0"
+     "version": "0.3.0"
     },
     "filters": {
      "since": null,
@@ -11891,7 +11891,7 @@
     "generatedAt": "2026-06-01T12:00:00.000Z",
     "generatedBy": {
      "tool": "reviewkit",
-     "version": "0.2.0"
+     "version": "0.3.0"
     },
     "filters": {
      "since": null,
