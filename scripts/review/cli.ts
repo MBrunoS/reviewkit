@@ -90,7 +90,7 @@ export const RUN_COMMANDS: Record<string, Command> = {
       '    [--intent <line>]           say what it is for, or only Lite runs',
       '  --exclude <glob>…             leave matching files out of the review',
       '',
-      'Level (at most one; with none, the change\'s size and risk pick it, never Ultra):',
+      'Level (at most one; with none, the change\'s size and risk pick it):',
       '  --lite | --standard | --deep',
       '',
       'Purpose (with none, a code review):',
