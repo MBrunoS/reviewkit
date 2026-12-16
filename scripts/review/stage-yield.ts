@@ -1,6 +1,6 @@
 /**
  * What each stage finds per token spent, per review level: the measurement for
- * deciding what a level keeps (docs/review-comparison.md). Computed from the
+ * deciding what a level keeps (docs/measuring.md). Computed from the
  * stats export's runs (stats-export.ts), so `status --json`, its summary and the
  * TUI agree.
  *

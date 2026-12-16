@@ -1,14 +1,14 @@
 # Configuration
 
-There are two layers, and no setting lives in both: **your settings** (personal) and **a project's files** (committed in the repository). All three files are optional.
+Three optional files in two layers; no setting lives in both.
 
 | Layer | File | Decides | Written by |
 | --- | --- | --- | --- |
-| Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagents, models per host, budgets, retention, Lite fast approval | Setup creates it; you edit it |
+| Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagents, models, budgets, retention | You (or `s` in the TUI) |
 | Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `reviewkit init`, then the maintainers |
 | Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `reviewkit init`, then the maintainers |
 
-`run start` reads all three from your checkout, not the PR, and saves what it read: edits mid-review don't change a running review. Only a subagent's model is read later, when its stage starts.
+`run start` reads all three from your checkout, not the PR, and saves what it read: edits mid-review don't change a running review.
 
 ## Your settings
 
@@ -22,26 +22,19 @@ There are two layers, and no setting lives in both: **your settings** (personal)
 }
 ```
 
-These are the defaults (`DEFAULT_SETTINGS` in `scripts/review/settings.ts`). `models`, `budget`, `retention` and `rates` are below.
+These are the defaults. The file lives in `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`. Change it by editing the file, with `s` in the TUI, or by piping a patch into `reviewkit settings set --json` (`null` clears a value). `reviewkit settings` prints what a review here will run, and why each stage that's off is off. Plan, explain, audit and the report always run.
 
 | Field | Off means |
 | --- | --- |
-| `subagents` | Explain and nearby run in the main session at every level. No finding verification |
-| `stages.nearby` | No search for pre-existing bugs |
-| `stages.verifyFindings` | Unproven findings aren't independently checked |
+| `subagents` | Explain and nearby run in the main session. No finding verification |
+| `stages.nearby`, `stages.verifyFindings` | No search for pre-existing bugs; unproven findings aren't independently checked |
 | `stages.revertCheck` | No revert check |
 | `stages.execute`, `stages.handoff` | No running-app probes, or no hand-off. Manual checks are still written |
-| `liteFastApproval` | No quick-approval line on auto-routed Lite reviews (default off) ([the header](the-report.md#the-header)) |
+| `liteFastApproval` | No quick-approval line on auto-routed Lite reviews |
 
-- **Reviews at once on a plan:** `planReviews` (default 3, at least 1) is how many reviews ReviewKit may run at once on one host while that host bills your plan. At the limit, the TUI lists them and asks before starting another; it never refuses. Only reviews ReviewKit runs (`run drive`) count, in every repository; an API key or a cloud provider has no limit ([Who pays for a review](../README.md#who-pays-for-a-review)).
-
-Plan, explain, audit and the report always run.
-
-- **Location:** `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`.
-- **Review records** live in a separate data folder ([The database](architecture.md#the-database)).
-- **Changing it:** ask `review settings`, edit the file, use `s` in `reviewkit ui` ([tui.md](tui.md#settings-and-doctor)), or pipe a patch into `reviewkit settings set --json`. A `null` value clears a setting.
-- **What's in force here:** `reviewkit settings` prints what a review here will run, and why each stage that's off is off.
-- **Models:** each host has four model settings. `inherit` uses the session's model for explain and nearby. Lite has no explainer and no verifier. Where each stage runs: [How it works](how-it-works.md#models-and-parallelism).
+- **`planReviews`** (default 3, at least 1): how many reviews ReviewKit may run at once on one host while it bills your plan. At the limit the TUI asks before starting another. An API key has no limit ([Who pays](../README.md#good-to-know)).
+- **`rates`:** the absolute path of a rates file; `run start` then adds an API-equivalent amount to its estimate ([Measuring](measuring.md#cost-in-money)).
+- **`models`:** each host has four. `inherit` uses the session's model.
 
   | Setting | Used for | Claude | Codex |
   | --- | --- | --- | --- |
@@ -50,54 +43,21 @@ Plan, explain, audit and the report always run.
   | `nearby` | The nearby search | `haiku` | `gpt-6-luna` |
   | `verify` | The finding verifier | `haiku` | `gpt-6-luna` |
 
-- **Rates:** `rates` is the absolute path of a rates file in the `compare --rates` format ([Compare review runs](review-comparison.md)). When set, `run start` adds an API-equivalent amount to its estimate. A file that doesn't parse is reported and ignored.
+- **`retention`:** with no limits every finished review is kept. `retention.perPr` keeps the newest N per PR, `retention.days` expires older ones, and `retention.unfinishedDays` (default 7) is how long an unfinished run may sit idle before it's finished (if delivered) or abandoned. Starts apply it; `reviewkit cleanup --retention [--dry-run]` applies it now.
 
-```bash
-printf '%s' '{"stages":{"verifyFindings":false}}' | reviewkit settings set --json
-printf '%s' '{"stages":{"nearby":false}}' | reviewkit settings set --json
-printf '%s' '{"rates":"/home/me/reviewkit-rates.json"}' | reviewkit settings set --json
-```
+### Budgets
 
-### Review retention
-
-With no limits set, every finished review is kept.
-
-- `retention.perPr`: keep the newest N finished reviews per PR.
-- `retention.days`: expire finished reviews older than N days.
-- `retention.unfinishedDays` (default 7, at least 1): how long an unfinished run may wait or sit idle before it's settled: finished if delivered, else abandoned as stale ([Delivered runs](architecture.md#delivered-runs-finish-wait-or-expire)).
-
-Retention keeps the newest finished review of an open PR and any run another builds on. Starts apply it; `reviewkit cleanup --retention` applies it now.
-
-```bash
-printf '%s' '{"retention":{"perPr":5,"days":90}}' | reviewkit settings set --json
-reviewkit cleanup --retention --dry-run
-```
-
-### Review budgets
-
-`budget` bounds optional work, settled when a review starts ([Budgets and evidence reuse](budgets.md)).
+`budget` bounds optional work, settled when a review starts. `budget.limits` caps investigation, and the CLI tells each stage its limits; a stage ranks by risk, stops at its limit and records the rest as unchecked. They are instructions, since nothing can count the files an agent opens.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `budget.tokens.lite` | 200000 | Soft input-token budget for a Lite review |
-| `budget.tokens.standard`, `.deep` | unset | Soft input-token budget at that level. Unset: no budget, no mid-review measurement |
-| `budget.limits.<level>` | `lite`: `{ "additionalFiles": 2 }`, `standard`: `{ "additionalFiles": 3, "leads": 1 }` | Per-level overrides of the limits below |
-| `budget.limits.additionalFiles` | 5 | Extra non-test files a stage may open |
-| `budget.limits.leads` | 2 | Leads investigated |
-| `budget.limits.probes` | 6 | Cases execute probes on the local app |
-| `budget.limits.checks` | 8 | Checks the hand-off prepares |
-| `budget.limits.intentChars` | 12000 | Characters of PR description and linked issue text |
-| `budget.limits.signalsChars` | 16000 | Characters of generated signals |
-| `budget.limits.callersChars` | 8000 | Characters of caller entries |
-| `budget.limits.callerCandidates` | 40 | Symbol/caller pairs, changed callers first |
-| `budget.limits.commentsChars` | 12000 | Characters of PR comments in `comments.md` |
-| `budget.headless` | `skip-optional` | Only for headless runs left by an older ReviewKit, when their budget runs out: `skip-optional` skips nearby and execute; `continue` records the overrun |
+| `budget.limits.additionalFiles`, `.leads`, `.probes`, `.checks` | 5, 2, 6, 8 | Extra non-test files a stage may open; leads investigated; cases execute probes; checks the hand-off prepares |
+| `budget.limits.intentChars`, `.signalsChars`, `.callersChars`, `.callerCandidates`, `.commentsChars` | 12000, 16000, 8000, 40, 12000 | Caps `run start` enforces on the inputs. A cut shows a notice and is listed under Not checked |
+| `budget.limits.<level>` | `lite`: `{ "additionalFiles": 2 }`, `standard`: `{ "additionalFiles": 3, "leads": 1 }` | Per-level overrides |
+| `budget.tokens.<level>` | `lite`: 200000 | A soft input-token budget. Unset: no budget and no mid-review measurement |
+| `budget.headless` | `skip-optional` | Only for runs left by an older ReviewKit |
 
-A limit of `0` means no optional work or context of that kind. Only Lite has a token budget by default: measure with `reviewkit compare` before setting one for another level.
-
-```bash
-printf '%s' '{"budget":{"tokens":{"standard":800000,"deep":2000000}}}' | reviewkit settings set --json
-```
+A limit of `0` means none of that kind of optional work. At a token budget a running stage can overshoot, and unmeasurable usage doesn't stop a review. When it's spent with optional work left, the run stops for you: in the TUI, `R` asks, and `c` raises the budget by another budget's worth or `f` stops optional work; or run `reviewkit budget <run> --continue <tokens>` or `--finish`. Only nearby and execute are stopped. Plan, explain, audit and the report always run, and proven findings always reach the report. The header's **Review budget**, **Incomplete** and **Not checked** lines say what happened.
 
 ## Project notes (`project.md`)
 
@@ -105,91 +65,71 @@ Prose that every stage reads on every review, so keep it short (about 80 lines).
 
 | Section | Read by | Holds |
 | --- | --- | --- |
-| Where things live | every stage | Apps and packages, where routes and permissions are defined, the schema, first-party code imported like a library |
-| Risk paths | `run start` (routing) | One backticked regex per bullet, such as `^src/outbound/`. A match selects Deep. Adds to the [built-in risk paths](how-it-works.md#review-depth-and-budget) |
-| Shared paths | `run start` (routing) | Same format, such as `^src/platform/`. A match needs at least Standard when routing automatically |
+| Where things live | every stage | Apps and packages, where routes and permissions are defined, the schema |
+| Risk paths | `run start` (routing) | One backticked regex per bullet, such as `^src/outbound/`. A match selects Deep |
+| Shared paths | `run start` (routing) | Same format. A match needs at least Standard |
 | Not shared | `run start` (routing) | Same format. Removes the built-in directory match for those paths |
-| Review rules | `run start`, which puts the rules that apply in `signals.md` | Project-wide review rules, by ID ([Review rules](#review-rules-and-organization-history)) |
-| Rules by change type | `run start`, which puts the rules that apply in `signals.md` | Rules for when a matching path or signal changes ([Review rules](#review-rules-and-organization-history)) |
-| Risk checklist | plan | Rows for the planner's table in this project's terms: "a query not scoped with `organizationId`" |
+| Review rules | `run start`, which puts the rules that apply in `signals.md` | Project-wide rules, by ID (below) |
+| Rules by change type | `run start`, which puts the rules that apply in `signals.md` | Rules for when a matching path or signal changes |
+| Risk checklist | plan | Rows for the planner's table in this project's terms |
 | Test levels | plan, audit | The project's kinds of test, and which ones CI runs |
 | Claim checks | explain | Project-specific claims to verify |
 | Blockers specific to the project | explain, audit, report | Defects that always warrant requesting changes here |
 | Third-party code | plan, audit | Libraries whose own behaviour is never a test gap |
-| Running the app | execute, hand-off | Starting the app on a throwaway database, signing in as each role, turning on a flag, where web routes are defined ([running-the-app.md](running-the-app.md)) |
+| Running the app | execute, hand-off | How to start the app, sign in and flag ([Running the app](running-the-app.md#the-projects-notes)) |
 | Open questions | the maintainer | What `reviewkit init` couldn't tell from the code |
 
-Path sections start at a `#` or `##` heading with their exact name; fenced code is ignored. A regex that doesn't compile is skipped with a warning, and `reviewkit check config` reports it.
+Path sections start at a `#` or `##` heading with their exact name; a regex that doesn't compile is skipped with a warning.
+
+**Review rules.** A rule asks the agent to check a convention; a finding names the rule that raised it. Layers, least to most specific, where a later rule replaces an earlier one with the same ID: `.reviewkit/org/rules.md`, then `## Review rules`, then `## Rules by change type` in `project.md`. A rule is a heading whose text is its ID (lowercase letters, digits, hyphens). A change-type rule starts with a `Paths:` line (files, directories ending in `/`, or globs), a `Signals:` line (exact titles of `config.json` signals), or both, each value in backticks:
+
+```markdown
+## Rules by change type
+
+### rollback
+Paths: `db/migrations/**`, `packages/db/schema.sql`
+Signals: `Schema change`
+
+Check that the deploy can roll back without losing data. See `docs/migrations.md`.
+```
+
+**Organization history** in `.reviewkit/org/` (written by hand or a tool): `misses.md` has one heading per past miss (what slipped through, why, what would have caught it), which the planner and explainer read; `non-findings.md` has one heading per thing that isn't a problem here, and why, so a matching finding isn't raised again without new evidence. Headings must be unique, since reports cite them.
 
 ## Project config (`config.json`)
 
-Every field is optional. Regexes are JSON strings, so a backslash is written twice (`"\\.gen\\.ts$"`); only `exclude` takes globs. The type is `ReviewConfig` in `scripts/review/config.ts`. A run saves the config it started with and uses it throughout.
+Every field is optional. Regexes are JSON strings, so a backslash is written twice; only `exclude` takes globs. The type is `ReviewConfig` in `scripts/review/config.ts`.
 
 | Field | What it does |
 | --- | --- |
 | `paths.units` | Regexes grouping paths into workspace units for routing. Overrides detected units; first match wins |
-| `paths.test`, `paths.generated`, `paths.docs`, `paths.config` | Extra path regexes per kind, added to the built-in ones ([Path kinds](#path-kinds)) |
-| `exclude` | Globs for changed files to leave out of the diffs ([Excluding files](#excluding-files)) |
-| `signals` | Rules for `signals.md` ([Signal rules](#signal-rules)) |
+| `paths.test`, `paths.generated`, `paths.docs`, `paths.config` | Extra path regexes per kind, added to the built-in ones |
+| `exclude` | Globs for changed files to leave out of the diffs to save tokens (`["vendor/**", "tests/fixtures/", "**/*.min.js"]`). A trailing `/` matches everything under it. An excluded file stays listed and keeps its kind; `--exclude` on `run start` does it for one run |
+| `signals` | Rules for `signals.md` (below) |
 | `neverTrivial` | Paths that make a PR ticked "trivial" not trivial |
-| `trivialCheckbox` | Regex for the [PR template](pr-template.md)'s "trivial change" box. `""` turns the trivial fast path off |
+| `trivialCheckbox` | Regex for the [PR template](pr-template.md)'s trivial box. `""` turns the trivial path off |
 | `mobileRoot` | The mobile app's folder (`"apps/mobile/"`). Turns on iOS/Android platform requirements |
-| `revert.runners` | Test runner overrides for the revert check ([Revert check runners](#revert-check-runners)) |
-
-### Revert check runners
-
-A `revert.runners` entry overrides the runner the revert check detects ([revert-check.md](revert-check.md)) for files its `match` regex matches; the first match wins.
-
-```json
-{
-  "revert": {
-    "runners": [
-      { "match": "^\\.github/scripts/", "runner": "vitest", "config": "vitest.scripts.config.ts" },
-      { "match": "^tools/", "runner": "jest" },
-      { "match": "^packages/api/", "command": "pnpm exec mocha {files} --reporter mocha-junit-reporter --reporter-options mochaFile={report}", "format": "junit" }
-    ]
-  }
-}
-```
-
-| Field | What it does |
-| --- | --- |
-| `match` | Regex on the test file's repository-relative path |
-| `runner` | `vitest`, `jest`, `node` (node:test), `mocha` or `bun` |
-| `config` | With `vitest`, `jest` or `mocha`: the config file to use. The runner runs from its folder |
-| `command` | Any runner that writes JUnit XML, run from the repository root through the shell. `{files}` becomes the absolute test paths, `{report}` the XML output path |
-| `format` | `"junit"`, the only format. Optional |
+| `revert.runners` | Test runner overrides for the revert check (below) |
 
 ### Path kinds
 
-Routing finds workspace units from npm, Yarn or pnpm workspaces; `paths.units` overrides them. Every changed file is one of five kinds:
+Every changed file is one of five kinds. Built-in patterns are in `scripts/review/paths.ts`; migrations count as **source**, so add them to `paths.generated` if your CI generates them.
 
 | Kind | The planner sees it | The revert check |
 | --- | --- | --- |
 | `test` | never (it's in `tests.diff`, for the auditor) | keeps it at the head |
 | `generated` | never (left out of every diff) | keeps it at the head |
-| `docs` | yes | keeps it at the head |
-| `config` | yes | keeps it at the head |
+| `docs`, `config` | yes | keeps it at the head |
 | `source` | yes | reverts it to the base |
 
-Built-in patterns are in `scripts/review/paths.ts`. Migrations count as **source**; if your CI generates them, add them to `paths.generated`.
+### Revert check runners
 
-### Excluding files
-
-`exclude` leaves vendored code, fixtures or bulk renames out of the diffs to save tokens:
+An entry overrides the runner the [revert check](revert-check.md) detects, for files its `match` regex matches (first match wins). `runner` is `vitest`, `jest`, `node`, `mocha` or `bun`; `config` names a config file for vitest, jest or mocha; or `command` runs any runner that writes JUnit XML from the repository root (`{files}` becomes the test paths, `{report}` the XML path).
 
 ```json
-{ "exclude": ["vendor/**", "tests/fixtures/", "**/*.min.js"] }
-```
-
-Globs are repository-relative: `*` stays within a folder, `**` crosses folders, a trailing `/` matches everything under it.
-
-An excluded file stays listed in `files.md` and keeps its kind (the revert check still reverts excluded source). It doesn't count toward the review level. For files only a tool writes, use `paths.generated` instead.
-
-To exclude paths for one run only, pass `--exclude` to `run start` (repeatable; quote each glob):
-
-```bash
-reviewkit run start 42 --exclude 'vendor/**' --exclude 'docs/generated/'
+{ "revert": { "runners": [
+  { "match": "^\\.github/scripts/", "runner": "vitest", "config": "vitest.scripts.config.ts" },
+  { "match": "^packages/api/", "command": "pnpm exec mocha {files} --reporter mocha-junit-reporter --reporter-options mochaFile={report}", "format": "junit" }
+] } }
 ```
 
 ### Signal rules
@@ -204,52 +144,8 @@ reviewkit run start 42 --exclude 'vendor/**' --exclude 'docs/generated/'
 }
 ```
 
-- **`files`** alone reports every changed file that matches.
-- **`added`** reports matching added lines in those files instead, one line at a time.
-- **`note`** is printed as a warning, unless `unlessFiles` matches a changed file or `unlessLines` a changed line: the "other half changed too" case.
+`files` alone reports every changed file that matches; `added` reports matching added lines in those files instead. `note` is printed as a warning unless `unlessFiles` matches a changed file or `unlessLines` a changed line. Each rule becomes a section of `signals.md`, which the explainer checks the PR's claims against.
 
-Each rule becomes a section of `signals.md`, which the explainer checks the PR's claims against.
+## `reviewkit init` and `reviewkit check config`
 
-## `reviewkit init`
-
-Run `reviewkit init` in a terminal, in the repository. It starts Claude Code or Codex with the review-init skill (or copies the prompt for you). The agent studies the repository and drafts `config.json`, `project.md` and, if missing, a [PR template](pr-template.md). It writes them only after your yes, and never commits.
-
-`reviewkit init --update` proposes changes to existing files. `--host claude|codex` picks the agent without asking.
-
-## `reviewkit check config`
-
-```bash
-reviewkit check config                       # the repository's .reviewkit/config.json
-reviewkit check config --config draft.json   # a draft
-reviewkit check config --json                # for agents
-```
-
-- **Errors** (exit 1): invalid JSON, unknown or mistyped fields, bad regexes or `exclude` globs, a broken review rule, or a bad `.reviewkit/org/non-findings.md` entry.
-- **Classification:** how every tracked file is classified, with counts and samples per kind.
-- **Warnings:** patterns that match nothing, likely tests classed as source, and files hidden as generated.
-
-## Review rules and organization history
-
-A review rule asks the agent to check a specific convention; a finding names the rule that triggered it. Organization files in `.reviewkit/org/` (`rules.md`, `misses.md`, `non-findings.md`; [format](review-spec.md#local-review-inputs)) can be written by hand or by a tool such as the Yardmaster CLI.
-
-Rule layers, least to most specific; a rule replaces a lower layer's rule with the same ID:
-
-1. Organization rules in `.reviewkit/org/rules.md`.
-2. `## Review rules` in `.reviewkit/project.md`.
-3. Matching rules under `## Rules by change type` in `.reviewkit/project.md`.
-
-A change-type rule matches by path, by the exact title of a `config.json` signal with hits, or both. Incremental reviews match against the changes since the previous review.
-
-```markdown
-## Rules by change type
-
-### rollback
-Paths: `db/migrations/**`, `packages/db/schema.sql`
-Signals: `Schema change`
-
-Check that the deploy can roll back without losing data. See `docs/migrations.md`.
-```
-
-The planner and explainer also read `misses.md`, for examples of past review gaps.
-
-`non-findings.md` lists what isn't a problem in this project, and why; a matching finding isn't raised again without new evidence. `reviewkit finding dismiss` and `reviewkit status --verbose` suggest entries for points dismissed on two or more PRs ([Suggested non-findings](finding-lifecycle.md#suggested-non-findings)).
+`reviewkit init` (in a terminal, in the repository) starts Claude Code or Codex (`--host claude|codex` picks) with the review-init skill, to draft `config.json`, `project.md` and, if missing, a [PR template](pr-template.md). It writes only after your yes and never commits; `--update` proposes changes to existing files. `reviewkit check config [--json] [--config <file>]` validates them: errors (invalid JSON, unknown fields, bad regexes or globs, a broken rule or non-findings entry), how every tracked file is classified, and warnings (patterns that match nothing, likely tests classed as source).
