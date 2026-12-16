@@ -340,8 +340,8 @@ function budgetWaitOf(db: Db, run: Run): BudgetWait {
 /**
  * What `R` would do to a run, as `run drive`'s claim (claimDrive) takes it,
  * or why it can't, in claimDrive's words; undefined for a run that has
- * stopped. An interactive run only, and not one whose purpose needs execute
- * (QA), which a driven run skips. Interrupted: run it again. Still going with
+ * stopped. An interactive run only, and not one that needs execute at Deep
+ * (it runs at Standard in v1). Interrupted: run it again. Still going with
  * no launcher: answer its budget checkpoint when its launcher stopped there,
  * confirm its estimate when it waits for that, run it when nothing has begun
  * a stage, and run it on when a launcher ran it before (its checkpoint

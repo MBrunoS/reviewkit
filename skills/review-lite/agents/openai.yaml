@@ -1,0 +1,6 @@
+interface:
+  display_name: "Review: Lite pass"
+  short_description: "Review a small, low-risk change in one pass for an existing Lite run"
+  default_prompt: "Run the review-lite skill for the existing Lite run."
+policy:
+  allow_implicit_invocation: false

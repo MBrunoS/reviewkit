@@ -1,6 +1,6 @@
 // Handing a review to your own agent (#158): the short prompt for one run, the guide that is the one source of
 // what the agent may do, the skill that only points at it, and whether the skill is installed and current.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { agentGuide, agentLaunch, agentPrompt, guideVersion, skillInstalls, SKILL_LINE } from '../../../scripts/review/agent-guide'
@@ -170,6 +170,14 @@ describe('the reviewkit skill', () => {
     expect(skill).toContain('follow any symlink of this skill\'s folder, then go two folders up')
     // No command but the guide: the instructions live in agent-guide.ts.
     expect([...skill.matchAll(/`reviewkit [^`]+`/g)].map((m) => m[0])).toEqual(['`reviewkit guide agent`'])
+  })
+
+  it('is the only skill Codex may pick on its own: every stage skill says allow_implicit_invocation: false', () => {
+    for (const name of readdirSync(join(toolRoot, 'skills'), { withFileTypes: true }).filter((d) => d.isDirectory() && d.name.startsWith('review-') && existsSync(join(toolRoot, 'skills', d.name, 'SKILL.md'))).map((d) => d.name)) {
+      const file = join(toolRoot, 'skills', name, 'agents/openai.yaml')
+      expect(existsSync(file), `${name} needs agents/openai.yaml`).toBe(true)
+      expect(readFileSync(file, 'utf8'), name).toContain('allow_implicit_invocation: false')
+    }
   })
 
   it('may be invoked by Codex on its own, as a pasted prompt asks', () => {
