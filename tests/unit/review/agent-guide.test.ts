@@ -172,7 +172,7 @@ describe('the reviewkit skill', () => {
     expect([...skill.matchAll(/`reviewkit [^`]+`/g)].map((m) => m[0])).toEqual(['`reviewkit guide agent`'])
   })
 
-  it('is the only skill Codex may pick on its own: every stage skill says allow_implicit_invocation: false', () => {
+  it('keeps Codex from picking a stage skill on its own: every review-* skill says allow_implicit_invocation: false', () => {
     for (const name of readdirSync(join(toolRoot, 'skills'), { withFileTypes: true }).filter((d) => d.isDirectory() && d.name.startsWith('review-') && existsSync(join(toolRoot, 'skills', d.name, 'SKILL.md'))).map((d) => d.name)) {
       const file = join(toolRoot, 'skills', name, 'agents/openai.yaml')
       expect(existsSync(file), `${name} needs agents/openai.yaml`).toBe(true)
