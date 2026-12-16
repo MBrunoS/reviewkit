@@ -1,14 +1,6 @@
-# Reading the Report (`report.md`)
+# The Report and Its Findings
 
-How to read a review: the verdict line, what each finding category asks of you, and the report's sections.
-
-`report.md` is the Markdown view of a review, kept in `.review/pr-<N>/runs/<seq>/` while the run is open. The agent ends with a short closeout; the full report is one command away:
-
-- `reviewkit status` finds a finished review.
-- `reviewkit report <run> --show` prints it, even after cleanup removed the run folder.
-- `reviewkit ui <run>` browses it full screen ([below](#the-review-in-a-terminal)).
-
-A [QA mode](testing-a-change.md) run writes a QA report instead: cases and results, no verdict line.
+How to read a review, and what happens to a finding after you do. The report is `report.md`, kept in `.review/pr-<N>/runs/<seq>/`; `reviewkit report <run> --show` prints it even after cleanup, and `reviewkit ui <run>` browses it ([the TUI](tui.md)). A [QA](running-the-app.md#qa-mode) run writes a QA report instead: cases and results, no verdict.
 
 ## The header
 
@@ -21,20 +13,13 @@ Skipped: nearby (turned off in your reviewkit settings)
 Independent verification: 2 checked, 1 refuted
 ```
 
-- **Verdict line**: "can this merge?" at a glance. Any Blocker reads "recommend requesting changes"; only Should fix items, "n asks before approving"; otherwise "no asks". It is advisory, never an approval or rejection. (Counts keep the plural, "1 test improvements", so a saved report re-renders byte for byte.)
-- **Looks ready for a quick approval** / **Needs a closer look**: on automatically routed Lite PR reviews with `"liteFastApproval": true` in your [user settings](configuration.md) (off by default). Ready needs checked claims, no Blocker or Should fix, no removed behaviour or risk signal, and changed source lines linked to changed test assertions. Otherwise it gives the first reason and may suggest `--standard`. Advisory.
-- **Intent**: how clear the PR description and linked issue were. A vague intent gives a vague plan.
-- **Plan, Tests, Executed, Not run here**: what was planned, what the PR's tests prove, what was probed on a running app, and what nothing here could run.
-- **Removed behaviour**: removed behaviour nothing fully replaces. Each is also a finding.
-- **Independent verification**: claims the verifier confirmed or refuted. A refuted claim moves to **Also noted** as disputed and leaves the verdict. `not run` says why (verification or subagents off, or no result recorded).
-- **Excluded from verification**: claims skipped because the producer was unknown or the selected verifier also produced it.
-- **Skipped**: stages that didn't run, and why (including the review budget). At Standard, nearby is always skipped and execute is skipped when no untested high-risk case is left.
-- **Standard review** / **Deep suggested**: Standard covers removed behaviour, stated claims and diff signals, not every hunk. Deep is suggested, with `--deep`, after a Blocker, unreplaced removed behaviour, or a risk a stage listed under `## Needs Deep`.
-- **Ran inline instead of in a subagent**: stages the coordinator ran inline, with its reason.
-- **Review budget**: tokens used against the soft budget, and whether optional work stopped.
-- **Incomplete**: required work not done. `review.json` says `coverage.complete: false`.
-- **Not checked**: what a stage left unchecked, and why. Findings proven before work stopped stay.
-- **N files excluded from the diffs**: files left out by the project's `exclude` or `--exclude` ([Configuration](configuration.md#excluding-files)). No stage read their changes.
+- **Verdict line:** any Blocker reads "recommend requesting changes"; only Should fix items, "n asks before approving"; otherwise "no asks". It is advisory, never an approval. (Counts keep the plural, "1 test improvements", so a saved report re-renders byte for byte.)
+- **Looks ready for a quick approval / Needs a closer look:** on automatically routed Lite PR reviews with `"liteFastApproval": true` in your settings (off by default).
+- **Plan, Tests, Executed, Not run here:** what was planned, what the PR's tests prove, what was probed on the running app, and what nothing here could run.
+- **Removed behaviour:** removed behaviour nothing fully replaces. Each is also a finding.
+- **Independent verification:** claims the verifier confirmed or refuted. A refuted claim moves to **Also noted** and leaves the verdict.
+- **Skipped, Review budget, Incomplete, Not checked:** stages that didn't run, tokens against the budget, required work not done (`coverage.complete: false` in `review.json`), and what a limit or blocker left unchecked, with why. Findings proven before work stopped stay.
+- **Standard review / Deep suggested:** Standard covers removed behaviour, stated claims and diff signals, not every hunk. Deep is suggested after a Blocker, unreplaced removed behaviour, or a risk listed under `## Needs Deep`.
 
 ## Finding categories
 
@@ -43,78 +28,48 @@ Every finding is in exactly one category, and the category says what **you** do.
 | Category | Means | What you do |
 | --- | --- | --- |
 | **Blocker** | Proof the change is wrong or unsafe: a failing scenario at `path:line`, a test result, or a probe | Request changes |
-| **Should fix** | Not proven right, or a claim that isn't true ("verify X") | Ask before approving. The author may waive it with a reason |
-| **Test improvement** | Tests cover the risk but could be stronger | The author's call; non-blocking |
-| **Follow-up** | Real, but not this PR's job | File it separately; the agent offers a draft |
+| **Should fix** | Not proven right, or a claim that isn't true ("verify X") | Ask before approving; the author may waive it with a reason |
+| **Test improvement** | Tests cover the risk but could be stronger | The author's call |
+| **Follow-up** | Real, but not this PR's job | File it separately; a draft is offered |
 
-- A Blocker without proof is demoted to Should fix.
-- Every Blocker and Should fix has **What happens**, **Evidence**, why it's in that category, and **Fix**, so it can be pasted into a PR comment. Each is one or two plain sentences and none repeats another.
-- Outside report.md, a finding reads in this order: its category and risk ("Should fix · high risk"), its title, then **What** is wrong, **Why** it matters, **Where** (`path:line` or `path:start-end`), **Fix**, and **Evidence** last. That's how the TUI shows it, what `c`/`C` copy, what `reviewkit post <run> <finding-id>…` (`p`) posts, and what `export --inline-review` and `--sarif` write. A copy or post never says which run raised it. report.md keeps its own order, What happens, Evidence, Why, Fix: a saved report.md must stay exactly what its review.json renders to, so older reviews still check and post.
-- Caps: 5 Should fix, 3 Test improvements, 3 Follow-ups, no cap on Blockers. Overflow goes to **Also noted**, never dropped.
+A Blocker without proof is demoted to Should fix. Caps: 5 Should fix, 3 Test improvements, 3 Follow-ups, no cap on Blockers; overflow goes to **Also noted**, never dropped.
 
-Definitions: `skills/review-pr/categories.md`. Examples: `skills/review-pr/finding-examples.md`.
+Wherever a finding is shown, copied or posted (the TUI, `c`/`C`, `reviewkit post`, `export --inline-review`, `--sarif`) it reads: its category and risk ("Should fix · high risk"), its title, then **What** is wrong, **Why** it matters, **Where** (`path:line`), **Fix**, and **Evidence** last. `report.md` keeps the older order (What happens, Evidence, Why, Fix) so a saved report stays exactly what its `review.json` renders to. Definitions: `skills/review-pr/categories.md`.
 
 ## The sections
 
-| Section | When | What it holds |
-| --- | --- | --- |
-| What this PR does | always | Up to five bullets, in product terms |
-| How it's built | always | Each logical change, linked to the code, and what explains it (an acceptance criterion, a decision) |
-| Reading guide | every regular report | Every changed file once, under Read closely, Skim or Safe to skip, with evidence. A file that removes lines stays Read closely until the explainer accounts for each removal |
-| Failed manual checks | when any | Each failed manual check with its note. The verdict counts them, so it never says "nothing blocks" over one |
-| Blockers, Should fix, Test improvements, Follow-ups | when any | The findings |
-| Mechanical changes | when the diff has a rename | Each rename with its places, renames crossing a boundary, hunks that aren't part of a rename, old names still present |
-| Verified | when any | What the PR's tests, the revert check or a probe proved |
-| Checked by hand | after a hand-off | Your results, in words |
-| Check manually | when any | Link to the manual, device and staging checklist (`checklist.md`) |
-| Also noted | when any | Over-cap and disputed findings, one line each; then points not raised again because a review thread or non-findings entry settles them ([Already settled](finding-lifecycle.md#already-settled)) |
-
-**Review coverage** appears when there are notes about the review itself, such as confirmed scope. Code links are pinned to the reviewed commit, so they stay correct after the PR changes.
-
-`reviewkit check report <run>` checks the report's shape (verdict and summary present, pinned links, four fields per Blocker and Should fix, removed-behaviour count matching the explainer). It doesn't judge whether the evidence is convincing; that is your call. A rerun for new commits writes a new report next to the old one.
+**What this PR does** (up to five bullets) and **How it's built** (each logical change, linked to code) come first, then the **Reading guide**: every changed file once under Read closely, Skim or Safe to skip, with evidence. A file that removes lines stays Read closely until the explainer accounts for each removal. Then, when any: failed manual checks (the verdict counts them), the findings, **Mechanical changes** (renames), **Verified** (what the tests, revert check or a probe proved), **Checked by hand** (your results), **Check manually** (link to `checklist.md`) and **Also noted** (over-cap and disputed findings, and points a review thread or non-findings entry already settles). Code links are pinned to the reviewed commit. `reviewkit check report <run>` checks the report's shape, not whether the evidence convinces you.
 
 ## After the review
 
-- **Issue drafts** for Follow-ups are offered one at a time. `reviewkit issue <run> <draft>` shows one; it is filed only on your yes. Declined drafts stay next to the report.
-- **Posting.** `--post` at start offers to post the report as a PR comment. Later, `reviewkit post <run>` (or `P` in the TUI) shows the comment, `reviewkit post <run> <finding-id>…` (or `p`) chosen findings, and only `--confirm <token>` posts that exact text. Findings an earlier review raised and this one doesn't are listed under **Resolved since run …** ([Posting to the PR](finding-lifecycle.md#posting-to-the-pr)).
-- **Cost** is the report's last line, never posted:
+- **Finish** it (`F`): the final report records finding statuses and usage. The workspace is trimmed to `report.md`, `review.json` and unfiled drafts.
+- **Issue drafts** for Follow-ups: `reviewkit issue <run> <draft>` shows one and files it only on your yes.
+- **Manual checks:** `m` in the TUI, or `reviewkit manual <run> <check> --result pass|fail|skip [--note <text>]` (a fail needs a note). A fail is a result, not a finding: the verdict counts it and the next incremental review carries it forward.
+- **Cost** is the report's last line, never posted, such as `Usage: 1.1× your usual Deep review here (~5.86M tokens read) · heaviest: explain 38%, audit 27%`. `reviewkit status <run> --verbose` shows tokens per stage ([Measuring](measuring.md)).
 
-  ```
-  Usage: 1.1× your usual Deep review here (~5.86M tokens read) · a big PR (308 KB of diff, 4× the usual size here), so it took more tokens · heaviest: explain 38%, audit 27%, plan 18%.
-  ```
+### Posting
 
-  The first review at a level sets the baseline. See [What a review costs](#what-a-review-costs).
-- **Manual checks done later**: `reviewkit manual <run> <check> --result pass|fail|skip [--note <text>]`, or `m` on the TUI's Manual checks tab. `reviewkit manual <run>` lists each check's current result and who recorded it. A fail needs a note. Results live in the state database; a delivered run's `run finish` writes them into its final report. A fail is a result, not a finding: the verdict counts it and the next incremental review carries it forward.
-- **The workspace is trimmed** to `report.md`, `review.json` and unfiled drafts. The next review in the repository removes workspaces of closed PRs.
+`reviewkit post <run>` (or `P` in the TUI) prints the PR comment it would post and a token; `--confirm <token>` posts exactly that text, once. `reviewkit post <run> <finding-id>…` (or `p`) posts chosen findings. The comment is the report without its `Usage:` line, plus **Resolved since run …** (earlier findings this run no longer raises). The token hashes the text, so any change (a new result, a decision) invalidates it, and a used token is refused. Posting records the findings as filed. `reviewkit issue <run> <draft> --confirm <token>` files a draft the same way. Nothing reaches GitHub without that token.
 
-## The review in a terminal
+## What happens to a finding
 
-`reviewkit ui [<run|pr>]`, or plain `reviewkit`, shows the review full screen: verdict, summary (what the PR does and how it's built), findings by category, reading guide and, for QA, the hand-off. Keys file or dismiss findings; `c`/`C` copy one or all as Markdown. See [tui.md](tui.md). To use a review elsewhere, read, `render` or `export` its `review.json` ([stats-export.md](stats-export.md#the-integration-surface)).
+A code finding is identified by its rule, path and whitespace-normalized quote, so it keeps its identity when lines move (changing the quote, path or rule makes a new one). Incremental reviews and `reviewkit compare` use the same matcher.
 
-## What a review costs
+| Status | Recorded when |
+| --- | --- |
+| **new** / **still there** | A finishing run raises a finding no earlier run of the PR raised / one it did |
+| **resolved** | A finishing run at a new head no longer raises an open finding |
+| **filed** | You filed it as an issue or posted it |
+| **dismissed** | You rejected it, with a kind (below) |
 
-`reviewkit status <run> --verbose` (or `<N>` for the PR's newest run) shows the stages and token use per stage, host and model:
+You decide once the report is done (or later), in the TUI (`d`, `f`, `p`, `U`) or with `reviewkit finding dismiss <run> <id> --kind <kind> [--reason <text>]`, `finding file <run> <id>…`, and `finding reopen <run> <id>…` to undo (an earlier run's decision on the same finding comes back into force). `reviewkit finding status <run|pr>` lists them, merged across a PR's runs. A newer decision replaces the older one. Each is logged with where it came from (the TUI, the CLI or an agent), as a label, not authentication.
 
-```
-stage    agent   model             calls  input  uncached  cache write  cache read  output
-setup    claude  claude-opus-5-5       2    95k       10k          1k         84k     400
-plan     claude  claude-opus-5-5       2   160k        8k          2k        150k     400
-explain  claude  claude-sonnet-5-5     3   115k       10k          5k        100k     600
-…
-```
+| Dismissal kind | Means | `--reason` |
+| --- | --- | --- |
+| `contradicted` | The code shows it's handled | Required: cite the code as `path:line` |
+| `decided` | Decided outside the code (a design doc, an issue, a team call) | Required: a link or short note |
+| `not-worth-it` | Valid, but not worth acting on | Optional |
 
-- Read from Claude Code and Codex session logs, and saved when the run finishes.
-- Counts the session from the prompt that ran `reviewkit run start` up to the reply that delivers the final report, with its subagents. Other chats about the PR don't count.
-- **Input** is everything the model read: uncached, cache writes and cache reads. Cached re-reads cost much less than they count.
-- Server-tool calls (such as the advisor) get their own row. Stages are approximate: a call counts toward the stage whose instructions were last opened; work before the first stage is `setup`.
-- `--line` prints the footer line, `--json` the measurements. Exit status 1 means no measurements.
+A dismissed finding isn't raised again without new evidence, such as the cited code changing.
 
-To compare two runs or estimate API cost, see [Compare review runs](review-comparison.md).
-
-## For maintainers
-
-The coordinator records findings with `reviewkit finding add <run> --json` and writes prose to `report-prose.json`; `reviewkit report <run>` renders `report.md` and [`review.json`](review-spec.md) from both, and `--final` reruns it at finish. The fields are listed in `skills/review-report/SKILL.md`. Since v0.7 the saved Markdown is exactly `reviewkit render review.json`. The verifier's input comes from `reviewkit report <run> --verification-input --host <claude|codex>`; a saved decision is dropped if its finding changes. See [architecture.md](architecture.md).
-
-### How attention is assigned
-
-The reading guide is built from facts captured at run start (changed paths, line counts, path classes, risk paths) plus findings, rename evidence and unchecked work. Any finding, risk path, removal or unresolved signal beats skip evidence. A rename is skippable only when nothing else changed in the hunk; docs and generated files cite the path classification; other files default to Skim. A passing test alone doesn't make a source file safe to skip. Code: `scripts/review/reading-guide.ts`.
+**Already settled.** The report stage and the verifier also read `comments.md` (the PR's review threads, fetched at `run start`) and a copy of `.reviewkit/org/non-findings.md`. A finding a thread or a non-findings entry already covers isn't raised again without new evidence; it's listed under **Also noted** with the link or heading. When the same point is dismissed as `contradicted` or `decided` on two or more PRs, ReviewKit suggests a ready-to-paste non-findings entry (after the dismiss, and in `reviewkit status --verbose`). It never writes the file.

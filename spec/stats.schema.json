@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "ReviewKit stats export v1",
-  "description": "What `reviewkit status --json` writes. A public contract, separate from the state database schema. See docs/stats-export.md.",
+  "description": "What `reviewkit status --json` writes. A public contract, separate from the state database schema. See docs/measuring.md.",
   "type": "object",
   "required": ["version", "generatedAt", "generatedBy", "filters", "repositories", "runs", "findingOutcomes"],
   "properties": {

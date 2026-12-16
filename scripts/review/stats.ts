@@ -1,7 +1,7 @@
 /**
  * `reviewkit status --verbose`: this repository's finished reviews. A short summary by
  * default; `--json` writes the versioned export document and `--csv <kind>`
- * one flat table of it (stats-export.ts, docs/stats-export.md). Finding
+ * one flat table of it (stats-export.ts, docs/measuring.md). Finding
  * outcome counts are precision inputs for the reader to judge, not a score.
  */
 import { stripVTControlCharacters } from 'node:util'

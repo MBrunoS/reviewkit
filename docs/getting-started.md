@@ -1,15 +1,15 @@
 # Getting Started
 
-Install ReviewKit, run your first review, and fit it to a repository.
+Install ReviewKit, run a review, and fit it to a repository.
 
 ## What you need
 
-- **git** and **Node 22.13+** (ReviewKit stores its records with Node's built-in `node:sqlite`).
-- **The `gh` CLI**, logged in (`gh auth login`).
+- **git** and **Node 22.13+**.
+- The **`gh` CLI**, logged in (`gh auth login`).
 - **Claude Code or Codex**, or both.
 - A **JavaScript or TypeScript** repository whose `origin` is on GitHub. Other languages get a weaker review: no test is proven by the [revert check](revert-check.md).
 
-`reviewkit doctor` checks all of this from inside a repository and says what to fix. It exits 1 when something would stop a review; `--json` prints the checks for scripts.
+`reviewkit doctor` checks all of this from inside a repository and says what to fix.
 
 ## Install
 
@@ -17,115 +17,70 @@ Install ReviewKit, run your first review, and fit it to a repository.
 curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash
 ```
 
-It fetches ReviewKit into `~/.reviewkit` (or `$REVIEWKIT_HOME`), checks out the newest release and runs the installer. It links `reviewkit` into a bin directory (default `~/.local/bin`) and the skills into your agents' directories, including the `reviewkit` skill your agent uses to discuss a review. `--yes` reuses earlier answers, `--dry-run` previews.
+It fetches ReviewKit into `~/.reviewkit` (or `$REVIEWKIT_HOME`) at the newest release and links `reviewkit` into `~/.local/bin`, plus the `reviewkit` skill your agent uses to discuss a review. `--yes` reuses earlier answers, `--dry-run` previews. Settings live in `~/.config/reviewkit/settings.json`.
 
-Every installation shares `~/.config/reviewkit/settings.json` (or `$REVIEWKIT_CONFIG_DIR`, or `$XDG_CONFIG_HOME/reviewkit`).
+The Claude Code and Codex plugins ship the same skill, for discussing reviews only (`/plugin marketplace add MBrunoS/reviewkit` in Claude Code; `codex plugin marketplace add MBrunoS/reviewkit` in Codex).
 
-### The plugins (optional)
+## Set up the repository
 
-The Claude Code and Codex plugins give your agent the `reviewkit` skill without a terminal install, for discussing reviews only. Reviews still start in the terminal UI, which needs the install above.
+In the repository you want to review, once:
 
-```text
-/plugin marketplace add MBrunoS/reviewkit
-/plugin install reviewkit@reviewkit
+```bash
+cd your-repository
+reviewkit init
 ```
 
-In Codex, run `codex plugin marketplace add MBrunoS/reviewkit`, then install ReviewKit from the desktop app's Plugins directory. For local development, open a clone of this repository as a trusted project: `.agents/plugins/marketplace.json` points at it, and the app finds it after a restart.
+`reviewkit init` starts your Claude Code or Codex to draft `.reviewkit/project.md` (conventions, risk paths, how to run the app) and `.reviewkit/config.json`. You see them before anything is written. Commit them so the team shares them. See [Configuration](configuration.md).
 
 ## Review a PR
 
-From inside the repository, run `reviewkit` and press `n`, or from the command line:
+From inside the repository, run `reviewkit` and press `n`. The wizard asks three things, each with a default:
+
+| Choice | Default | Options |
+| --- | --- | --- |
+| **Target** | The branch's open PR, else uncommitted work, else the branch's commits | Another PR, a commit, a range, uncommitted work |
+| **Level** | Picked from the change's size and risk ([How it works](how-it-works.md#review-depth)) | Lite, Standard, Deep |
+| **Purpose** | Code review | [QA](running-the-app.md#qa-mode): what to test, not what's wrong |
+
+The same from a terminal:
 
 ```bash
-reviewkit run start <N>         # set the review up
+reviewkit run start <N>         # set it up (add --lite, --standard, --deep or --qa)
 reviewkit run drive <run>       # run it with your own Claude Code or Codex
 ```
 
-A review takes a few minutes, runs no PR code except the [revert check](revert-check.md) (asked once per repository), and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md`. `.review/` is added to `.git/info/exclude`, so `git status` stays clean.
+A review takes a few minutes and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md` (`.review/` is in `.git/info/exclude`). It **runs the PR's code**: the revert check installs dependencies and runs the changed tests, and Standard and QA start the app. The first review in a repository asks once ([Safety](running-the-app.md#safety)).
 
-Then:
+Then read it in the TUI, finish it with `F` (or `reviewkit run finish <run>`), and act on it: `reviewkit post <run>` shows the report as a PR comment and posts only on your yes. See [the report](the-report.md). `reviewkit run cancel <run>` abandons an unfinished run.
 
-1. **Read it** in the TUI, or with `reviewkit report <run> --show`. How to read it: [Reading the report](the-report.md).
-2. **Finish it.** `F` in the TUI, or `reviewkit run finish <run>`. This records the findings and usage and writes the final report. A draft left alone for a week is finished at the next start or `reviewkit cleanup`.
-3. **Act on it**, if you want: `reviewkit post <run>` shows the report as a PR comment and posts it only on your yes; `reviewkit issue` files follow-up drafts; `reviewkit manual` records manual check results.
+**Reviewing again** after new commits covers only those commits and rechecks open findings; `--full` reviews everything. With no new commits nothing starts.
 
-`reviewkit run cancel <run>` abandons an unfinished run and keeps its work.
-
-**Reviewing again** after new commits covers only those commits and rechecks open findings. `--full` reviews the whole PR again ([Choosing a review](choosing-a-review.md#reviewing-again)).
-
-**Talk it through.** Press `a` in the TUI, or run `reviewkit guide run <run>`: it prints a prompt that hands the review to Claude or Codex ([Discussing a review in your agent](your-agent.md)).
-
-## Review commits, a range, or uncommitted work
-
-Use the TUI (`reviewkit`, then `n`), or the command line:
+**Commits, ranges and uncommitted work** work the same way:
 
 ```bash
-reviewkit run start --commit <rev>                 # one commit
-reviewkit run start --range <base>..<head>         # git log <base>..<head>
+reviewkit run start --commit <rev>
+reviewkit run start --range <base>..<head>
 reviewkit run start --uncommitted --intent "Retry saves once"
-reviewkit run drive <run>                          # run it with your own Claude Code or Codex
 ```
 
-`run start` sets the run up and prints the `run drive` command that runs it. `run drive` keeps going if you close the terminal.
+Intent comes from the commit messages, or for uncommitted work from `--intent` (without it only Lite runs). Uncommitted work is pinned in a snapshot commit, so your checkout isn't touched, and it has no revert check. These have no incremental reviews.
 
-How these differ from a PR review:
+**Expected paths.** To flag changes outside a PR's scope, list the paths in its description under `## Expected paths` (one backticked path or glob per bullet). A changed file outside the list is a **Should fix**.
 
-- **Intent** comes from the commit messages, or for uncommitted work from `--intent` alone. Without `--intent`, uncommitted work only gets Lite.
-- **Uncommitted work** is pinned in a snapshot commit (`refs/review/uncommitted-<sha12>`); your checkout and index aren't touched. `--staged` reviews only what is staged. There's no revert check, and report links point at the snapshot, so read the cited lines locally. `--replace-run <run>` reruns at another level on the same snapshot.
-- **No** incremental reviews, `--full` or `--post`.
-- **Folders** are named by target (`.review/commit-<sha12>/`, `.review/range-<base12>-<head12>/`), and cleanup leaves them alone unless you run `reviewkit cleanup <key>` or `--all`.
+## Talk it through with your agent
 
-## Declare a PR's expected paths
+Press `a` in the TUI (or run `reviewkit guide run <run>`) to copy a prompt that hands a finished review to Claude Code or Codex; `A` opens the agent with it. The agent discusses the review and, **only when you ask**, runs `reviewkit post`, `issue`, `finding file|dismiss|reopen` or `manual` for you. It never starts reviews, never edits `.review/`, and posts only the text ReviewKit shows you, with the token it printed. `reviewkit guide agent` prints its rules. In a cloud session without `reviewkit`, `reviewkit guide run <run> --with-report` puts the report in the prompt.
 
-To have ReviewKit flag changes outside a PR's intended scope, list the paths in its description:
+## Setup is recommended, not required
 
-```markdown
-## Expected paths
+Any GitHub repository works with no setup, but a review then doesn't know your conventions, risk paths or how to run your app. Run `reviewkit init` again with `--update` after those change. It also offers [the PR template](pr-template.md).
 
-- `src/billing/**`
-- `tests/billing/`
-```
+## Update and uninstall
 
-A changed file outside the list is a **Should fix**. Without a list, the report says scope wasn't checked ([Expected scope](review-spec.md#expected-scope)).
-
-## Fit it to a repository (optional)
-
-Any GitHub repository gets the full analysis with no setup. To teach ReviewKit about a repository, run **`reviewkit init`** in it. It starts Claude Code or Codex (or copies a prompt for you), which reads the repository and drafts two files, shown to you before anything is written:
-
-- `.reviewkit/project.md`: conventions, test levels, [review rules](configuration.md#review-rules-and-organization-history), and how to run the app (which turns on probes and hand-off preparation).
-- `.reviewkit/config.json`: which files are tests or generated, diff signals, test-runner overrides. `reviewkit check config` validates it.
-
-It also offers [ReviewKit's PR template](pr-template.md) if the repository has none. Commit the files so the whole team shares them. See [Configuration](configuration.md).
-
-## Update
-
-`reviewkit doctor` and the terminal UI's Home say when a newer release is out (they ask GitHub at most once a day). Then:
+`reviewkit doctor` and the TUI's Home say when a release is out. `reviewkit update` moves `~/.reviewkit` to it, keeping your settings and waiting while a review runs (`--check` only looks). To pin a release, set `REVIEWKIT_REF=v0.3.0` before the install line.
 
 ```bash
-reviewkit update
+~/.reviewkit/install.sh --uninstall && rm -rf ~/.reviewkit
 ```
 
-It moves `~/.reviewkit` to the newest release and re-runs the installer with your last answers. It waits while a review is running, so no review switches versions halfway. `reviewkit update --check` only says whether there is a newer release.
-
-Running the install line again does the same:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash
-```
-
-Either way, links and copied skills match the new version, and your settings are kept. To install a particular release, set `REVIEWKIT_REF` (for example `REVIEWKIT_REF=v0.3.0`) before `bash`.
-
-If you installed from a clone of your own (the old `git clone … ~/reviewkit` instructions), either keep it and run `git pull` then `./install.sh --yes` there, or run the install line once: it moves your links to `~/.reviewkit`, and you can delete the old clone.
-
-Update the plugins through their host and start a new session.
-
-## Uninstall
-
-Remove the plugin through its host. For a manual installation:
-
-```bash
-~/.reviewkit/install.sh --uninstall
-rm -rf ~/.reviewkit
-```
-
-Your `settings.json` is kept. To remove what reviews left in a repository (workspaces, review refs, temporary worktrees), first run `reviewkit cleanup --purge` there; add `--history` to also drop its finished reviews from the state database. To remove all of ReviewKit's data, delete its data folder (`$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`).
+Your `settings.json` is kept. To remove what reviews left in a repository, run `reviewkit cleanup --purge` there first (`--history` also drops its finished reviews). ReviewKit's data folder is `$REVIEWKIT_DATA_DIR`, else `$XDG_DATA_HOME/reviewkit`, else `~/.local/share/reviewkit`.

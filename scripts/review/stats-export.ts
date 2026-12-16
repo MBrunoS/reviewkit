@@ -1,7 +1,7 @@
 /**
  * The stats export: finished reviews as one versioned document, and as flat
  * CSV tables for spreadsheets. Unlike the state database, the document is a
- * public contract: spec/stats.schema.json and docs/stats-export.md.
+ * public contract: spec/stats.schema.json and docs/measuring.md.
  *
  *   statsExport(db, filter)   the document (version 1), for `status --json` and the TUI's Usage screen
  *   statsCsv(doc, kind)       one table of it: runs, stages or findings
@@ -247,7 +247,7 @@ export interface StatsExport {
   repositories: string[]
   runs: StatsRun[]
   /**
-   * Filed, dismissed and resolved per rule and per model (finding-lifecycle.md).
+   * Filed, dismissed and resolved per rule and per model (docs/the-report.md).
    * Each row's `dismissedByKind` splits `dismissed` by kind; added after
    * version 1 shipped, so older documents may lack it.
    */
@@ -259,7 +259,7 @@ export interface StatsExport {
   stageYield?: StageYield
   /**
    * Entries to suggest for the project's non-findings list: the same point
-   * dismissed as contradicted or decided on two or more PRs (finding-lifecycle.md).
+   * dismissed as contradicted or decided on two or more PRs (docs/the-report.md).
    * Added after version 1 shipped, so older documents may lack it.
    */
   nonFindingSuggestions?: NonFindingSuggestion[]

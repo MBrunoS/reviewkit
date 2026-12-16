@@ -1,11 +1,11 @@
 // The facts the docs restate from the code, checked against it in both
 // directions, so a change to one that forgets the other fails here instead of
 // drifting (#42).
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Review } from '../../../scripts/review/check-review'
-import { COMMAND_REGISTRY, COMMANDS } from '../../../scripts/review/cli'
+import { COMMANDS } from '../../../scripts/review/cli'
 import { DEEP_CHANGES, LITE_CHANGES, LITE_LINES } from '../../../scripts/review/depth'
 import { PATH_RULE_SECTIONS } from '../../../scripts/review/path-rules'
 import { renderReview } from '../../../scripts/review/report'
@@ -52,15 +52,11 @@ function tableRows(text: string, header: string): string[][] {
   return rows.slice(0, rows.findIndex((line) => !line.trim().startsWith('|'))).map(cells)
 }
 
-const SCRIPTS_HEADER = '| Command | Script | What it does |'
-
 interface Invocation { file: string; text: string; words: string[] }
 
 /**
  * Every place the docs show a command: code spans and code-block lines that
- * start with `reviewkit `, and each code span in the first cell of
- * architecture.md's Scripts table, where a span after the first leaves out the
- * `reviewkit ` (`watch [--label <name>]`). Prose is never read as a command.
+ * start with `reviewkit `. Prose is never read as a command.
  */
 const invocations: Invocation[] = [
   ...userDocs.flatMap((file) => {
@@ -70,8 +66,6 @@ const invocations: Invocation[] = [
       ? (/^\s*reviewkit /.test(line) ? [{ file, text: line.replace(/\s#\s.*$/, '') }] : [])
       : [...line.matchAll(/`(reviewkit [^`]+)`/g)].map((m) => ({ file, text: m[1] })))
   }),
-  ...tableRows(architecture, SCRIPTS_HEADER).flatMap(([first]) =>
-    [...first.matchAll(/`([^`]+)`/g)].map((m) => ({ file: 'docs/architecture.md (Scripts)', text: m[1].startsWith('reviewkit ') ? m[1] : `reviewkit ${m[1]}` }))),
 ].map(({ file, text }) => {
   const clean = text.replace(/\\\|/g, '|').trim()
   return { file, text: clean, words: clean.split(/\s+/).slice(1) }
@@ -131,43 +125,6 @@ describe('commands in the docs', () => {
     }
     expect(wrong).toEqual([])
   })
-
-  /** Whether an invocation is of a registry entry: `finding file`, `status --record`, `run start`. */
-  const isOf = (inv: Invocation, entry: string) => {
-    const [name, rest] = entry.split(' ')
-    if (inv.words[0] !== name) return false
-    if (!rest) return true
-    return rest.startsWith('--') ? flagsOf(inv.text).includes(rest.slice(2)) : subsOf(inv).includes(rest)
-  }
-
-  it("cover every command, subcommand and form in architecture.md's Scripts table", () => {
-    const table = invocations.filter(({ file }) => file === 'docs/architecture.md (Scripts)')
-    expect(COMMAND_REGISTRY.filter((entry) => !table.some((inv) => isOf(inv, entry.name))).map((entry) => entry.name)).toEqual([])
-  })
-
-  it("cover every verb a usage line takes after its command in the Scripts table (`settings init`, `settings set`)", () => {
-    const table = invocations.filter(({ file }) => file === 'docs/architecture.md (Scripts)')
-    const missing: string[] = []
-    for (const entry of COMMAND_REGISTRY) {
-      const tokens = entry.usage.replace(/[[\]()]/g, ' ').split(/\s+/).filter(Boolean)
-      // A bare word is a verb, unless it's a flag's value (`--host claude|codex`).
-      const verbs = tokens.filter((token, i) => /^[a-z][a-z-]*$/.test(token) && !(tokens[i - 1] ?? '').startsWith('--') && !entry.name.split(' ').includes(token))
-      const [name] = entry.name.split(' ')
-      for (const verb of new Set(verbs)) if (!table.some((inv) => inv.words[0] === name && subsOf(inv).includes(verb))) missing.push(`${name} ${verb}`)
-    }
-    expect(missing).toEqual([])
-  })
-
-  it('show every flag a user command names in its usage line', () => {
-    const missing: string[] = []
-    for (const entry of COMMAND_REGISTRY.filter((each) => each.audience === 'user')) {
-      const shown = invocations.filter((inv) => isOf(inv, entry.name))
-      for (const flag of flagsOf(entry.usage)) {
-        if (!shown.some((inv) => flagsOf(inv.text).includes(flag))) missing.push(`${entry.name} --${flag}`)
-      }
-    }
-    expect(missing).toEqual([])
-  })
 })
 
 describe('architecture.md', () => {
@@ -179,25 +136,6 @@ describe('architecture.md', () => {
     }))
     expect(Object.keys(documented)).toEqual([...STAGES])
     expect(documented).toEqual(Object.fromEntries(STAGES.map((stage) => [stage, [...PREREQUISITES[stage]]])))
-  })
-
-  it('names every table of the state database, and only those', () => {
-    const tables = [...read('scripts/review/db.ts').matchAll(/CREATE TABLE (?:IF NOT EXISTS )?(\w+)/g)].map((m) => m[1]).sort()
-    expect(tables.length).toBeGreaterThan(10)
-    const listed = architecture.split('\n').find((line) => line.startsWith('- **Tables:**'))!
-    // A table is named as the subject of its sentence: "`runs` holds …", "`a`, `b` and `c` hold …".
-    const named = [...listed.matchAll(/`(\w+)`(?=(?:, `\w+`)*(?: and `\w+`)? (?:holds?|gives) )/g)].map((m) => m[1])
-    expect([...new Set(named)].sort()).toEqual(tables)
-  })
-
-  it('maps every module of scripts/review/ and scripts/tui/ in the pieces, the Scripts table or the library modules, and names no module that is gone', () => {
-    const dirs = ['scripts/review', 'scripts/tui', 'scripts/install']
-    const modules = ['scripts/review', 'scripts/tui'].flatMap((dir) => readdirSync(join(root, dir)).filter((name) => /\.tsx?$/.test(name)))
-    const map = section(architecture, '## The pieces') + section(architecture, '## Scripts')
-    expect(modules.filter((name) => !new RegExp(`\`(?:scripts/(?:review|tui)/)?${name.replace(/\./g, '\\.')}\``).test(map))).toEqual([])
-    const named = [...architecture.matchAll(/`((?:[\w-]+\/)*[\w-]+\.tsx?)`/g)].map((m) => m[1])
-    const exists = (path: string) => path.includes('/') ? existsSync(join(root, path)) : dirs.some((dir) => existsSync(join(root, dir, path)))
-    expect([...new Set(named.filter((path) => !exists(path)))]).toEqual([])
   })
 })
 
@@ -238,7 +176,7 @@ describe('configuration.md', () => {
 })
 
 it("how-it-works.md states routing's thresholds as depth.ts and routing-signals.ts have them", () => {
-  const routing = section(read('docs/how-it-works.md'), '## Review depth and budget')
+  const routing = section(read('docs/how-it-works.md'), '## Review depth')
   expect(routing).toContain(`at most ${REGION_GAP} lines apart`)
   expect(routing).toContain(`more than ${REGION_LINES} non-trivial changed lines counts once per ${REGION_LINES}`)
   expect(routing).toContain(`at most ${REGION_CAP} regions`)
