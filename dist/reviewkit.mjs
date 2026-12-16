@@ -31374,7 +31374,7 @@ function helpText({ audience = "user", all = false } = {}) {
     "usage: reviewkit <command> [args]",
     ...audience === "agent" && !all ? ["", ...plumbing] : [
       // One line, right above the list, so every command a person types still fits one 24-line screen.
-      "Review a PR: reviewkit, or reviewkit run start <N>. Which fits: docs/choosing-a-review.md",
+      "Review a PR: reviewkit, or reviewkit run start <N>. Which fits: docs/getting-started.md",
       ...user,
       ...all ? ["", ...plumbing] : []
     ],
@@ -31499,7 +31499,7 @@ var init_cli = __esm({
         audience: "user",
         row: RUN_ROW,
         details: [
-          "Which review fits which change: docs/choosing-a-review.md",
+          "Which review fits which change: docs/getting-started.md",
           "",
           "What to review (one; with none, the branch's open PR, else uncommitted work, else its commits):",
           "  <pr>                          a pull request, by number",

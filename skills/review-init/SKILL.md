@@ -157,7 +157,7 @@ Fix any validation errors before showing the draft.
 Look for an existing template: `.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `docs/` or the repository root under the same names, or a `.github/PULL_REQUEST_TEMPLATE/` folder.
 
 - **None:** copy `<root>/templates/pull_request_template.md` to `.review/init/pull_request_template.md`. Then fit it to the repo:
-  - With a `mobileRoot`, add the Mobile section from `<root>/docs/pr-template.md`, "Optional sections", word for word.
+  - With a `mobileRoot`, add the Mobile section from `<root>/docs/pr-template.md` word for word.
   - Delete Blast radius lines that can't apply here, such as Schema with no database or Outbound messaging with no sends.
   - With `neverTrivial` set, name those paths in the trivial box's sentence.
   - Add nothing project-specific beyond that, and keep the `**Trivial change**`, `## Mobile`, `**iOS**` and `**Android**` wording exactly.

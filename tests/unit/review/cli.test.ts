@@ -222,7 +222,7 @@ describe('the bundled CLI', () => {
     for (const option of ['--commit', '--range', '--uncommitted', '--staged', '--intent', '--exclude', '--lite', '--qa', '--full', '--join', '--replace', '--replace-run', '--host']) {
       expect(help.split('\n').slice(2).join('\n'), option).toContain(option)
     }
-    expect(help).toContain('docs/choosing-a-review.md')
+    expect(help).toContain('docs/getting-started.md')
   })
 
   it('prints the help of one form of a command that takes a verb', () => {
