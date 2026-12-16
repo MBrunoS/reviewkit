@@ -2,7 +2,7 @@
 
 Thanks for looking. Two things first.
 
-**Scope is small on purpose.** ReviewKit is heading for a v1, and until it ships the rule in [V1.md](V1.md) applies: no new features, no new settings, and fixes only for what breaks on a real pull request. An idea is welcome as an issue, but it will most likely go on V1.md's parked list. A bug report with the PR or command that triggered it is the most useful thing you can send.
+**Scope is small on purpose.** ReviewKit is public from v0.3.0, but its scope stays frozen until v1, which ships once the checklist in [V1.md](V1.md) has been run on real pull requests. Until then the rule in V1.md applies: no new features, no new settings, and fixes only for what breaks on a real pull request. An idea is welcome as an issue, but it will most likely go on V1.md's parked list. A bug report with the PR or command that triggered it is the most useful thing you can send.
 
 **ReviewKit runs a pull request's code.** The revert check installs the PR's dependencies and runs its changed tests, and Standard reviews start its app, as you and with no sandbox ([Running the app](docs/running-the-app.md#safety)). Only point it at pull requests you trust, and read this before you try a change that touches that part.
 
