@@ -21,6 +21,17 @@ It fetches ReviewKit into `~/.reviewkit` (or `$REVIEWKIT_HOME`) at the newest re
 
 The Claude Code and Codex plugins ship the same skill, for discussing reviews only (`/plugin marketplace add MBrunoS/reviewkit` in Claude Code; `codex plugin marketplace add MBrunoS/reviewkit` in Codex).
 
+## Set up the repository
+
+In the repository you want to review, once:
+
+```bash
+cd your-repository
+reviewkit init
+```
+
+`reviewkit init` starts your Claude Code or Codex to draft `.reviewkit/project.md` (conventions, risk paths, how to run the app) and `.reviewkit/config.json`. You see them before anything is written. Commit them so the team shares them. See [Configuration](configuration.md).
+
 ## Review a PR
 
 From inside the repository, run `reviewkit` and press `n`. The wizard asks three things, each with a default:
@@ -60,9 +71,9 @@ Intent comes from the commit messages, or for uncommitted work from `--intent` (
 
 Press `a` in the TUI (or run `reviewkit guide run <run>`) to copy a prompt that hands a finished review to Claude Code or Codex; `A` opens the agent with it. The agent discusses the review and, **only when you ask**, runs `reviewkit post`, `issue`, `finding file|dismiss|reopen` or `manual` for you. It never starts reviews, never edits `.review/`, and posts only the text ReviewKit shows you, with the token it printed. `reviewkit guide agent` prints its rules. In a cloud session without `reviewkit`, `reviewkit guide run <run> --with-report` puts the report in the prompt.
 
-## Fit it to a repository (optional)
+## Setup is recommended, not required
 
-Any GitHub repository works with no setup. `reviewkit init` starts your agent to draft `.reviewkit/project.md` (conventions, risk paths, how to run the app) and `.reviewkit/config.json`, shown to you before anything is written, and offers [the PR template](pr-template.md). Commit them so the team shares them. See [Configuration](configuration.md).
+Any GitHub repository works with no setup, but a review then doesn't know your conventions, risk paths or how to run your app. Run `reviewkit init` again with `--update` after those change. It also offers [the PR template](pr-template.md).
 
 ## Update and uninstall
 
