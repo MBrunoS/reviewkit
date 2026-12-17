@@ -4858,7 +4858,7 @@ describe('work and submit: recovery and retries', () => {
     // A copy of the tool whose explain skill is missing.
     const tool = join(tmp, 'tool')
     mkdirSync(join(tool, 'dist'), { recursive: true })
-    writeFileSync(join(tool, 'dist', 'reviewkit.mjs'), readFileSync(bundle))
+    for (const file of ['reviewkit.mjs', 'reviewkit-core.mjs']) writeFileSync(join(tool, 'dist', file), readFileSync(join(dirname(bundle), file)))
     execFileSync('cp', ['-r', join(clone, 'skills'), tool])
     rmSync(join(tool, 'skills', 'review-explain'), { recursive: true })
     const broken = (...args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', join(tool, 'dist', 'reviewkit.mjs'), ...args], { encoding: 'utf8', cwd: repo, env })
