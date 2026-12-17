@@ -108,9 +108,9 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
         : tabName === 'Doctor' ? ['esc back', 'r run again', 'tab next tab', 'c copy', '? keys']
           : ['esc back', '↑↓ scroll', 'tab next tab', 'c copy', '? keys'])
   }, [Boolean(typing), isForm, tabName, editable, hasEdits])
-  // The body: a title, a tab row, its description and a gap, the list, and (on a form) a gap and three rows for what the selected setting does.
+  // The body: a title, a tab row and a gap, its description and a gap, the list, and (on a form) a gap and three rows for what the selected setting does.
   const aboutRows = isForm ? 3 : 0
-  const listHeight = Math.max(1, height - 4 - (isForm ? aboutRows + 1 : 0))
+  const listHeight = Math.max(1, height - 5 - (isForm ? aboutRows + 1 : 0))
 
   const formFields = FIELDS.filter((field) => field.section === tabName)
   const cursor = Math.min(cursors[tab]!, Math.max(0, formFields.length - 1))

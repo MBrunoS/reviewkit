@@ -41277,7 +41277,7 @@ function Settings({ setup, width, height, active, tab: firstTab, onBack, onNote,
     onHints(typing ? ["\u23CE ok", "esc cancel"] : isForm ? ["esc back", "\u2191\u2193 choose", "space change", ...editable ? ["ctrl-s save"] : [], "tab next tab", "c copy", "? keys"] : tabName === "Doctor" ? ["esc back", "r run again", "tab next tab", "c copy", "? keys"] : ["esc back", "\u2191\u2193 scroll", "tab next tab", "c copy", "? keys"]);
   }, [Boolean(typing), isForm, tabName, editable, hasEdits]);
   const aboutRows = isForm ? 3 : 0;
-  const listHeight = Math.max(1, height - 4 - (isForm ? aboutRows + 1 : 0));
+  const listHeight = Math.max(1, height - 5 - (isForm ? aboutRows + 1 : 0));
   const formFields = FIELDS.filter((field) => field.section === tabName);
   const cursor = Math.min(cursors[tab], Math.max(0, formFields.length - 1));
   const selected = isForm ? formFields[cursor] : void 0;
