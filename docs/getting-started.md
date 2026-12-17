@@ -71,7 +71,7 @@ Intent comes from the commit messages, or for uncommitted work from `--intent` (
 
 ## Talk it through with your agent
 
-Press `a` in the TUI (or run `reviewkit guide run <run>`) to copy a prompt that hands a finished review to Claude Code or Codex (the classic TUI's `A` opens the agent with it). The agent discusses the review and, **only when you ask**, runs `reviewkit post`, `issue`, `finding file|dismiss|reopen` or `manual` for you. It never starts reviews, never edits `.review/`, and posts only the text ReviewKit shows you, with the token it printed. `reviewkit guide agent` prints its rules. In a cloud session without `reviewkit`, `reviewkit guide run <run> --with-report` puts the report in the prompt.
+Press `a` in the TUI (or run `reviewkit guide run <run>`) to copy a prompt that hands a finished review to Claude Code or Codex (`A` opens the agent right there with it). The agent discusses the review and, **only when you ask**, runs `reviewkit post`, `issue`, `finding file|dismiss|reopen` or `manual` for you. It never starts reviews, never edits `.review/`, and posts only the text ReviewKit shows you, with the token it printed. `reviewkit guide agent` prints its rules. In a cloud session without `reviewkit`, `reviewkit guide run <run> --with-report` puts the report in the prompt.
 
 ## Setup is recommended, not required
 

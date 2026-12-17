@@ -84,9 +84,10 @@ describe('usage in the walkthrough', () => {
     const copied: string[] = []
     const { frame, press, close } = open({ columns: 100, rows: 30 }, { copied })
     await settle()
-    await press(',', 'j')
-    expect(frame()).toContain('Usage')
+    const menu = await press(',', 'j')
+    expect(menu).toContain('› Usage')
     await press('\r')
+    expect(frame()).not.toContain('Settings and tools')
     expect(frame()).toContain('esc back')
     await press('c')
     expect(copied[0]).toContain('Tokens: no finished run has a usage record')
@@ -114,7 +115,8 @@ describe('usage in the walkthrough', () => {
         expect(lines.length).toBeLessThanOrEqual(size.rows)
         for (const line of lines) expect(line.length).toBeLessThanOrEqual(size.columns)
       }
-      for (const n of ['1', '2', '3', '4', '5', '6', '7']) expect(frame()).toContain(n)
+      // The strip names the open tab (the last key chose the sixth).
+      expect(frame()).toContain(USAGE_TABS[5]!)
       close()
     }
   })

@@ -72,7 +72,7 @@ function DoneRow({ card, selected, width, onSelect, onOpen }: { card: Card; sele
   )
 }
 
-export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onSettings, onUsage, onHelp, active, notice }: {
+export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onSettings, onUsage, onHelp, active, notice }: {
   cards: Card[]
   /** The selected review's PR; kept by the caller so it survives leaving the inbox and re-sorting. */
   selected: number | undefined
@@ -86,6 +86,7 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   onUsage: () => void
   /** Copy the prompt that hands the selected review to your agent. */
   onAgent: (card: Card) => void
+  onOpenAgent: (card: Card) => void
   onHelp: () => void
   active: boolean
   /** A line under the cards: a newer release is out. */
@@ -108,6 +109,7 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
     if (input === 's') return onSettings()
     if (input === 'u') return onUsage()
     if (input === 'a' && cards[at]) return onAgent(cards[at]!)
+    if (input === 'A' && cards[at]) return onOpenAgent(cards[at]!)
     if (input === '?') return onHelp()
     if (input === 'q') return exit()
   }, { isActive: active })

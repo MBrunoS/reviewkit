@@ -4,7 +4,7 @@
  * report. Enter opens a run's stages (the running screen shows any run, going
  * or finished); esc goes back to the review.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Box, Text, useInput } from 'ink'
 import { runLevelText, shortRun } from '../history'
 import { matches, runDate, runState, safeText, truncate } from '../model'
@@ -15,7 +15,7 @@ import { Hit } from './mouse'
 
 const STATE_TONE: Record<string, string | undefined> = { finished: TONE.good, running: C.accent, 'waiting for you': TONE.warn, interrupted: TONE.warn, cancelled: MUTED, expired: MUTED }
 
-export function Runs({ target, width, height, active, onOpen, onBack, onHelp }: {
+export function Runs({ target, width, height, active, view, onView, onTyping, onOpen, onBack, onHelp, onQuit }: {
   target: OpenedTarget
   width: number
   /** The rows the screen has, under the header and above the hints. */
@@ -25,15 +25,24 @@ export function Runs({ target, width, height, active, onOpen, onBack, onHelp }: 
   onOpen: (run: RunSummary) => void
   onBack: () => void
   onHelp: () => void
+  onQuit: () => void
+  /** Where the list was left (cursor and filter), so coming back from a run's stages finds it as it was. */
+  view?: { cursor: number; filter?: string }
+  onView: (view: { cursor: number; filter?: string }) => void
+  /** Whether a filter is being typed (the app then leaves its own keys and the mouse alone). */
+  onTyping: (typing: boolean) => void
 }) {
   // Newest first; the target lists them oldest first.
   const all = [...target.runs].reverse()
-  const [filter, setFilter] = useState<string>()
+  const [filter, setFilter] = useState<string | undefined>(view?.filter)
   // Typing the filter; Enter keeps it and goes back to choosing, esc clears it.
   const [typing, setTyping] = useState(false)
-  const [cursor, setCursor] = useState(0)
+  useEffect(() => { onTyping(typing) }, [typing])
+  useEffect(() => () => onTyping(false), [])
+  const [cursor, setCursor] = useState(view?.cursor ?? 0)
   const runs = filter ? all.filter((run) => matches(filter, run.id, run.level, run.label ?? '', run.head, runState(run))) : all
   const at = Math.min(cursor, Math.max(0, runs.length - 1))
+  useEffect(() => { onView({ cursor: at, ...(filter ? { filter } : {}) }) }, [at, filter])
   const column = columnOf(width)
   const inner = column.width
   // Two rows to the title and the gap; each run takes two, a line and what was done after.
@@ -52,6 +61,7 @@ export function Runs({ target, width, height, active, onOpen, onBack, onHelp }: 
     }
     if (key.escape) return filter ? setFilter(undefined) : onBack()
     if (input === '?') return onHelp()
+    if (input === 'q') return onQuit()
     if (input === '/') { setTyping(true); return setFilter('') }
     if (input === 'j' || key.downArrow) return setCursor(Math.min(at + 1, runs.length - 1))
     if (input === 'k' || key.upArrow) return setCursor(Math.max(0, at - 1))
@@ -64,7 +74,7 @@ export function Runs({ target, width, height, active, onOpen, onBack, onHelp }: 
     <Box flexDirection="column" paddingLeft={column.left} width={width}>
       <Box width={inner} justifyContent="space-between">
         <Text bold wrap="truncate-end">Runs<Text color={MUTED}>{`  ›  ${safeText(target.subject)}`}</Text></Text>
-        <Text color={MUTED}>{typing ? `filter: ${filter ?? ''}▏` : filter ? `filter: ${filter}  ·  ${runs.length} run${runs.length === 1 ? '' : 's'}` : `${runs.length} run${runs.length === 1 ? '' : 's'}`}</Text>
+        <Text color={MUTED} wrap="truncate-end">{typing ? `filter: ${filter ?? ''}▏` : filter ? `filter: ${filter}  ·  ${runs.length} run${runs.length === 1 ? '' : 's'}` : `${runs.length} run${runs.length === 1 ? '' : 's'}`}</Text>
       </Box>
       <Text> </Text>
       {runs.length === 0 ? <Text color={MUTED}>{filter ? 'No run matches.' : 'No runs.'}</Text> : null}

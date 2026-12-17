@@ -44,9 +44,9 @@ const PREVIEW = (label = 'PR #21'): StartPreview => ({
   route: { level: 'standard', reason: 'a medium change', risk: false }, estimates: [],
 })
 
-interface Opened { app: ReturnType<typeof render>; frame: () => string; press: (...keys: string[]) => Promise<string>; source: ReviewSource; calls: { start: string[][]; drive: { id: string; options?: unknown }[]; acted: { id: string; command: string }[]; handoffs: { id: string; options?: unknown }[]; allowed: number; notified: string[]; copied: string[] }; state: { run: RunSummary; progress: RunProgress } }
+interface Opened { app: ReturnType<typeof render>; frame: () => string; press: (...keys: string[]) => Promise<string>; source: ReviewSource; calls: { start: string[][]; drive: { id: string; options?: unknown }[]; acted: { id: string; command: string }[]; handoffs: { id: string; options?: unknown }[]; allowed: number; notified: string[]; copied: string[]; launched: { host: string; prompt: string; cwd: string }[] }; state: { run: RunSummary; progress: RunProgress } }
 
-function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review: codeReview(), state: 'active' }], run = going(), done = 2, progressOver, drive, initial, noActive, agentPrompt, release }: {
+function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review: codeReview(), state: 'active' }], run = going(), done = 2, progressOver, drive, initial, noActive, agentPrompt, release, agents }: {
   starter?: Starter | null
   question?: string | (() => string)
   load?: PlanLoad
@@ -60,17 +60,18 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   /** What `agentPrompt` does; null leaves the source without one (no installation). */
   agentPrompt?: ReviewSource['agentPrompt'] | null
   release?: () => Promise<string | undefined>
+  agents?: { hosts: string[] }
 } = {}): Opened {
   const fixture = fixtureSource(runs)
-  const calls: Opened['calls'] = { start: [], drive: [], acted: [], handoffs: [], allowed: 0, notified: [], copied: [] }
+  const calls: Opened['calls'] = { start: [], drive: [], acted: [], handoffs: [], allowed: 0, notified: [], copied: [], launched: [] }
   const state = { run: { ...run, ...(drive ? { drive } : {}) }, progress: undefined as unknown as RunProgress }
   state.progress = progressOf(state.run, done, progressOver)
   const source = fixture.source
   source.active = () => (noActive || state.run.state === 'finished' ? [] : [state.run])
   source.progress = (id) => {
     if (id === state.run.id) return { ...state.progress, run: state.run }
-    const other = runs.find((r) => r.id === id)
-    if (other) return { ...state.progress, run: fixture.source.targets().flatMap((t) => t.runs).find((r) => r.id === id) ?? state.run }
+    const other = fixture.source.targets().flatMap((t) => t.runs).find((r) => r.id === id)
+    if (other) return progressOf(other, other.state === 'finished' ? STAGES.length : 1)
     throw new Error(`no run ${id}`)
   }
   source.drive = async (id, options) => { calls.drive.push({ id, options }); return 'running' }
@@ -89,7 +90,7 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
     hosts: () => ['claude'],
     start: async (argv) => { calls.start.push(argv); return { run: '9-1', lines: [] } },
   }
-  const tree = <NextApp source={source} repo="my-app · main" size={size} queue={memoryQueue()} pollMs={20} copy={(text) => { calls.copied.push(text); return { program: 'xclip' } }} {...(initial ? { initial } : {})} notify={(text) => { calls.notified.push(text) }} {...(release ? { release } : {})} {...(given ? { starter: given } : {})} />
+  const tree = <NextApp source={source} repo="my-app · main" size={size} queue={memoryQueue()} pollMs={20} copy={(text) => { calls.copied.push(text); return { program: 'xclip' } }} {...(initial ? { initial } : {})} notify={(text) => { calls.notified.push(text) }} {...(release ? { release } : {})} {...(agents ? { agents: { hosts: () => agents.hosts as never, launch: (host: string, prompt: string, cwd: string) => { calls.launched.push({ host, prompt, cwd }); return undefined } } } : {})} {...(given ? { starter: given } : {})} />
   const app = render(tree)
   Object.defineProperty(Object.getPrototypeOf(app.stdout), 'columns', { get: () => size.columns, configurable: true })
   app.rerender(tree)
@@ -631,6 +632,126 @@ describe('the new TUI: handing a review to your agent (a)', () => {
   })
 })
 
+describe('the new TUI: New review, full scope (f)', () => {
+  const again = (): Starter => ({
+    runsApp: () => false,
+    preview: async (input) => (input.target ? { ...PREVIEW(), ...(input.full ? {} : { incremental: { run: '21-1', since: 'abc1234' }, change: { files: 1, lines: 3, excluded: 0 } }) } : FOUND),
+    targets: async () => TARGETS,
+    hosts: () => ['claude'],
+    start: async () => ({ run: '9-1', lines: [] }),
+  })
+  it('says a PR reviewed before gets only what is new, and f asks for all of it again with --full', async () => {
+    const calls: string[][] = []
+    const starter: Starter = { ...again(), start: async (argv) => { calls.push(argv); return { run: '9-1', lines: [] } } }
+    const { app, frame, press } = open(BIG, { starter })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    expect(frame()).toContain('Since run 21-1')
+    expect(frame()).toContain('f scope')
+    await press('f')
+    await settle()
+    expect(frame()).toContain('All of it again (--full)')
+    // f again goes back to what is new.
+    await press('f')
+    await settle()
+    expect(frame()).toContain('Since run 21-1')
+    await press('f')
+    await settle()
+    expect(frame()).toContain('34 lines')
+    await press(KEY.enter)
+    await settle()
+    expect(calls[0]).toContain('--full')
+    app.unmount()
+  })
+
+  it('does not carry --full over to the next target, and says when there is nothing to redo', async () => {
+    const { app, frame, press } = open(BIG, { starter: again() })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    await press('f')
+    await settle()
+    expect(frame()).toContain('All of it again')
+    await press(KEY.escape, KEY.enter)
+    await settle()
+    expect(frame()).not.toContain('All of it again')
+    app.unmount()
+    const plain = open(BIG)
+    await settle()
+    await plain.press('n', KEY.down, KEY.enter)
+    await settle()
+    await plain.press('f')
+    expect(plain.frame()).toContain('no earlier review')
+    plain.app.unmount()
+  })
+
+  it('refuses it for a range or a commit, which are always reviewed whole', async () => {
+    const { app, frame, press } = open(BIG)
+    await settle()
+    await press('n', 'a', '.', '.', 'b', KEY.enter)
+    await settle()
+    expect(frame()).not.toContain('f scope')
+    await press('f')
+    expect(frame()).toContain('Full review: commits, ranges and uncommitted work are always reviewed whole.')
+    app.unmount()
+  })
+})
+
+describe('the new TUI: A opens the agent', () => {
+  const ONE = { runs: [{ id: '7-1', review: codeReview() }], initial: 7, noActive: true }
+  it('opens the only installed agent with the prompt, from the review and from its card, and comes back', async () => {
+    const { app, frame, press, calls } = open(BIG, { ...ONE, agents: { hosts: ['claude'] } })
+    await settle()
+    await press('A')
+    await settle()
+    expect(calls.launched).toEqual([{ host: 'claude', prompt: 'Prompt for run 7-1', cwd: '/nonexistent-checkout' }])
+    expect(frame()).toContain('Back from Claude Code.')
+    await press(KEY.escape)
+    await press('A')
+    await settle()
+    expect(calls.launched).toHaveLength(2)
+    app.unmount()
+  })
+
+  it('asks which when two are installed, and any other key cancels', async () => {
+    const { app, frame, press, calls } = open(BIG, { ...ONE, agents: { hosts: ['claude', 'codex'] } })
+    await settle()
+    expect(await press('A')).toContain('c Claude Code · x Codex')
+    await press('z')
+    expect(calls.launched).toEqual([])
+    expect(frame()).not.toContain('Open run')
+    await press('A', 'x')
+    await settle()
+    expect(calls.launched.map((one) => one.host)).toEqual(['codex'])
+    app.unmount()
+  })
+
+  it('does not let the choice keys reach the Send step behind it', async () => {
+    const { app, press, calls } = open(BIG, { ...ONE, agents: { hosts: ['claude', 'codex'] } })
+    await settle()
+    await press('\r', 'w')
+    await settle()
+    await press('A', 'x')
+    await settle()
+    expect(calls.launched.map((one) => one.host)).toEqual(['codex'])
+    expect(calls.acted).toEqual([])
+    app.unmount()
+  })
+
+  it('says so when neither is on the PATH, or there is no finished run', async () => {
+    const none = open(BIG, { ...ONE, agents: { hosts: [] } })
+    await settle()
+    expect(await none.press('A')).toContain('Neither claude nor codex is on PATH')
+    none.app.unmount()
+    const early = open(BIG, { agents: { hosts: ['claude'] } })
+    await settle()
+    expect(await early.press('A')).toContain('No finished run to hand to your agent yet.')
+    expect(early.calls.launched).toEqual([])
+    early.app.unmount()
+  })
+})
+
 describe('the new TUI: reviewkit ui <pr> on a PR with a run going', () => {
   it('opens the running screen, as its inbox card does', async () => {
     const { app, frame } = open(BIG, { initial: 9 })
@@ -662,31 +783,43 @@ describe('the new TUI: the update notice', () => {
 })
 
 describe('the new TUI: a review\'s runs (o)', () => {
-  it('lists the runs newest first, opens one\'s stages, and esc goes back through the list to the review', async () => {
-    const { app, frame, press } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], initial: 7, noActive: true })
+  const RUNS = [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), finishedAt: '2026-11-21T09:00:00.000Z' }]
+
+  it('lists the runs newest first, opens a finished one\'s stages without leaving them, and esc goes back through the list to the step you were on', async () => {
+    const { app, frame, press } = open(BIG, { runs: RUNS, initial: 7, noActive: true })
     await settle()
     expect(frame()).toContain('Runs 2')
+    await press('\t')
     const list = await press('o')
-    expect(list).toContain('Runs')
+    expect(list).toContain('2 runs')
     expect(list.indexOf('7-2')).toBeLessThan(list.indexOf('7-1'))
     expect(list).toContain('finished')
     await press('j', '\r')
     await settle()
-    expect(frame()).toContain('PR #7')
+    await settle()
+    // The stages of the finished run, not its review.
     expect(frame()).toContain('x cancel')
+    expect(frame()).not.toContain('Understand')
     await press(KEY.escape)
     await settle()
-    expect(frame()).toContain('7-1')
+    // Back on the list with the second row still chosen.
+    expect(frame()).toMatch(/›\s+\S*\s*7-1/)
     await press(KEY.escape)
     await settle()
-    expect(frame()).toContain('● Understand')
+    // The step it was left on, not Understand.
+    expect(frame()).toContain('● Read')
     app.unmount()
   })
 
-  it('filters the list with / and says when nothing matches', async () => {
-    const { app, frame, press } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], initial: 7, noActive: true })
+  it('filters the list with / (a comma typed there is text), and says when nothing matches', async () => {
+    const { app, frame, press } = open(BIG, { runs: RUNS, initial: 7, noActive: true })
     await settle()
-    await press('o', '/', '7', '-', '2', '\r')
+    await press('o', '/', '7', '-', '2')
+    expect(frame()).not.toContain('7-1')
+    await press(',')
+    expect(frame()).toContain('filter: 7-2,')
+    expect(frame()).not.toContain('Settings')
+    await press('\u007F', '\r')
     expect(frame()).toContain('1 run')
     expect(frame()).not.toContain('7-1')
     await press('/', 'z', 'z', '\r')

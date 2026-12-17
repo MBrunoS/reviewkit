@@ -8,6 +8,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput, useWindowSize, type Key } from 'ink'
 import { copiedMessage, copyText, type Copied } from '../clipboard'
 import { checkoutFile, openInEditor } from '../editor'
+import { existsSync } from 'node:fs'
+import { launchAgent } from '../../review/agent-guide'
+import { onPath } from '../../review/proc'
+import { withoutSession } from '../../review/process-group'
+import type { Host } from '../../review/settings'
 import { mergedMark } from '../components/tabs'
 import { findingFate, guideEntries, mergedFindingMarkdown, mergedTitle, safeText, type MergedLike } from '../model'
 import type { SendPreview } from '../source'
@@ -41,11 +46,13 @@ export interface Size { columns: number; rows: number }
 /** Below this the frame does not fit, so the screens say so. */
 export const MIN_SIZE: Size = { columns: 40, rows: 10 }
 
+type Walk = { name: 'walk'; pr: number; step: StepName; positions: Positions; visited: StepName[] }
 type Screen =
   | { name: 'inbox' }
-  | { name: 'walk'; pr: number; step: StepName; positions: Positions; visited: StepName[] }
-  | { name: 'run'; pr: number; id: string; back?: 'runs' }
-  | { name: 'runs'; pr: number }
+  | Walk
+  /** `back: 'runs'`: opened from a review's runs list, which esc returns to (and from there to `from`, the step you were on). */
+  | { name: 'run'; pr: number; id: string; back?: 'runs'; from?: Walk }
+  | { name: 'runs'; pr: number; from?: Walk }
   | { name: 'settings'; tab?: 'Doctor' }
   | { name: 'usage' }
 
@@ -55,7 +62,7 @@ const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'ab
 const HELP = [
   ['Inbox', '↑/↓ choose · enter next step · / findings · a agent prompt'],
   ['', 'n new review · s settings · u usage · , the ⚙ menu · q quit'],
-  ['Review', 'tab or 1–5 step · / find a finding · w wrap up · o runs · esc'],
+  ['Review', 'tab or 1–5 step · / find a finding · w wrap up · o its runs · esc inbox'],
   ['Findings', '←/→ prev/next · d dismiss · f issue · p comment · u undo'],
   ['', 'c copy · e editor · b keep the list open · ↑/↓ scroll'],
   ['Read', '←/→ prev/next file · space marks it read · e editor'],
@@ -63,16 +70,17 @@ const HELP = [
   ['Send', 'x remove · r whole review · enter shows each text, y/n'],
   ['', 'Nothing is posted or filed before you press y on its text.'],
   ['Agent', 'a copies the prompt that hands the review to Claude/Codex'],
-  ['New review', 'type a PR, range or commit · ←/→ kind · l depth · h agent'],
+  ['', 'A opens Claude Code or Codex here with it, then comes back'],
+  ['New review', 'type a PR, range or commit · ←/→ kind · l depth · f scope · h agent'],
   ['Running', 'enter opens the report · x cancel · r run · f finish · h test'],
   ['Settings', 'space changes · ctrl-s saves · tab next tab · r doctor · esc'],
   ['Mouse', 'click a button, step, hint, card or row · wheel scrolls'],
   ['', 'Shift+drag selects text · REVIEWKIT_MOUSE=0 turns it off'],
-  ['Usage', 'u in the inbox: ←/→ or 1–7 tabs · ↑/↓ rows · c copy row · t copy tab'],
+  ['Usage', 'u in the inbox: ←/→, [ ], tab or 1–7 tabs · ↑/↓ rows · c row · t tab'],
   ['', 'REVIEWKIT_TUI=classic: the previous TUI (its history)'],
 ] as const
 
-export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup }: {
+export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup, agents }: {
   source: ReviewSource
   /** What settings and doctor read and write (setup.ts); without one `s` says it can't. */
   setup?: SetupSource
@@ -93,6 +101,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   notify?: (text: string) => void
   /** Clicks and the wheel (mouse.tsx); without one the screen is keyboard only. */
   mouse?: MouseHub
+  /** The agents `A` can open and how one is started (the terminal is theirs until it exits); tests give their own. */
+  agents?: { hosts: () => Host[]; launch: (host: Host, prompt: string, cwd: string) => string | undefined }
 }) {
   const source = useMemo(() => safeSource(given), [given])
   const starter = useMemo(() => givenStarter && safeStarter(givenStarter), [givenStarter])
@@ -115,6 +125,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [toast, setToast] = useState<Toast>()
   const [busy, setBusy] = useState(false)
   const [prompting, setPrompting] = useState(false)
+  /** `A` with two agents installed asks which: the run it opens, and the choices. */
+  const [agentAsk, setAgentAsk] = useState<{ run: string; pr: number; hosts: Host[] }>()
   const [creating, setCreating] = useState(false)
   const [watch, setWatch] = useState<{ progress?: RunProgress; error?: string }>({})
   const [now, setNow] = useState(() => Date.now())
@@ -170,9 +182,38 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }
 
   /** Copy the prompt that hands a review to your own agent (`a`, on a review or on its inbox card). */
+  const agentRunOf = (target: OpenedTarget | undefined) => target?.runs.find((one) => one.deliveredAt && going(one)) ?? target?.latest?.run
+  const AGENT_KEYS: { host: Host; name: string; key: string }[] = [{ host: 'claude', name: 'Claude Code', key: 'c' }, { host: 'codex', name: 'Codex', key: 'x' }]
+  /** `A`: open the agent on this review, in the run's own checkout, then come back. */
+  const openAgent = (target: OpenedTarget | undefined) => {
+    const run = agentRunOf(target)
+    if (!run || !source.agentPrompt) return say(source.agentPrompt ? 'No finished run to hand to your agent yet.' : 'There is no installation to point an agent at.', 'warn')
+    const installed = (agents?.hosts ?? (() => AGENT_KEYS.map((one) => one.host).filter((host) => onPath(host))))()
+    if (!installed.length) return say('Neither claude nor codex is on PATH: a copies the prompt to paste.', 'warn')
+    if (installed.length === 1) return void startAgent(installed[0]!, run.id, run.pr)
+    setAgentAsk({ run: run.id, pr: run.pr, hosts: installed })
+  }
+  const startAgent = async (host: Host, run: string, pr: number) => {
+    let prompt: string
+    try { prompt = source.agentPrompt!(run) } catch (error) { return say(`refused: ${(error as Error).message}`, 'bad') }
+    // The agent is yours, in your own session: not this TUI's child, so nothing it records reads as the TUI's.
+    const env = withoutSession(process.env)
+    delete env.REVIEWKIT_ORIGIN
+    let cwd = source.root
+    try { cwd = source.checkoutOf?.(run) ?? source.root } catch { cwd = source.root }
+    // A worktree that is gone would read as the agent failing to start.
+    if (!existsSync(cwd) && existsSync(source.root)) cwd = source.root
+    let problem: string | undefined
+    try {
+      await suspendTerminal(() => { mouse?.pause(); try { problem = agents ? agents.launch(host, prompt, cwd) : launchAgent(host, prompt, cwd, env) } finally { mouse?.resume() } })
+    } catch (error) { problem = (error as Error).message }
+    say(problem ?? `Back from ${AGENT_KEYS.find((one) => one.host === host)?.name ?? host}.`, problem ? 'bad' : undefined)
+    setListings((n) => n + 1)
+    reload(pr)
+  }
   const handToAgent = (target: OpenedTarget | undefined) => {
     // A run delivered but not yet finished counts too: its report is on disk, as `--with-report` hands it over.
-    const run = target?.runs.find((one) => one.deliveredAt && going(one)) ?? target?.latest?.run
+    const run = agentRunOf(target)
     if (!run || !source.agentPrompt) return say(source.agentPrompt ? 'No finished run to hand to your agent yet.' : 'There is no installation to point an agent at.', 'warn')
     let prompt: string
     try { prompt = source.agentPrompt(run.id) } catch (error) { return say(`refused: ${(error as Error).message}`, 'bad') }
@@ -194,6 +235,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     try { return { progress: source.progress(id) } } catch (failed) { return { error: safeText((failed as Error).message) } }
   }
   const sawGoing = useRef(false)
+  // The runs list's cursor and filter, kept while a run's stages or the help are on screen.
+  const runsView = useRef<{ cursor: number; filter?: string } | undefined>(undefined)
   useEffect(() => {
     if (!watching) return
     sawGoing.current = false
@@ -231,6 +274,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (!settled(progress)) { sawGoing.current = true; return }
     if (progress.state !== 'finished') return
     const watched = sawGoing.current
+    // A finished run opened from the runs list stays: its stages are what was asked for.
+    if (!watched && screen.name === 'run' && screen.back === 'runs') return
     // The review opens only if it can be read; otherwise the error stays on screen and nothing is announced.
     if (!open(progress.run.pr)) return
     if (watched) {
@@ -329,7 +374,12 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         .finally(() => setBusy(false))
     },
     agent: () => handToAgent(opened),
-    runs: () => { if (opened) setScreen({ name: 'runs', pr: opened.pr }) },
+    openAgent: () => openAgent(opened),
+    runs: () => {
+      if (!opened) return
+      runsView.current = undefined
+      setScreen((now) => ({ name: 'runs', pr: opened.pr, ...(now.name === 'walk' && now.pr === opened.pr ? { from: now } : {}) }))
+    },
     handoff: () => {
       if (!commandRun) return say('There is no finished run here to prepare an app for.', 'warn')
       commands.handle('H', {} as Key)
@@ -498,10 +548,18 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (key.escape || input === '?' || input === 'q' || key.return) setHelp(false)
   }, { isActive: help })
   // A confirmation (y/n) or the hand-off panel has every key.
+  useInput((input, key) => {
+    const ask = agentAsk
+    if (!ask) return
+    setAgentAsk(undefined)
+    if (key.ctrl || key.meta) return
+    const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1))
+    if (picked) void startAgent(picked.host, ask.run, ask.pr)
+  }, { isActive: agentAsk !== undefined && !help })
   useInput((input, key) => { commands.handle(commands.mode === 'HAND-OFF' && input === 'h' ? 'H' : input, key) }, { isActive: commands.asking && !help })
   useInput((input, key) => {
     if (input === ',' && !key.ctrl && !key.meta && screen.name !== 'settings' && screen.name !== 'usage') openGear()
-  }, { isActive: !help && gear === undefined && !creating && !prompting && !commands.asking && !flow && !picker && !settingsTyping })
+  }, { isActive: !help && gear === undefined && !creating && !prompting && !commands.asking && !flow && !picker && !settingsTyping && !agentAsk })
   // The running screen's keys. The commands are lowercase here; the hook's own are the old capitals.
   const RUN_KEYS: Record<string, string> = { x: 'x', r: 'R', f: 'F', h: 'H' }
   useInput((input, key) => {
@@ -509,7 +567,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (input === 'q') return exit()
     if (input === '?') return setHelp(true)
     if (key.escape) {
-      if (screen.back === 'runs') return setScreen({ name: 'runs', pr: screen.pr })
+      if (screen.back === 'runs') return setScreen({ name: 'runs', pr: screen.pr, ...(screen.from ? { from: screen.from } : {}) })
       setListings((n) => n + 1)
       return setScreen({ name: 'inbox' })
     }
@@ -522,7 +580,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }, { isActive: screen.name === 'run' && !help && !commands.asking })
   // While a note or a name is being typed, a click on a button must not type its key.
   // Also while a y/n question or the hand-off panel has the keys, and in the New review popup, which types.
-  useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping }, [mouse, prompting, commands.asking, creating, settingsTyping])
+  useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping || agentAsk !== undefined }, [mouse, prompting, commands.asking, creating, settingsTyping, agentAsk])
   // The terminal is given back its mouse when the screen goes, however it goes.
   useEffect(() => () => mouse?.pause(), [mouse])
   const tooSmall = width < MIN_SIZE.columns || height < MIN_SIZE.rows
@@ -588,7 +646,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       let target = opened?.pr === screen.pr ? opened : undefined
       if (!target) { try { target = source.openTarget(screen.pr) } catch { /* shown below */ } }
       if (!target) return <Text color="red">That review can't be read.</Text>
-      return <Runs target={target} width={width} height={height - 2} active={!help} onBack={() => open(screen.pr)} onHelp={() => setHelp(true)} onOpen={(run) => setScreen({ name: 'run', pr: screen.pr, id: run.id, back: 'runs' })} />
+      return <Runs target={target} width={width} height={height - 2} active={!help} view={runsView.current} onView={(view) => { runsView.current = view }} onTyping={setSettingsTyping} onQuit={exit} onBack={() => { setSettingsTyping(false); if (screen.from) setScreen(screen.from); else open(screen.pr) }} onHelp={() => setHelp(true)} onOpen={(run) => { setSettingsTyping(false); setScreen({ name: 'run', pr: screen.pr, id: run.id, back: 'runs', ...(screen.from ? { from: screen.from } : {}) }) }} />
     }
     if (screen.name === 'run') return <RunBody {...(shown ? { progress: shown } : {})} {...(watch.error && !shown ? { error: watch.error } : {})} now={now} width={width} height={height - 2} />
     if (screen.name === 'walk' && opened?.pr === screen.pr) {
@@ -632,13 +690,13 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           step={screen.step}
           positions={screen.positions}
           readDone={new Set(readDone[opened.target] ?? [])}
-          send={<SendStep planned={planned} summary={summaryOf(opened, findings)} width={columnOf(width).width - 4} rows={sendListRows} active={screen.step === 'Send' && !prompting && !busy && !flow} onStart={startSend} onRemove={(item) => { queue.remove(opened.target, item.entry.kind, item.entry.key); setQueued((n) => n + 1) }} onReview={toggleReview} reviewQueued={entries.some((entry) => entry.kind === 'whole')} />}
+          send={<SendStep planned={planned} summary={summaryOf(opened, findings)} width={columnOf(width).width - 4} rows={sendListRows} active={screen.step === 'Send' && !prompting && !busy && !flow && !agentAsk} onStart={startSend} onRemove={(item) => { queue.remove(opened.target, item.entry.kind, item.entry.key); setQueued((n) => n + 1) }} onReview={toggleReview} reviewQueued={entries.some((entry) => entry.kind === 'whole')} />}
           sendRows={3 + (planned.length ? 1 + Math.min(planned.length, sendListRows) : 0)}
           visited={new Set(screen.visited)}
           {...(status ? { status: `Running: ${status}` } : {})}
           width={width}
           height={height - 2}
-          active={!commands.asking}
+          active={!commands.asking && !agentAsk}
           busy={busy}
           onPrompt={setPrompting}
           queue={reviewQueue}
@@ -661,13 +719,14 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         width={width}
         height={height - 2 - (releaseLine ? 1 : 0)}
         notice={releaseLine}
-        active={!help && !creating}
+        active={!help && !creating && !agentAsk}
         onOpen={(card: Card, step) => {
           setSelected(card.pr)
           // A run going, or waiting for you, is watched; its old report is one `o` away, and Browse still opens its findings.
           if (card.run && step === card.next.step) { setListings((n) => n + 1); return setScreen({ name: 'run', pr: card.pr, id: card.run }) }
           open(card.pr, step)
         }}
+        onOpenAgent={(card: Card) => { let target: OpenedTarget | undefined; try { target = source.openTarget(card.pr) } catch { /* nothing to open */ } openAgent(target) }}
         onAgent={(card: Card) => { let target: OpenedTarget | undefined; try { target = source.openTarget(card.pr) } catch { /* nothing to hand over */ } handToAgent(target) }}
         onUsage={() => (source.overview ? setScreen({ name: 'usage' }) : say('Usage can\'t be read here.', 'warn'))}
         onSettings={() => (setup ? setScreen({ name: 'settings' }) : say('Settings can\'t be read here.', 'warn'))}
@@ -684,9 +743,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     : gear !== undefined ? ['↑↓ choose', '⏎ open', 'esc close']
     : screen.name === 'settings' ? settingsHints
     : screen.name === 'usage' ? usageHints
-    : screen.name === 'runs' ? ['↑↓ choose', '⏎ stages', '/ filter', 'esc back to the review', '? keys']
+    : screen.name === 'runs' ? (settingsTyping ? ['⏎ keep it', 'esc clear'] : ['↑↓ choose', '⏎ stages', '/ filter', 'esc back', '? keys', 'q quit'])
     : screen.name === 'run' ? ['⏎ open the report', 'x cancel', 'r run it', 'f finish', 'h prepare to test', 'esc inbox', '? keys']
     : review && flow ? (flow.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop'] : ['esc stop'])
+    : agentAsk ? ['c/x choose', 'other key cancels']
     : review && prompting ? ['⏎ save', 'esc cancel']
     : review ? (picker ? ['↑↓ choose', '⏎ open', 'esc close']
       : screen.name === 'walk' && screen.step === 'Findings' ? ['←→ prev / next', 'd dismiss', 'f issue', 'p post', 'u undo', '/ all findings', 'tab step', 'esc inbox', '? keys']
@@ -697,7 +757,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
       : ['↑↓ choose', '⏎ open', 'n new review', '/ browse findings', 'a agent prompt', 's settings', 'u usage', '? keys', 'q quit']
   // The header's ⚙ and ? answer a click, and `,` opens the gear, unless something is being typed or asked.
-  const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker
+  const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk
   const waiting = reviewQueue.length
   const chips = review && !help && !picker && !flow ? [
     ...(findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []),
@@ -706,7 +766,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   ] : []
   return (
     <MouseContext value={mouse}>
-    <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : {})}>
+    <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
       {body}
     </Frame>
     </MouseContext>
