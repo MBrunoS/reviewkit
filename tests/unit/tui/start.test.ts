@@ -1,7 +1,7 @@
-// The start wizard's command (start.ts): every choice is checked as run start's argument array,
+// The New review popup's command (start.ts): every choice is checked as run start's argument array,
 // every typed value is checked first, and nothing typed can become a flag. The CLI's own
 // parser reads each array back, and a shell reads the shown command back to the same array.
-// What the wizard runs is driveStartArgv's `reviewkit run start …`, then `run drive` on the
+// What New review runs is driveStartArgv's `reviewkit run start …`, then `run drive` on the
 // run it set up (#161).
 import { spawnSync } from 'node:child_process'
 import { COMMAND_REGISTRY, parseCommand, RUN_COMMANDS } from '../../../scripts/review/cli'

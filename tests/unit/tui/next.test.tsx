@@ -5,7 +5,7 @@ import { NextApp, type Size } from '../../../scripts/tui/next/app'
 import { planOf } from '../../../scripts/tui/next/send'
 import { cardOf, inboxTitle, matching, sortCards, stepsOf, walkOrder } from '../../../scripts/tui/next/model'
 import type { RunSummary } from '../../../scripts/tui/source'
-import { codeReview, fixtureSource, qaReview } from './fixtures'
+import { hostileReview, INJECTED, codeReview, fixtureSource, qaReview } from './fixtures'
 import { fileQueue, memoryQueue, type Queue } from '../../../scripts/tui/next/queue'
 import type { Copied } from '../../../scripts/tui/clipboard'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -629,5 +629,22 @@ describe('the new TUI: model', () => {
     const running = cardOf(summary, undefined, { id: '7-2', state: 'active', pr: 7 } as RunSummary)
     expect(running.group).toBe('running')
     expect(inboxTitle(sortCards([{ card, lastActive: 'b' }, { card: running, lastActive: 'a' }]))).toBe('1 review needs you · 1 is running')
+  })
+})
+
+describe('the new TUI: review text in the terminal', () => {
+  it('draws escape sequences in review text as nothing on every step: no links, clipboard, colour, hidden text or clears', async () => {
+    const { app, press, frame } = open({ columns: 100, rows: 30 }, { runs: [{ id: '7-1', review: hostileReview() }], initial: 7 })
+    await settle()
+    const seen: string[] = [app.lastFrame() ?? '']
+    // Understand, then every step in turn, then a finding with its detail, and the picker over them.
+    for (const key of ['\t', '\t', '\t', '\t', '/', '\r', '\u001B[C']) {
+      await press(key)
+      seen.push(app.lastFrame() ?? '')
+    }
+    for (const raw of seen) expect(raw).not.toMatch(INJECTED)
+    expect(seen.map((raw) => stripVTControlCharacters(raw)).join('\n')).toContain('Tenant')
+    void frame
+    app.unmount()
   })
 })

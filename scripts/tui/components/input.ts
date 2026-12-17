@@ -1,4 +1,4 @@
-/** Text typed into a prompt, a filter or the palette. */
+/** Text typed into a prompt or a filter. */
 import type { Key } from 'ink'
 import { safeText } from '../model'
 

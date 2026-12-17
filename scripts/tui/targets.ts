@@ -1,8 +1,8 @@
 /**
- * What the start wizard lists to review (#124): the open pull requests, the
+ * What the New review popup lists to review (#124): the open pull requests, the
  * commits on this branch, and whether there is uncommitted work. Read with
  * `gh pr list` and `git`, as argument lists (no shell), in the background,
- * so the keys never wait; leaving the wizard stops them. It writes nothing.
+ * so the keys never wait; leaving New review stops them. It writes nothing.
  * A missing `gh`, or no GitHub origin, leaves the PR list empty with why: a
  * PR can still be named by number.
  */

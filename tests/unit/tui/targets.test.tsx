@@ -1,7 +1,6 @@
-// What the start wizard lists to review, and picking from those lists: a PR, one commit, or a range marked with space.
+// What the New review popup lists to review, and picking from those lists: a PR, one commit, or a range marked with space.
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
-import { App } from '../../../scripts/tui/app'
 import type { Starter } from '../../../scripts/tui/start-preview'
 import { age, parseLog, parsePrs, parseStatus, readTargets, type Targets } from '../../../scripts/tui/targets'
 import { fixtureSource, paneLines } from './fixtures'
@@ -39,92 +38,5 @@ describe('reading the targets', () => {
     expect(targets.prProblem).toContain('gh is not installed')
     expect(targets.commits.map((c) => [c.sha, c.ahead])).toEqual([['aaa1111', true], ['bbb2222', false]])
     expect(calls.every(([command]) => command === 'git' || command === 'gh')).toBe(true)
-  })
-})
-
-describe('picking what to review', () => {
-  const TARGETS: Targets = {
-    branch: 'task', base: 'origin/main', uncommitted: 0, staged: 0,
-    prs: [
-      { number: 42, title: 'Polish: oauth paths', author: 'me', age: '2h', additions: 412, deletions: 88, draft: false, here: true },
-      { number: 41, title: 'Docs: architecture', author: 'dana', age: '1d', additions: 96, deletions: 40, draft: false, here: false },
-    ],
-    commits: [
-      { sha: 'aaa1111', subject: 'List tasks', age: '1h', ahead: true },
-      { sha: 'bbb2222', subject: 'Save tasks', age: '2h', ahead: true },
-      { sha: 'ccc3333', subject: 'Initial', age: '3d', ahead: false },
-    ],
-  }
-  function open(copied: string[] = []) {
-    // A preview that never answers: these steps don't wait for it.
-    const starter: Starter = { runsApp: () => false, preview: () => new Promise(() => {}), targets: async () => TARGETS }
-    const { source } = fixtureSource([])
-    const app = render(<App source={source} starter={starter} start size={{ columns: 100, rows: 30 }} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
-    const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
-    const press = async (...keys: string[]) => { for (const key of keys) { app.stdin.write(key); await settle() } return frame() }
-    return { app, frame, press }
-  }
-  const command = (frame: string) => paneLines(frame).join('')
-
-  it('offers a PR, commits or uncommitted work, greying out uncommitted work when nothing changed', async () => {
-    const { app, frame, press } = open()
-    await settle()
-    expect(frame()).toMatch(/A pull request\s+2 open · #42 is this branch/)
-    expect(frame()).toMatch(/Commits\s+2 ahead of origin\/main/)
-    expect(frame()).toMatch(/Uncommitted work\s+unavailable/)
-    const prs = await press(KEY.enter)
-    expect(prs).toContain('#42  Polish: oauth paths')
-    expect(prs).toContain('this branch · me · 2h · +412 −88')
-    expect(prs).toContain('Another PR, by number')
-    // / filters the list.
-    expect(await press('/', 'd', 'o', 'c', 's', KEY.enter)).not.toContain('#42')
-    await press(KEY.escape)
-    // The command shows on v before the confirm step.
-    expect(command(await press(KEY.enter, 'v'))).toContain('$ reviewkit run start 42')
-    app.unmount()
-  })
-
-  it('copies the command with c once there is a target, shows it whole with v, and c is text in a filter', async () => {
-    const copied: string[] = []
-    const { app, frame, press } = open(copied)
-    await settle()
-    // No target yet: nothing to copy, and the status bar doesn't offer it.
-    expect(frame()).not.toContain('c copy')
-    expect(await press('c')).toContain('Nothing to copy yet')
-    expect(copied).toEqual([])
-    // In the PR filter, c is a letter.
-    await press(KEY.enter, '/', 'c')
-    expect(copied).toEqual([])
-    expect(frame()).toContain('/ c')
-    await press(KEY.escape, 'k', KEY.enter)
-    // A target: c copies the command exactly as it runs, without the prompt.
-    expect(frame()).toContain('c copy command')
-    expect(await press('c')).toContain('copied the run start command')
-    expect(copied).toEqual(['reviewkit run start 42\n'])
-    // v shows it whole; c still copies there, and v goes back.
-    expect(command(await press('v'))).toContain('$ reviewkit run start 42')
-    await press('c')
-    expect(copied).toHaveLength(2)
-    expect(await press('v')).toContain('Code review, or QA?')
-    // The palette's entries run the same code.
-    await press('\u0010', ...'copy the run start command'.split(''), KEY.enter)
-    expect(copied).toHaveLength(3)
-    app.unmount()
-  })
-
-  it('takes one commit with enter, and a range marked with space', async () => {
-    const { app, press } = open()
-    await settle()
-    const commits = await press('j', KEY.enter)
-    expect(commits).toContain('The whole branch: origin/main..HEAD')
-    expect(commits).toMatch(/ccc3333  Initial\s+on origin\/main · 3d/)
-    // One commit: no command, as ReviewKit can't run it yet (#161), but the target the wizard took.
-    expect(await press('j', 'j', KEY.enter)).toContain('commit bbb2222')
-    // Back, then a range: mark the newer end, enter on the older one.
-    await press(KEY.escape)
-    await press('j', ' ')
-    // The older end's parent to the newer end.
-    expect(await press('j', KEY.enter)).toContain('range bbb2222~1..aaa1111')
-    app.unmount()
   })
 })

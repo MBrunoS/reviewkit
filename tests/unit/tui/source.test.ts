@@ -12,7 +12,6 @@ import { postPreview } from '../../../scripts/review/post'
 import { saveUsageCollection } from '../../../scripts/review/history'
 import { keptCommands, waitingMessage } from '../../../scripts/review/process-group'
 import { checkoutFile, editorCommand } from '../../../scripts/tui/editor'
-import { ACTIONS, countOf } from '../../../scripts/tui/screens/ReportBrowser'
 import { RUN_ACTIONS } from '../../../scripts/tui/run-commands'
 import { initialRun, openSource, progressOf, type SendRequest } from '../../../scripts/tui/source'
 import { codeReview, qaReview } from './fixtures'
@@ -161,7 +160,7 @@ describe('the TUI data source', () => {
 
   it('offers only commands a person types (#123)', () => {
     const user = COMMAND_REGISTRY.filter((entry) => entry.audience === 'user').map((entry) => entry.name)
-    for (const action of [...ACTIONS, ...RUN_ACTIONS]) expect(user, action.command).toContain(action.command)
+    for (const action of RUN_ACTIONS) expect(user, action.command).toContain(action.command)
     expect(user).toContain('ui')
   })
 
@@ -224,7 +223,6 @@ describe('the TUI data source', () => {
       expect(source.targets()[0].findings).toEqual({ open: 4, dismissed: 1, resolved: 0 })
       // History shows the newest thing done to each run, and through what (#158).
       expect(source.targets()[0].runs[0].lastAction).toMatchObject({ text: `dismissed ${BLOCKER} (not-worth-it)`, via: 'the TUI' })
-      expect(countOf('Findings', source.openTarget(7))).toBe(4)
     } finally {
       source.close()
     }

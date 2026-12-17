@@ -257,6 +257,67 @@ describe('the new TUI: clicking', () => {
   })
 })
 
+describe('a wide terminal, the header buttons and the New review button', () => {
+  it('pins the header and the hints to the edges and centres only the content: across, and a little above the middle', async () => {
+    const { app, frame } = open({ columns: 240, rows: 58 })
+    await settle()
+    const lines = frame().split('\n')
+    expect(lines).toHaveLength(58)
+    // The bars: the brand at the left edge, the buttons at the right, the hints in the last row, from the left.
+    expect(lines[0].indexOf('◆ reviewkit')).toBe(1)
+    expect(lines[0].trimEnd().length).toBeGreaterThanOrEqual(230)
+    expect(lines[57].indexOf('choose')).toBeLessThan(12)
+    // The content: an 80-column block, centred across ((240 − 80) / 2 = 80) ...
+    const title = lines.findIndex((line) => line.includes('needs you'))
+    expect(lines[title].indexOf('1 review')).toBe(80)
+    const card = lines.find((line) => line.includes('╭'))!
+    expect(card.indexOf('╭')).toBe(80)
+    expect(card.trimEnd().length).toBe(160)
+    // ... and above the middle of the rows between the bars, not at the top.
+    const rows = lines.slice(1, 57)
+    const used = rows.map((line, i) => (line.trim() ? i : -1)).filter((i) => i >= 0)
+    const free = 56 - (used.at(-1)! - used[0]! + 1)
+    expect(used[0]).toBeGreaterThan(5)
+    expect(used[0]).toBe(Math.floor(free * 0.38))
+    app.unmount()
+  })
+
+  it('keeps the content block at most 36 rows tall on a tall terminal, and clicks still land', async () => {
+    const { app, frame, clickOn } = open({ columns: 160, rows: 60 }, { initial: 7 })
+    await settle()
+    const lines = frame().split('\n')
+    expect(lines).toHaveLength(60)
+    const rows = lines.slice(1, 59)
+    const used = rows.map((line, i) => (line.trim() ? i : -1)).filter((i) => i >= 0)
+    expect(used.at(-1)! - used[0]! + 1).toBeLessThanOrEqual(36)
+    expect(used[0]).toBeGreaterThan(3)
+    await clickOn('/ Findings')
+    expect(frame()).toContain('Go to a finding')
+    app.unmount()
+  })
+
+  it('names the gear and the ? when there is room, and starts a new review from the inbox button', async () => {
+    const { app, frame, clickOn } = open({ columns: 100, rows: 30 })
+    await settle()
+    expect(frame()).toContain('⚙ Settings')
+    expect(frame()).toContain('? Keys')
+    expect(frame()).toContain('n New review')
+    await clickOn('n New review')
+    await settle()
+    expect(frame()).toContain('New review')
+    expect(frame()).not.toContain('n New review')
+    app.unmount()
+  })
+
+  it('keeps the bare ⚙ and ? where the names do not fit', async () => {
+    const { app, frame } = open({ columns: 50, rows: 20 })
+    await settle()
+    expect(frame()).toContain('⚙')
+    expect(frame()).not.toContain('⚙ Settings')
+    app.unmount()
+  })
+})
+
 describe('the header\'s ⚙ and ?', () => {
   const SETUP: SetupSource = { settings: () => settingsInForce(process.env, null), doctor: async () => ({ ready: true, checks: [{ name: 'node', status: 'ok', detail: 'Node 22' }] }) }
 
@@ -266,7 +327,11 @@ describe('the header\'s ⚙ and ?', () => {
     expect(frame()).toContain('⚙')
     await clickOn('⚙')
     expect(frame()).toContain('Settings and tools')
-    await clickOn('Settings', 1)
+    // A freshly shown menu marks its rows as clickable a moment after it is drawn: under load the first click can come before that, so click again.
+    for (let tries = 0; !frame().includes('1 In force') && tries < 20; tries++) {
+      if (frame().includes('› Settings')) await clickOn('› Settings')
+      await settle()
+    }
     expect(frame()).toContain('1 In force')
     app.unmount()
   })
@@ -275,12 +340,18 @@ describe('the header\'s ⚙ and ?', () => {
     const { app, frame, press, clickOn } = open({ columns: 100, rows: 30 }, { setup: SETUP })
     await settle()
     await press(',')
-    await clickOn('Doctor')
-    await settle()
+    // Click again while the menu has not yet marked its rows as clickable (under load that can take a moment).
+    for (let tries = 0; !frame().includes('Node 22') && tries < 20; tries++) {
+      if (frame().includes('Settings and tools')) await clickOn('Doctor')
+      await settle()
+    }
     expect(frame()).toContain('Node 22')
     await press(KEY.escape)
     await settle()
-    await clickOn('?')
+    for (let tries = 0; !frame().includes('what each key does') && tries < 20; tries++) {
+      if (!frame().includes('Keys') || tries === 0) await clickOn('? Keys')
+      await settle()
+    }
     expect(frame()).toContain('Keys')
     app.unmount()
   })

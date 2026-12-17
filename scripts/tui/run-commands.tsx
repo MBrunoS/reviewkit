@@ -1,22 +1,21 @@
 /**
  * What a review screen can do to a run (#154): cancel it or finish it, with
  * `reviewkit run cancel|finish`, run it with `reviewkit run drive` (#161), and get
- * its app ready to test by hand with `reviewkit run handoff`, commands a person types, run in a child process (source.act, source.drive)
- * so the screen never waits and the CLI's own refusals apply; each asks
- * first. One hook, so the review's tabs and history offer the same keys,
- * palette entries and confirmation.
+ * its app ready to test by hand with `reviewkit run handoff`: commands a person
+ * types, run in a child process (source.act, source.drive) so the screen never
+ * waits and the CLI's own refusals apply. Each asks first. One hook, so every
+ * screen that shows a run offers the same keys and the same confirmation.
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Text, type Key } from 'ink'
 import { copiedMessage, type Copied } from './clipboard'
 import { cancelRefusal, type BudgetAnswer, type BudgetWait, type HandoffStatus, type ReviewSource, type RunCommand, type RunSummary } from './source'
 import { HandoffPanel, handoffCopy, handoffHint, handoffMaxTop, phaseOf, type HandoffView } from './components/HandoffPanel'
 import { formatTokens } from '../review/usage-format'
 import { ACCENT, MUTED, TONE } from './theme'
-import type { Command } from './components/Palette'
 import { planCrowded } from './plan-load'
 import { PR_CODE_SHORT } from '../review/revert-job'
-import { useShell, type Toast } from './components/Shell'
+import type { Toast } from './next/frame'
 
 /**
  * The run commands a screen offers, by the CLI command each runs. Only
@@ -69,8 +68,6 @@ export function budgetAsk(budget: BudgetWait | undefined): string {
 }
 
 export interface RunCommands {
-  /** The palette's entries for the run, each with its reason when it can't run. */
-  commands: Command[]
   /** Takes a key first: the y/n of a confirmation, or x and F. True when it took it. */
   handle: (input: string, key: Key) => boolean
   /** The confirmation, for the status bar, while one is asked. */
@@ -86,7 +83,7 @@ export interface RunCommands {
 /** How often the open hand-off panel reads its status again. */
 export const HANDOFF_POLL_MS = 1000
 
-export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }: {
+export function useRunCommands({ source, run, setToast, copy, onChanged }: {
   source: ReviewSource
   /** The run the commands act on; none, and there are no commands. */
   run?: RunSummary
@@ -94,8 +91,6 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   copy: (text: string, name: string) => Copied
   /** After a command changed the run: reload what the screen shows. */
   onChanged: () => void
-  /** What the screen read last (a new object on each reload): finish's refusal is read again when it changes, as another process may have answered it. */
-  stamp?: unknown
 }): RunCommands {
   const [asking, setAsking] = useState<{
     id: string; command: RunCommand | 'drive' | 'handoff'; drive?: RunSummary['drive']; budget?: BudgetWait; crowded?: string
@@ -150,10 +145,6 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
       return (error as Error).message
     }
   }
-  // Reading why finish would refuse reads the database and the workspace: once per run and state, again when the palette
-  // opens, and after each reload, which another process's change (a check recorded in a shell) may have caused.
-  const { active } = useShell()
-  const finishReason = useMemo(finishWhy, [run?.id, run?.state, active, stamp])
   const driveWhy = (): string | undefined => (!run ? 'no run' : !source.drive ? 'nothing can run a review from here' : driveRefusal(run))
   /** The hand-off's state now: the panel and H go by it, not by the summary, which is read again only on a reload. */
   // Read once a render, without the logs: the open panel's, when it shows this run.
@@ -171,12 +162,10 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
     if (source.handoff && liveHandoff() !== 'none') return setPanel({ id: run.id, top: 0 })
     ask('handoff')
   }
-  const why = (command: RunCommand | 'drive' | 'handoff'): string | undefined => (!run ? 'no run' : command === 'cancel' ? cancelRefusal(run) : command === 'drive' ? driveWhy() : command === 'handoff' ? handoffWhy() : finishReason)
-
   const ask = (command: RunCommand | 'drive' | 'handoff') => {
     if (!run) return
     if (busy) return setToast({ text: 'still running the last command' })
-    // Checked again on the key, not only when the palette was drawn: the run may have moved on.
+    // Checked on the key: the run may have moved on since the screen was drawn.
     const refused = command === 'cancel' ? cancelRefusal(run) : command === 'drive' ? driveWhy() : command === 'handoff' ? handoffWhy() : finishWhy()
     if (refused) return setToast({ text: `can't ${command === 'drive' ? 'run it' : command === 'handoff' ? 'prepare it' : command}: ${refused}`, tone: 'warn' })
     // At the plan path's limit on the run's host (#161), the question says so: R asks anyway, so it asks once.
@@ -322,18 +311,6 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
     return false
   }
 
-  const commands: Command[] = run ? [
-    { id: 'run-cancel', label: `Cancel run ${run.id}`, key: 'x', reason: why('cancel'), run: () => ask('cancel') },
-    { id: 'run-finish', label: `Finish run ${run.id}`, key: 'F', reason: why('finish'), run: () => ask('finish') },
-    ...(() => {
-      const live = source.handoff ? liveHandoff() : 'none'
-      return live === 'none'
-        ? [{ id: 'run-handoff', label: `Prepare to test run ${run.id}`, key: 'H', reason: why('handoff'), run: () => ask('handoff') }]
-        : [{ id: 'run-handoff', label: live === 'ready' ? `Show the app of run ${run.id}, to reach or stop it` : live === 'preparing' ? `Show run ${run.id}'s app being prepared` : `Show why run ${run.id}'s app was not prepared`, key: 'H', run: handoffKey }]
-    })(),
-    { id: 'run-drive', label: run.drive === 'resume' ? `Run ${run.id} again` : run.drive === 'confirm' ? `Confirm and run ${run.id}` : run.drive === 'budget' ? `Answer run ${run.id}'s budget and run it on` : `Run ${run.id} with your agent`, key: 'R', reason: why('drive'), run: () => ask('drive') },
-  ] : []
-
   const prompt = !asking ? undefined
     : asking.consent
       // The keys first: the status bar is one line, and cuts the question's end on a narrow terminal.
@@ -342,7 +319,7 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
         : <Text><Text color={ACCENT}>y</Text><Text color={MUTED}> allow · </Text><Text color={ACCENT}>n</Text><Text color={MUTED}> run without · other key no · </Text><Text bold>{PR_CODE_SHORT}</Text></Text>
     : asking.command === 'drive' && asking.drive === 'budget'
       ? <Text><Text bold>{`${asking.crowded ? `${asking.crowded}. ` : ''}${budgetAsk(asking.budget)}`}</Text><Text color={MUTED}> · other key no</Text></Text>
-      : <Text><Text bold>{asking.command === 'cancel' ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === 'handoff' ? (asking.stop ? `Stop the app of run ${asking.id}?` : `Prepare run ${asking.id} to test by hand? It stays up until H stops it.`) : asking.command === 'drive' ? `${asking.crowded ? `${asking.crowded}. ` : ''}${DRIVE_ASK[(asking.drive ?? 'start') as keyof typeof DRIVE_ASK](asking.id)}` : `Finish run ${asking.id}?`}</Text> <Text color={ACCENT}>y</Text><Text color={MUTED}> yes · any other key no</Text></Text>
+      : <Text><Text bold>{asking.command === 'cancel' ? `Cancel run ${asking.id}? Its work is kept.` : asking.command === 'handoff' ? (asking.stop ? `Stop the app of run ${asking.id}?` : `Prepare run ${asking.id} to test by hand? It stays up until h stops it.`) : asking.command === 'drive' ? `${asking.crowded ? `${asking.crowded}. ` : ''}${DRIVE_ASK[(asking.drive ?? 'start') as keyof typeof DRIVE_ASK](asking.id)}` : `Finish run ${asking.id}?`}</Text> <Text color={ACCENT}>y</Text><Text color={MUTED}> yes · any other key no</Text></Text>
 
   const hint = panel && view && !asking ? said ? <Text color={said.tone ? TONE[said.tone] : undefined} bold>{said.tone === 'good' ? '✓ ' : ''}{said.text}</Text> : <Text color={MUTED}>{handoffHint(view.phase).split(' · ').map((part, i) => {
     const space = part.indexOf(' ')
@@ -350,7 +327,7 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   })}</Text> : undefined
 
   return {
-    commands, handle, prompt: prompt ?? hint, asking: Boolean(asking) || Boolean(panel),
+    handle, prompt: prompt ?? hint, asking: Boolean(asking) || Boolean(panel),
     ...(panel && !asking ? { mode: 'HAND-OFF' } : {}),
     ...(panel && view ? {
       panel: (width: number, height: number) => {

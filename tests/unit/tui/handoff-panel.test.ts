@@ -40,7 +40,7 @@ describe('handoffStatusOf', () => {
     utimesSync(join(root, 'ws', 'agent.log'), before, before)
     write('handoff.log', 'reviewkit run handoff: the app worktree could not be made\n')
     expect(handoffStatusOf(run()).log).toEqual(['reviewkit run handoff: the app worktree could not be made'])
-    // H and the palette read it without the logs.
+    // h read it without the logs.
     expect(handoffStatusOf(run(), { logs: false }).log).toEqual([])
   })
 

@@ -1,5 +1,5 @@
 /**
- * The TUI (REVIEWKIT_TUI=classic starts the previous one): the walkthrough design. Two places: the
+ * The TUI: the walkthrough design. Two places: the
  * inbox, and a review with its steps. This is stage 1 of the redesign, so it
  * has the frame, the inbox, the stepper, the `/` finding picker and a
  * read-only Findings step; the rest of the steps arrive in the next stages.
@@ -13,8 +13,7 @@ import { launchAgent } from '../../review/agent-guide'
 import { onPath } from '../../review/proc'
 import { withoutSession } from '../../review/process-group'
 import type { Host } from '../../review/settings'
-import { mergedMark } from '../components/tabs'
-import { findingFate, guideEntries, mergedFindingMarkdown, mergedTitle, safeText, type MergedLike } from '../model'
+import { findingFate, mergedFindingMarkdown, mergedMark, mergedTitle, safeText, type MergedLike } from '../model'
 import type { SendPreview } from '../source'
 import type { ManualCheck } from '../../review/manual-checklist'
 import { finishedText, notify } from '../notify'
@@ -24,22 +23,20 @@ import { safeSetup, type SetupSource } from '../setup'
 import { safeStarter, type Starter } from '../start-preview'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary } from '../source'
 import { C, MUTED } from '../theme'
-import { POLL_MS } from '../screens/RunProgress'
-import { Frame, columnOf, type Toast } from './frame'
+import { CONTENT_ROWS, Frame, columnOf, type Toast } from './frame'
 import { GearMenu, type GearItem } from './gear'
 import { Inbox } from './inbox'
 import { cardOf, keyOf, sortCards, stageLine, walkOrder, type Card, type StepName } from './model'
 import { memoryQueue, type Queue, type QueueEntry } from './queue'
 import { Picker } from './picker'
 import { MouseContext, type MouseHub } from './mouse'
-import { RunBody } from './run'
+import { POLL_MS, RunBody } from './run'
 import { Settings } from './settings'
 import { Runs } from './runs'
 import { Usage } from './usage'
 import { NewReview, type Started } from './start'
 import { DRAWER_MIN, Review, type Positions } from './review'
 import { PreviewView, planOf, SendStep, summaryOf, type Planned } from './send'
-import { readKey } from './steps'
 
 export interface Size { columns: number; rows: number }
 
@@ -71,13 +68,13 @@ const HELP = [
   ['', 'Nothing is posted or filed before you press y on its text.'],
   ['Agent', 'a copies the prompt that hands the review to Claude/Codex'],
   ['', 'A opens Claude Code or Codex here with it, then comes back'],
-  ['New review', 'type a PR, range or commit · ←/→ kind · l depth · f scope · h agent'],
+  ['New review', 'type a PR, range or commit · ←/→ kind · l depth · f scope'],
+  ['', 'h agent · c copies the run start command'],
   ['Running', 'enter opens the report · x cancel · r run · f finish · h test'],
   ['Settings', 'space changes · ctrl-s saves · tab next tab · r doctor · esc'],
   ['Mouse', 'click a button, step, hint, card or row · wheel scrolls'],
   ['', 'Shift+drag selects text · REVIEWKIT_MOUSE=0 turns it off'],
   ['Usage', 'u in the inbox: ←/→, [ ], tab or 1–7 tabs · ↑/↓ rows · c row · t tab'],
-  ['', 'REVIEWKIT_TUI=classic: the previous TUI (its history)'],
 ] as const
 
 export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup, agents }: {
@@ -113,7 +110,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [usageHints, setUsageHints] = useState<string[]>([])
   const terminal = useWindowSize()
   const width = size?.columns ?? terminal.columns ?? 80
-  const height = size?.rows ?? terminal.rows ?? 24
+  const screenHeight = size?.rows ?? terminal.rows ?? 24
+  // The bars sit at the edges of the whole terminal; what the screens draw between them is at most CONTENT_ROWS tall, centred by the frame.
+  const height = Math.min(screenHeight, CONTENT_ROWS + 2)
   const [screen, setScreen] = useState<Screen>({ name: 'inbox' })
   const screenRef = useRef(screen)
   screenRef.current = screen
@@ -231,8 +230,12 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
 
   // The running screen: the run read every second, until it settles.
   const watching = screen.name === 'run' ? screen.id : undefined
+  /** The tokens measured from the host logs for the run being watched (undefined until the first measurement). */
+  const measured = useRef<number | null | undefined>(undefined)
+  /** When the logs were last measured, and what that read found missing (collectUsage's gaps). */
+  const [usage, setUsage] = useState<{ gaps: string[]; at: number }>()
   const readRun = (id: string): { progress?: RunProgress; error?: string } => {
-    try { return { progress: source.progress(id) } } catch (failed) { return { error: safeText((failed as Error).message) } }
+    try { return { progress: source.progress(id, measured.current) } } catch (failed) { return { error: safeText((failed as Error).message) } }
   }
   const sawGoing = useRef(false)
   // The runs list's cursor and filter, kept while a run's stages or the help are on screen.
@@ -240,6 +243,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   useEffect(() => {
     if (!watching) return
     sawGoing.current = false
+    measured.current = undefined
+    setUsage(undefined)
     setWatch(readRun(watching))
     const timer = setInterval(() => {
       setNow(Date.now())
@@ -251,13 +256,44 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     }, pollMs ?? POLL_MS)
     return () => clearInterval(timer)
   }, [source, watching, pollMs])
+  // The tokens come from the host logs, which take a while to read: soon after the first frame, then 15 s after each
+  // measurement ends (a minute after a slow one), in a child process, so keys never wait for it.
+  const lastRead = useRef<RunProgress | undefined>(undefined)
+  lastRead.current = watch.progress
+  useEffect(() => {
+    if (!watching || !source.measure) return
+    const abort = new AbortController()
+    let busy = false
+    let due = 0
+    const measure = () => {
+      const last = lastRead.current
+      if (busy || Date.now() < due || (last && last.run.id === watching && settled(last))) return
+      busy = true
+      const started = Date.now()
+      source.measure!(watching, abort.signal).then(
+        (result) => {
+          if (abort.signal.aborted) return
+          measured.current = result.used
+          setUsage({ gaps: result.gaps.map(safeText), at: Date.now() })
+          setWatch((before) => { const next = readRun(watching); return next.progress ? next : before })
+        },
+        (error: unknown) => { if (!abort.signal.aborted) setUsage({ gaps: [safeText((error as Error).message)], at: Date.now() }) },
+      ).finally(() => {
+        busy = false
+        due = Date.now() + (Date.now() - started > 300 ? 60_000 : 15_000)
+      })
+    }
+    const first = setTimeout(measure, 0)
+    const timer = setInterval(measure, Math.min(pollMs ?? POLL_MS, 15_000))
+    return () => { abort.abort(); clearTimeout(first); clearInterval(timer) }
+  }, [source, watching, pollMs])
   // What was read of the run on this screen: the previous run's read, kept for a render after switching, is not shown.
   const shown = watch.progress && watch.progress.run.id === watching ? watch.progress : undefined
   // Run commands (x, r, f, h): on the run being watched, or, on the Test step, the review's own run for h.
   const commandRun = screen.name === 'run' ? shown?.run
     : screen.name === 'walk' && screen.step === 'Test' && opened?.pr === screen.pr ? opened.latest?.run : undefined
   const commands = useRunCommands({
-    source, run: commandRun, copy: copy ?? copyText, stamp: shown ?? opened,
+    source, run: commandRun, copy: copy ?? copyText,
     setToast: (next) => { if (next) say(next.text, next.tone) },
     // Read when a command finishes, which may be long after it was asked: by the screen it is on now, not the one it was asked on.
     onChanged: () => {
@@ -583,7 +619,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping || agentAsk !== undefined }, [mouse, prompting, commands.asking, creating, settingsTyping, agentAsk])
   // The terminal is given back its mouse when the screen goes, however it goes.
   useEffect(() => () => mouse?.pause(), [mouse])
-  const tooSmall = width < MIN_SIZE.columns || height < MIN_SIZE.rows
+  const tooSmall = width < MIN_SIZE.columns || screenHeight < MIN_SIZE.rows
   useInput((input) => { if (input === 'q') exit() }, { isActive: tooSmall })
 
   if (tooSmall) {
@@ -636,6 +672,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           onStarted={started}
           onClose={() => setCreating(false)}
           onNote={say}
+          onCopy={(text) => say(copiedMessage('the command', (copy ?? copyText)(text, 'reviewkit-run-start.txt')), 'good')}
           width={width}
           height={height - 2}
         />
@@ -648,7 +685,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       if (!target) return <Text color="red">That review can't be read.</Text>
       return <Runs target={target} width={width} height={height - 2} active={!help} view={runsView.current} onView={(view) => { runsView.current = view }} onTyping={setSettingsTyping} onQuit={exit} onBack={() => { setSettingsTyping(false); if (screen.from) setScreen(screen.from); else open(screen.pr) }} onHelp={() => setHelp(true)} onOpen={(run) => { setSettingsTyping(false); setScreen({ name: 'run', pr: screen.pr, id: run.id, back: 'runs', ...(screen.from ? { from: screen.from } : {}) }) }} />
     }
-    if (screen.name === 'run') return <RunBody {...(shown ? { progress: shown } : {})} {...(watch.error && !shown ? { error: watch.error } : {})} now={now} width={width} height={height - 2} />
+    if (screen.name === 'run') return <RunBody {...(shown ? { progress: shown } : {})} {...(usage ? { usage } : {})} {...(watch.error && !shown ? { error: watch.error } : {})} now={now} width={width} height={height - 2} />
     if (screen.name === 'walk' && opened?.pr === screen.pr) {
       if (picker) {
         return (
@@ -759,14 +796,15 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   // The header's ⚙ and ? answer a click, and `,` opens the gear, unless something is being typed or asked.
   const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk
   const waiting = reviewQueue.length
-  const chips = review && !help && !picker && !flow ? [
+  const chips = screen.name === 'inbox' && !help && !creating && gear === undefined ? [{ keyName: 'n', label: 'New review', primary: true }]
+    : review && !help && !picker && !flow ? [
     ...(findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []),
     ...(review && review.runs.length > 1 ? [{ keyName: 'o', label: `Runs ${review.runs.length}` }] : []),
     { keyName: 'w', label: waiting ? `Wrap up · ${waiting} queued` : 'Wrap up' },
   ] : []
   return (
     <MouseContext value={mouse}>
-    <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
+    <Frame width={width} height={screenHeight} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
       {body}
     </Frame>
     </MouseContext>

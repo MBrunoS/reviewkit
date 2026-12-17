@@ -2,7 +2,7 @@
  * New review, as a popup of two moves: pick what to review (type a PR number,
  * a range or a commit, or choose from the open PRs, this branch and your
  * uncommitted work), then say how (review or QA, how deep) and start. It uses
- * the start wizard's own pieces: the Starter's preview (read-only), `run start`
+ * the New review popup's own pieces: the Starter's preview (read-only), `run start`
  * to set the run up and `run drive` to run it with your own agent, the
  * plan-limit question and the one-time question before a repository's PR code
  * runs here (#185).
@@ -13,7 +13,7 @@ import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
 import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
 import type { Host } from '../../review/settings'
 import { matches, safeText, truncate, wrap } from '../model'
-import { driveStartArgv, estimateText, fixedLevel, fullProblem, intentProblem, levelProblem, purposeOptions, purposeFor, targetText, type Purpose, type StartChoice, type TargetChoice } from '../start'
+import { commandLine, driveStartArgv, estimateText, fixedLevel, fullProblem, intentProblem, levelProblem, purposeOptions, purposeFor, targetText, type Purpose, type StartChoice, type TargetChoice } from '../start'
 import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview'
 import type { DriveOptions, DriveStarted, PlanLoad, RunSummary } from '../source'
 import { HOST_NAME, planCrowded } from '../plan-load'
@@ -41,7 +41,7 @@ export function typedTarget(text: string): TargetChoice | undefined {
 
 const sameTarget = (a: TargetChoice, b: TargetChoice) => JSON.stringify(a) === JSON.stringify(b)
 
-export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, allowPrCode, onStarted, onClose, onNote, width, height }: {
+export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, allowPrCode, onStarted, onClose, onNote, onCopy, width, height }: {
   starter: Starter
   drive?: (id: string, options?: DriveOptions) => Promise<DriveStarted>
   runOf?: (id: string) => RunSummary | undefined
@@ -51,6 +51,8 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   onStarted: (started: Started) => void
   onClose: () => void
   onNote: (text: string) => void
+  /** Copy the `run start` command as a person would type it (c). */
+  onCopy?: (text: string) => void
   width: number
   height: number
 }) {
@@ -252,6 +254,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     if (k.leftArrow || k.rightArrow || char === 'k' || char === 't' || char === 'r') return toggleKind()
     if (char === 'l' || k.tab) return cycleLevel()
     if (char === 'f') return toggleFull()
+    if (char === 'c') return argv && onCopy ? onCopy(commandLine(argv)) : onNote(argvProblem ?? 'Nothing to copy yet.')
   })
 
   const column = columnOf(width)
@@ -322,7 +325,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
             {problem ? wrap(problem, inner).slice(0, 3).map((line, i) => <Text key={i} color={TONE.warn}>{line}</Text>) : null}
             <Text> </Text>
             <Box justifyContent="space-between" width={inner}>
-              <Text color={MUTED} wrap="truncate-end">{`←→ review or QA · l depth${target && !fullProblem(target) ? ' · f scope' : ''}${hosts && hosts.length > 1 ? ' · h agent' : ''} · esc back`}</Text>
+              <Text color={MUTED} wrap="truncate-end">{`←→ kind · l depth${target && !fullProblem(target) ? ' · f scope' : ''} · c copy${hosts && hosts.length > 1 ? ' · h agent' : ''} · esc back`}</Text>
               {starting ? <Text color={MUTED}>starting…</Text> : problem ? <Text> </Text> : <Button keyName="⏎" label="Start →" primary />}
             </Box>
           </>

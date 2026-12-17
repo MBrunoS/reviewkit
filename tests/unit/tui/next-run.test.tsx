@@ -4,7 +4,6 @@ import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { NextApp, type Size } from '../../../scripts/tui/next/app'
 import { typedTarget } from '../../../scripts/tui/next/start'
-import { lowerKeys } from '../../../scripts/tui/next/run'
 import { cardOf } from '../../../scripts/tui/next/model'
 import { memoryQueue } from '../../../scripts/tui/next/queue'
 import type { RunProgress } from '../../../scripts/tui/progress'
@@ -46,7 +45,7 @@ const PREVIEW = (label = 'PR #21'): StartPreview => ({
 
 interface Opened { app: ReturnType<typeof render>; frame: () => string; press: (...keys: string[]) => Promise<string>; source: ReviewSource; calls: { start: string[][]; drive: { id: string; options?: unknown }[]; acted: { id: string; command: string }[]; handoffs: { id: string; options?: unknown }[]; allowed: number; notified: string[]; copied: string[]; launched: { host: string; prompt: string; cwd: string }[] }; state: { run: RunSummary; progress: RunProgress } }
 
-function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review: codeReview(), state: 'active' }], run = going(), done = 2, progressOver, drive, initial, noActive, agentPrompt, release, agents }: {
+function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review: codeReview(), state: 'active' }], run = going(), done = 2, progressOver, drive, initial, noActive, agentPrompt, release, agents, measure }: {
   starter?: Starter | null
   question?: string | (() => string)
   load?: PlanLoad
@@ -61,6 +60,8 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   agentPrompt?: ReviewSource['agentPrompt'] | null
   release?: () => Promise<string | undefined>
   agents?: { hosts: string[] }
+  /** What the host logs measure to (the running screen asks for it); the default measures nothing. */
+  measure?: ReviewSource['measure']
 } = {}): Opened {
   const fixture = fixtureSource(runs)
   const calls: Opened['calls'] = { start: [], drive: [], acted: [], handoffs: [], allowed: 0, notified: [], copied: [], launched: [] }
@@ -68,8 +69,9 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   state.progress = progressOf(state.run, done, progressOver)
   const source = fixture.source
   source.active = () => (noActive || state.run.state === 'finished' ? [] : [state.run])
-  source.progress = (id) => {
-    if (id === state.run.id) return { ...state.progress, run: state.run }
+  if (measure) source.measure = measure
+  source.progress = (id, measured) => {
+    if (id === state.run.id) return { ...state.progress, run: state.run, ...(measured !== undefined && measured !== null ? { budget: { ...state.progress.budget, used: measured, measured: true } } : {}) }
     const other = fixture.source.targets().flatMap((t) => t.runs).find((r) => r.id === id)
     if (other) return progressOf(other, other.state === 'finished' ? STAGES.length : 1)
     throw new Error(`no run ${id}`)
@@ -123,14 +125,6 @@ describe('typedTarget', () => {
     expect(typedTarget('-x..HEAD')).toBeUndefined()
     // Seven digits are an abbreviated commit, not a PR.
     expect(typedTarget('1234567')).toEqual({ kind: 'commit', rev: '1234567' })
-  })
-})
-
-describe('lowerKeys', () => {
-  it('turns the CLI\'s capital keys into this screen\'s lowercase ones, and leaves other words', () => {
-    expect(lowerKeys('R runs it again · x cancels it')).toBe('r runs it again · x cancels it')
-    expect(lowerKeys('Only closeout is left: F finishes it.')).toBe('Only closeout is left: f finishes it.')
-    expect(lowerKeys('Running audit · 3m')).toBe('Running audit · 3m')
   })
 })
 
@@ -632,6 +626,19 @@ describe('the new TUI: handing a review to your agent (a)', () => {
   })
 })
 
+describe('the new TUI: New review, copy the command (c)', () => {
+  it('copies the run start command as a person would type it', async () => {
+    const { app, frame, press, calls } = open(BIG)
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    await press('c')
+    expect(calls.copied[0]).toMatch(/^reviewkit run start .*21/)
+    expect(frame()).toMatch(/opied/)
+    app.unmount()
+  })
+})
+
 describe('the new TUI: New review, full scope (f)', () => {
   const again = (): Starter => ({
     runsApp: () => false,
@@ -694,6 +701,35 @@ describe('the new TUI: New review, full scope (f)', () => {
     expect(frame()).not.toContain('f scope')
     await press('f')
     expect(frame()).toContain('Full review: commits, ranges and uncommitted work are always reviewed whole.')
+    app.unmount()
+  })
+})
+
+describe('the new TUI: the running screen measures tokens and notices a stalled run', () => {
+  it('shows what the host logs measure, and says when it was measured', async () => {
+    const { app, frame } = open(BIG, { initial: 9, measure: async () => ({ used: 188_000, gaps: [] }) })
+    await settle()
+    await settle()
+    await settle()
+    expect(frame()).toContain('~188k')
+    expect(frame()).toContain('measured')
+    app.unmount()
+  })
+
+  it('says what the host logs lack when nothing was measured', async () => {
+    const { app, frame } = open(BIG, { initial: 9, progressOver: { budget: { tokens: 400_000, used: null, measured: false, recorded: null, state: 'unmeasured', decision: null, checkpoint: false, optionalPending: [] } }, measure: async () => ({ used: null, gaps: ['No attributable host token records were found.'] }) })
+    await settle()
+    await settle()
+    await settle()
+    expect(frame()).toContain('No attributable host token records')
+    app.unmount()
+  })
+
+  it('says a run with no stage running for hours may have been abandoned, and how to end it', async () => {
+    const { app, frame } = open(BIG, { initial: 9, done: STAGES.length })
+    await settle()
+    expect(frame()).toContain('Nothing has happened for')
+    expect(frame()).toContain('finishes it once its report is done')
     app.unmount()
   })
 })

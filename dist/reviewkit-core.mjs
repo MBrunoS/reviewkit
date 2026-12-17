@@ -31831,7 +31831,7 @@ var init_cli = __esm({
     COMMAND_REGISTRY = Object.entries(COMMANDS).flatMap(([name, command]) => "subcommands" in command ? Object.entries(command.subcommands).flatMap(([sub, entry]) => entriesOf(`${name} ${sub}`, entry)) : entriesOf(name, command));
     HELP_FLAGS = /* @__PURE__ */ new Set(["--help", "-h"]);
     INTERNAL = {
-      /** The start wizard's preview (start-preview.ts), from the TUI bundle, which exports it. */
+      /** The New review popup's preview (start-preview.ts), from the TUI bundle, which exports it. */
       "preview-start": async (json) => (await loadTui()).previewChild(json)
     };
   }

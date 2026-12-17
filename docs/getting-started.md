@@ -42,7 +42,7 @@ From inside the repository, run `reviewkit` and press `n`. Type a PR number, a r
 | **Depth** | Picked from the change's size and risk ([How it works](how-it-works.md#review-depth)) | Lite, Standard, Deep (`l`) |
 | **Kind** | Code review | [QA](running-the-app.md#qa-mode): what to test, not what's wrong (`←`/`→`) |
 
-With Claude Code and Codex both installed, `h` switches which one runs it; the popup shows who pays. `--full`, `--join`, `--replace` and excluded paths are `reviewkit run start` flags.
+With Claude Code and Codex both installed, `h` switches which one runs it; the popup shows who pays. `f` asks for `--full` on a PR that was reviewed before; `--join`, `--replace` and excluded paths are `reviewkit run start` flags.
 
 The same from a terminal:
 
@@ -79,7 +79,7 @@ Any GitHub repository works with no setup, but a review then doesn't know your c
 
 ## Update and uninstall
 
-`reviewkit doctor` (and the classic TUI's Home) say when a release is out. `reviewkit update` moves `~/.reviewkit` to it, keeping your settings, and refusing while a review runs (`--check` only looks). To pin a release, set `REVIEWKIT_REF=v0.3.0` before the install line.
+`reviewkit doctor` (and a line under the TUI's inbox) say when a release is out. `reviewkit update` moves `~/.reviewkit` to it, keeping your settings, and refusing while a review runs (`--check` only looks). To pin a release, set `REVIEWKIT_REF=v0.3.0` before the install line.
 
 ```bash
 ~/.reviewkit/install.sh --uninstall && rm -rf ~/.reviewkit

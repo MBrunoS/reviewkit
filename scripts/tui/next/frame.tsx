@@ -10,7 +10,7 @@ import { C, GLYPH, MUTED, PLAIN, TONE } from '../theme'
 import { Hit, keysFor } from './mouse'
 
 /** The widest the centred column grows, in columns. */
-export const COLUMN = 76
+export const COLUMN = 80
 
 /** The centred column at a terminal width: where it starts and how wide it is. */
 export function columnOf(width: number): { left: number; width: number } {
@@ -23,23 +23,38 @@ export function columnOf(width: number): { left: number; width: number } {
  * in the accent; the others sit on the soft fill. Without a fill (NO_COLOR, or
  * 16 colours without one) they read as `[key label]`.
  */
-export function Button({ keyName, label, primary, onClick }: { keyName?: string; label: string; primary?: boolean; /** What a click does, in place of pressing the key. */ onClick?: () => void }) {
-  return <Hit keys={onClick ? undefined : keysFor(keyName)} onClick={onClick}><ButtonFace keyName={keyName} label={label} primary={primary} /></Hit>
+export function Button({ keyName, label, primary, roomy, onClick }: { keyName?: string; label: string; primary?: boolean; /** Two spaces of padding each side, for the buttons that stand alone in the header. */ roomy?: boolean; /** What a click does, in place of pressing the key. */ onClick?: () => void }) {
+  return <Hit keys={onClick ? undefined : keysFor(keyName)} onClick={onClick}><ButtonFace keyName={keyName} label={label} primary={primary} roomy={roomy} /></Hit>
 }
 
-function ButtonFace({ keyName, label, primary }: { keyName?: string | undefined; label: string; primary?: boolean | undefined }) {
+function ButtonFace({ keyName, label, primary, roomy }: { keyName?: string | undefined; label: string; primary?: boolean | undefined; roomy?: boolean | undefined }) {
   const text = (keyName ? `${keyName} ${label}` : label).trimEnd()
+  const pad = roomy ? '  ' : ' '
   if (PLAIN || (!primary && !C.pillBg)) return <Text bold={primary}>[{text}]</Text>
-  if (primary) return <Text backgroundColor={C.accent} color={C.onAccent} bold>{` ${text} `}</Text>
+  if (primary) return <Text backgroundColor={C.accent} color={C.onAccent} bold>{`${pad}${text}${pad}`}</Text>
   return (
     <Text backgroundColor={C.pillBg}>
-      {' '}{keyName ? <Text color={C.accent} bold>{keyName} </Text> : null}{label}{' '}
+      {pad}{keyName ? <Text color={C.accent} bold>{keyName} </Text> : null}{label}{pad}
     </Text>
   )
 }
 
 /** The width a Button takes on screen. */
-export const buttonWidth = (label: string, keyName?: string): number => (keyName ? keyName.length + 1 : 0) + label.length + 2
+export const buttonWidth = (label: string, keyName?: string, roomy?: boolean): number => (keyName ? keyName.length + 1 : 0) + label.length + (roomy ? 4 : 2)
+
+/**
+ * The most rows the content takes. The header and the hints stay at the top and
+ * bottom edges of any terminal; between them the content is one block, centred
+ * left to right by its column, and a little above the middle up and down. A
+ * taller terminal gets the rest as space around the block, not a taller block.
+ */
+export const CONTENT_ROWS = 34
+
+/** Share of the free rows that go above the block: slightly above the middle, as a dialog sits. */
+const ABOVE = 38
+
+/** The header's two tool buttons: named when there is room, bare glyphs when there is not. */
+export const TOOLS = { named: { gear: '⚙ Settings', help: '? Keys' }, bare: { gear: '⚙', help: '?' } } as const
 
 export interface Toast { text: string; tone?: Tone }
 
@@ -57,7 +72,7 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
   /** Where you are, after the brand: "PR #7 · Save tasks". */
   crumb?: string
   /** The header's buttons, right-aligned. */
-  chips?: { keyName?: string; label: string }[]
+  chips?: { keyName?: string; label: string; primary?: boolean }[]
   /** The gear (settings, doctor, keys) and the ? at the right end; a click runs these. */
   tools?: { onGear: () => void; onHelp: () => void }
   hints: readonly string[]
@@ -68,9 +83,12 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
 }) {
   const brand = `${GLYPH.brand} reviewkit`
   const buttonsWidth = (chips ?? []).reduce((sum, chip) => sum + buttonWidth(chip.label, chip.keyName) + 1, 0)
-  // The gear and the ? come last, and only where the buttons before them leave the room (`,` and `?` work either way).
-  const showTools = tools !== undefined && buttonsWidth + 7 + brand.length + 2 <= width
-  const chipWidth = buttonsWidth + (showTools ? 7 : 0)
+  // The gear and the ? come last, named when the buttons before them leave the room, bare when they leave less, else not at all (`,` and `?` work either way).
+  const namedWidth = buttonWidth(TOOLS.named.gear, undefined, true) + buttonWidth(TOOLS.named.help, undefined, true) + 2
+  const bareWidth = buttonWidth(TOOLS.bare.gear) + buttonWidth(TOOLS.bare.help) + 2
+  const fits = (toolsWidth: number) => buttonsWidth + toolsWidth + brand.length + 8 <= width
+  const toolsMode = tools === undefined ? undefined : fits(namedWidth) ? 'named' : buttonsWidth + bareWidth + brand.length + 2 <= width ? 'bare' : undefined
+  const chipWidth = buttonsWidth + (toolsMode === 'named' ? namedWidth : toolsMode === 'bare' ? bareWidth : 0)
   const room = Math.max(0, width - brand.length - 4 - chipWidth)
   const bodyHeight = Math.max(1, height - 2)
   const fitted = fitHints(hints, width)
@@ -79,11 +97,15 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
       <Box height={1} width={width} flexShrink={0} justifyContent="space-between" paddingX={1}>
         <Text wrap="truncate-end"><Text color={C.brand} bold>{brand}</Text>{crumb && room > 4 ? <Text color={MUTED}>{`  ›  `}<Text bold color={undefined}>{truncate(crumb, room - 5)}</Text></Text> : null}</Text>
         <Box flexShrink={0}>
-          {(chips ?? []).map((chip, i) => <Box key={chip.label} marginLeft={i ? 1 : 0}><Button keyName={chip.keyName} label={chip.label} /></Box>)}
-          {tools && showTools ? <><Box marginLeft={1}><Button label="⚙" onClick={tools.onGear} /></Box><Box marginLeft={1}><Button label="?" onClick={tools.onHelp} /></Box></> : null}
+          {(chips ?? []).map((chip, i) => <Box key={chip.label} marginLeft={i ? 1 : 0}><Button keyName={chip.keyName} label={chip.label} primary={chip.primary} /></Box>)}
+          {tools && toolsMode ? <><Box marginLeft={1}><Button label={TOOLS[toolsMode].gear} roomy={toolsMode === 'named'} onClick={tools.onGear} /></Box><Box marginLeft={1}><Button label={TOOLS[toolsMode].help} roomy={toolsMode === 'named'} onClick={tools.onHelp} /></Box></> : null}
         </Box>
       </Box>
-      <Box height={bodyHeight} width={width} flexShrink={0} flexDirection="column" overflow="hidden">{children}</Box>
+      <Box height={bodyHeight} width={width} flexShrink={0} flexDirection="column" overflow="hidden">
+        <Box flexGrow={ABOVE} flexShrink={1} />
+        <Box flexDirection="column" flexShrink={0} width={width}>{children}</Box>
+        <Box flexGrow={100 - ABOVE} flexShrink={1} />
+      </Box>
       <Box height={1} width={width} flexShrink={0} paddingX={1}>
         {prompt ? <Text wrap="truncate-end">{prompt}</Text> : toast ? (
           <Text wrap="truncate-end" color={toast.tone ? TONE[toast.tone] : undefined} bold>{toast.tone === 'bad' ? '✗ ' : toast.tone === 'good' ? '✓ ' : ''}{toast.text}</Text>
@@ -103,6 +125,35 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
           </Box>
         )}
       </Box>
+    </Box>
+  )
+}
+
+/** What a tab strip takes at `room` columns: every tab named, or only the open one named when that is too wide. */
+export function tabLabels(labels: readonly string[], active: number, room: number): string[] {
+  const named = labels.map((label, i) => ` ${i + 1} ${label} `)
+  if (named.reduce((sum, text) => sum + text.length + 1, 0) <= room) return named
+  return labels.map((label, i) => (i === active ? ` ${i + 1} ${label} ` : ` ${i + 1} `))
+}
+
+/**
+ * The tabs of Settings and Usage, drawn as tabs: the open one filled in the
+ * accent like the open step, the others on the soft fill, each a button for its
+ * number key. Without colour the open one is `[1 Name]` and the rest are plain.
+ */
+export function TabBar({ labels, active, width }: { labels: readonly string[]; active: number; width: number }) {
+  const texts = tabLabels(labels, active, width)
+  return (
+    <Box width={width} height={1} flexShrink={0}>
+      {texts.map((text, i) => (
+        <Box key={labels[i]} marginRight={1} flexShrink={0}>
+          <Hit keys={String(i + 1)}>
+            {i === active
+              ? (PLAIN || !C.accent ? <Text bold>{`[${text.trim()}]`}</Text> : <Text backgroundColor={C.accent} color={C.onAccent} bold>{text}</Text>)
+              : (PLAIN || !C.pillBg ? <Text color={MUTED}>{text}</Text> : <Text backgroundColor={C.pillBg} color={MUTED}>{text}</Text>)}
+          </Hit>
+        </Box>
+      ))}
     </Box>
   )
 }

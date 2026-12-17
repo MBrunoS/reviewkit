@@ -56,10 +56,10 @@ describe('a delivered run in the TUI', () => {
   it('says it waits for you, and for what, never that it runs', () => {
     const waiting = progress({ activity: 'waiting', waitingFor: 'reviewer', waitingReason: 'the final report does not render: no intent.md' })
     expect(runLine(waiting, Date.now())).toEqual({ text: 'Delivered in 20m 00s · waiting for you: the final report does not render: no intent.md', tone: 'warn' })
-    expect(deliveredLines(waiting)).toEqual(["Closeout couldn't finish it: the final report does not render: no intent.md. F tries again; x cancels it, keeping its work."])
+    expect(deliveredLines(waiting)).toEqual(["Closeout couldn't finish it: the final report does not render: no intent.md. f tries again; x cancels it, keeping its work."])
     // Delivered before the CLI settled it: closeout is left, and F may finish it.
     expect(runLine(progress(), Date.now()).text).toBe('Delivered in 20m 00s · waiting for you: closeout')
-    expect(deliveredLines(progress())).toEqual(['Only closeout is left: F finishes it.'])
+    expect(deliveredLines(progress())).toEqual(['Only closeout is left: f finishes it.'])
     // More than closeout left (a hand-off to run): not delivered, so the line says what runs.
     const handoff = progress({ run: { ...progress().run, deliveredAt: undefined }, stages: [stage('report', 'done', 10, 20), stage('handoff', 'running', 20)] })
     expect(runLine(handoff, Date.parse(T(25))).text).toBe('Running handoff · 25m 00s')

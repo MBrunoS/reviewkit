@@ -283,10 +283,10 @@ export interface ReviewSource {
    * its logs only with `logs`, which the open panel asks for. Absent where nothing can prepare an app.
    */
   handoffStatus?(id: string, options?: { logs?: boolean }): HandoffStatus
-  /** What runs on `host` now, and the plan path's limit (#161): the start wizard and R ask first at the limit. Absent: they don't. */
+  /** What runs on `host` now, and the plan path's limit (#161): the New review popup and R ask first at the limit. Absent: they don't. */
   planLoad?(host: Host): PlanLoad
   /**
-   * The question the start wizard and R ask before a review ReviewKit runs may
+   * The question the New review popup and R ask before a review ReviewKit runs may
    * run this repository's PR code (#185), or undefined: once a person allowed
    * it, or with `id`, for a run that would run none (its revert check is off); `always`
    * asks even then, for what runs PR code whatever the run's own switches say (a hand-off).
@@ -620,7 +620,7 @@ function linesSince(log: string, since: number | undefined): string[] {
 /**
  * Where run's hand-off preparation stands, from its record and its checklist,
  * and with `logs`, the last lines of its logs (HandoffStatus). Reading the
- * logs is the costly part: H and the palette go without. Never throws.
+ * logs is the costly part: h go without. Never throws.
  */
 export function handoffStatusOf(run: Pick<Run, 'root' | 'workspace'>, { logs = true }: { logs?: boolean } = {}): HandoffStatus {
   const ws = join(run.root, run.workspace)

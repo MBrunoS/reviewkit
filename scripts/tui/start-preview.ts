@@ -1,5 +1,5 @@
 /**
- * What the start wizard shows before anything starts (#124): the target `run
+ * What the New review popup shows before anything starts (#124): the target `run
  * start` would pick, the level routing gives it and why, and the estimate at
  * each level. It runs run start's own plan (start-plan.ts's planReview, which
  * startReview calls before it writes anything), and writes nothing: no ref, no state database row,
@@ -10,7 +10,7 @@
  *   previewStart    the preview itself, in the calling process
  *   previewChild    the same, as the child process's entry point (the CLI's
  *                   hidden `internal preview-start`)
- *   openStarter     what the wizard uses: the preview in a child process, and
+ *   openStarter     what New review uses: the preview in a child process, and
  *                   `reviewkit run start` itself, both off the UI thread; the
  *                   review screen's source drives the run it sets up (#161)
  *
@@ -26,7 +26,7 @@
  *   writes its git objects to a temporary object directory (the repository's
  *   own objects stay readable as an alternate), removed when it exits.
  *   GIT_OPTIONAL_LOCKS=0 keeps `git status` from refreshing the index.
- * - The child process leads its own process group: leaving the wizard stops
+ * - The child process leads its own process group: leaving New review stops
  *   it and the gh or git it waits on, which would otherwise run to the end.
  */
 import { readTargets, type Targets } from './targets'
@@ -201,7 +201,7 @@ export function previewStart(input: PreviewInput): StartPreview {
       throw error
     }
     if (!('automatic' in plan)) throw new Error('the preview stopped before its plan')
-    // The route shown is routing's own: the wizard says itself what a level, QA or unstated work changes.
+    // The route shown is routing's own: New review says itself what a level, QA or unstated work changes.
     const { label, capture, previous, unchangedSince, automatic } = plan
     // Each level's estimate, as run start makes the one it prints.
     const estimates = LEVELS.map((level): LevelEstimate => {
@@ -272,7 +272,7 @@ const MAX_OUTPUT = 64 * 1024 * 1024
  * keeps answering keys meanwhile. The child is the CLI's hidden
  * `internal preview-start` (cli.ts), which runs previewChild from the TUI
  * bundle; `bundle` overrides the CLI bundle under Node (self.ts). The child
- * leads its own process group (process-group.ts), so an abort (the wizard
+ * leads its own process group (process-group.ts), so an abort (New review
  * closing) or the timeout stops the gh or git it waits on too.
  */
 export function previewInChild(root: string, input: PreviewInput, signal?: AbortSignal, bundle?: string, timeoutMs = PREVIEW_TIMEOUT_MS): Promise<StartPreview> {
@@ -301,12 +301,12 @@ export function previewInChild(root: string, input: PreviewInput, signal?: Abort
 // SESSION_ENV and withoutSession live in process-group.ts, which the review screen's run commands share.
 export { SESSION_ENV, withoutSession } from '../review/process-group'
 
-/** What the start wizard reads. */
+/** What the New review popup reads. */
 export interface Starter {
   /** Whether `.reviewkit/project.md` says how to run the app, which QA needs (testing.ts). */
   runsApp(): boolean
   preview(input: PreviewInput, signal?: AbortSignal): Promise<StartPreview>
-  /** The open PRs, this branch's commits and the uncommitted work, for the wizard's lists (targets.ts). Without it, targets are typed. */
+  /** The open PRs, this branch's commits and the uncommitted work, for New review's lists (targets.ts). Without it, targets are typed. */
   targets?(signal?: AbortSignal): Promise<Targets>
   /**
    * Which bill the review would use (#161 part c): whether `host` bills the
@@ -314,7 +314,7 @@ export interface Starter {
    * (Claude Code when it is on PATH). Undefined when that host isn't on PATH.
    */
   bill?(host?: Host, signal?: AbortSignal): Promise<Bill | undefined>
-  /** The agent CLIs on PATH that can run a review, Claude Code first. Absent: the wizard can't tell, and `run drive` picks. */
+  /** The agent CLIs on PATH that can run a review, Claude Code first. Absent: New review can't tell, and `run drive` picks. */
   hosts?(): Host[]
   /**
    * `reviewkit run start <argv…>` in a child process (#161): sets the run up,

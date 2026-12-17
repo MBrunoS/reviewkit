@@ -31,7 +31,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'reviewkit-pty-'))
   root = makeRepo(join(dir, 'repo'))
   // A clean environment: no colour overrides inherited from the test runner.
-  env = { PATH: process.env.PATH, HOME: dir, TERM: 'xterm-256color', REVIEWKIT_STATE_DB: join(dir, 'state.db'), REVIEWKIT_CONFIG_DIR: join(dir, 'config'), TMPDIR: dir, REVIEWKIT_TUI: 'classic' }
+  env = { PATH: process.env.PATH, HOME: dir, TERM: 'xterm-256color', REVIEWKIT_STATE_DB: join(dir, 'state.db'), REVIEWKIT_CONFIG_DIR: join(dir, 'config'), TMPDIR: dir }
   seedRun(env.REVIEWKIT_STATE_DB!, root, withoutSummary(codeReview()))
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
@@ -66,20 +66,6 @@ function leftCleanly(result: Result) {
 }
 
 describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
-  it('opens on Home on the alternate screen, enter opens the latest review, and q leaves', () => {
-    const result = drive(['ui'], [{ wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: '3' }, { wait: 'Request changes' }, { sleep: 0.2 }, { send: 'q' }])
-    leftCleanly(result)
-  })
-
-  it('restores the terminal on Ctrl-C', () => {
-    const result = drive(['ui', '7'], [{ wait: 'Blockers' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: '\u0003' }])
-    leftCleanly(result)
-  })
-
-  it('opens with plain reviewkit in a terminal', () => {
-    leftCleanly(drive([], [{ wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: '3' }, { wait: 'Blockers' }, { sleep: 0.2 }, { send: 'q' }]))
-  })
-
   it('prints the help for plain reviewkit with TERM=dumb or CI set, where ui still opens', () => {
     const lastLine = helpText().split('\n').at(-1)!
     for (const extra of [{ TERM: 'dumb' }, { CI: 'true' }]) {
@@ -89,21 +75,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
       expect(help.output).not.toContain(ALT_ON)
       expect(help.output).toContain('usage: reviewkit <command> [args]')
     }
-    leftCleanly(drive(['ui'], [{ wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: '3' }, { wait: 'Blockers' }, { sleep: 0.2 }, { send: 'q' }], { CI: 'true' }))
-  })
-
-  it('sends no escape sequence from review text to the terminal', () => {
-    seedRun(env.REVIEWKIT_STATE_DB!, root, withoutSummary(hostileReview()), { head: 'h2' })
-    for (const extra of [{}, { NO_COLOR: '1' }]) {
-      const result = drive(['ui'], [
-        { wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: '3' }, { wait: 'Tenant' }, { sleep: 0.2 }, { send: '\r' }, { sleep: 0.3 }, { send: '2' }, { wait: 'Guide' }, { sleep: 0.1 }, { send: 'q' },
-      ], extra)
-      leftCleanly(result)
-      // Only the alternate screen's own sequences: nothing the review wrote.
-      expect(result.output, JSON.stringify(extra)).not.toMatch(INJECTED)
-      expect(result.output).toContain('click here')
-      if ('NO_COLOR' in extra) expect(colours(result.output)).toBe(0)
-    }
+    leftCleanly(drive(['ui', '7'], [{ wait: 'Understand' }, { sleep: 0.2 }, { send: 'q' }], { CI: 'true' }))
   })
 
   it('hands the terminal to $EDITOR at path:line and takes it back', () => {
@@ -112,9 +84,9 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     // The editor records its arguments and the terminal's mode, as a real editor would find it.
     writeFileSync(editor, `#!/bin/sh\nprintf '%s\\n' "$@" > '${args}'\nstty -a >> '${args}'\necho EDITOR-RAN\n`)
     chmodSync(editor, 0o755)
-    const result = drive(['ui'], [
-      { wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: '3' }, { wait: 'Blockers' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: 'e' },
-      { wait: 'EDITOR-RAN' }, { wait: 'opened src/task.ts:12' }, { send: 'q' },
+    const result = drive(['ui', '7'], [
+      { wait: 'Understand' }, { sleep: 0.2 }, { send: '/' }, { sleep: 0.3 }, { send: '\r' }, { wait: 'Where' }, { sleep: 0.2 }, { send: '\u001B[C' }, { sleep: 0.2 }, { send: 'e' },
+      { wait: 'EDITOR-RAN' }, { wait: 'Opened src/task.ts:12' }, { send: 'q' },
     ], { EDITOR: editor })
     leftCleanly(result)
     const [line, file, ...stty] = readFileSync(args, 'utf8').split('\n')
@@ -128,7 +100,7 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     const after = result.output.slice(result.output.indexOf('EDITOR-RAN'))
     expect(before.lastIndexOf(ALT_OFF)).toBeGreaterThan(before.lastIndexOf(ALT_ON))
     expect(after).toContain(ALT_ON)
-    expect(after).toContain('Blockers')
+    expect(after).toContain('Where')
   })
 
   it('gives the editor line 1 for a line that is not a number, so vi runs no command from it', () => {
@@ -140,18 +112,18 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     const editor = join(dir, 'editor.sh')
     writeFileSync(editor, `#!/bin/sh\nprintf '%s\\n' "$@" > '${args}'\necho EDITOR-RAN\n`)
     chmodSync(editor, 0o755)
-    const result = drive(['ui'], [{ wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: '3' }, { wait: 'Blockers' }, { sleep: 0.2 }, { send: 'e' }, { wait: 'EDITOR-RAN' }, { wait: 'opened src/task.ts:1' }, { send: 'q' }], { EDITOR: editor })
+    const result = drive(['ui', '7'], [{ wait: 'Understand' }, { sleep: 0.2 }, { send: '/' }, { sleep: 0.3 }, { send: '\r' }, { wait: 'Where' }, { sleep: 0.2 }, { send: 'e' }, { wait: 'EDITOR-RAN' }, { wait: 'Opened src/task.ts:1' }, { send: 'q' }], { EDITOR: editor })
     leftCleanly(result)
     expect(readFileSync(args, 'utf8').split('\n').slice(0, 2)).toEqual(['+1', join(root, 'src', 'task.ts')])
   })
 
   it('draws no colour with NO_COLOR, and colour without it', () => {
-    const plain = drive(['ui'], [{ wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: '3' }, { wait: 'Blockers' }, { sleep: 0.3 }, { send: 'q' }], { NO_COLOR: '1' })
+    const plain = drive(['ui', '7'], [{ wait: 'Understand' }, { sleep: 0.3 }, { send: 'q' }], { NO_COLOR: '1' })
     leftCleanly(plain)
     expect(colours(plain.output)).toBe(0)
     // The selection still shows, as a glyph.
     expect(plain.output).toContain('›')
-    const coloured = drive(['ui'], [{ wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: '3' }, { wait: 'Blockers' }, { sleep: 0.3 }, { send: 'q' }])
+    const coloured = drive(['ui', '7'], [{ wait: 'Understand' }, { sleep: 0.3 }, { send: 'q' }])
     expect(colours(coloured.output)).toBeGreaterThan(0)
   })
 
@@ -181,100 +153,6 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     const frame = result.output.slice(result.output.indexOf(ALT_ON), result.output.indexOf('\u001B[?2026l', first)).length
     for (const tick of updates.split('\u001B[?2026h').slice(1, 3)) expect(tick.length).toBeLessThan(frame / 4)
   })
-
-  it('selects starting a review on Home where there is none yet, offers to start it (#161), and leaves cleanly without starting it', () => {
-    const fresh = seedGit(join(dir, 'fresh'))
-    fresh.put('src/task.ts', edit(TASK, [2]))
-    const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db') }
-    const result = drive([], [
-      { wait: 'No reviews here yet' }, { sleep: 0.2 }, { send: '\r' },
-      { wait: '(found)' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: 'j' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Only what is staged' }, { sleep: 0.2 }, { send: '\r' }, { wait: 'What it is for' }, { send: 'Retry saves' }, { sleep: 0.1 }, { send: '\r' },
-      { wait: 'Code review, or QA?' }, { send: '\r' }, { wait: 'Automatic → Lite' }, { send: '\r' },
-      // Start the review is there, and q leaves without it: enter would launch the agent on this machine.
-      { wait: 'Ready to review' }, { wait: 'Start the review' }, { sleep: 0.2 }, { send: 'q' },
-    ], extra, fresh.root)
-    leftCleanly(result)
-    // Nothing started: only enter on Start runs a command.
-    const db = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, 'status'], { cwd: fresh.root, env: { ...env, ...extra }, encoding: 'utf8' })
-    expect(db.stdout).not.toContain('uncommitted-')
-  })
-
-  it('restores the terminal on Ctrl-C in the start wizard, and draws it without colour with NO_COLOR', () => {
-    const fresh = seedGit(join(dir, 'fresh'))
-    fresh.put('src/task.ts', edit(TASK, [2]))
-    const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db'), NO_COLOR: '1' }
-    const result = drive(['ui'], [{ wait: 'No reviews here yet' }, { sleep: 0.2 }, { send: '\r' }, { wait: '(found)' }, { sleep: 0.2 }, { send: 'j' }, { sleep: 0.1 }, { send: '\u0003' }], extra, fresh.root)
-    leftCleanly(result)
-    expect(colours(result.output)).toBe(0)
-    expect(result.output).toContain('›')
-  })
-
-  it('opens every screen on runs the CLI made, one finished and one still going, and leaves cleanly', () => {
-    // Both runs come from the CLI alone, as an agent's would: run start, a finding, the report and the stages.
-    const fresh = seedGit(join(dir, 'fresh'))
-    const extra = { ...GIT_ENV, PATH: `${fresh.tools}:${env.PATH}`, REVIEWKIT_STATE_DB: join(dir, 'fresh.db') }
-    const cli = (args: string[], input?: string) => {
-      const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', bundle, ...args], { cwd: fresh.root, env: { ...env, ...extra }, encoding: 'utf8', input })
-      expect(result.status, `reviewkit ${args.join(' ')}: ${result.stderr}`).toBe(0)
-      return result.stdout
-    }
-    fresh.put('src/task.ts', edit(TASK, [2]))
-    const [, finished, workspace] = /→ run ([^\s,]+), workspace (\S+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'Retry saves once', '--lite']))!
-    cli(['stage', 'begin', finished, 'report'])
-    const finding = JSON.parse(cli(['finding', 'add', finished, '--json'], JSON.stringify({
-      category: 'Should fix', risk: 'M', path: 'src/task.ts', startLine: 3, endLine: 3, quote: 'export const task2 = 2', rule: 'Retry safety', evidence: 'A retry can create a second task.',
-    }))) as { findingId: string }
-    writeFileSync(join(fresh.root, workspace, 'report-prose.json'), JSON.stringify({
-      summary: "- Retries a failed save once.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Retry | `src/task.ts:3` | Intent |",
-      details: { [finding.findingId]: { title: 'A retry can save the task twice', what: 'A retried save creates a second task.', reason: 'Users see duplicate tasks.', fix: 'Send an idempotency key with the save.' } },
-    }))
-    cli(['report', finished])
-    cli(['stage', 'done', finished, 'report'])
-    cli(['stage', 'begin', finished, 'finish'])
-    cli(['report', finished, '--final'])
-    cli(['stage', 'done', finished, 'finish'])
-    fresh.put('src/list.ts', edit(LIST, [4]))
-    // Set up and never begun: nothing runs it (#158).
-    const going = /→ run ([^\s,]+)/.exec(cli(['run', 'start', '--uncommitted', '--intent', 'List tasks', '--lite']))![1]
-    expect(cli(['status'])).toContain(finished)
-
-    const result = drive(['ui'], [
-      // Home starts on its first entry; 3 opens the newest finished review.
-      { wait: 'Follow the running review' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Home' }, { send: '\u001B' },
-      { wait: 'Follow the running review' }, { sleep: 0.1 }, { send: '3' },
-      // The report opens on its Summary, the first tab; the findings are one tab on. Dismiss its finding, as `finding dismiss` does.
-      { wait: 'What this PR does' }, { wait: 'Retries a failed save once' }, { sleep: 0.1 }, { send: 'l' },
-      { wait: 'A retry can save the task twice' }, { sleep: 0.2 }, { send: '?' }, { wait: 'Keys: Review' }, { send: '\u001B' },
-      { wait: 'Ask before approving' }, { send: 'd' }, { wait: 'Why dismiss it?' }, { send: 'n' }, { wait: 'Why' }, { send: 'dup' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'dismissed' },
-      // History: both runs, the one still going first.
-      { send: 'r' }, { wait: 'last active first' }, { wait: 'Still going' }, { send: '?' }, { wait: 'Keys: History' }, { send: '\u001B' },
-      // The review of the run still going opens on its stages.
-      { wait: 'last active first' }, { send: 'k' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'Not started: nothing runs this review' },
-      { send: '?' }, { wait: 'Keys: Review: stages' }, { send: '\u001B' },
-      // Settings, then the doctor in its child process, then back to run progress. Its summary is below the fold at 100×30, after a check per installed agent (#161).
-      { wait: 'Not started: nothing runs this review' }, { send: 's' }, { wait: 'Verify findings' }, { send: '?' }, { wait: 'Keys: Settings and doctor' }, { send: '\u001B' },
-      { wait: 'Verify findings' }, { send: '6' }, { wait: 'the gh CLI is not on PATH', timeout: 60 },
-      // r: history. Then the start wizard from history, and esc back out of it.
-      { send: 'r' }, { wait: 'last active first' }, { send: 'n' }, { wait: 'What do you want to review?' }, { send: '?' }, { wait: 'Keys: Start a review' },
-      { send: '\u001B' }, { wait: 'What do you want to review?' }, { sleep: 0.2 }, { send: '\u001B' }, { wait: 'last active first' },
-      // esc: the sidebar; its first entry is Home.
-      { sleep: 0.2 }, { send: '\u001B' }, { wait: 'back to the screen' }, { send: 'g' }, { sleep: 0.1 }, { send: '\r' }, { wait: 'do you want to do now?' }, { sleep: 0.2 }, { send: 'q' },
-    ], extra, fresh.root)
-    if (result.timedOut) console.log(result.output.slice(-3000).replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, ''))
-    leftCleanly(result)
-    // The dismissal went through the CLI's own code; settings and the doctor wrote no settings file.
-    expect(JSON.parse(cli(['finding', 'status', finished, '--json'])).findings[0]).toMatchObject({ decision: 'dismissed' })
-    expect(existsSync(env.REVIEWKIT_CONFIG_DIR!)).toBe(false)
-    expect(cli(['status', going])).toContain('active')
-
-    // `reviewkit ui <run>`: its target's review, on the stages of that run still going; x asks before cancelling it, and n leaves it.
-    const named = drive(['ui', going], [
-      { wait: 'Not started: nothing runs this review' }, { sleep: 0.2 }, { send: 'x' }, { wait: 'Cancel run' }, { send: 'n' }, { wait: 'left as it is' }, { sleep: 0.1 }, { send: 'q' },
-    ], extra, fresh.root)
-    if (named.timedOut) console.log(named.output.slice(-3000).replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, ''))
-    leftCleanly(named)
-    expect(cli(['status', going])).toContain('active')
-  }, 120_000)
 
   it('asks once on a terminal before `run drive` runs a review\'s PR code: a no records nothing, a yes is kept (#185)', () => {
     const run = seedActive(env.REVIEWKIT_STATE_DB!, root)
@@ -317,10 +195,8 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     expect(prCodeAcknowledged(root, env)).toBe(false)
   })
 
-})
 
-describe.skipIf(Boolean(unavailable))('the walkthrough TUI (the default) in a pseudo-terminal', () => {
-  const NEXT = { REVIEWKIT_TUI: '' }
+  const NEXT = {}
   const MOUSE_ON = '\u001B[?1000h\u001B[?1006h'
   const MOUSE_OFF = '\u001B[?1006l\u001B[?1000l'
 

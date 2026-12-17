@@ -1,4 +1,4 @@
-// Seeded git repositories for the start wizard's tests. Git runs without the machine's
+// Seeded git repositories for the New review popup's tests. Git runs without the machine's
 // global or system config (no signing, hooks or default-branch settings leak in, which
 // breaks CI otherwise), with fixed authors and dates, so SHAs are the same everywhere.
 // A stand-in gh answers `pr view` from pr.json, so nothing reaches GitHub.

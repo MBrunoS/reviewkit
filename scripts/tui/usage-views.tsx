@@ -24,9 +24,8 @@ import type { RepoAnalytics, RepoOverview, RunCounts, TokenCount } from '../revi
 import { UNATTRIBUTED, type YieldRow } from '../review/stage-yield'
 import { formatTokens } from '../review/usage-format'
 import { duration } from './progress'
-import { safeText, truncate } from './model'
 import type { ReviewSource } from './source'
-import { ACCENT, C, GLYPH, MUTED, TONE } from './theme'
+import { C, MUTED, TONE } from './theme'
 
 export const USAGE_TABS = ['Tokens', 'Runs', 'Findings', 'Yield', 'Rules', 'Stages', 'Lite'] as const
 export type TabName = (typeof USAGE_TABS)[number]

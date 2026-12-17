@@ -5,14 +5,25 @@
  * to test) and draws this in the frame. Nothing here changes a run.
  */
 import { Box, Text } from 'ink'
-import { runState, safeText, truncate, wrap } from '../model'
-import { REVERT_TONE, runLine, STAGE_TONE, stageDetail, stageElapsed, tokensLine, type RunProgress } from '../progress'
+import { runState, safeText, truncate, waitsForYou, wrap } from '../model'
+import { deliveredLines, duration, REVERT_TONE, runLine, STAGE_TONE, stageDetail, stageElapsed, tokensLine, type RunProgress } from '../progress'
 import { runLevelText } from '../history'
 import { C, MUTED, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { columnOf } from './frame'
 
-/** The CLI's own wording names its keys in capitals (R, F); this screen's are lowercase. */
-export const lowerKeys = (text: string): string => text.replace(/\b([RF]) (?=[a-z])/g, (_, key: string) => `${key.toLowerCase()} `)
+/** How often the running screen reads its run again. */
+export const POLL_MS = 1000
+
+/** A run with no stage running for this long is likely abandoned by its session. */
+const STALLED_AFTER_MS = 2 * 60 * 60 * 1000
+
+/** How long a run still going has sat with no stage running, from STALLED_AFTER_MS on; undefined before. */
+export function stalledFor(progress: RunProgress, now: number): string | undefined {
+  // A run waiting for you isn't stalled: it says what it waits for instead. A run nothing runs says so at once, not after two hours.
+  if (progress.state !== 'active' || progress.unclaimed || progress.stages.some((s) => s.state === 'running') || waitsForYou({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor, waitingReason: progress.waitingReason })) return undefined
+  const last = Math.max(Date.parse(progress.createdAt), ...progress.stages.map((s) => Date.parse(s.endedAt ?? s.startedAt ?? '') || 0))
+  return now - last >= STALLED_AFTER_MS ? duration(now - last) : undefined
+}
 
 /** What to do about a run that cannot go on by itself, in this screen's keys. */
 export function runNotes(progress: RunProgress, now: number): string[] {
@@ -30,17 +41,16 @@ export function runNotes(progress: RunProgress, now: number): string[] {
       ? 'r raises the budget and runs it on, or stops optional work and runs it to the report.'
       : `Continue with \`reviewkit budget ${run.id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${run.id} --finish\`.`)
   }
-  if (progress.state === 'active' && run.deliveredAt) {
-    out.push(progress.waitingReason ? `Closeout couldn't finish it: ${progress.waitingReason}. f tries again; x cancels it, keeping its work.` : 'Only closeout is left: f finishes it.')
-  }
-  void now
+  out.push(...deliveredLines(progress))
+  const quiet = stalledFor(progress, now)
+  if (quiet) out.push(`Nothing has happened for ${quiet}: whatever ran it may have stopped. f finishes it once its report is done; x cancels it, keeping its work.`)
   return out
 }
 
 const colour = (tone: keyof typeof TONE | 'muted' | 'accent' | undefined): string | undefined => (tone === 'muted' ? MUTED : tone === 'accent' ? C.accent : tone ? TONE[tone] : undefined)
 const title = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
 
-export function RunBody({ progress, error, now, width, height }: { progress?: RunProgress; error?: string; now: number; width: number; height: number }) {
+export function RunBody({ progress, error, usage, now, width, height }: { progress?: RunProgress; error?: string; usage?: { gaps: string[]; at: number }; now: number; width: number; height: number }) {
   const column = columnOf(width)
   const inner = column.width
   if (!progress) {
@@ -48,8 +58,8 @@ export function RunBody({ progress, error, now, width, height }: { progress?: Ru
   }
   const line = runLine(progress, now)
   const glyph = line.tone === 'accent' ? STAGE_GLYPH.running : TONE_GLYPH[line.tone]
-  const tokens = tokensLine(progress.budget, [])
-  const head = wrap(lowerKeys(line.text), inner - 2).slice(0, 2)
+  const tokens = tokensLine(progress.budget, usage?.gaps ?? [], usage ? Math.max(0, now - usage.at) : undefined)
+  const head = wrap(line.text, inner - 2).slice(0, 2)
   const stages = progress.stages
   // The notes go as far as they can while three stages stay in view; a cut one ends in …
   const noteRoom = Math.max(0, height - (2 + head.length + 2 + 1) - 3)

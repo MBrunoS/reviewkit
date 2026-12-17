@@ -1,10 +1,10 @@
-// The start wizard's preview (start-preview.ts) over seeded git repositories: the target
+// The New review popup's preview (start-preview.ts) over seeded git repositories: the target
 // run start would pick, its route and the estimate per level, all in a child process
 // running dist/reviewkit-tui.mjs, as the TUI runs it. Previewing writes nothing (state
 // database, refs, .review/, git objects, the index), and it agrees with what run start
 // then records. Both run one plan (start-plan.ts's planReview), so the side-by-side checks
 // hold the preview's own sides to run start's: the clone's PR instead of a fetch, the private
-// snapshot and the read-only database must not change the plan. Leaving the wizard stops the
+// snapshot and the read-only database must not change the plan. Leaving New review stops the
 // preview and what it waits on; so does aborting run start, and leaving run progress its token
 // measurement. Runs dist/, like the pty test: `pnpm build` first.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
@@ -284,13 +284,13 @@ const until = async (check: () => boolean, ms = 10_000) => {
   return check()
 }
 
-describe('leaving the wizard while it previews', () => {
+describe('leaving New review while it previews', () => {
   it.skipIf(process.platform === 'win32')('stops the preview and the gh it waits on, on abort and on timeout', async () => {
     // A gh that never answers: the preview waits on it in execFileSync.
     const hanging = hangingTool('gh', 8000)
     const input: PreviewInput = { target: { kind: 'pr', pr: 7 }, purpose: 'review', full: false, exclude: [] }
 
-    // Leaving the wizard aborts it.
+    // Leaving New review aborts it.
     const abort = new AbortController()
     const stopped = previewInChild(repo.root, input, abort.signal)
     expect(await until(() => hanging().length === 1)).toBe(true)
