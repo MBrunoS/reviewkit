@@ -23,7 +23,7 @@ export const MIN_SIZE: Size = { columns: 40, rows: 10 }
 
 type Screen =
   | { name: 'inbox' }
-  | { name: 'review'; pr: number; step: StepName; index: number; visited: StepName[] }
+  | { name: 'walk'; pr: number; step: StepName; index: number; visited: StepName[] }
 
 /** A run still going, as the inbox reads it (not finished, not stopped). */
 const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'abandoned'
@@ -87,7 +87,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs }: {
     const first = Math.max(0, walk.findIndex((finding) => findingFate(finding) === 'open'))
     const name = step === 'Findings' && !target.codeReview ? 'Understand' : step
     setPicker(false)
-    setScreen({ name: 'review', pr, step: name, index: keep?.index ?? first, visited: keep?.visited ?? [] })
+    setScreen({ name: 'walk', pr, step: name, index: keep?.index ?? first, visited: keep?.visited ?? [] })
   }
   const initialised = useRef(false)
   useEffect(() => {
@@ -107,7 +107,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs }: {
       seen.current = now
       if (last !== undefined && last !== now) {
         setListings((n) => n + 1)
-        if (screen.name === 'review') {
+        if (screen.name === 'walk') {
           try { setOpened(source.openTarget(screen.pr)) } catch { /* keep what is shown */ }
         }
       }
@@ -115,7 +115,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs }: {
     check()
     const id = setInterval(check, pollMs ?? POLL_MS)
     return () => clearInterval(id)
-  }, [source, pollMs, screen.name === 'review' ? screen.pr : undefined])
+  }, [source, pollMs, screen.name === 'walk' ? screen.pr : undefined])
 
   const findings = useMemo(() => (opened ? walkOrder(opened) : []), [opened])
 
@@ -141,7 +141,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs }: {
         </Box>
       )
     }
-    if (screen.name === 'review' && opened?.pr === screen.pr) {
+    if (screen.name === 'walk' && opened?.pr === screen.pr) {
       if (picker) {
         return (
           <Picker
@@ -194,11 +194,11 @@ export function NextApp({ source: given, initial, repo, size, pollMs }: {
     )
   })()
 
-  const review = screen.name === 'review' && opened?.pr === screen.pr ? opened : undefined
+  const review = screen.name === 'walk' && opened?.pr === screen.pr ? opened : undefined
   const reviewTitle = review?.latest?.review?.title
   const hints = help ? ['esc close']
     : review ? (picker ? ['↑↓ choose', '⏎ open', 'esc close']
-      : screen.name === 'review' && screen.step === 'Findings' ? ['←→ prev / next', '↑↓ scroll', '/ all findings', 'tab step', 'esc inbox', '? keys', 'q quit']
+      : screen.name === 'walk' && screen.step === 'Findings' ? ['←→ prev / next', '↑↓ scroll', '/ all findings', 'tab step', 'esc inbox', '? keys', 'q quit']
         : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
       : ['↑↓ choose', '⏎ open', '/ browse findings', '? keys', 'q quit']
   const chips = review && !help && !picker && findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []
