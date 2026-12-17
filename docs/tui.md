@@ -60,9 +60,11 @@ On Runs these act on the selected run; elsewhere on the review's run still going
 | `x` | Cancel a run that is going or interrupted. Its work is kept | `reviewkit run cancel <run>` |
 | `F` | Finish a delivered run. Open manual checks, issue drafts and a requested post stay as tasks | `reviewkit run finish <run>` |
 | `R` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, or one stopped at its budget checkpoint, which `c` (raise the budget by another budget's worth) or `f` (stop optional work) answers | `reviewkit run drive <run>` |
-| `H` | Prepare to test: get the app running with test data for a delivered review. Pressed again, it stops it | `reviewkit run handoff <run> [--stop]` |
+| `H` | Prepare to test: get the app running with test data for a delivered review. The Hand-off panel follows it, and `H` there stops it | `reviewkit run handoff <run> [--stop]` |
 
 `R` and `H` run outside the TUI, so they go on if you quit. `H` is explained in [Running the app](running-the-app.md#prepare-the-app-to-test-by-hand-h).
+
+**The Hand-off panel.** Once you confirm `H`, a panel takes the screen's body and reads the preparation again each second. While the app is being prepared, it shows the time so far and the last lines of `handoff.log` and `agent.log`. When the app is ready, it shows the Prepared environment: URLs, test logins, and how to reach each check. If the preparation failed, it shows why and the last output. `H` on a run whose app is being prepared, up, or failed opens the panel again. In the panel, `H` stops the app (asks first) or tries again, `c` copies what it shows, `↑/↓` scroll, and `esc` closes it. Closing the panel leaves the preparation running.
 
 ## Settings and terminals
 

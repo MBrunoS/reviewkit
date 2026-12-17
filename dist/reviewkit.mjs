@@ -22167,7 +22167,7 @@ var init_pr_code_consent = __esm({
 });
 
 // scripts/review/log-tail.ts
-import { readFileSync as readFileSync30 } from "node:fs";
+import { closeSync as closeSync3, fstatSync as fstatSync2, openSync as openSync3, readFileSync as readFileSync30, readSync as readSync3 } from "node:fs";
 function logTail(log2, from = 0, max = 400) {
   let text4;
   try {
@@ -23356,7 +23356,7 @@ __export(headless_exports, {
 });
 import { randomUUID as randomUUID7 } from "node:crypto";
 import { spawn as spawn2, spawnSync as spawnSync5 } from "node:child_process";
-import { closeSync as closeSync3, openSync as openSync3, readFileSync as readFileSync34, readSync as readSync3, realpathSync as realpathSync7, rmSync as rmSync8, statSync as statSync7, writeSync } from "node:fs";
+import { closeSync as closeSync4, openSync as openSync4, readFileSync as readFileSync34, readSync as readSync4, realpathSync as realpathSync7, rmSync as rmSync8, statSync as statSync7, writeSync } from "node:fs";
 import { basename as basename6, delimiter as delimiter2, dirname as dirname10, join as join35, resolve as resolve5 } from "node:path";
 import { isatty } from "node:tty";
 import { constants as constants3, tmpdir as tmpdir5 } from "node:os";
@@ -23559,7 +23559,7 @@ async function launcherSignals(work) {
 function launchAgent(db, run3, host, database, signal, stages, log2, { handoff: handoff2 = false } = {}) {
   const began = (/* @__PURE__ */ new Date()).toISOString();
   const { args, env, cwd } = agentLaunch(run3, host, database, stages, { handoff: handoff2 });
-  const out = log2 === void 0 ? 2 : openSync3(log2, "a");
+  const out = log2 === void 0 ? 2 : openSync4(log2, "a");
   const from = log2 === void 0 ? 0 : statSync7(log2).size;
   return new Promise((resolveLaunch) => {
     let spawned = null;
@@ -23573,7 +23573,7 @@ function launchAgent(db, run3, host, database, signal, stages, log2, { handoff: 
       error = cause;
     });
     child.once("close", (code, killedBy) => {
-      if (log2 !== void 0) closeSync3(out);
+      if (log2 !== void 0) closeSync4(out);
       endGroup(child);
       rmSync8(join35(run3.root, run3.workspace, "app.pids"), { force: true });
       if (stages?.includes("execute")) sweepApp(join35(tmpdir5(), `${APP_WORKTREE_PREFIX}${run3.id}`), new Date(began));
@@ -23594,12 +23594,12 @@ function runRevertCheck(run3, { signal, ceilingMs = REVERT_CEILING_MS, command, 
   const [program, args] = command ?? [process.execPath, selfArgs(["revert-check", run3.id])];
   return new Promise((resolveCheck) => {
     if (signal?.aborted) return resolveCheck({ status: "stopped" });
-    const out = openSync3(log2, "w");
+    const out = openSync4(log2, "w");
     let stopped;
     let error;
     const child = spawn2(program, args, { cwd: run3.root, env: env ?? withoutSecrets(process.env), stdio: ["ignore", out, out], detached: process.platform !== "win32" });
     track(child, "check");
-    closeSync3(out);
+    closeSync4(out);
     const stop = (why) => {
       if (stopped) return;
       stopped = why;
@@ -23739,7 +23739,7 @@ function yes(question) {
   for (; ; ) {
     let read2 = 0;
     try {
-      read2 = readSync3(0, buffer, 0, 1, null);
+      read2 = readSync4(0, buffer, 0, 1, null);
     } catch (error) {
       if (error.code !== "EAGAIN") return false;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
@@ -30989,7 +30989,7 @@ __export(prepare_exports, {
   takeLock: () => takeLock
 });
 import { spawnSync as spawnSync11 } from "node:child_process";
-import { closeSync as closeSync4, existsSync as existsSync36, mkdirSync as mkdirSync13, openSync as openSync4, readFileSync as readFileSync43, rmSync as rmSync12, writeFileSync as writeFileSync18 } from "node:fs";
+import { closeSync as closeSync5, existsSync as existsSync36, mkdirSync as mkdirSync13, openSync as openSync5, readFileSync as readFileSync43, rmSync as rmSync12, writeFileSync as writeFileSync18 } from "node:fs";
 import { tmpdir as tmpdir9 } from "node:os";
 import { join as join53 } from "node:path";
 function installerCodeSettings(manager, config) {
@@ -31091,7 +31091,7 @@ function main25({ positionals, values: values2 }) {
         if (values2.install && !result.installed && result.plan.blocked) {
           result.limitations.push(`Dependency installation refused: ${result.plan.blocked}. Inspect that file, then install yourself if you trust it.`);
         } else if (values2.install && !result.installed) {
-          const log2 = openSync4(join53(ws, "prepare-install.log"), "w", 384);
+          const log2 = openSync5(join53(ws, "prepare-install.log"), "w", 384);
           try {
             const installStarted = (/* @__PURE__ */ new Date()).toISOString();
             const installed2 = spawnSync11(result.plan.manager, result.plan.install, { cwd: path2, stdio: ["ignore", log2, log2], timeout: 3e5 });
@@ -31099,7 +31099,7 @@ function main25({ positionals, values: values2 }) {
             timing.spans.push({ name: "prepare/install", startedAt: installStarted, endedAt: (/* @__PURE__ */ new Date()).toISOString(), outcome: result.installed ? null : "failed" });
             if (!result.installed) result.limitations.push(`Dependency installation failed (${installed2.error?.message ?? `exit ${installed2.status}`}); see prepare-install.log.`);
           } finally {
-            closeSync4(log2);
+            closeSync5(log2);
           }
         }
         if (!result.installed && !result.plan.blocked) result.limitations.push("Dependencies are not installed; rerun prepare with --install after selecting worktree preparation.");

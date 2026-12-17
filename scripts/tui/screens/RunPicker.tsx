@@ -170,7 +170,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
       width={width}
       height={height}
       crumb="history"
-      mode={runCommands.asking ? 'CONFIRM' : filtering ? 'FILTER' : 'BROWSE'}
+      mode={runCommands.mode ?? (runCommands.asking ? 'CONFIRM' : filtering ? 'FILTER' : 'BROWSE')}
       keys={HELP.picker}
       hide={hide}
       statusLeft={runCommands.prompt ?? (filtering ? <Text><Text color={ACCENT}>/</Text>{filter}<Text inverse> </Text></Text> : undefined)}
@@ -186,7 +186,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
       ]}
       typing={filtering || runCommands.asking}
     >
-      <Box flexDirection="column" width={body.width} height={body.height}>
+      {runCommands.panel ? runCommands.panel(body.width, body.height) : <Box flexDirection="column" width={body.width} height={body.height}>
         <Pane title={`Reviews · ${targets.length}`} right={filter ? `/${filter}` : summary} width={body.width} height={body.height - detailHeight} focused={active}>
           <Viewport rows={rows} focus={[focusRow, focusRow]} height={listHeight} width={inner} />
         </Pane>
@@ -195,7 +195,7 @@ export function RunPicker({ targets, source, current, width, height, onOpen, onB
             <Viewport rows={timeline} focus={[0, 0]} height={detailHeight - PANE_Y} width={inner} />
           </Pane>
         ) : null}
-      </Box>
+      </Box>}
     </Shell>
   )
 }

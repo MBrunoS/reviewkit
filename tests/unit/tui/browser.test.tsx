@@ -603,7 +603,7 @@ describe('H: prepare to test (the app for a delivered review)', () => {
   const ENVIRONMENT = '## Prepared environment\nApp: http://localhost:4100, login ana@example.test\nM1: http://localhost:4100/tasks/3'
   const qa = (over: Partial<FixtureRun> = {}) => fixtureSource([{ id: '7-1', review: qaReview(), ...over }])
 
-  it('asks first, then starts the preparation, and says it goes on if you quit', async () => {
+  it('asks first, then starts the preparation in a panel that says it goes on if you close it', async () => {
     const { source, handoffs } = qa()
     const app = render(<App source={source} initial={{ pr: 7 }} size={SIZES[0]} />)
     const { press } = drive(app)
@@ -612,8 +612,83 @@ describe('H: prepare to test (the app for a delivered review)', () => {
     expect(await press('n')).toContain('run 7-1 left as it is')
     expect(handoffs).toEqual([])
     await press('H')
-    expect(await press('y')).toContain('preparing the app for run 7-1')
+    const started = await press('y')
+    expect(started).toContain('Hand-off · run 7-1')
+    expect(started).toContain('Starting the preparation of run 7-1')
+    expect(started).toContain('esc close: it goes on')
     expect(handoffs).toEqual([{ id: '7-1' }])
+    app.unmount()
+  })
+
+  it('follows the preparation in the panel: preparing with its output, then ready with how to reach it', async () => {
+    const run: FixtureRun = { id: '7-1', review: qaReview() }
+    const { source } = fixtureSource([run])
+    const copied: string[] = []
+    const app = render(<App source={source} initial={{ pr: 7 }} size={{ columns: 120, rows: 40 }} copy={(text) => { copied.push(text); return { program: 'xclip' } }} />)
+    const { frame, press } = drive(app)
+    await settle()
+    await press('H', 'y')
+    const startedAt = new Date().toISOString()
+    run.handoffStatus = { state: 'preparing', startedAt, log: ['installing dependencies', 'starting the app on port 4100'] }
+    // Any key the panel takes draws it again; the panel also reads it each second.
+    const preparing = await press('k')
+    expect(preparing).toContain('Preparing the app')
+    expect(preparing).toContain('starting the app on port 4100')
+    expect(preparing).toContain('HAND-OFF')
+    run.handoff = 'ready'
+    run.handoffStatus = { state: 'ready', startedAt, endedAt: new Date(Date.parse(startedAt) + 125_000).toISOString(), environment: ENVIRONMENT, log: [] }
+    const ready = await press('k')
+    expect(ready).toContain('The app is ready · prepared in 2m 05s')
+    expect(ready).toContain('App: http://localhost:4100, login ana@example.test')
+    expect(ready).not.toContain('## Prepared environment')
+    expect(ready).toContain('H stop the app')
+    await press('c')
+    expect(copied).toEqual([`${ENVIRONMENT}\n`])
+    // esc closes it; H opens it again on the app that is up.
+    expect(await press(KEY.escape)).not.toContain('Hand-off · run 7-1')
+    expect(await press('H')).toContain('The app is ready')
+    expect(frame()).toContain('Hand-off · run 7-1')
+    app.unmount()
+  })
+
+  it('stops the app from the panel, after asking', async () => {
+    const up = qa({ handoff: 'ready', environment: ENVIRONMENT })
+    const app = render(<App source={up.source} initial={{ pr: 7 }} size={SIZES[0]} />)
+    const { press } = drive(app)
+    await settle()
+    expect(await press('H')).toContain('The app is ready')
+    expect(await press('H')).toContain('Stop the app of run 7-1? y yes')
+    await press('y')
+    expect(up.handoffs).toEqual([{ id: '7-1', options: { stop: true } }])
+    app.unmount()
+  })
+
+  it('says why a preparation failed, with its last output, and H tries again', async () => {
+    const { source, handoffs } = qa({ handoffStatus: { state: 'failed', startedAt: '2026-11-20T10:00:00.000Z', endedAt: '2026-11-20T10:03:00.000Z', reason: 'the session ended without writing a Prepared environment section to checklist.md', log: ['Error: port 4100 is in use'] } })
+    const app = render(<App source={source} initial={{ pr: 7 }} size={{ columns: 120, rows: 40 }} />)
+    const { press } = drive(app)
+    await settle()
+    const failed = await press('H')
+    expect(failed).toContain('The app was not prepared')
+    expect(failed).toContain('without writing a Prepared environment section')
+    expect(failed).toContain('Error: port 4100 is in use')
+    expect(failed).toContain('H try again')
+    expect(await press('H')).toContain('Prepare run 7-1 to test by hand?')
+    await press('y')
+    expect(handoffs).toEqual([{ id: '7-1' }])
+    app.unmount()
+  })
+
+  it('shows a start the launcher refused as a failure, in its own words', async () => {
+    const { source } = qa()
+    source.handoff = async () => { throw new Error('the app was not prepared: ReviewKit runs no PR code in CI') }
+    const app = render(<App source={source} initial={{ pr: 7 }} size={{ columns: 120, rows: 40 }} />)
+    const { press } = drive(app)
+    await settle()
+    await press('H', 'y')
+    const failed = await press('k')
+    expect(failed).toContain('The app was not prepared')
+    expect(failed).toContain('ReviewKit runs no PR code in CI')
     app.unmount()
   })
 
@@ -637,24 +712,16 @@ describe('H: prepare to test (the app for a delivered review)', () => {
     app.unmount()
   })
 
-  it('stops the app when it is up, and says why when it is still being prepared', async () => {
-    const up = qa({ handoff: 'ready' })
-    const app = render(<App source={up.source} initial={{ pr: 7 }} size={SIZES[0]} />)
-    const view = drive(app)
-    await settle()
-    expect(await view.press('H')).toContain('Stop the app of run 7-1? y yes')
-    await view.press('y')
-    expect(up.handoffs).toEqual([{ id: '7-1', options: { stop: true } }])
-    app.unmount()
-
+  it('shows a preparation still going, and starts nothing', async () => {
     const busy = qa({ handoff: 'preparing' })
     const second = render(<App source={busy.source} initial={{ pr: 7 }} size={SIZES[0]} />)
     const again = drive(second)
     await settle()
-    expect(await again.press('H')).toContain("can't prepare it: the app for run 7-1 is being prepared")
+    // H on a preparation still going shows it; H there says it is still going, and starts nothing.
+    expect(await again.press('H')).toContain('Preparing the app')
+    expect(await again.press('H')).toContain('the app for run 7-1 is still being prepared')
     expect(busy.handoffs).toEqual([])
     second.unmount()
-
   })
 
   it('shows what was prepared, first on Hand-off', async () => {

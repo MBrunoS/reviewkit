@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { acknowledgePrCode } from '../../../scripts/review/pr-code-consent'
-import { processesIn } from '../../../scripts/review/app-sweep'
+import { processesLeftIn } from './processes'
 import { getRun } from '../../../scripts/review/run-records'
 import { stageStep } from '../../../scripts/review/run-lifecycle'
 import { useCliRepo, clone, repo, tmp, env, invoke, run, finding, openState, seed, step, taskCommit, git, commit, artifact, mockPr } from './cli-harness'
@@ -300,8 +300,8 @@ test('saves a task', () => {
     expect(JSON.parse(artifact('7-1', 'app-preparation.json'))).toMatchObject({ run: '7-1', path: app, level: 'worktree' })
     expect(existsSync(join(app, '.git'))).toBe(true)
     expect(readFileSync(join(repo, '.review', 'pr-7', 'runs', '1', 'execute.md'), 'utf8')).toContain('Test stage')
-    // The daemon it started in the app worktree, in a session of its own, is gone.
-    expect(processesIn(app)).toEqual([])
+    // The daemon it started in the app worktree, in a session of its own, is gone (once the kill lands: see processesLeftIn).
+    expect(processesLeftIn(app)).toEqual([])
     // Its environment: its own login and the run's pin, no generic secret and no GitHub token.
     const sessions = readFileSync(env.REVIEWKIT_TEST_ENV_LOG!, 'utf8').trim().split('\n').map((line) => JSON.parse(line).present as string[])
     expect(sessions).toHaveLength(4)
