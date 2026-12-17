@@ -42,13 +42,15 @@ function ButtonFace({ keyName, label, primary, roomy }: { keyName?: string | und
 /** The width a Button takes on screen. */
 export const buttonWidth = (label: string, keyName?: string, roomy?: boolean): number => (keyName ? keyName.length + 1 : 0) + label.length + (roomy ? 4 : 2)
 
-/** The widest the whole screen (header, column and hints) grows; a wider terminal gets the rest as margin on both sides. */
+/** The widest and tallest the whole screen (header, column and hints) grows; a bigger terminal gets the rest as margin all round. */
 export const MAX_FRAME = 120
+export const MAX_FRAME_ROWS = 40
 
-/** The frame's width at a terminal width, and the margin to its left that centres it. */
-export function frameOf(terminal: number): { width: number; left: number } {
-  const width = Math.min(terminal, MAX_FRAME)
-  return { width, left: Math.floor((terminal - width) / 2) }
+/** The frame's size at a terminal's, and the margins to its left and top that centre it on both axes. */
+export function frameOf(columns: number, rows: number): { width: number; height: number; left: number; top: number } {
+  const width = Math.min(columns, MAX_FRAME)
+  const height = Math.min(rows, MAX_FRAME_ROWS)
+  return { width, height, left: Math.floor((columns - width) / 2), top: Math.floor((rows - height) / 2) }
 }
 
 /** The header's two tool buttons: named when there is room, bare glyphs when there is not. */

@@ -40232,9 +40232,11 @@ function ButtonFace({ keyName: keyName2, label, primary, roomy }) {
 }
 var buttonWidth = (label, keyName2, roomy) => (keyName2 ? keyName2.length + 1 : 0) + label.length + (roomy ? 4 : 2);
 var MAX_FRAME = 120;
-function frameOf(terminal) {
-  const width = Math.min(terminal, MAX_FRAME);
-  return { width, left: Math.floor((terminal - width) / 2) };
+var MAX_FRAME_ROWS = 40;
+function frameOf(columns, rows) {
+  const width = Math.min(columns, MAX_FRAME);
+  const height = Math.min(rows, MAX_FRAME_ROWS);
+  return { width, height, left: Math.floor((columns - width) / 2), top: Math.floor((rows - height) / 2) };
 }
 var TOOLS = { named: { gear: "\u2699 Settings", help: "? Keys" }, bare: { gear: "\u2699", help: "?" } };
 function fitHints(hints, width) {
@@ -43049,8 +43051,8 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const [usageHints, setUsageHints] = (0, import_react46.useState)([]);
   const terminal = use_window_size_default();
   const screenWidth = size?.columns ?? terminal.columns ?? 80;
-  const { width, left: margin } = frameOf(screenWidth);
-  const height = size?.rows ?? terminal.rows ?? 24;
+  const screenHeight = size?.rows ?? terminal.rows ?? 24;
+  const { width, height, left: margin, top } = frameOf(screenWidth, screenHeight);
   const [screen, setScreen] = (0, import_react46.useState)({ name: "inbox" });
   const screenRef = (0, import_react46.useRef)(screen);
   screenRef.current = screen;
@@ -43811,7 +43813,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     ...review && review.runs.length > 1 ? [{ keyName: "o", label: `Runs ${review.runs.length}` }] : [],
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { width: screenWidth, paddingLeft: margin, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { width: screenWidth, height: screenHeight, paddingLeft: margin, paddingTop: top, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { bold: true, children: "Open in: " }),
     AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(" \xB7 "),
     /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: " \xB7 other key cancels" })

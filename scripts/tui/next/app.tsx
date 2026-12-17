@@ -110,9 +110,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [usageHints, setUsageHints] = useState<string[]>([])
   const terminal = useWindowSize()
   const screenWidth = size?.columns ?? terminal.columns ?? 80
-  // On a wide terminal the whole screen (header, column, hints) is one centred block, not pinned to both edges.
-  const { width, left: margin } = frameOf(screenWidth)
-  const height = size?.rows ?? terminal.rows ?? 24
+  // On a big terminal the whole screen (header, column, hints) is one block centred on both axes, not pinned to the edges.
+  const screenHeight = size?.rows ?? terminal.rows ?? 24
+  const { width, height, left: margin, top } = frameOf(screenWidth, screenHeight)
   const [screen, setScreen] = useState<Screen>({ name: 'inbox' })
   const screenRef = useRef(screen)
   screenRef.current = screen
@@ -804,7 +804,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   ] : []
   return (
     <MouseContext value={mouse}>
-    <Box width={screenWidth} paddingLeft={margin}>
+    <Box width={screenWidth} height={screenHeight} paddingLeft={margin} paddingTop={top}>
     <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
       {body}
     </Frame>

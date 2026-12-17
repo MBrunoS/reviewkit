@@ -262,10 +262,23 @@ describe('a wide terminal and the New review button', () => {
     const { app, frame } = open({ columns: 240, rows: 30 })
     await settle()
     const lines = frame().split('\n')
+    expect(lines.findIndex((line) => line.includes('◆ reviewkit'))).toBe(0)
     const start = (text: string) => lines.find((line) => line.includes(text))!.indexOf(text)
     expect(start('◆ reviewkit')).toBe(60 + 1)
     expect(lines.find((line) => line.includes('New review'))!.trimEnd().length).toBeLessThanOrEqual(60 + 120)
     expect(lines.find((line) => line.includes('quit'))!.trimEnd().length).toBeLessThanOrEqual(60 + 120)
+    app.unmount()
+  })
+
+  it('centres it from the top too: a tall terminal gets margin above and below, and clicks still land', async () => {
+    const { app, frame, clickOn } = open({ columns: 160, rows: 60 })
+    await settle()
+    const lines = frame().split('\n')
+    expect(lines.findIndex((line) => line.includes('◆ reviewkit'))).toBe(10)
+    expect(lines.findIndex((line) => line.includes('quit'))).toBe(10 + 39)
+    await clickOn('n New review')
+    await settle()
+    expect(frame()).not.toContain('n New review')
     app.unmount()
   })
 
