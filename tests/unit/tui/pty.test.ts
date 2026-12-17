@@ -31,7 +31,7 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'reviewkit-pty-'))
   root = makeRepo(join(dir, 'repo'))
   // A clean environment: no colour overrides inherited from the test runner.
-  env = { PATH: process.env.PATH, HOME: dir, TERM: 'xterm-256color', REVIEWKIT_STATE_DB: join(dir, 'state.db'), REVIEWKIT_CONFIG_DIR: join(dir, 'config'), TMPDIR: dir }
+  env = { PATH: process.env.PATH, HOME: dir, TERM: 'xterm-256color', REVIEWKIT_STATE_DB: join(dir, 'state.db'), REVIEWKIT_CONFIG_DIR: join(dir, 'config'), TMPDIR: dir, REVIEWKIT_TUI: 'classic' }
   seedRun(env.REVIEWKIT_STATE_DB!, root, withoutSummary(codeReview()))
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
@@ -317,4 +317,32 @@ describe.skipIf(Boolean(unavailable))('the TUI in a pseudo-terminal', () => {
     expect(prCodeAcknowledged(root, env)).toBe(false)
   })
 
+})
+
+describe.skipIf(Boolean(unavailable))('the walkthrough TUI (the default) in a pseudo-terminal', () => {
+  const NEXT = { REVIEWKIT_TUI: '' }
+  const MOUSE_ON = '\u001B[?1000h\u001B[?1006h'
+  const MOUSE_OFF = '\u001B[?1006l\u001B[?1000l'
+
+  it('opens on the inbox, takes a click and the wheel without typing them, turns the mouse on and off, and leaves the terminal clean', () => {
+    const result = drive(['ui'], [
+      { wait: 'needs you' }, { sleep: 0.2 },
+      { send: '\u001B[<0;30;10M' }, { sleep: 0.1 }, { send: '\u001B[<65;5;5M' }, { sleep: 0.1 },
+      { send: '\r' }, { wait: 'Understand' }, { sleep: 0.2 }, { send: 'q' },
+    ], NEXT)
+    leftCleanly(result)
+    expect(result.output).toContain(MOUSE_ON)
+    expect(result.output.lastIndexOf(MOUSE_OFF)).toBeGreaterThan(result.output.lastIndexOf(MOUSE_ON))
+  })
+
+  it('REVIEWKIT_MOUSE=0 leaves the mouse to the terminal', () => {
+    const result = drive(['ui'], [{ wait: 'needs you' }, { sleep: 0.2 }, { send: 'q' }], { ...NEXT, REVIEWKIT_MOUSE: '0' })
+    leftCleanly(result)
+    expect(result.output).not.toContain(MOUSE_ON)
+  })
+
+  it('opens a PR named on the command line on its review', () => {
+    const result = drive(['ui', '7'], [{ wait: 'Understand' }, { sleep: 0.2 }, { send: 'q' }], NEXT)
+    leftCleanly(result)
+  })
 })

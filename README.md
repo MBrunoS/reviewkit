@@ -34,14 +34,14 @@ Install once. In each repository, `reviewkit init` sets it up once, and `reviewk
 
 `reviewkit init` starts your Claude Code or Codex to draft `.reviewkit/` notes (your conventions, risk paths, how to run the app), and shows them to you before anything is written. Reviews work without it, but with it they know your repository. Commit the notes so your team shares them.
 
-`reviewkit` opens the terminal UI: press `n` to start a review, follow it, read the report and finish it with `F`. Press `a` on a review to hand it to your agent and talk it through. `reviewkit update` updates; `reviewkit doctor` checks your setup. See [Getting started](docs/getting-started.md).
+`reviewkit` opens the terminal UI: press `n` to start a review, follow it and read the report. Press `a` on a review to hand it to your agent and talk it through. `reviewkit update` updates; `reviewkit doctor` checks your setup. See [Getting started](docs/getting-started.md).
 
 ## What a review gives you
 
 - **A verdict line**: nothing blocks, some asks before approving, or recommend requesting changes.
 - **A reading guide**: every changed file under *Read closely*, *Skim* or *Safe to skip*, with the evidence.
 - **Findings**, each ready to paste as a PR comment: **Blocker** (proven wrong or unsafe: request changes), **Should fix** (not proven right: ask before approving), **Test improvement** (the author's call) and **Follow-up** (file it separately).
-- **A manual testing checklist** for what only a person can check. `H` in the TUI gets the app running with test data for it.
+- **A manual testing checklist** for what only a person can check. `h` on the Test step in the TUI gets the app running with test data for it.
 
 See [The report](docs/the-report.md).
 

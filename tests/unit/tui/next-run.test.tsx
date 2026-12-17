@@ -44,7 +44,7 @@ const PREVIEW = (label = 'PR #21'): StartPreview => ({
   route: { level: 'standard', reason: 'a medium change', risk: false }, estimates: [],
 })
 
-interface Opened { app: ReturnType<typeof render>; frame: () => string; press: (...keys: string[]) => Promise<string>; source: ReviewSource; calls: { start: string[][]; drive: { id: string; options?: unknown }[]; acted: { id: string; command: string }[]; handoffs: { id: string; options?: unknown }[]; allowed: number; notified: string[] }; state: { run: RunSummary; progress: RunProgress } }
+interface Opened { app: ReturnType<typeof render>; frame: () => string; press: (...keys: string[]) => Promise<string>; source: ReviewSource; calls: { start: string[][]; drive: { id: string; options?: unknown }[]; acted: { id: string; command: string }[]; handoffs: { id: string; options?: unknown }[]; allowed: number; notified: string[]; copied: string[] }; state: { run: RunSummary; progress: RunProgress } }
 
 function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review: codeReview(), state: 'active' }], run = going(), done = 2, progressOver, drive, initial, noActive }: {
   starter?: Starter | null
@@ -59,7 +59,7 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   noActive?: boolean
 } = {}): Opened {
   const fixture = fixtureSource(runs)
-  const calls: Opened['calls'] = { start: [], drive: [], acted: [], handoffs: [], allowed: 0, notified: [] }
+  const calls: Opened['calls'] = { start: [], drive: [], acted: [], handoffs: [], allowed: 0, notified: [], copied: [] }
   const state = { run: { ...run, ...(drive ? { drive } : {}) }, progress: undefined as unknown as RunProgress }
   state.progress = progressOf(state.run, done, progressOver)
   const source = fixture.source
@@ -75,6 +75,7 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   if (question) source.prCodeQuestion = typeof question === 'function' ? question : () => question
   source.allowPrCode = () => { calls.allowed++ }
   if (load) source.planLoad = () => load
+  source.agentPrompt = (id) => `Prompt for run ${id}`
   const given: Starter | undefined = starter === null ? undefined : starter ?? {
     runsApp: () => false,
     preview: async (input) => (input.target ? PREVIEW() : FOUND),
@@ -82,7 +83,7 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
     hosts: () => ['claude'],
     start: async (argv) => { calls.start.push(argv); return { run: '9-1', lines: [] } },
   }
-  const tree = <NextApp source={source} repo="my-app · main" size={size} queue={memoryQueue()} pollMs={20} {...(initial ? { initial } : {})} notify={(text) => { calls.notified.push(text) }} {...(given ? { starter: given } : {})} />
+  const tree = <NextApp source={source} repo="my-app · main" size={size} queue={memoryQueue()} pollMs={20} copy={(text) => { calls.copied.push(text); return { program: 'xclip' } }} {...(initial ? { initial } : {})} notify={(text) => { calls.notified.push(text) }} {...(given ? { starter: given } : {})} />
   const app = render(tree)
   Object.defineProperty(Object.getPrototypeOf(app.stdout), 'columns', { get: () => size.columns, configurable: true })
   app.rerender(tree)
@@ -508,6 +509,17 @@ describe('the new TUI: prepare to test (h on Test)', () => {
     expect(frame()).toMatch(/Check 2 of/)
     await press(KEY.left)
     expect(frame()).toMatch(/Check 1 of/)
+    app.unmount()
+  })
+})
+
+describe('the new TUI: handing a review to your agent (a)', () => {
+  it('copies the prompt for the run the review shows', async () => {
+    const { app, frame, press, calls } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }], initial: 7, noActive: true })
+    await settle()
+    await press('a')
+    expect(calls.copied).toEqual(['Prompt for run 7-1'])
+    expect(frame()).toContain('Copied. Paste it into Claude or Codex.')
     app.unmount()
   })
 })

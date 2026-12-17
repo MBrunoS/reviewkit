@@ -51,7 +51,7 @@ reviewkit run drive <run>       # run it with your own Claude Code or Codex
 
 A review takes a few minutes and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md` (`.review/` is in `.git/info/exclude`). It **runs the PR's code**: the revert check installs dependencies and runs the changed tests, and Standard and QA start the app. The first review in a repository asks once ([Safety](running-the-app.md#safety)).
 
-Then read it in the TUI, finish it with `F` (or `reviewkit run finish <run>`), and act on it: `reviewkit post <run>` shows the report as a PR comment and posts only on your yes. See [the report](the-report.md). `reviewkit run cancel <run>` abandons an unfinished run.
+Then read it in the TUI (a run that delivers its report is finished for you; `f` on its running screen, or `reviewkit run finish <run>`, finishes one that isn't), and act on it: `reviewkit post <run>` shows the report as a PR comment and posts only on your yes. See [the report](the-report.md). `reviewkit run cancel <run>` abandons an unfinished run.
 
 **Reviewing again** after new commits covers only those commits and rechecks open findings; `--full` reviews everything. With no new commits nothing starts.
 
@@ -69,7 +69,7 @@ Intent comes from the commit messages, or for uncommitted work from `--intent` (
 
 ## Talk it through with your agent
 
-Press `a` in the TUI (or run `reviewkit guide run <run>`) to copy a prompt that hands a finished review to Claude Code or Codex; `A` opens the agent with it. The agent discusses the review and, **only when you ask**, runs `reviewkit post`, `issue`, `finding file|dismiss|reopen` or `manual` for you. It never starts reviews, never edits `.review/`, and posts only the text ReviewKit shows you, with the token it printed. `reviewkit guide agent` prints its rules. In a cloud session without `reviewkit`, `reviewkit guide run <run> --with-report` puts the report in the prompt.
+Press `a` in the TUI (or run `reviewkit guide run <run>`) to copy a prompt that hands a finished review to Claude Code or Codex (the classic TUI's `A` opens the agent with it). The agent discusses the review and, **only when you ask**, runs `reviewkit post`, `issue`, `finding file|dismiss|reopen` or `manual` for you. It never starts reviews, never edits `.review/`, and posts only the text ReviewKit shows you, with the token it printed. `reviewkit guide agent` prints its rules. In a cloud session without `reviewkit`, `reviewkit guide run <run> --with-report` puts the report in the prompt.
 
 ## Setup is recommended, not required
 
@@ -77,7 +77,7 @@ Any GitHub repository works with no setup, but a review then doesn't know your c
 
 ## Update and uninstall
 
-`reviewkit doctor` and the TUI's Home say when a release is out. `reviewkit update` moves `~/.reviewkit` to it, keeping your settings, and refusing while a review runs (`--check` only looks). To pin a release, set `REVIEWKIT_REF=v0.3.0` before the install line.
+`reviewkit doctor` (and the classic TUI's Home) say when a release is out. `reviewkit update` moves `~/.reviewkit` to it, keeping your settings, and refusing while a review runs (`--check` only looks). To pin a release, set `REVIEWKIT_REF=v0.3.0` before the install line.
 
 ```bash
 ~/.reviewkit/install.sh --uninstall && rm -rf ~/.reviewkit

@@ -1,5 +1,5 @@
 /**
- * The new TUI (REVIEWKIT_TUI=next): the walkthrough design. Two places: the
+ * The TUI (REVIEWKIT_TUI=classic starts the previous one): the walkthrough design. Two places: the
  * inbox, and a review with its steps. This is stage 1 of the redesign, so it
  * has the frame, the inbox, the stepper, the `/` finding picker and a
  * read-only Findings step; the rest of the steps arrive in the next stages.
@@ -51,6 +51,7 @@ const HELP = [
   ['', 'c copy · e open in the editor · b keep the list open beside the card · ↑/↓ scroll'],
   ['Read', '←/→ previous or next file · space marks it read · e opens it in the editor'],
   ['Test', '←/→ previous or next check · y pass · x fail · s skip (each asks for a note)'],
+  ['Review', 'a copies the prompt that hands this review to your agent (Claude Code or Codex)'],
   ['Test', 'h prepares the app to test by hand (asks first); a panel shows how to reach it'],
   ['Send', 'the queue of comments and issues: x removes one · r queues the whole review · enter shows each exact text and asks y or n'],
   ['', 'Nothing is posted or filed before you press y on its exact text.'],
@@ -60,7 +61,7 @@ const HELP = [
   ['', ''],
   ['Mouse', 'click a button, step, hint, card or row: same as its key · wheel scrolls'],
   ['', 'Shift+drag selects text · REVIEWKIT_MOUSE=0 turns it off · tmux: set -g mouse on'],
-  ['', 'Unset REVIEWKIT_TUI to go back to the current TUI.'],
+  ['', 'REVIEWKIT_TUI=classic starts the previous TUI (history, settings and usage are there for now).'],
 ] as const
 
 export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse }: {
@@ -292,6 +293,14 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         .catch((error: unknown) => say(`refused: ${(error as Error).message}`, 'bad'))
         .finally(() => setBusy(false))
     },
+    agent: () => {
+      const run = opened?.latest?.run
+      if (!run || !source.agentPrompt) return say(source.agentPrompt ? 'No finished run to hand to your agent yet.' : 'There is no installation to point an agent at.', 'warn')
+      let prompt: string
+      try { prompt = source.agentPrompt(run.id) } catch (error) { return say(`refused: ${(error as Error).message}`, 'bad') }
+      const result = (copy ?? copyText)(prompt, `reviewkit-${run.id}-prompt.txt`)
+      say(result.program ? 'Copied. Paste it into Claude or Codex.' : `Copied via OSC 52. Paste it into Claude or Codex · also in ${result.file}`, 'good')
+    },
     handoff: () => {
       if (!commandRun) return say('There is no finished run here to prepare an app for.', 'warn')
       commands.handle('H', {} as Key)
@@ -474,7 +483,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       const column = columnOf(width)
       return (
         <Box flexDirection="column" paddingLeft={column.left} width={width}>
-          <Text bold>Keys in this preview of the new TUI</Text>
+          <Text bold>Keys</Text>
           <Text> </Text>
           {HELP.map(([label, text], i) => <Text key={i}><Text color={C.accent} bold>{label.padEnd(14)}</Text><Text color={label ? undefined : MUTED}>{text}</Text></Text>)}
         </Box>

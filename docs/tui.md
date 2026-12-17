@@ -1,71 +1,66 @@
 # The Terminal UI
 
-The TUI starts, follows and reads reviews without composing `run start` flags, polling `reviewkit status` or scrolling `report.md`.
+The TUI starts, follows and reads reviews without composing `run start` flags, polling `reviewkit status` or scrolling `report.md`. It is a walkthrough: an inbox of reviews, and for each review five steps you can go to in any order, none required.
 
 ```sh
-reviewkit ui       # Home (plain `reviewkit` in a terminal opens it too)
-reviewkit ui 42    # PR 42's review: the stages of a run still going, else its findings
-reviewkit ui 42-3  # with run 42-3 selected
+reviewkit ui       # the inbox (plain `reviewkit` in a terminal opens it too)
+reviewkit ui 42    # PR 42's review
+reviewkit ui 42-3  # the review that run 42-3 belongs to
 ```
 
 Without a terminal, outside a repository, with `TERM=dumb` or with `CI` set, plain `reviewkit` prints the help instead.
 
-## Screens and keys
+## The inbox
 
-| Screen | What it is | Opens with |
-|---|---|---|
-| Home | Five entries: start a review, follow the running one, open the latest report, history, settings. Says when a newer release is out | `reviewkit ui` |
-| History | One row per target (all runs of a PR are one review), those still going first, with its findings now (`3 open · 1 dismissed · 2 resolved`) | `r` |
-| Usage | Read-only tabs of the numbers `reviewkit status --verbose` prints: tokens, runs, findings, yield, rules, stages, Lite ([Measuring](measuring.md)) | `u` |
-| Start a review | The start wizard | `ctrl-n`, or `n` in Home and History |
-| Review | One target: its tabs (below) | `enter` on a review |
-| Settings and doctor | Edit settings (`ctrl-s` saves, `u` undoes), see what's in force, run the doctor | `s` |
-
-| Key | Does |
-|---|---|
-| `↑`/`↓`, `j`/`k` | Move or scroll |
-| `←`/`→`, `h`/`l`, `1`–`9`, `[`/`]` | Switch tabs |
-| `enter`, `esc`, `tab` | Open or choose; undo the nearest thing; move between a list and its details |
-| `/` | Filter a list |
-| `c` / `C` | Copy the selected thing / the whole tab (saved to a temp file if there's no clipboard program) |
-| `ctrl-p` or `:` | Command palette: every action here, with the reason when one can't run |
-| `?` | The keys that work on this screen |
-| `q` or Ctrl-C | Quit. A running review goes on |
-
-## Starting a review
-
-The wizard asks the questions of [Getting started](getting-started.md#review-a-pr), one step each: what (PR, commits, uncommitted work), which one, purpose (code review or QA; QA only at Standard), level (Automatic with routing's pick and why, or Lite, Standard, Deep, each with its token estimate), and a confirm step with the command (**Advanced** adds excludes, `--full`, `--join` or `--replace`). `enter` chooses, `esc` goes back, `v` shows the command, `c` copies it. The preview writes nothing.
-
-**Start the review** runs `reviewkit run start`, then `reviewkit run drive <run>` outside the TUI, so quitting doesn't stop it (logs: `drive.log` and `agent.log` in the run's workspace). On a plan, when ReviewKit already runs as many reviews on that host as `planReviews` allows (3 by default), Start lists them and asks first. The first review in a repository asks once before PR code runs ([Safety](running-the-app.md#safety)).
+One card per review: the verdict, what is left of it, and one button, the next step (**Decide 5 findings →**, **Record 2 checks →**, **Watch →** for a run going). Reviews that need you come first, then those running; finished ones are a line each. `n` starts a review. `/` (or the card's second button) browses its findings without starting the path.
 
 ## A review
 
-The tabs:
+A stepper at the top: **Understand · Read · Findings · Test · Send**. Test appears when there is something to test. `tab`, `shift-tab` or `1`–`5` go to a step; `w` goes to Send from anywhere; `/` finds a finding from anywhere (type to filter, `enter` opens it); `esc` returns to the inbox.
 
-- **Summary:** what the change does and how it's built, with **Where** for the selected change (`e` opens it in `$EDITOR`). The first tab.
-- **Findings:** every finding of its finished code reviews, merged across runs: Blockers, Should fix, Also noted, then **Resolved**. The pane shows What, Why, Where, Fix, then Evidence ([The report](the-report.md#finding-categories)).
-- **Reading guide**, and **Hand-off** (QA) or **Manual checks** (`m` records a check's result).
-- **Runs:** the timeline, newest first. **Stages:** the selected run's stages, live: state and time, the [revert check](revert-check.md), tokens against the budget, and a budget checkpoint when one is due.
+| Step | What it shows | Keys |
+|---|---|---|
+| Understand | The verdict, **where to spend your attention** (the top three open findings), and what the change does | `enter` continues |
+| Read | The reading guide, one file at a time: how much changed, why, evidence | `←`/`→`, `space` marks it read, `e` opens it in `$EDITOR` |
+| Findings | One finding in full (What, Why, Where, Fix, Evidence), walked Blockers first, then Should fix, then Also noted ([The report](the-report.md#finding-categories)) | `←`/`→`, `d` dismiss (with the reason its kind needs), `u` undo, `f` queue its issue, `p` queue a PR comment, `c` copy, `e` editor, `b` keep the list open beside the card (wide terminals) |
+| Test | Manual checks one at a time (start, steps, expected, how to break it) | `y` pass, `x` fail, `s` skip, each asks for a note (required for fail); `h` gets the app running with test data |
+| Send | What you queued, the whole review as one comment (`r`), and a summary | `enter` shows each exact text; `y` sends it, `n` skips it, `esc` stops |
 
-A review with a run going opens on Stages. When a run you watched finishes, the review opens its report, the terminal rings its bell, and it sends a desktop notification where it can (OSC 9 for iTerm2, Ghostty, WezTerm, kitty; OSC 777 for foot; inside tmux, `set -g allow-passthrough on`).
+`a` on a review copies the prompt that hands it to your agent (Claude Code or Codex); see [Getting started](getting-started.md#talk-it-through-with-your-agent). `?` lists the keys of the screen you are on. `q` or Ctrl-C quits; a running review goes on.
 
-**Acting on findings** (the same code as the CLI): `d` dismisses (with the reason its kind needs), `f` files the issue draft, `p` posts the finding, `P` the whole review, `U` reopens; "Mark as filed elsewhere" is in the palette. Posting and filing show exactly what would be sent first, and only `y` sends it. `a` copies the prompt that hands the review to your agent; `A` opens `claude` or `codex` with it.
+**Nothing is posted or filed before you say so.** `p` and `f` only queue; the queue is kept (in ReviewKit's config folder, so agent sessions can't write it) and survives quitting. At Send, every item is checked against the review as it is now (one a newer run resolved, you dismissed, or someone filed is listed with why and not sent), its exact text is shown, and only `y` on that text sends it. Dismissing is recorded at once, as `reviewkit finding dismiss` does.
 
-## Run commands
+## Starting a review
 
-On Runs these act on the selected run; elsewhere on the review's run still going. Each asks first; only `y` confirms.
+`n` opens a popup. Type a PR number, a range (`a..b`) or a commit, or choose from what `run start` would pick, the open PRs, the whole branch, uncommitted or staged work. Then **Kind** (code review or QA, `←`/`→`) and **Depth** (`l`: Automatic with routing's pick and why, or Lite, Standard, Deep, each with its token estimate), and `enter` starts. The preview writes nothing.
+
+It runs `reviewkit run start`, then `reviewkit run drive <run>` outside the TUI, so quitting doesn't stop it. On a plan, when ReviewKit already runs as many reviews on that host as `planReviews` allows (3 by default), it lists them and asks first. The first review in a repository asks once before PR code runs ([Safety](running-the-app.md#safety)).
+
+## A run going
+
+A running card (or one waiting for you, or interrupted) opens the running screen: where the run is, tokens, the [revert check](revert-check.md), a budget checkpoint when one is due, and the stages. When a run you watched finishes, its review opens, the terminal rings its bell, and it sends a desktop notification where it can (OSC 9 for iTerm2, Ghostty, WezTerm, kitty; OSC 777 for foot; inside tmux, `set -g allow-passthrough on`). `enter` or `o` opens the report.
+
+Each command asks first; only `y` confirms.
 
 | Key | Does | Same as |
 |---|---|---|
 | `x` | Cancel a run that is going or interrupted. Its work is kept | `reviewkit run cancel <run>` |
-| `F` | Finish a delivered run. Open manual checks, issue drafts and a requested post stay as tasks | `reviewkit run finish <run>` |
-| `R` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, or one stopped at its budget checkpoint, which `c` (raise the budget by another budget's worth) or `f` (stop optional work) answers | `reviewkit run drive <run>` |
-| `H` | Prepare to test: get the app running with test data for a delivered review. The Hand-off panel follows it, and `H` there stops it | `reviewkit run handoff <run> [--stop]` |
+| `f` | Finish a delivered run that needs nothing more from you | `reviewkit run finish <run>` |
+| `r` | Run it with your own Claude Code or Codex: a run never started, an interrupted one, or one stopped at its budget checkpoint, which `c` (raise the budget by another budget's worth) or `f` (stop optional work) answers | `reviewkit run drive <run>` |
+| `h` | Prepare to test: get the app running with test data. Also on the Test step | `reviewkit run handoff <run> [--stop]` |
 
-`R` and `H` run outside the TUI, so they go on if you quit. `H` is explained in [Running the app](running-the-app.md#prepare-the-app-to-test-by-hand-h).
+`r` and `h` run outside the TUI, so they go on if you quit. `h` is explained in [Running the app](running-the-app.md#prepare-the-app-to-test-by-hand-h). A panel takes the screen while the app is prepared, then shows how to reach it (URLs, test logins, each check), or why it failed; in it `h` stops the app (asks first) or tries again, `c` copies, `↑/↓` scroll and `esc` closes it. Closing the panel leaves the preparation running.
 
-**The Hand-off panel.** Once you confirm `H`, a panel takes the screen's body and reads the preparation again each second. While the app is being prepared, it shows the time so far and the last lines of `handoff.log` and `agent.log`. When the app is ready, it shows the Prepared environment: URLs, test logins, and how to reach each check. If the preparation failed, it shows why and the last output. `H` on a run whose app is being prepared, up, or failed opens the panel again. In the panel, `H` stops the app (asks first) or tries again, `c` copies what it shows, `↑/↓` scroll, and `esc` closes it. Closing the panel leaves the preparation running.
+## The mouse
 
-## Settings and terminals
+Click a button, a step, a hint at the bottom, a card or a list row: it does what its key does (it writes the key into the TUI's input, so every question and guard is the same). The wheel scrolls and moves. While a note is typed or a question is open, a click does nothing but `⏎` and `esc`.
 
-`s` has tabs for **Stages**, **Budget**, **Models** and **General**, **In force** (what `reviewkit settings` prints: what a review here will run, and why not) and **Doctor** ([Configuration](configuration.md)). The TUI uses the alternate screen and its own dark theme with 24-bit colour, else the terminal's 16 colours (`REVIEWKIT_TUI_COLOR=16|truecolor`, `NO_COLOR`). It needs at least 40×10. Text from reviews, git and gh is stripped of escape sequences.
+With the mouse on, the terminal hands clicks to ReviewKit, so select text with Shift held (Option in some terminals). `REVIEWKIT_MOUSE=0` leaves the mouse to the terminal; inside tmux the clicks arrive only with `set -g mouse on`.
+
+## The classic TUI
+
+`REVIEWKIT_TUI=classic reviewkit ui` starts the previous TUI. It still has what the walkthrough does not: Home's note that a release is out, history of every run, Usage, Settings and doctor, the start wizard's **Advanced** step, `A` (open `claude` or `codex` with the review), `P`/`U`, and "Mark as filed elsewhere". The CLI covers the same ground: `reviewkit status`, `reviewkit settings`, `reviewkit doctor`, `reviewkit update`.
+
+## Terminals
+
+The TUI uses the alternate screen and its own dark purple theme with 24-bit colour, else the terminal's 16 colours (`REVIEWKIT_TUI_COLOR=16|truecolor`, `NO_COLOR`). It needs at least 40×10. Text from reviews, git and gh is stripped of escape sequences.

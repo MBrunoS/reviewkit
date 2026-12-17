@@ -15,7 +15,7 @@ Other stages describe what the diff does from the code alone and check the PR's 
 
 `reviewkit run start` sets a review up and `reviewkit run drive` runs it with your own Claude Code or Codex (the TUI does both). That writes a **draft** `report.md` and `review.json`, running the PR's code on the way once you allow it ([Safety](running-the-app.md#safety)). After the report, ReviewKit records the hand-off done itself: the manual checks are your checklist.
 
-**Finishing** (`F`, or `reviewkit run finish <run>`) writes the final report and records finding statuses and usage. A draft left alone for `retention.unfinishedDays` is finished by the next start or `reviewkit cleanup`. Manual checks, issue drafts and posting stay available afterwards. A run keeps its files in `.review/pr-<N>/runs/<seq>/`.
+**Finishing** (`f` on a run's screen, or `reviewkit run finish <run>`) writes the final report and records finding statuses and usage. A draft left alone for `retention.unfinishedDays` is finished by the next start or `reviewkit cleanup`. Manual checks, issue drafts and posting stay available afterwards. A run keeps its files in `.review/pr-<N>/runs/<seq>/`.
 
 ## Review depth
 

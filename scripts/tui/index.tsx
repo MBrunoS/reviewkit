@@ -61,8 +61,8 @@ export async function main({ positionals }: Args): Promise<void> {
       process.stdout.write(screenColors.set)
       process.once('exit', restore)
     }
-    // REVIEWKIT_TUI=next: the walkthrough redesign, being built in stages beside the current TUI.
-    const next = process.env.REVIEWKIT_TUI === 'next'
+    // The walkthrough TUI (next/) is the default. REVIEWKIT_TUI=classic starts the previous one, which still has Home's update notice, history, settings and usage.
+    const next = process.env.REVIEWKIT_TUI !== 'classic'
     // The mouse (next/mouse.tsx): the terminal reports clicks and the wheel, and a filter between it and Ink reads them. REVIEWKIT_MOUSE=0 leaves the mouse to the terminal.
     let mouse: MouseHub | undefined
     let filter: InputFilter | undefined

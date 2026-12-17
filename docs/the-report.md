@@ -42,7 +42,7 @@ Wherever a finding is shown, copied or posted (the TUI, `c`/`C`, `reviewkit post
 
 ## After the review
 
-- **Finish** it (`F`): the final report records finding statuses and usage. The workspace is trimmed to `report.md`, `review.json` and unfiled drafts.
+- **Finish** it (`f`): the final report records finding statuses and usage. The workspace is trimmed to `report.md`, `review.json` and unfiled drafts.
 - **Issue drafts** for Follow-ups: `reviewkit issue <run> <draft>` shows one and files it only on your yes.
 - **Manual checks:** `m` in the TUI, or `reviewkit manual <run> <check> --result pass|fail|skip [--note <text>]` (a fail needs a note). A fail is a result, not a finding: the verdict counts it and the next incremental review carries it forward.
 - **Cost** is the report's last line, never posted, such as `Usage: 1.1× your usual Deep review here (~5.86M tokens read) · heaviest: explain 38%, audit 27%`. `reviewkit status <run> --verbose` shows tokens per stage ([Measuring](measuring.md)).

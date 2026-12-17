@@ -45895,6 +45895,7 @@ function Review({ target, findings, step, positions, visited, status, width, hei
     if (input === "q") return exit();
     if (input === "?") return onHelp();
     if (input === "w") return go("Send");
+    if (input === "a") return actions.agent();
     if (input === "/") return findings.length ? onPicker() : onNote("This review has no findings.");
     if (key.tab) return go(stepBy(steps2, step, key.shift ? -1 : 1));
     if (/^[1-9]$/.test(input) && steps2[Number(input) - 1]) return go(steps2[Number(input) - 1].name);
@@ -46205,6 +46206,7 @@ var HELP2 = [
   ["", "c copy \xB7 e open in the editor \xB7 b keep the list open beside the card \xB7 \u2191/\u2193 scroll"],
   ["Read", "\u2190/\u2192 previous or next file \xB7 space marks it read \xB7 e opens it in the editor"],
   ["Test", "\u2190/\u2192 previous or next check \xB7 y pass \xB7 x fail \xB7 s skip (each asks for a note)"],
+  ["Review", "a copies the prompt that hands this review to your agent (Claude Code or Codex)"],
   ["Test", "h prepares the app to test by hand (asks first); a panel shows how to reach it"],
   ["Send", "the queue of comments and issues: x removes one \xB7 r queues the whole review \xB7 enter shows each exact text and asks y or n"],
   ["", "Nothing is posted or filed before you press y on its exact text."],
@@ -46214,7 +46216,7 @@ var HELP2 = [
   ["", ""],
   ["Mouse", "click a button, step, hint, card or row: same as its key \xB7 wheel scrolls"],
   ["", "Shift+drag selects text \xB7 REVIEWKIT_MOUSE=0 turns it off \xB7 tmux: set -g mouse on"],
-  ["", "Unset REVIEWKIT_TUI to go back to the current TUI."]
+  ["", "REVIEWKIT_TUI=classic starts the previous TUI (history, settings and usage are there for now)."]
 ];
 function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse }) {
   const source = (0, import_react54.useMemo)(() => safeSource(given), [given]);
@@ -46441,6 +46443,18 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         if (later >= 0) setScreen((now3) => now3.name === "review" && now3.pr === pr ? { ...now3, positions: { ...now3.positions, Test: later } } : now3);
       }).catch((error) => say(`refused: ${error.message}`, "bad")).finally(() => setBusy(false));
     },
+    agent: () => {
+      const run3 = opened?.latest?.run;
+      if (!run3 || !source.agentPrompt) return say(source.agentPrompt ? "No finished run to hand to your agent yet." : "There is no installation to point an agent at.", "warn");
+      let prompt;
+      try {
+        prompt = source.agentPrompt(run3.id);
+      } catch (error) {
+        return say(`refused: ${error.message}`, "bad");
+      }
+      const result = (copy ?? copyText)(prompt, `reviewkit-${run3.id}-prompt.txt`);
+      say(result.program ? "Copied. Paste it into Claude or Codex." : `Copied via OSC 52. Paste it into Claude or Codex \xB7 also in ${result.file}`, "good");
+    },
     handoff: () => {
       if (!commandRun) return say("There is no finished run here to prepare an app for.", "warn");
       commands2.handle("H", {});
@@ -46636,7 +46650,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (help) {
       const column = columnOf(width);
       return /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(Text, { bold: true, children: "Keys in this preview of the new TUI" }),
+        /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(Text, { bold: true, children: "Keys" }),
         /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(Text, { children: " " }),
         HELP2.map(([label, text3], i) => /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)(Text, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(Text, { color: C.accent, bold: true, children: label.padEnd(14) }),
@@ -46810,7 +46824,7 @@ async function main3({ positionals }) {
       process.stdout.write(screenColors.set);
       process.once("exit", restore);
     }
-    const next = process.env.REVIEWKIT_TUI === "next";
+    const next = process.env.REVIEWKIT_TUI !== "classic";
     let mouse;
     let filter;
     let mouseOff = () => {
