@@ -2,7 +2,7 @@
  * New review, as a popup of two moves: pick what to review (type a PR number,
  * a range or a commit, or choose from the open PRs, this branch and your
  * uncommitted work), then say how (review or QA, how deep) and start. It uses
- * the start wizard's own pieces: the Starter's preview (read-only), `run start`
+ * the New review popup's own pieces: the Starter's preview (read-only), `run start`
  * to set the run up and `run drive` to run it with your own agent, the
  * plan-limit question and the one-time question before a repository's PR code
  * runs here (#185).

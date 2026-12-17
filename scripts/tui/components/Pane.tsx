@@ -142,23 +142,4 @@ export function Badge({ tone, children, bold }: { tone: Tone | 'neutral' | 'info
   return <Text backgroundColor={C.badgeBg[tone]} color={badgeFg(tone)} bold={bold}> {children} </Text>
 }
 
-/** The width a Badge takes on screen for `label`. */
-export const badgeWidth = (label: string): number => label.length + 2
 
-/** The status bar's mode chip: BROWSE, FILTER, LIVE, … */
-export function Chip({ children }: { children: ReactNode }) {
-  if (PLAIN) return <Text bold>[{children}]</Text>
-  return <Text backgroundColor={C.accent} color={C.onAccent} bold> {children} </Text>
-}
-
-/**
- * A blank row between two rows, drawn with half blocks so a fill above or
- * below it reaches halfway into it: a one-row selection reads as a pill about
- * two rows tall (`▄▄▄` over it, `▀▀▀` under it). Blank with NO_COLOR, where
- * there are no fills.
- */
-export function HalfRow({ width, above, below }: { width: number; above?: string; below?: string }) {
-  if (PLAIN || (!above && !below) || width <= 0) return <Text> </Text>
-  if (above) return <Text color={above} backgroundColor={below}>{'▀'.repeat(width)}</Text>
-  return <Text color={below}>{'▄'.repeat(width)}</Text>
-}

@@ -1,12 +1,12 @@
 /**
- * The start wizard's model (#124): what a person picks (target, purpose,
+ * The New review popup's model (#124): what a person picks (target, purpose,
  * level, and the advanced options), checked as `reviewkit run start` would
  * check them, and turned into the commands that run the review (#161):
  * `reviewkit run start …` sets the run up, then `reviewkit run drive <run>`
  * runs it with the person's own Claude Code or Codex. Pure: no terminal, no
  * git, no database.
  *
- * The wizard never runs a shell line. `commandLine` only shows the argument
+ * The popup never runs a shell line. `commandLine` only shows the argument
  * array, quoted, so it can be copied into a shell as it is.
  */
 import { LEVELS, levelName, type ReviewLevel } from '../review/depth'
@@ -42,13 +42,13 @@ export interface StartChoice {
   exclude: string[]
 }
 
-/** The commands the wizard runs, by COMMAND_REGISTRY name. Only commands a person types (`audience: 'user'`); a test checks it. */
+/** The commands New review runs, by COMMAND_REGISTRY name. Only commands a person types (`audience: 'user'`); a test checks it. */
 export const WIZARD_ACTIONS = [
-  { command: 'run start', does: 'sets up the review the wizard shows; c copies it to run in a terminal' },
+  { command: 'run start', does: 'sets up the review New review shows; c copies it to run in a terminal' },
   { command: 'run drive', does: 'runs it to its report with your own Claude Code or Codex, detached, so it goes on when the TUI quits' },
 ] as const
 
-/** A value typed into the wizard that can't go into the command, and why; undefined when it can. */
+/** A value typed into New review that can't go into the command, and why; undefined when it can. */
 export type Problem = string | undefined
 
 const MAX_VALUE = 200
@@ -117,13 +117,13 @@ export function purposeProblem(purpose: Purpose, runsApp: boolean, target: Targe
   return purpose === TESTING_PURPOSE ? qaProblem(runsApp, target) : undefined
 }
 
-/** What the wizard says about each purpose. */
+/** What New review says about each purpose. */
 const PURPOSE_DETAILS: Record<Purpose, { label: string; details: string }> = {
   [DEFAULT_PURPOSE]: { label: 'Code review', details: 'Problems in the code: findings ready to paste as PR comments.' },
   [TESTING_PURPOSE]: { label: TESTING_NAME, details: 'Plans test cases, tries the riskiest on a private copy of the app, and leaves a checklist for what only a person can check. No code review.' },
 }
 
-/** The purposes the wizard offers, in order, each disabled with why when it can't be picked. */
+/** The purposes New review offers, in order, each disabled with why when it can't be picked. */
 export function purposeOptions(runsApp: boolean, target: TargetChoice | undefined): { id: Purpose; label: string; details: string[]; disabled?: string }[] {
   return PURPOSES.map((purpose) => {
     const problem = purposeProblem(purpose, runsApp, target)
@@ -240,18 +240,8 @@ export function shellQuote(arg: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) && !arg.startsWith('=') ? arg : `'${arg.replace(/'/g, `'\\''`)}'`
 }
 
-/**
- * A command cut into rows of `width` characters, every character kept: no
- * space collapsed, nothing added, so the rows joined are the command.
- */
-export function commandRows(command: string, width: number): string[] {
-  const size = Math.max(1, width)
-  const rows: string[] = []
-  for (let at = 0; at < command.length; at += size) rows.push(command.slice(at, at + size))
-  return rows.length ? rows : ['']
-}
 
-/** The exact command the wizard runs, as a person would type it. */
+/** The exact command New review runs, as a person would type it. */
 export const commandLine = (argv: string[]): string => ['reviewkit', ...argv].map(shellQuote).join(' ')
 
 /** The target in a few words, before the preview names it. */

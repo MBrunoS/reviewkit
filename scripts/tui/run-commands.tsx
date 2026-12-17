@@ -13,10 +13,9 @@ import { cancelRefusal, type BudgetAnswer, type BudgetWait, type HandoffStatus, 
 import { HandoffPanel, handoffCopy, handoffHint, handoffMaxTop, phaseOf, type HandoffView } from './components/HandoffPanel'
 import { formatTokens } from '../review/usage-format'
 import { ACCENT, MUTED, TONE } from './theme'
-import type { Command } from './components/Palette'
 import { planCrowded } from './plan-load'
 import { PR_CODE_SHORT } from '../review/revert-job'
-import { useShell, type Toast } from './components/Shell'
+import type { Toast } from './next/frame'
 
 /**
  * The run commands a screen offers, by the CLI command each runs. Only
@@ -69,8 +68,6 @@ export function budgetAsk(budget: BudgetWait | undefined): string {
 }
 
 export interface RunCommands {
-  /** The palette's entries for the run, each with its reason when it can't run. */
-  commands: Command[]
   /** Takes a key first: the y/n of a confirmation, or x and F. True when it took it. */
   handle: (input: string, key: Key) => boolean
   /** The confirmation, for the status bar, while one is asked. */
@@ -152,8 +149,7 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   }
   // Reading why finish would refuse reads the database and the workspace: once per run and state, again when the palette
   // opens, and after each reload, which another process's change (a check recorded in a shell) may have caused.
-  const { active } = useShell()
-  const finishReason = useMemo(finishWhy, [run?.id, run?.state, active, stamp])
+  const finishReason = useMemo(finishWhy, [run?.id, run?.state, stamp])
   const driveWhy = (): string | undefined => (!run ? 'no run' : !source.drive ? 'nothing can run a review from here' : driveRefusal(run))
   /** The hand-off's state now: the panel and H go by it, not by the summary, which is read again only on a reload. */
   // Read once a render, without the logs: the open panel's, when it shows this run.
@@ -322,18 +318,6 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
     return false
   }
 
-  const commands: Command[] = run ? [
-    { id: 'run-cancel', label: `Cancel run ${run.id}`, key: 'x', reason: why('cancel'), run: () => ask('cancel') },
-    { id: 'run-finish', label: `Finish run ${run.id}`, key: 'F', reason: why('finish'), run: () => ask('finish') },
-    ...(() => {
-      const live = source.handoff ? liveHandoff() : 'none'
-      return live === 'none'
-        ? [{ id: 'run-handoff', label: `Prepare to test run ${run.id}`, key: 'H', reason: why('handoff'), run: () => ask('handoff') }]
-        : [{ id: 'run-handoff', label: live === 'ready' ? `Show the app of run ${run.id}, to reach or stop it` : live === 'preparing' ? `Show run ${run.id}'s app being prepared` : `Show why run ${run.id}'s app was not prepared`, key: 'H', run: handoffKey }]
-    })(),
-    { id: 'run-drive', label: run.drive === 'resume' ? `Run ${run.id} again` : run.drive === 'confirm' ? `Confirm and run ${run.id}` : run.drive === 'budget' ? `Answer run ${run.id}'s budget and run it on` : `Run ${run.id} with your agent`, key: 'R', reason: why('drive'), run: () => ask('drive') },
-  ] : []
-
   const prompt = !asking ? undefined
     : asking.consent
       // The keys first: the status bar is one line, and cuts the question's end on a narrow terminal.
@@ -350,7 +334,7 @@ export function useRunCommands({ source, run, setToast, copy, onChanged, stamp }
   })}</Text> : undefined
 
   return {
-    commands, handle, prompt: prompt ?? hint, asking: Boolean(asking) || Boolean(panel),
+    handle, prompt: prompt ?? hint, asking: Boolean(asking) || Boolean(panel),
     ...(panel && !asking ? { mode: 'HAND-OFF' } : {}),
     ...(panel && view ? {
       panel: (width: number, height: number) => {

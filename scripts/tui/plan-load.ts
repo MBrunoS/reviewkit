@@ -15,7 +15,7 @@ export const HOST_NAME = { claude: 'Claude Code', codex: 'Codex' } as const
 /** Bills that carry no plan limit: per token, or a cloud provider's account. */
 const NO_PLAN: readonly AuthKind[] = ['api-key', 'cloud']
 
-/** What to say before starting another review at the limit: in full (the wizard), and in one short line (R's question). */
+/** What to say before starting another review at the limit: in full (New review), and in one short line (R's question). */
 export interface Crowded { text: string; short: string }
 
 /**

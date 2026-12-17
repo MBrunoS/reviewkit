@@ -11,6 +11,9 @@ import { runLevelText } from '../history'
 import { C, MUTED, STAGE_GLYPH, TONE, TONE_GLYPH } from '../theme'
 import { columnOf } from './frame'
 
+/** How often the running screen reads its run again. */
+export const POLL_MS = 1000
+
 /** The CLI's own wording names its keys in capitals (R, F); this screen's are lowercase. */
 export const lowerKeys = (text: string): string => text.replace(/\b([RF]) (?=[a-z])/g, (_, key: string) => `${key.toLowerCase()} `)
 

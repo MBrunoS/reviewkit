@@ -38,10 +38,6 @@ export const GROUPS = READING_GROUPS
 /** How a review is laid out, by the report profile its review.json records: findings by category, or cases tried and handed off. */
 export const layoutOf = (review: Pick<Review, 'purpose' | 'level'>): 'findings' | 'cases' => reviewReportProfile(review).view.layout
 
-/** Findings in display order (Blockers, Should fix, Also noted), so a cursor index maps to one finding. */
-export function orderedFindings(review: Review): ReviewFinding[] {
-  return SECTIONS.flatMap((section) => review.findings.filter((f) => (section.categories as readonly string[]).includes(f.category)))
-}
 
 export function sectionOf(finding: ReviewFinding): SectionName {
   return SECTIONS.find((section) => (section.categories as readonly string[]).includes(finding.category))!.name
@@ -68,17 +64,6 @@ export function verdictOf(review: Review): { text: string; tone: Tone } {
   return { text: `Nothing blocks · ${tally}`, tone: 'good' }
 }
 
-/** "PR #7", "commit 0123456789ab", … */
-export function subjectText(review: Review): string {
-  const { kind = 'pullRequest', pullRequest, base, head } = review.subject
-  const short = (sha: string) => sha.slice(0, 12)
-  switch (kind) {
-    case 'pullRequest': return `PR #${pullRequest}`
-    case 'commit': return `commit ${short(head)}`
-    case 'range': return `range ${short(base)}..${short(head)}`
-    case 'uncommitted': return 'uncommitted changes'
-  }
-}
 
 export function guideEntries(review: Review): GuideEntry[] {
   const guide = review.readingGuide ?? []
@@ -95,8 +80,6 @@ export function handoff(review: Review): { cases: HandoffCase[]; checks: ManualC
   return { cases: cases.map((item) => ({ item, outcome: outcomeOf(item, checks), word: OUTCOME_WORDS[outcomeOf(item, checks)] })), checks }
 }
 
-export const howTested = (item: TestingCase): string =>
-  item.probe !== 'notProbed' ? 'Probe on the local app' : item.manualCheck ? `By hand (${item.manualCheck})` : 'Not tested'
 
 /** Cut to `width` columns, ending in an ellipsis when cut. */
 export function truncate(text: string, width: number): string {
@@ -151,17 +134,6 @@ export function findingMarkdown(finding: ReviewFinding, mark?: Mark): string {
   return mark ? `${text}\n${decisionLine(mark)}` : text
 }
 
-/** Every finding as Markdown: the verdict, then Blockers, Should fix and Also noted. What `C` copies on Findings. */
-export function findingsMarkdown(review: Review, marks: ReadonlyMap<string, Mark> = new Map()): string {
-  const out = [`## Review: ${subjectText(review)}${review.title ? ` · ${review.title}` : ''}`, '', `**${verdictOf(review).text}**`]
-  for (const section of SECTIONS) {
-    const found = review.findings.filter((f) => (section.categories as readonly string[]).includes(f.category))
-    if (!found.length) continue
-    out.push('', `### ${section.name}`, '', found.map((f) => findingMarkdown(f, marks.get(f.findingId))).join('\n\n'))
-  }
-  if (!review.findings.length) out.push('', 'No findings.')
-  return `${out.join('\n')}\n`
-}
 
 /**
  * A name as a label: words from camelCase, the first capitalized.
@@ -187,18 +159,6 @@ export const runRef = (ref: { id: string; head: string }): string => `run ${runS
 
 export const mergedTitle = (finding: MergedLike): string => (finding.detail ? titleOf(finding.detail) : finding.rule)
 
-/** Which run raised it, for a row: `run 2 · abc1234`. */
-export const raisedText = (finding: MergedLike): string => runRef(finding.firstRaised)
-
-/**
- * `Found in run 2, still there in run 3`: only when an earlier run raised a
- * finding and a later one still has it; undefined otherwise. The TUI shows it
- * muted under a finding's details; copies and posts never carry it.
- */
-export function stillThereText(finding: Pick<MergedLike, 'firstRaised' | 'lastRaised'>): string | undefined {
-  if (finding.lastRaised.id === finding.firstRaised.id) return undefined
-  return `Found in run ${runSeq(finding.firstRaised.id)}, still there in run ${runSeq(finding.lastRaised.id)}`
-}
 
 /**
  * Where a merged finding stands, as history and the Findings tab's count both
@@ -275,23 +235,12 @@ export function mergedFindingMarkdown(finding: MergedLike, mark?: Mark): string 
   return [...lines, ...(resolved ? [`- **Resolved:** ${resolvedText(finding)}`] : [])].join('\n')
 }
 
-/**
- * Every finding of a target's review as Markdown: its subject and the newest
- * finished run's verdict, then the open findings by section, then the
- * resolved ones, marked. What `C` copies on a target's Findings.
- */
-export function mergedFindingsMarkdown(subject: string, review: Review | undefined, findings: MergedLike[], markOf: (finding: MergedLike) => Mark | undefined): string {
-  const out = [`## Review: ${subject}${review?.title ? ` · ${review.title}` : ''}`]
-  if (review && layoutOf(review) === 'findings') out.push('', `**${verdictOf(review).text}**`)
-  const open = findings.filter((f) => f.status !== 'resolved')
-  for (const section of SECTIONS) {
-    const found = open.filter((f) => f.detail && (section.categories as readonly string[]).includes(f.detail.category))
-    if (found.length) out.push('', `### ${section.name}`, '', found.map((f) => mergedFindingMarkdown(f, markOf(f))).join('\n\n'))
-  }
-  const other = open.filter((f) => !f.detail)
-  if (other.length) out.push('', '### Other', '', other.map((f) => mergedFindingMarkdown(f, markOf(f))).join('\n\n'))
-  const resolved = findings.filter((f) => f.status === 'resolved')
-  if (resolved.length) out.push('', '### Resolved', '', resolved.map((f) => mergedFindingMarkdown(f, markOf(f))).join('\n\n'))
-  if (!findings.length) out.push('', 'No findings.')
-  return `${out.join('\n')}\n`
-}
+
+/** A merged finding's decision, as a mark: the reviewer's latest decision on it, on whichever run it was recorded. */
+export const mergedMark = (finding: MergedLike): Mark | undefined =>
+  finding.decision && (finding.decision.status === 'filed' || finding.decision.status === 'dismissed')
+    ? {
+      decision: finding.decision.status, ...(finding.decision.dismissalKind ? { kind: finding.decision.dismissalKind } : {}),
+      ...(finding.decision.reason ? { reason: finding.decision.reason } : {}), ...(finding.decision.by ? { by: finding.decision.by } : {}),
+    }
+    : undefined

@@ -8,14 +8,67 @@
  */
 import { useState } from 'react'
 import { Box, Text, useInput } from 'ink'
+import stringWidth from 'string-width'
 import { beginMarker, endMarker } from '../../review/actions'
 import { findingFate, mergedTitle, runSeq, safeText, truncate, type MergedLike } from '../model'
 import type { OpenedTarget, SendPreview, SendRequest } from '../source'
-import { hardWrap, previewTitle } from '../screens/ReportBrowser'
 import { C, MUTED, PLAIN, TONE } from '../theme'
 import { Button } from './frame'
 import { keyOf } from './model'
 import type { QueueEntry } from './queue'
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/** A tab as the spaces to the next stop of 8 columns, so a row's width is what the terminal draws. */
+function expandTabs(line: string): string {
+  if (!line.includes('\t')) return line
+  let out = ''
+  let column = 0
+  for (const { segment } of graphemes.segment(line)) {
+    if (segment === '\t') {
+      const pad = 8 - (column % 8)
+      out += ' '.repeat(pad)
+      column += pad
+    } else {
+      out += segment
+      column += stringWidth(segment)
+    }
+  }
+  return out
+}
+
+/**
+ * `text` cut into rows at most `width` columns wide, as the terminal draws
+ * them (a CJK character or an emoji takes two), every character kept: the
+ * preview shows exactly what is sent, and no row is cut off by the pane.
+ */
+export function hardWrap(text: string, width: number): string[] {
+  const size = Math.max(2, width)
+  return text.split('\n').flatMap((raw) => {
+    const line = expandTabs(raw)
+    if (!line) return ['']
+    const rows: string[] = []
+    let row = ''
+    let used = 0
+    for (const { segment } of graphemes.segment(line)) {
+      const cells = stringWidth(segment)
+      if (used + cells > size && row) {
+        rows.push(row)
+        row = ''
+        used = 0
+      }
+      row += segment
+      used += cells
+    }
+    rows.push(row)
+    return rows
+  })
+}
+
+/** The preview's title: where the text goes. */
+export function previewTitle(preview: SendPreview): string {
+  return preview.kind === 'post' ? `Post on PR #${preview.pr} in ${preview.repository}` : `File an issue in ${preview.repository}`
+}
 
 const DRAFT = /issues\/([A-Za-z0-9_][\w.-]*\.md)/
 

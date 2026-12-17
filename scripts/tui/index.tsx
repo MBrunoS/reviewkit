@@ -4,7 +4,7 @@
  * the TUI opens, so plain commands never load Ink, React or Yoga. cli.ts
  * checks for a terminal and handles NO_COLOR before importing this file.
  *
- * The start wizard's preview runs `previewChild` (start-preview.ts) in a child
+ * The New review popup's preview runs `previewChild` (start-preview.ts) in a child
  * process, through the CLI's hidden `internal preview-start`, which reaches it
  * by the same import as the TUI, so it is exported here.
  */
@@ -12,7 +12,6 @@ import { basename } from 'node:path'
 import { render } from 'ink'
 import { usageError, type Args } from '../review/args'
 import { git } from '../review/proc'
-import { App } from './app'
 import { NextApp } from './next/app'
 import { fileQueue } from './next/queue'
 import { InputFilter, MouseHub, MOUSE_OFF, MOUSE_ON } from './next/mouse'
@@ -24,7 +23,7 @@ import { openSetup } from './setup'
 import { MODE, PLAIN, screenColors } from './theme'
 import { checkForUpdate, updateNotice } from '../review/update'
 
-/** Home's line about a newer release: the day-old answer, or one `git ls-remote` (update.ts). */
+/** The inbox's line about a newer release: the day-old answer, or one `git ls-remote` (update.ts). */
 const releaseLine = () => checkForUpdate().then(({ info }) => (info ? updateNotice(info).replace(/`/g, '') : undefined))
 
 export { previewChild } from './start-preview'
@@ -43,7 +42,7 @@ export async function main({ positionals }: Args): Promise<void> {
   if (positionals.length > 1) usageError('usage: reviewkit ui [<run|pr>]')
   const source = openSource()
   try {
-    // With nothing named it opens on Home; a PR or target opens its review, and a run its target's review with that run selected.
+    // With nothing named it opens on the inbox; a PR or target opens its review, and a run its target's review with that run selected.
     const named = positionals[0]
     const id = named === undefined ? undefined : initialRun(source.recent(), named, source.active())
     // Read it before taking over the screen, so a bad run or target is a plain error.
@@ -61,13 +60,11 @@ export async function main({ positionals }: Args): Promise<void> {
       process.stdout.write(screenColors.set)
       process.once('exit', restore)
     }
-    // The walkthrough TUI (next/) is the default. REVIEWKIT_TUI=classic starts the previous one, which still has history and usage.
-    const next = process.env.REVIEWKIT_TUI !== 'classic'
     // The mouse (next/mouse.tsx): the terminal reports clicks and the wheel, and a filter between it and Ink reads them. REVIEWKIT_MOUSE=0 leaves the mouse to the terminal.
     let mouse: MouseHub | undefined
     let filter: InputFilter | undefined
     let mouseOff = () => {}
-    if (next && process.stdin.isTTY && process.stdout.isTTY && process.env.REVIEWKIT_MOUSE !== '0') {
+    if (process.stdin.isTTY && process.stdout.isTTY && process.env.REVIEWKIT_MOUSE !== '0') {
       const out = (sequence: string) => { process.stdout.write(sequence) }
       filter = new InputFilter(process.stdin, (event) => mouse?.handle(event))
       mouse = new MouseHub((input) => { filter?.write(input) }, out)
@@ -77,9 +74,7 @@ export async function main({ positionals }: Args): Promise<void> {
       // A default death by signal runs no exit handler: give the terminal its mouse back, then die as the signal says.
       for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => { mouseOff(); process.kill(process.pid, signal) })
     }
-    const app = render(next
-      ? <NextApp source={source} queue={fileQueue(source.root)} starter={openStarter(source.root)} setup={openSetup(source.root)} {...(mouse ? { mouse } : {})} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} release={releaseLine} />
-      : <App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} home={named === undefined} repo={repoName(source.root)} release={releaseLine} />, {
+    const app = render(<NextApp source={source} queue={fileQueue(source.root)} starter={openStarter(source.root)} setup={openSetup(source.root)} {...(mouse ? { mouse } : {})} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} release={releaseLine} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

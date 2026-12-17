@@ -272,13 +272,6 @@ const ALLOWED: { file: string; rule: Rule; code: string; why: string }[] = [
   { file: 'scripts/tui/usage-views.tsx', rule: 'indexed by level', code: 'counts[level]', why: 'the Lite tab shows each level\'s share, as the stats do' },
   // The start wizard's screen: the person's choice of purpose, handed to start.ts (run start's front end) as it is, and
   // estimates matched to the level chosen, both levels.
-  { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'purpose read', code: 'purpose: choice.purpose', why: 'the choice, handed to the preview as it is' },
-  { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'purpose read', code: '[purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)', why: 'the choice, kept as the screen\'s state' },
-  { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'level handed to run start', code: 'levelProblem(level, picked, purpose)', why: 'start.ts says whether the chosen level still applies' },
-  { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'level handed to run start', code: 'levelProblem(level, target, selected.id as Purpose)', why: 'start.ts says whether the chosen level still applies' },
-  { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'level handed to run start', code: 'levelText(level)', why: 'start.ts writes the chosen level for people' },
-  { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'level compared', code: 'e.level === of', why: 'the estimate for the level shown' },
-  { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'level compared', code: 'x.level === effective', why: 'the estimate for the level chosen' },
   // The walkthrough's New review popup: the same choices as the wizard's, handed to start.ts as they are.
   { file: 'scripts/tui/next/start.tsx', rule: 'purpose read', code: '[purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)', why: 'the choice, kept as the popup\'s state' },
   { file: 'scripts/tui/next/start.tsx', rule: 'purpose read', code: 'one.id !== purpose', why: 'which purpose the list marks as the current one' },
@@ -308,8 +301,8 @@ describe('purpose and level branches live in the profiles', () => {
     expect(files.length).toBeGreaterThan(60)
     expect(files).toContain('scripts/review/stage.ts')
     expect(files).toContain('scripts/tui/source.ts')
-    expect(files.some((file) => file.startsWith('scripts/tui/screens/'))).toBe(true)
-    expect(files).toContain('scripts/tui/screens/StartWizard.tsx')
+    expect(files.some((file) => file.startsWith('scripts/tui/next/'))).toBe(true)
+    expect(files).toContain('scripts/tui/next/start.tsx')
     expect(files.filter((file) => /profiles|run-start|review\/start-[a-z]+\.ts|tui\/start(-[a-z]+)?\.ts/.test(file))).toEqual([])
   })
 
@@ -354,7 +347,7 @@ describe('mutations: a branch brought back outside the profiles fails the check'
     ['a testing flag', 'scripts/review/stage.ts', 'export const status = (testing: boolean) => testing'],
     ['a testing flag in an object', 'scripts/review/report.ts', 'const options = { testing: profile.codeFindings === false }'],
     ['a purpose check in the TUI', 'scripts/tui/model.ts', "review.purpose === 'testing' ? 'cases' : 'findings'", 'reviewReportProfile(review).view.layout'],
-    ['a level check in a TUI screen', 'scripts/tui/screens/RunPicker.tsx', "export const deep = (run: { level: string }) => run.level === 'deep'"],
+    ['a level check in a TUI screen', 'scripts/tui/next/inbox.tsx', "export const deep = (run: { level: string }) => run.level === 'deep'"],
     ['a level as a template literal', 'scripts/review/estimate.ts', 'export const deep = (level: string) => level === `deep`'],
     ['a level picked from the list of levels', 'scripts/review/stage.ts', 'export const deep = (run: Run) => run.level === LEVELS[2]'],
     ['a level held by a constant', 'scripts/review/stage.ts', "const DEEP = 'deep'\nexport const deep = (run: Run) => run.level === DEEP"],
@@ -371,13 +364,13 @@ describe('mutations: a branch brought back outside the profiles fails the check'
     ['a helper that compares for the caller', 'scripts/review/revert-job.ts', "const same = (a: string, b: string) => a === b\nexport const off = (run: Run) => same(run.level, 'lite')"],
     ['a helper handed a constant level', 'scripts/review/revert-job.ts', "const LITE = 'lite'\nexport const off = (run: Run) => same(run.level, LITE)"],
     ['a helper handed a made-up level', 'scripts/review/revert-job.ts', 'export const off = (run: Run, x: string) => same(run.level, `${x}e`)'],
-    ['a display helper used to compare', 'scripts/tui/screens/RunPicker.tsx', "export const shown = (run: { level: string }) => matches(run.level, 'deep')"],
+    ['a display helper used to compare', 'scripts/tui/next/inbox.tsx', "export const shown = (run: { level: string }) => matches(run.level, 'deep')"],
     ['a level found by a callback', 'scripts/review/revert-job.ts', 'export const off = (run: Run) => LEVELS.some((l) => l === run.level && l.length > 4)'],
     ['a constant list of levels', 'scripts/review/headless.ts', "const ONE_PASS = ['lite', 'quick']\nexport const onePass = (run: Run) => ONE_PASS.includes(run.level)"],
     ['an excepted line edited', 'scripts/review/settings.ts', "key !== 'deep'", "key !== 'quick'"],
-    ['a wizard purpose compared', 'scripts/tui/screens/StartWizard.tsx', "const choiceSoFar = target && choice?.purpose === 'testing' && { target, purpose, full, exclude }", 'const choiceSoFar = target && { target, purpose, full, exclude }'],
-    ['a wizard purpose compared by name', 'scripts/tui/screens/StartWizard.tsx', "if (purpose === TESTING_PURPOSE) setPurpose(DEFAULT_PURPOSE)\n    setPurpose(purposeFor(purpose, runsApp, picked))", 'setPurpose(purposeFor(purpose, runsApp, picked))'],
-    ['a wizard purpose tested for truth', 'scripts/tui/screens/StartWizard.tsx', 'if (purpose && purposeFor(purpose, runsApp, picked)) go(\'purpose\')\n    setPurpose(purposeFor(purpose, runsApp, picked))', 'setPurpose(purposeFor(purpose, runsApp, picked))'],
+    ['a wizard purpose compared', 'scripts/tui/next/start.tsx', "const input: PreviewInput | undefined = target && purpose === 'testing' && { target, purpose, full, exclude: [] }", 'const input: PreviewInput | undefined = target && { target, purpose, full, exclude: [] }'],
+    ['a wizard purpose compared by name', 'scripts/tui/next/start.tsx', "if (purpose === TESTING_PURPOSE) setPurpose(DEFAULT_PURPOSE)\n    setPurpose((now) => purposeFor(now, runsApp, chosen))", 'setPurpose((now) => purposeFor(now, runsApp, chosen))'],
+    ['a wizard purpose tested for truth', 'scripts/tui/next/start.tsx', "if (purpose && purposeFor(purpose, runsApp, chosen)) setPhase('how')\n    setPurpose((now) => purposeFor(now, runsApp, chosen))", 'setPurpose((now) => purposeFor(now, runsApp, chosen))'],
     ['a level tested by a regular expression', 'scripts/review/revert-job.ts', 'export const off = (run: Run) => /^(deep|ultra)$/.test(run.level)'],
     ['a level found in a written-out list', 'scripts/review/revert-job.ts', "export const off = (run: Run) => ['lite', 'deep'].find((x) => x === run.level.trim())"],
     ['a level found in a constant list by a callback', 'scripts/review/revert-job.ts', "const DEEPISH = ['deep', 'ultra']\nexport const off = (l: string) => DEEPISH.some((x) => x === l)"],

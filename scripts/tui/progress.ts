@@ -279,20 +279,6 @@ export const REVERT_TONE: Record<RevertState, Tone | 'muted' | 'accent'> = {
   off: 'muted', waiting: 'muted', 'not run': 'muted', running: 'accent', done: 'good',
 }
 
-/**
- * What to do about a run nothing runs (#161): the TUI only follows a review,
- * so say at once that nothing will start rather than look busy, and that R
- * runs it with the person's own agent.
- */
-export function unclaimedLines(progress: RunProgress): string[] {
-  if (progress.state !== 'active' || !progress.unclaimed) return []
-  return [
-    'Nothing runs this review yet, so no stage will start: this screen only follows a review.',
-    progress.waitingFor === 'confirmation'
-      ? `R confirms its estimate and runs it with your own Claude Code or Codex (reviewkit run drive ${progress.run.id} --confirm); x cancels it, keeping its work.`
-      : `R runs it with your own Claude Code or Codex (reviewkit run drive ${progress.run.id}); x cancels it, keeping its work.`,
-  ]
-}
 
 /** What to do about a delivered run waiting for you, under its status line, where it wraps (#153). */
 export function deliveredLines(progress: RunProgress): string[] {
@@ -302,22 +288,4 @@ export function deliveredLines(progress: RunProgress): string[] {
     : 'Only closeout is left: F finishes it.']
 }
 
-/**
- * The budget checkpoint: what it waits for and how to answer it. No session
- * asks it any more (#158): an interactive run's checkpoint waits for a
- * person, and a headless run's is decided by its `budget.headless` policy, so
- * it never shows. A run ReviewKit drives stops there (#161), and R answers
- * it; any other run's is answered with the commands.
- */
-export function checkpointLines(progress: RunProgress): string[] {
-  const { budget, run } = progress
-  const parked = progress.state === 'active' && progress.waitingFor === 'budget'
-  if (!budget.checkpoint && !parked) return []
-  const left = run.budget?.left ?? budget.optionalPending
-  return [
-    `Budget checkpoint: spent with optional work left${left.length ? ` (${left.join(', ')})` : ''}.`,
-    run.drive === 'budget'
-      ? `R raises the budget and runs it on, or stops optional work and runs it to the report. Another amount: \`reviewkit budget ${run.id} --continue <tokens>\`, then R.`
-      : `Continue with \`reviewkit budget ${run.id} --continue <tokens>\`, or stop optional work with \`reviewkit budget ${run.id} --finish\`.`,
-  ]
-}
+

@@ -1,5 +1,5 @@
 /**
- * The TUI (REVIEWKIT_TUI=classic starts the previous one): the walkthrough design. Two places: the
+ * The TUI: the walkthrough design. Two places: the
  * inbox, and a review with its steps. This is stage 1 of the redesign, so it
  * has the frame, the inbox, the stepper, the `/` finding picker and a
  * read-only Findings step; the rest of the steps arrive in the next stages.
@@ -13,8 +13,7 @@ import { launchAgent } from '../../review/agent-guide'
 import { onPath } from '../../review/proc'
 import { withoutSession } from '../../review/process-group'
 import type { Host } from '../../review/settings'
-import { mergedMark } from '../components/tabs'
-import { findingFate, guideEntries, mergedFindingMarkdown, mergedTitle, safeText, type MergedLike } from '../model'
+import { findingFate, guideEntries, mergedFindingMarkdown, mergedMark, mergedTitle, safeText, type MergedLike } from '../model'
 import type { SendPreview } from '../source'
 import type { ManualCheck } from '../../review/manual-checklist'
 import { finishedText, notify } from '../notify'
@@ -24,7 +23,6 @@ import { safeSetup, type SetupSource } from '../setup'
 import { safeStarter, type Starter } from '../start-preview'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary } from '../source'
 import { C, MUTED } from '../theme'
-import { POLL_MS } from '../screens/RunProgress'
 import { Frame, columnOf, type Toast } from './frame'
 import { GearMenu, type GearItem } from './gear'
 import { Inbox } from './inbox'
@@ -32,7 +30,7 @@ import { cardOf, keyOf, sortCards, stageLine, walkOrder, type Card, type StepNam
 import { memoryQueue, type Queue, type QueueEntry } from './queue'
 import { Picker } from './picker'
 import { MouseContext, type MouseHub } from './mouse'
-import { RunBody } from './run'
+import { POLL_MS, RunBody } from './run'
 import { Settings } from './settings'
 import { Runs } from './runs'
 import { Usage } from './usage'
@@ -77,7 +75,6 @@ const HELP = [
   ['Mouse', 'click a button, step, hint, card or row · wheel scrolls'],
   ['', 'Shift+drag selects text · REVIEWKIT_MOUSE=0 turns it off'],
   ['Usage', 'u in the inbox: ←/→, [ ], tab or 1–7 tabs · ↑/↓ rows · c row · t tab'],
-  ['', 'REVIEWKIT_TUI=classic: the previous TUI (its history)'],
 ] as const
 
 export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup, agents }: {

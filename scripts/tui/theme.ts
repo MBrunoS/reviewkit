@@ -87,8 +87,6 @@ export const PALETTES: Record<ColorMode, Palette> = {
   },
 }
 
-/** The wordmark's gradient, left to right: lavender to pink. */
-export const GRADIENT = ['#b18cff', '#ff7ab2'] as const
 
 /** The terminal's own background and text colour while the TUI runs, in truecolor. */
 export const SCREEN = { background: '#15121f', foreground: '#e4def5' } as const
@@ -121,7 +119,6 @@ export const ACCENT = C.accent
 export const MUTED = C.muted
 
 export const riskTone = (risk: string): Tone | 'neutral' => (risk === 'H' ? 'bad' : risk === 'M' ? 'warn' : 'neutral')
-export const riskColor = (risk: string): string => (risk === 'H' ? TONE.bad : risk === 'M' ? TONE.warn : MUTED)
 
 export const GLYPH = {
   /** The selected row: the cue that survives NO_COLOR. */
@@ -135,11 +132,10 @@ export const GLYPH = {
   brand: '◆',
 } as const
 
-export const OUTCOME_GLYPH = { failed: '✗', worked: '✓', unclear: '?', person: '…', untested: '·' } as const
+
 export const CHECK_GLYPH = { fail: '✗', pass: '✓', pending: ' ', skip: '-' } as const
 
 /** A stage's state on the progress screen: a glyph each, so the graph reads without colour. */
 export const STAGE_GLYPH = { pending: '·', running: '▶', done: '✓', skipped: '-', failed: '✗' } as const
 
-/** The sidebar's destinations, each with an icon that also stands alone when the sidebar folds. */
-export const NAV_ICON = { home: '⌂', start: '▶', run: '▤', history: '↺', usage: '∑', settings: '⚙' } as const
+

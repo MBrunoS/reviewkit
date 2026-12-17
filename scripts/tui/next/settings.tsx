@@ -16,7 +16,7 @@ import type { DoctorResult, SettingsInForce, SetupSource, UserSettings } from '.
 import { cycle, fields, parse, patchOf, SECTIONS, shown, valueAt, type Field, type Value } from '../settings-form'
 import { edited } from '../components/input'
 import { Viewport, type Row } from '../components/Viewport'
-import { doctorRows, settingsRows } from '../screens/Settings'
+import { doctorRows, settingsRows } from './settings-rows'
 import { C, MUTED, PLAIN, TONE } from '../theme'
 import { columnOf } from './frame'
 import { Hit } from './mouse'

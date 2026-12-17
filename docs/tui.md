@@ -65,14 +65,9 @@ Click a button, a step, a hint at the bottom, a card or a list row: it does what
 
 With the mouse on, the terminal hands clicks to ReviewKit, so select text with Shift held (Option in some terminals). `REVIEWKIT_MOUSE=0` leaves the mouse to the terminal; inside tmux the clicks arrive only with `set -g mouse on`.
 
-## The classic TUI
+## What the CLI covers
 
-`REVIEWKIT_TUI=classic reviewkit ui` starts the previous TUI. It still has what the walkthrough does not:
-
-- The History screen, the command palette and the inbox filter. The walkthrough shows only findings that are still open (resolved ones: `reviewkit finding status`), and opens older runs' stages, not their reports.
-- `P`/`U`, "Mark as filed elsewhere", and the report's Findings tab for QA reviews.
-
-The walkthrough shows a review's findings that are still open and its latest run. The CLI covers the rest: `reviewkit status`, `reviewkit settings`, `reviewkit doctor`, `reviewkit finding status`.
+The TUI shows a review's findings that are still open and its latest run's report; older runs open as stages (`o`). The rest is on the command line: `reviewkit status` (every run), `reviewkit finding status` (resolved findings, decisions), `reviewkit finding file|dismiss|reopen` (including marking a finding as filed elsewhere), `reviewkit settings` and `reviewkit doctor`.
 
 ## Terminals
 
