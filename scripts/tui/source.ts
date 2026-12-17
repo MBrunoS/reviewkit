@@ -13,12 +13,12 @@ import { decideFindings } from '../review/findings'
 import { runStatus, targetFindings, type TargetFinding } from '../review/lifecycle'
 import { repoAnalytics, repoOverview, type RepoAnalytics, type RepoOverview } from '../review/overview'
 import { levelTraits, profileOf, type RunProfile } from '../review/profiles'
-import { liveJob, prCodeQuestion, revertOff, runsPrCode } from '../review/revert-job'
+import { liveJob, pidAlive, prCodeQuestion, revertOff, runsPrCode } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings, planReviews } from '../review/settings'
 import { closeoutLeft, finishRefusal, openTasks, tasksText } from '../review/finish-refusal'
-import { environmentOf, handoffStateOf } from '../review/handoff-state'
+import { environmentOf, handoffStateOf, readHandoff } from '../review/handoff-state'
 import { openRepoDb, type Db } from '../review/db'
 import { acknowledgePrCode, prCodeAcknowledged } from '../review/pr-code-consent'
 import { activeRuns, getRun, launched, launchedRuns, leaseExpired, reportDoneAt, reviewRecordOf, runDetails, runsOf, stagesOf, type Run, type WaitingFor } from '../review/run-records'
@@ -34,7 +34,7 @@ import { actionsOf, actionText, originText } from '../review/actions'
 import { recordCheckResult, withRecorded, type CheckResultStatus } from '../review/manual'
 import { DRIVEN_NO_PR_CODE } from '../review/skip-reasons'
 import { agentPrompt } from '../review/agent-guide'
-import { logTail } from '../review/log-tail'
+import { logLines, logTail } from '../review/log-tail'
 import type { Host } from '../review/settings'
 import type { RevertProgress, RunProgress, StageProgress, StageUsage, Usage } from './progress'
 
@@ -179,6 +179,28 @@ export interface DriveOptions { host?: Host; confirm?: boolean; budget?: BudgetA
 export type HandoffOptions = Pick<DriveOptions, 'host'> & { stop?: boolean }
 
 /**
+ * Where a hand-off preparation (H) stands, for the TUI's hand-off panel, read
+ * again each time the panel draws: preparing (its launcher lives), ready (the
+ * app is up), failed (with why, also when its launcher died mid-way), or none
+ * (never prepared, or stopped).
+ */
+export interface HandoffStatus {
+  state: 'preparing' | 'ready' | 'failed' | 'none'
+  startedAt?: string
+  endedAt?: string
+  /** Why it failed; for a ready app, what the session said went wrong, if anything. */
+  reason?: string
+  /** The checklist's Prepared environment section: URLs, test logins, how to reach each check. */
+  environment?: string
+  /**
+   * The last lines the preparation printed (handoff.log), then its agent
+   * session's (agent.log), cleaned; only a log written since it started (the
+   * review's own sessions write agent.log too), and only when asked for.
+   */
+  log: string[]
+}
+
+/**
  * The reviews ReviewKit runs now on one host, in every repository, and how
  * many may run at once on a plan before the TUI asks first (#161,
  * `planReviews`). Each by its run id and its checkout's folder name.
@@ -256,6 +278,11 @@ export interface ReviewSource {
    * it (`stop`, a quick child command). Its output goes to the run's workspace (HANDOFF_LOG). Absent where nothing can.
    */
   handoff?(id: string, options?: HandoffOptions): Promise<DriveStarted>
+  /**
+   * Where run `id`'s hand-off preparation stands (HandoffStatus), for the hand-off panel and H;
+   * its logs only with `logs`, which the open panel asks for. Absent where nothing can prepare an app.
+   */
+  handoffStatus?(id: string, options?: { logs?: boolean }): HandoffStatus
   /** What runs on `host` now, and the plan path's limit (#161): the start wizard and R ask first at the limit. Absent: they don't. */
   planLoad?(host: Host): PlanLoad
   /**
@@ -570,6 +597,47 @@ export const DRIVE_LOG = 'drive.log'
 /** The log `run handoff`'s own output goes to when the TUI starts it, in the run's workspace. */
 export const HANDOFF_LOG = 'handoff.log'
 
+/** The agent's log in the run's workspace (headless.ts's AGENT_LOG, not imported: the TUI bundle leaves the launcher out). */
+const AGENT_LOG_FILE = 'agent.log'
+
+/** How many lines of each log the hand-off panel shows. */
+const HANDOFF_LOG_LINES = 4
+
+/** How much older than the preparation a log may look and still be its own. */
+const LOG_SLACK_MS = 2000
+
+/** A log's last lines, when it was written at or after `since` (ms); none for an older log, which is another command's. */
+function linesSince(log: string, since: number | undefined): string[] {
+  if (since !== undefined) {
+    try {
+      // With a little slack: a file's time comes from the kernel's coarse clock, a few ms behind Date.now().
+      if (statSync(log).mtimeMs < since - LOG_SLACK_MS) return []
+    } catch { return [] }
+  }
+  return logLines(log, HANDOFF_LOG_LINES)
+}
+
+/**
+ * Where run's hand-off preparation stands, from its record and its checklist,
+ * and with `logs`, the last lines of its logs (HandoffStatus). Reading the
+ * logs is the costly part: H and the palette go without. Never throws.
+ */
+export function handoffStatusOf(run: Pick<Run, 'root' | 'workspace'>, { logs = true }: { logs?: boolean } = {}): HandoffStatus {
+  const ws = join(run.root, run.workspace)
+  const record = readHandoff(run)
+  const started = record ? Date.parse(record.startedAt) : NaN
+  const since = Number.isNaN(started) ? undefined : started
+  const log = !logs ? [] : [...linesSince(join(ws, HANDOFF_LOG), since), ...(record ? linesSince(join(ws, AGENT_LOG_FILE), since) : [])]
+  if (!record) return { state: 'none', log }
+  const times = { startedAt: record.startedAt, ...(record.endedAt ? { endedAt: record.endedAt } : {}) }
+  if (record.state === 'preparing') {
+    return pidAlive(record.pid) ? { state: 'preparing', ...times, log } : { state: 'failed', ...times, reason: 'its launcher stopped before the app was ready', log }
+  }
+  if (record.state === 'failed') return { state: 'failed', ...times, ...(record.reason ? { reason: record.reason } : {}), log }
+  const environment = environmentOf(run)
+  return { state: 'ready', ...times, ...(record.reason ? { reason: record.reason } : {}), ...(environment ? { environment } : {}), log }
+}
+
 /** How long a detached `run drive` is watched for a refusal before the TUI leaves it to run. */
 export const DRIVE_SETTLE_MS = 3000
 
@@ -844,6 +912,7 @@ export function openSource(root = repoRoot()): ReviewSource {
       if (stop) return cliInChild(root, ['run', 'handoff', run.id, '--stop']).then(() => 'done' as const)
       return driveDetached(root, run.id, join(run.root, run.workspace, HANDOFF_LOG), { ...options, handoff: true })
     },
+    handoffStatus: (id, options) => handoffStatusOf(known(id), options),
     prCodeQuestion: (id, always = false) => {
       if (prCodeAcknowledged(root)) return undefined
       if (!always && (id === undefined ? !settingOn && !executeSettingOn() : !runsPrCode(db, known(id)))) return undefined
@@ -962,6 +1031,8 @@ export function safeSource(source: ReviewSource): ReviewSource {
         }
       },
     } : {}),
+    // The log lines are the agent's and the app's: cleaned like every other text the TUI draws.
+    ...(source.handoffStatus ? { handoffStatus: (id: string, options?: { logs?: boolean }) => clean(() => source.handoffStatus!(id, options)) } : {}),
     ...(source.planLoad ? { planLoad: (host: Host) => clean(() => source.planLoad!(host)) } : {}),
     ...(source.prCodeQuestion ? { prCodeQuestion: (id?: string, always?: boolean) => clean(() => source.prCodeQuestion!(id, always)) } : {}),
     ...(source.allowPrCode ? { allowPrCode: () => clean(() => source.allowPrCode!()) } : {}),

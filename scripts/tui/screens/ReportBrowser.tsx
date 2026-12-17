@@ -751,7 +751,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       crumb={crumb}
       headerRight={headerRight}
       headerRightWidth={headerRightWidth}
-      mode={runCommands.asking || mode.name === 'reopen' || mode.name === 'preview' || mode.name === 'agent' ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' || mode.name === 'result' || mode.name === 'note' ? 'DECIDE' : 'BROWSE'}
+      mode={runCommands.mode ?? (runCommands.asking || mode.name === 'reopen' || mode.name === 'preview' || mode.name === 'agent' ? 'CONFIRM' : mode.name === 'filter' ? 'FILTER' : mode.name === 'kind' || mode.name === 'reason' || mode.name === 'result' || mode.name === 'note' ? 'DECIDE' : 'BROWSE')}
       keys={tabName === 'Findings' ? HELP.findings : tabName === RUNS ? HELP.runs : HELP.other}
       hide={hide}
       statusLeft={statusLeft}
@@ -760,7 +760,7 @@ export function ReportBrowser({ target, source, width, height, onPick, onBack, o
       commands={commands}
       typing={mode.name !== 'browse' || runCommands.asking}
     >
-      {mode.name === 'preview' ? (
+      {runCommands.panel && mode.name === 'browse' ? runCommands.panel(body.width, body.height) : mode.name === 'preview' ? (
         <Pane title={mode.preview.kind === 'post' ? 'Post exactly this' : 'File exactly this'} right={previewMore || undefined} width={body.width} height={body.height} focused={active}>
           <Viewport rows={previewRows.slice(previewTop)} focus={[0, 0]} height={Math.min(previewRoom, Math.max(1, previewRows.length - previewTop))} width={listInner} />
         </Pane>

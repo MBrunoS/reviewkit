@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { findingCounts, type Mark, type Review } from '../../../scripts/tui/model'
-import type { Decision, MergedFinding, OpenedRun, HandoffOptions, ReviewSource, RunCommand, RunSummary, SendRequest, TargetSummary } from '../../../scripts/tui/source'
+import type { Decision, MergedFinding, OpenedRun, HandoffOptions, HandoffStatus, ReviewSource, RunCommand, RunSummary, SendRequest, TargetSummary } from '../../../scripts/tui/source'
 
 const fixtures = join(__dirname, '..', '..', 'fixtures', 'reviews-v0.8')
 export const codeReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'code-review.json'), 'utf8'))
@@ -56,6 +56,8 @@ export interface FixtureRun {
   /** The app a hand-off prepared: its state, and the Prepared environment section it wrote. */
   handoff?: 'preparing' | 'ready'
   environment?: string
+  /** What the hand-off panel reads (source.handoffStatus); else made from `handoff` and `environment`. Tests change it to move the preparation on. */
+  handoffStatus?: HandoffStatus
 }
 
 /**
@@ -185,6 +187,11 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
     async handoff(id, options) {
       handoffs.push({ id, ...(options ? { options } : {}) })
       return 'running'
+    },
+    handoffStatus(id) {
+      const run = runs.find((r) => r.id === id)
+      if (!run) throw new Error(`no run ${id}`)
+      return run.handoffStatus ?? { state: run.handoff ?? 'none', log: [], ...(run.handoff === 'ready' && run.environment ? { environment: run.environment } : {}) }
     },
     // What post|issue --json would print: a body made from the request, so a test can tell what was previewed.
     async preview(request) {
