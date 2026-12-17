@@ -37,21 +37,29 @@ const DESCRIPTION: Record<string, string> = {
   Doctor: 'Is this machine and repository ready for a review.',
 }
 
-export function Settings({ setup, width, height, active, onBack, onNote, onTyping, copy }: {
+export function Settings({ setup, width, height, active, tab: firstTab, onBack, onNote, onClearNote, onTyping, onHints, onHelp, onQuit, copy }: {
   /** Already passed through safeSetup. */
   setup: SetupSource
   width: number
   height: number
   active: boolean
+  /** The tab to open on (the doctor, from the gear menu). */
+  tab?: 'Doctor'
   onBack: () => void
   onNote: (text: string, tone?: 'good' | 'bad' | 'warn') => void
   /** Tells the screen when a value is being typed, so its hints and the mouse follow. */
   onTyping: (typing: boolean) => void
+  /** Takes back a note shown earlier: each key clears it, as it always did. */
+  onClearNote: () => void
+  /** The hints for the bottom row, which follow the tab and whether a value is being typed. */
+  onHints: (hints: string[]) => void
+  onHelp: () => void
+  onQuit: () => void
   copy: (text: string, name: string) => { program?: string; file?: string }
 }) {
   const editable = Boolean(setup.user && setup.save)
   const tabs: readonly string[] = editable ? TABS : READ_ONLY
-  const [tab, setTab] = useState(0)
+  const [tab, setTab] = useState(() => Math.max(0, tabs.indexOf(firstTab ?? '')))
   const [tops, setTops] = useState(() => tabs.map(() => 0))
   const [cursors, setCursors] = useState(() => tabs.map(() => 0))
   const readInForce = (): { value?: SettingsInForce; error?: string } => {
@@ -92,7 +100,16 @@ export function Settings({ setup, width, height, active, onBack, onNote, onTypin
 
   const column = columnOf(width)
   const inner = column.width
+  // Every tab by name takes (number, label, two spaces) each; narrower than that, only the open one keeps its name.
+  const crowded = tabs.reduce((sum, label, i) => sum + `${i + 1} ${label}`.length + 2, 0) > inner
   const isForm = (SECTIONS as readonly string[]).includes(tabName)
+  const hasEdits = edits.size > 0
+  useEffect(() => {
+    onHints(typing ? ['⏎ ok', 'esc cancel']
+      : isForm ? ['esc back', '↑↓ choose', 'space change', ...(editable ? ['ctrl-s save'] : []), 'tab next tab', 'c copy', '? keys']
+        : tabName === 'Doctor' ? ['esc back', 'r run again', 'tab next tab', 'c copy', '? keys']
+          : ['esc back', '↑↓ scroll', 'tab next tab', 'c copy', '? keys'])
+  }, [Boolean(typing), isForm, tabName, editable, hasEdits])
   // The body: a title, a tab row, its description and a gap, the list, and (on a form) a gap and three rows for what the selected setting does.
   const aboutRows = isForm ? 3 : 0
   const listHeight = Math.max(1, height - 4 - (isForm ? aboutRows + 1 : 0))
@@ -200,6 +217,8 @@ export function Settings({ setup, width, height, active, onBack, onNote, onTypin
   }
 
   useInput((input, key) => {
+    onClearNote()
+    const plain = !key.ctrl && !key.meta
     if (typing) {
       if (key.escape) return setTyping(undefined)
       if (key.return) {
@@ -213,14 +232,19 @@ export function Settings({ setup, width, height, active, onBack, onNote, onTypin
       if (next !== undefined) setTyping({ ...typing, text: next, fresh: false, error: undefined })
       return
     }
-    if ((key.ctrl && input === 's') || (input === 'w' && isForm)) return save()
+    if ((key.ctrl && input === 's') || (input === 'w' && plain && isForm)) return save()
     if (key.escape) return leave()
+    if (input === '?' && plain) return onHelp()
+    if (input === 'q' && plain) {
+      if (edits.size && !leaving) { setLeaving(true); return onNote(`${edits.size} unsaved: ctrl-s saves them, q again quits without them.`, 'warn') }
+      return onQuit()
+    }
     setLeaving(false)
-    if (input === 'r' && tabName === 'Doctor' && doctor.state !== 'running') return check()
-    if (input === 'c') return copyOne()
+    if (input === 'r' && plain && tabName === 'Doctor' && doctor.state !== 'running') return check()
+    if (input === 'c' && plain) return copyOne()
     if (key.tab && key.shift) return switchTo(tab - 1)
-    if (key.tab || input === 'l' || key.rightArrow) return switchTo(tab + 1)
-    if (input === 'h' || key.leftArrow) return switchTo(tab - 1)
+    if (key.tab || (input === 'l' && plain) || key.rightArrow) return switchTo(tab + 1)
+    if ((input === 'h' && plain) || key.leftArrow) return switchTo(tab - 1)
     if (/^[1-9]$/.test(input) && Number(input) <= tabs.length) return switchTo(Number(input) - 1)
     if (isForm) {
       if (input === 'j' || key.downArrow) return moveTo(cursor + 1)
@@ -257,11 +281,11 @@ export function Settings({ setup, width, height, active, onBack, onNote, onTypin
         <Text bold>Settings</Text>
         <Text color={edits.size && tabName !== 'Doctor' ? TONE.warn : MUTED}>{status}</Text>
       </Box>
-      <Box width={inner} flexWrap="wrap">
+      <Box width={inner} height={1} flexShrink={0}>
         {tabs.map((label, i) => (
-          <Box key={label} marginRight={2}>
+          <Box key={label} marginRight={2} flexShrink={0}>
             <Hit keys={String(i + 1)}>
-              <Text bold={i === tab} color={i === tab ? C.accent : MUTED} underline={i === tab}>{`${i + 1} ${label}`}</Text>
+              <Text bold={i === tab} color={i === tab ? C.accent : MUTED} underline={i === tab}>{i === tab || !crowded ? `${i + 1} ${label}` : String(i + 1)}</Text>
             </Hit>
           </Box>
         ))}

@@ -51,13 +51,15 @@ export function fitHints(hints: readonly string[], width: number): string[] {
   return shown
 }
 
-export function Frame({ width, height, crumb, chips, hints, toast, prompt, children }: {
+export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt, children }: {
   width: number
   height: number
   /** Where you are, after the brand: "PR #7 · Save tasks". */
   crumb?: string
   /** The header's buttons, right-aligned. */
   chips?: { keyName?: string; label: string }[]
+  /** The gear (settings, doctor, keys) and the ? at the right end; a click runs these. */
+  tools?: { onGear: () => void; onHelp: () => void }
   hints: readonly string[]
   toast?: Toast
   /** A question or a panel's keys, in the bottom row in place of the hints (and of a toast, which it would hide). */
@@ -65,7 +67,10 @@ export function Frame({ width, height, crumb, chips, hints, toast, prompt, child
   children: ReactNode
 }) {
   const brand = `${GLYPH.brand} reviewkit`
-  const chipWidth = (chips ?? []).reduce((sum, chip) => sum + buttonWidth(chip.label, chip.keyName) + 1, 0)
+  const buttonsWidth = (chips ?? []).reduce((sum, chip) => sum + buttonWidth(chip.label, chip.keyName) + 1, 0)
+  // The gear and the ? come last, and only where the buttons before them leave the room (`,` and `?` work either way).
+  const showTools = tools !== undefined && buttonsWidth + 7 + brand.length + 2 <= width
+  const chipWidth = buttonsWidth + (showTools ? 7 : 0)
   const room = Math.max(0, width - brand.length - 4 - chipWidth)
   const bodyHeight = Math.max(1, height - 2)
   const fitted = fitHints(hints, width)
@@ -75,6 +80,7 @@ export function Frame({ width, height, crumb, chips, hints, toast, prompt, child
         <Text wrap="truncate-end"><Text color={C.brand} bold>{brand}</Text>{crumb && room > 4 ? <Text color={MUTED}>{`  ›  `}<Text bold color={undefined}>{truncate(crumb, room - 5)}</Text></Text> : null}</Text>
         <Box flexShrink={0}>
           {(chips ?? []).map((chip, i) => <Box key={chip.label} marginLeft={i ? 1 : 0}><Button keyName={chip.keyName} label={chip.label} /></Box>)}
+          {tools && showTools ? <><Box marginLeft={1}><Button label="⚙" onClick={tools.onGear} /></Box><Box marginLeft={1}><Button label="?" onClick={tools.onHelp} /></Box></> : null}
         </Box>
       </Box>
       <Box height={bodyHeight} width={width} flexShrink={0} flexDirection="column" overflow="hidden">{children}</Box>

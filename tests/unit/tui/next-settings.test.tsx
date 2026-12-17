@@ -123,7 +123,7 @@ describe('settings in the walkthrough', () => {
     const checked = await press('6')
     await settle()
     expect(doctor).toHaveBeenCalledTimes(1)
-    expect(checked.length).toBeGreaterThan(0)
+    expect(checked).toContain('6 Doctor')
     const after = await press('r')
     await settle()
     expect(doctor).toHaveBeenCalledTimes(2)
@@ -165,6 +165,64 @@ describe('settings in the walkthrough', () => {
     app.unmount()
   })
 
+  it('keeps what you changed across the keys help, and q asks before quitting with changes', async () => {
+    const { app, frame, press } = open(openSetup(dir))
+    await settle()
+    await press('s', ' ')
+    expect(await press('?')).toContain('Keys')
+    expect(await press(KEY.escape)).toContain('1 unsaved')
+    expect(await press('q')).toContain('1 unsaved: ctrl-s saves them, q again quits without them.')
+    expect(frame()).toContain('1 Stages')
+    app.unmount()
+  })
+
+  it('keeps typing out of the way: esc while typing cancels the value, not the screen', async () => {
+    const { app, frame, press } = open(openSetup(dir))
+    await settle()
+    await press('s', '2', KEY.enter)
+    expect(frame()).toContain('enter ok')
+    await press(KEY.escape)
+    expect(frame()).toContain('Budget')
+    expect(frame()).not.toContain('enter ok')
+    app.unmount()
+  })
+
+  it('takes a note back on the next key, and shows hints that fit the tab', async () => {
+    const { app, frame, press } = open(openSetup(dir))
+    await settle()
+    await press('s')
+    expect(frame()).toContain('esc back')
+    expect(frame()).toContain('ctrl-s save')
+    await press(' ', KEY.escape)
+    expect(frame()).toContain('1 unsaved: ctrl-s saves them, esc again')
+    await press('j')
+    expect(frame()).not.toContain('esc again leaves')
+    await press('6')
+    expect(frame()).toContain('r run again')
+    await press('5')
+    expect(frame()).not.toContain('ctrl-s save')
+    app.unmount()
+  })
+
+  it('shows an error when the settings can\'t be read, and a failed doctor, as plain text', async () => {
+    const setup: SetupSource = {
+      settings: () => { throw new Error('no settings\u001B[31m here') },
+      user: () => { throw new Error('bad file') },
+      save: () => {},
+      doctor: async () => { throw new Error('doctor failed\u001B[2J') },
+    }
+    const { app, frame, press } = open(setup)
+    await settle()
+    expect(await press('s')).toContain("Can't read the settings: bad file")
+    expect(await press('5')).toContain("Can't read the settings: no settings")
+    expect(frame()).not.toContain('\u001B')
+    await press('6')
+    await settle()
+    expect(frame()).toContain('doctor failed')
+    expect(frame()).not.toContain('\u001B')
+    app.unmount()
+  })
+
   it('fits 60×20 with the form and with a number being typed', async () => {
     const small = { columns: 60, rows: 20 }
     const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
@@ -177,6 +235,11 @@ describe('settings in the walkthrough', () => {
     await settle()
     for (const keys of [['s'], ['2', KEY.enter], [KEY.escape]]) {
       const text = await press(...keys)
+      if (keys[0] === 's') {
+        // Every tab is still there to reach, by its number, with the open one named.
+        for (const mark of ['1 Stages', '2', '3', '4', '5', '6']) expect(text).toContain(mark)
+        expect(text).toContain('Reads the code around the change')
+      }
       const lines = text.split('\n')
       expect(lines.length).toBeLessThanOrEqual(small.rows)
       for (const line of lines) expect(line.length).toBeLessThanOrEqual(small.columns)
