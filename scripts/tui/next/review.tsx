@@ -1,17 +1,21 @@
 /**
  * One review in the new TUI: the stepper on top and the step you are on under
  * it. Findings shows one finding at a time, in full, in your order (risk, title,
- * What, Why, Where, Fix, Evidence). Understand shows the verdict and what the PR
- * does. The other steps are drawn in later stages of the redesign.
+ * What, Why, Where, Fix, Evidence) with the buttons to act on it: dismiss it,
+ * queue an issue or a PR comment for the Send step, undo. Understand opens with
+ * where to spend your attention. The other steps arrive in later stages.
  */
 import { useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
-import { findingFate, findingLines, verdictOf, wrap, type MergedLike, type Review as ReviewData } from '../model'
-import { findingKind } from '../../review/finding-text'
+import { findingFate, findingLines, mergedTitle, truncate, verdictOf, wrap, type MergedLike, type Review as ReviewData } from '../model'
+import { findingKind, locationOf, locationText } from '../../review/finding-text'
 import type { OpenedTarget } from '../source'
-import { C, MUTED, TONE, TONE_GLYPH } from '../theme'
-import { columnOf } from './frame'
-import { fateMark, stepBy, stepsOf, type StepName, type StepState } from './model'
+import { Badge } from '../components/Pane'
+import { edited } from '../components/input'
+import { C, MUTED, PLAIN, riskTone, TONE, TONE_GLYPH } from '../theme'
+import { Button, columnOf } from './frame'
+import { DISMISS_KINDS, fateMark, keyOf, stepBy, stepsOf, type StepName, type StepState } from './model'
+import type { QueueEntry } from './queue'
 import { Stepper } from './stepper'
 
 /** What a finding stands at, in a word. */
@@ -25,11 +29,18 @@ interface Line { key: string; node: ReactNode }
 
 const LABEL = 10
 
+/** What is queued for a finding, in words: "queued: PR comment · issue". */
+export function queuedText(queued: readonly QueueEntry[]): string {
+  const kinds = queued.map((entry) => (entry.kind === 'post' ? 'PR comment' : 'issue'))
+  return kinds.length ? `◆ queued: ${kinds.join(' · ')}` : ''
+}
+
 /** A finding as lines of a card: kind and state, title, then What, Why, Where, Fix, Evidence, each wrapped to `inner`. */
-export function findingCardLines(finding: MergedLike, inner: number): Line[] {
+export function findingCardLines(finding: MergedLike, inner: number, queued: readonly QueueEntry[] = []): Line[] {
   const detail = finding.detail
   const lines: Line[] = []
   const state = stateText(finding)
+  const queue = queuedText(queued)
   if (!detail) {
     lines.push({ key: 'rule', node: <Text bold>{finding.rule}</Text> })
     lines.push({ key: 'gone', node: <Text color={MUTED}>This finding's details can't be read: its run kept no review.json.</Text> })
@@ -42,7 +53,7 @@ export function findingCardLines(finding: MergedLike, inner: number): Line[] {
     node: (
       <Box justifyContent="space-between" width={inner}>
         <Text color={tint} bold wrap="truncate-end">{kind}</Text>
-        <Text color={MUTED}>{state === 'filed' || state === 'dismissed' ? `${fateMark(finding)} ${state}` : state}</Text>
+        <Text color={queue ? C.accent : MUTED} wrap="truncate-end">{queue || (state === 'filed' || state === 'dismissed' ? `${fateMark(finding)} ${state}` : state)}</Text>
       </Box>
     ),
   })
@@ -57,15 +68,38 @@ export function findingCardLines(finding: MergedLike, inner: number): Line[] {
   return lines
 }
 
-/** The one-line row of dots for the findings: decided, here, still to do. Empty when they would not fit. */
-export function dots(findings: MergedLike[], at: number, room: number): string {
+/** The one-line row of dots for the findings: decided, queued, here, still to do. Empty when they would not fit. */
+export function dots(findings: MergedLike[], at: number, room: number, queued: ReadonlySet<string> = new Set()): string {
   if (findings.length * 2 > room) return ''
-  return findings.map((finding, i) => (i === at ? '●' : fateMark(finding) || '○')).join(' ')
+  return findings.map((finding, i) => (i === at ? '●' : fateMark(finding) || (queued.has(keyOf(finding)) ? '◆' : '○'))).join(' ')
 }
 
-function understandLines(review: ReviewData, inner: number): Line[] {
+/** The three findings most worth your time: the first of the walk order that are still open. */
+export function attention(findings: MergedLike[]): MergedLike[] {
+  const open = findings.filter((finding) => findingFate(finding) === 'open')
+  return (open.length ? open : findings).slice(0, 3)
+}
+
+function understandLines(review: ReviewData, findings: MergedLike[], inner: number): Line[] {
   const verdict = verdictOf(review)
   const lines: Line[] = [{ key: 'verdict', node: <Text color={TONE[verdict.tone]} bold>{`${TONE_GLYPH[verdict.tone]} ${verdict.text}`}</Text> }]
+  const top = attention(findings)
+  if (top.length) {
+    lines.push({ key: 'gap-a', node: <Text> </Text> }, { key: 'attention', node: <Text bold>Where to spend your attention</Text> })
+    top.forEach((finding, n) => {
+      const risk = finding.detail?.risk
+      const where = finding.detail ? locationText(locationOf(finding.detail)) : ''
+      lines.push({
+        key: `a:${n}`,
+        node: (
+          <Text wrap="truncate-end">
+            {`${n + 1}  `}{risk ? <Badge tone={riskTone(risk)}>{risk}</Badge> : null}{` ${truncate(mergedTitle(finding), Math.max(10, inner - 8 - where.length))}`}
+            {where ? <Text color={MUTED}>{`  ${where}`}</Text> : null}
+          </Text>
+        ),
+      })
+    })
+  }
   if (review.summary?.length) {
     lines.push({ key: 'gap0', node: <Text> </Text> }, { key: 'does', node: <Text bold>What this PR does</Text> })
     review.summary.forEach((point, n) => wrap(point, inner - 2).forEach((text, i) => lines.push({ key: `s:${n}:${i}`, node: <Text>{i ? '  ' : '• '}{text}</Text> })))
@@ -73,7 +107,30 @@ function understandLines(review: ReviewData, inner: number): Line[] {
   return lines
 }
 
-export function Review({ target, findings, step, index, visited, status, width, height, active, onStep, onIndex, onPicker, onBack, onHelp, onNote }: {
+/** What a finding in the open list beside the card looks like: its place, risk, mark and title. */
+function ListRow({ finding, current, width, queued }: { finding: MergedLike; current: boolean; width: number; queued: boolean }) {
+  const risk = finding.detail?.risk
+  const mark = fateMark(finding) || (queued ? '◆' : ' ')
+  return (
+    <Box width={width} flexShrink={0}>
+      <Text wrap="truncate-end" backgroundColor={current && !PLAIN ? C.selectedBg : undefined} color={current ? C.selectedFg : fateMark(finding) === '◌' ? MUTED : undefined} bold={current}>
+        {current ? '› ' : '  '}{risk ? <Badge tone={riskTone(risk)}>{risk}</Badge> : ' '}{` ${mark} ${truncate(mergedTitle(finding), Math.max(4, width - 8))}`}
+      </Text>
+    </Box>
+  )
+}
+
+/** The width of the list beside the card, and the least terminal width that has room for both. */
+export const DRAWER = 34
+export const DRAWER_MIN = DRAWER + 2 + 76 + 2
+
+/** A prompt: it names the finding it was opened on, so a refresh that reorders the list can't change what it acts on. */
+type Mode =
+  | { name: 'kind'; on: string }
+  | { name: 'reason'; on: string; kind: (typeof DISMISS_KINDS)[number]; text: string }
+  | { name: 'undo'; on: string }
+
+export function Review({ target, findings, step, index, visited, status, width, height, active, busy, queue, drawer, onPrompt, onStep, onIndex, onPicker, onBack, onHelp, onNote, actions }: {
   target: OpenedTarget
   /** The findings in walk order (model.ts walkOrder), read once by App. */
   findings: MergedLike[]
@@ -86,33 +143,58 @@ export function Review({ target, findings, step, index, visited, status, width, 
   width: number
   height: number
   active: boolean
+  /** A decision is being recorded: only q works until it is done. */
+  busy: boolean
+  /** What is queued for the Send step on this target. */
+  queue: readonly QueueEntry[]
+  /** Whether the list of findings is open beside the card. */
+  drawer: boolean
+  /** Tells the screen when a prompt is open, so its hints can say what the keys do now. */
+  onPrompt: (open: boolean) => void
   onStep: (step: StepName) => void
   onIndex: (index: number) => void
   onPicker: () => void
   onBack: () => void
   onHelp: () => void
   onNote: (text: string) => void
+  actions: {
+    dismiss: (finding: MergedLike, kind: string, reason: string | undefined) => void
+    reopen: (finding: MergedLike) => void
+    /** Queue (or take out of the queue) a PR comment or an issue for this finding. */
+    queue: (finding: MergedLike, kind: 'post' | 'issue') => void
+    unqueue: (finding: MergedLike) => void
+    copy: (finding: MergedLike) => void
+    editor: (finding: MergedLike) => void
+    drawer: () => void
+  }
 }) {
   const { exit } = useApp()
-  const column = columnOf(width)
+  const wide = step === 'Findings' && drawer && width >= DRAWER_MIN
+  const lead = Math.max(0, Math.floor((width - (DRAWER + 2 + 76)) / 2))
+  const column = wide ? { left: 0, width: 76 } : columnOf(width)
   const inner = column.width - 4
   const [scroll, setScroll] = useState(0)
+  const [mode, setModeState] = useState<Mode>()
+  const setMode = (next: Mode | undefined) => { setModeState(next); onPrompt(next !== undefined) }
   const steps: StepState[] = stepsOf(target, step, visited)
   const at = Math.min(index, Math.max(0, findings.length - 1))
   const finding = findings[at]
   const review = target.latest?.review
+  const queuedKeys = new Set(queue.map((entry) => entry.key))
+  const mine = finding ? queue.filter((entry) => entry.key === keyOf(finding)) : []
 
   const lines: Line[] = step === 'Findings'
-    ? (finding ? findingCardLines(finding, inner) : [{ key: 'none', node: <Text color={MUTED}>No findings to go through.</Text> }])
+    ? (finding ? findingCardLines(finding, inner, mine) : [{ key: 'none', node: <Text color={MUTED}>No findings to go through.</Text> }])
     : step === 'Understand' && review
-      ? understandLines(review, inner)
+      ? understandLines(review, findings, inner)
       : status && !review
         ? [{ key: 'running', node: <Text bold>{status}</Text> }, { key: 'gap', node: <Text> </Text> }, { key: 'hint', node: <Text color={MUTED}>The report opens here when the run finishes.</Text> }]
         : [{ key: 'later', node: <Text color={MUTED}>This step is drawn in a later stage of the redesign. tab goes to the next step.</Text> }]
 
-  // Rows: the stepper, a blank, the counter; the card takes the rest but one row for what comes next.
+  // Rows: the stepper, a blank, the counter, the card, the buttons and what is next; the card takes what is left.
   const withCounter = step === 'Findings' && findings.length > 0
-  const available = Math.max(3, height - 2 - (withCounter ? 3 : 1))
+  const withButtons = (step === 'Findings' && findings.length > 0) || (step === 'Understand' && Boolean(review))
+  const available = Math.max(3, height - 2 - (withCounter ? 3 : 1) - (withButtons ? 1 : 0))
   // As tall as the finding needs, but never under 12 rows, so the card does not jump from one finding to the next.
   const cardRows = Math.min(available, Math.max(lines.length + 2, 12))
   const room = cardRows - 2
@@ -121,10 +203,35 @@ export function Review({ target, findings, step, index, visited, status, width, 
   const more = lines.length > room
   const shown = lines.slice(top, top + (more && top < last ? room - 1 : room))
 
-  const move = (to: number) => { setScroll(0); onIndex(Math.max(0, Math.min(findings.length - 1, to))) }
-  const go = (name: StepName | undefined) => { if (name) { setScroll(0); onStep(name) } }
+  const move = (to: number) => { setScroll(0); setMode(undefined); onIndex(Math.max(0, Math.min(findings.length - 1, to))) }
+  const go = (name: StepName | undefined) => { if (name) { setScroll(0); setMode(undefined); onStep(name) } }
+  const decidable = finding && finding.decideOn
+  const undoable = finding && (mine.length > 0 || Boolean(finding.decision))
 
   useInput((input, key) => {
+    if (busy) return input === 'q' ? exit() : undefined
+    if (mode) {
+      // The prompt acts on the finding it was opened on; if a refresh took it away, drop the prompt.
+      const on = findings.find((one) => keyOf(one) === mode.on)
+      if (key.escape) return setMode(undefined)
+      if (!on) { setMode(undefined); return onNote('That finding changed under you, so nothing was recorded.') }
+      if (mode.name === 'kind') {
+        const kind = DISMISS_KINDS.find((one) => one.key === input)
+        return kind ? setMode({ name: 'reason', on: mode.on, kind, text: '' }) : undefined
+      }
+      if (mode.name === 'reason') {
+        if (key.return) {
+          const reason = mode.text.trim()
+          if (mode.kind.required && !reason) return onNote(`Say it first: ${mode.kind.ask.toLowerCase()}.`)
+          setMode(undefined)
+          return actions.dismiss(on, mode.kind.kind, reason || undefined)
+        }
+        const next = edited(mode.text, input, key)
+        return next === undefined ? undefined : setMode({ ...mode, text: next })
+      }
+      setMode(undefined)
+      return input === 'y' ? actions.reopen(on) : onNote('Kept the decision.')
+    }
     if (key.escape) return onBack()
     if (input === 'q') return exit()
     if (input === '?') return onHelp()
@@ -133,33 +240,94 @@ export function Review({ target, findings, step, index, visited, status, width, 
     if (/^[1-9]$/.test(input) && steps[Number(input) - 1]) return go(steps[Number(input) - 1].name)
     if (input === 'j' || key.downArrow) return setScroll(Math.min(top + 1, last))
     if (input === 'k' || key.upArrow) return setScroll(Math.max(0, top - 1))
-    if (step === 'Findings' && (input === 'l' || key.rightArrow)) return move(at + 1)
-    if (step === 'Findings' && (input === 'h' || key.leftArrow)) return move(at - 1)
+    if (step === 'Understand' && key.return) return go(stepBy(steps, step, 1))
+    if (step !== 'Findings') return
+    if (key.return && at >= findings.length - 1) return onNote('That was the last finding. tab goes to the next step.')
+    if (input === 'l' || key.rightArrow || key.return) return move(at + 1)
+    if (input === 'h' || key.leftArrow) return move(at - 1)
+    if (input === 'b') return actions.drawer()
+    if (!finding) return
+    if (input === 'c') return actions.copy(finding)
+    if (input === 'e') return actions.editor(finding)
+    if (input === 'p' || input === 'f') {
+      const kind = input === 'p' ? 'post' : 'issue'
+      // A queued one can always be taken out; a new one only for a finding still in play.
+      if (findingFate(finding) !== 'open' && !mine.some((entry) => entry.kind === kind)) return onNote('It is dismissed or settled: press u to undo that first.')
+      return actions.queue(finding, kind)
+    }
+    if (input === 'd') return decidable ? setMode({ name: 'kind', on: keyOf(finding) }) : onNote('No finished run still has this finding to record a decision on.')
+    if (input === 'u') {
+      if (mine.length) return actions.unqueue(finding)
+      return finding.decision ? setMode({ name: 'undo', on: keyOf(finding) }) : onNote('Nothing to undo on this finding.')
+    }
   }, { isActive: active })
 
   const next = findings[at + 1]
-  const row = dots(findings, at, column.width - 18)
+  const row = dots(findings, at, column.width - 18, queuedKeys)
+  const buttons: ReactNode = (() => {
+    if (mode?.name === 'kind') {
+      return <Text wrap="truncate-end"><Text bold>Why dismiss it?</Text>{DISMISS_KINDS.map((one) => <Text key={one.key}>{'  '}<Text color={C.accent}>{one.key}</Text><Text color={MUTED}>{` ${one.short}`}</Text></Text>)}<Text color={MUTED}>{'  esc'}</Text></Text>
+    }
+    if (mode?.name === 'reason') {
+      return <Text wrap="truncate-start"><Text bold>{mode.kind.ask}</Text><Text color={C.accent}>{'  › '}</Text>{mode.text}<Text color={C.accent}>▏</Text></Text>
+    }
+    if (mode?.name === 'undo') return <Text><Text bold>Undo your decision on this finding?</Text><Text color={MUTED}>{'  y yes · any other key keeps it'}</Text></Text>
+    if (step === 'Understand') {
+      return (
+        <Box width={column.width} justifyContent="space-between">
+          {findings.length ? <Button keyName="/" label={`Browse ${findings.length} finding${findings.length === 1 ? '' : 's'}`} /> : <Text> </Text>}
+          <Button keyName="⏎" label={`${stepBy(steps, step, 1)} →`} primary />
+        </Box>
+      )
+    }
+    const has = (kind: 'post' | 'issue') => mine.some((entry) => entry.kind === kind)
+    // Narrow: the keys alone, so a button never breaks over two rows.
+    const narrow = column.width < 60
+    return (
+      <Box width={column.width} justifyContent="space-between" height={1} overflow="hidden">
+        <Box flexShrink={0}>
+          <Button keyName="d" label={narrow ? '' : 'dismiss'} />
+          <Text> </Text><Button keyName="f" label={narrow ? (has('issue') ? '◆' : '') : has('issue') ? 'issue queued' : 'file issue'} />
+          <Text> </Text><Button keyName="p" label={narrow ? (has('post') ? '◆' : '') : has('post') ? 'comment queued' : 'post'} />
+          {undoable ? <><Text> </Text><Button keyName="u" label={narrow ? '' : 'undo'} /></> : null}
+        </Box>
+        <Button keyName="→" label={narrow ? '' : 'next'} primary />
+      </Box>
+    )
+  })()
+
+  const right = (
+    <Box flexDirection="column" width={column.width} flexShrink={0}>
+      {withCounter ? (
+        <Box width={column.width} justifyContent="space-between">
+          <Text bold>{`Finding ${at + 1} of ${findings.length}`}</Text>
+          <Text color={C.accent}>{row}</Text>
+        </Box>
+      ) : null}
+      <Box borderStyle="round" borderColor={C.borderFocus} width={column.width} height={cardRows} paddingX={1} flexDirection="column" overflow="hidden">
+        {shown.map((line) => <Box key={line.key} flexShrink={0}>{line.node}</Box>)}
+        {more && top < last ? <Text color={MUTED}>↓ more · ↑/↓ scroll</Text> : null}
+      </Box>
+      {withButtons ? <Box width={column.width}>{buttons}</Box> : null}
+      {withCounter && next ? <Text color={MUTED} wrap="truncate-end">{`Up next  ${next.detail?.title ?? next.rule}`}</Text> : null}
+    </Box>
+  )
+  const listRows = cardRows + 1 - 2
+  const first = Math.max(0, Math.min(at - Math.floor(listRows / 2), Math.max(0, findings.length - listRows)))
   return (
     <Box flexDirection="column" width={width}>
       <Stepper steps={steps} width={width} />
       <Text> </Text>
-      {withCounter ? (
-        <Box paddingLeft={column.left} width={width}>
-          <Box width={column.width} justifyContent="space-between">
-            <Text bold>{`Finding ${at + 1} of ${findings.length}`}</Text>
-            <Text color={C.accent}>{row}</Text>
+      {wide ? (
+        <Box width={width}>
+          <Box position="absolute" marginLeft={lead} borderStyle="round" borderColor={C.border} width={DRAWER} height={cardRows + 1} flexDirection="column" overflow="hidden">
+            {findings.slice(first, first + listRows).map((one, i) => <ListRow key={keyOf(one)} finding={one} current={first + i === at} width={DRAWER - 2} queued={queuedKeys.has(keyOf(one))} />)}
           </Box>
+          <Box paddingLeft={lead + DRAWER + 2} width={width}>{right}</Box>
         </Box>
-      ) : null}
-      <Box paddingLeft={column.left} width={width}>
-        <Box borderStyle="round" borderColor={C.borderFocus} width={column.width} height={cardRows} paddingX={1} flexDirection="column" overflow="hidden">
-          {shown.map((line) => <Box key={line.key} flexShrink={0}>{line.node}</Box>)}
-          {more && top < last ? <Text color={MUTED}>↓ more · ↑/↓ scroll</Text> : null}
-        </Box>
-      </Box>
-      {withCounter && next ? (
-        <Box paddingLeft={column.left} width={width}><Text color={MUTED} wrap="truncate-end">{`Up next  ${next.detail?.title ?? next.rule}`}</Text></Box>
-      ) : null}
+      ) : (
+        <Box paddingLeft={column.left} width={width}>{right}</Box>
+      )}
     </Box>
   )
 }

@@ -23,7 +23,7 @@ export function columnOf(width: number): { left: number; width: number } {
  * 16 colours without one) they read as `[key label]`.
  */
 export function Button({ keyName, label, primary }: { keyName?: string; label: string; primary?: boolean }) {
-  const text = keyName ? `${keyName} ${label}` : label
+  const text = (keyName ? `${keyName} ${label}` : label).trimEnd()
   if (PLAIN || (!primary && !C.pillBg)) return <Text bold={primary}>[{text}]</Text>
   if (primary) return <Text backgroundColor={C.accent} color={C.onAccent} bold>{` ${text} `}</Text>
   return (
