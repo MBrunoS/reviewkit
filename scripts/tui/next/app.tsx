@@ -15,6 +15,7 @@ import type { ManualCheck } from '../../review/manual-checklist'
 import { finishedText, notify } from '../notify'
 import { settled, type RunProgress } from '../progress'
 import { useRunCommands } from '../run-commands'
+import { safeSetup, type SetupSource } from '../setup'
 import { safeStarter, type Starter } from '../start-preview'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary } from '../source'
 import { C, MUTED } from '../theme'
@@ -26,6 +27,7 @@ import { memoryQueue, type Queue, type QueueEntry } from './queue'
 import { Picker } from './picker'
 import { MouseContext, type MouseHub } from './mouse'
 import { RunBody } from './run'
+import { Settings } from './settings'
 import { NewReview, type Started } from './start'
 import { DRAWER_MIN, Review, type Positions } from './review'
 import { PreviewView, planOf, SendStep, summaryOf, type Planned } from './send'
@@ -40,6 +42,7 @@ type Screen =
   | { name: 'inbox' }
   | { name: 'walk'; pr: number; step: StepName; positions: Positions; visited: StepName[] }
   | { name: 'run'; pr: number; id: string }
+  | { name: 'settings' }
 
 /** A run still going, as the inbox reads it (not finished, not stopped). */
 const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'abandoned'
@@ -51,6 +54,7 @@ const HELP = [
   ['', 'c copy · e open in the editor · b keep the list open beside the card · ↑/↓ scroll'],
   ['Read', '←/→ previous or next file · space marks it read · e opens it in the editor'],
   ['Test', '←/→ previous or next check · y pass · x fail · s skip (each asks for a note)'],
+  ['Settings', 's in the inbox: ↑/↓ choose · space or enter changes it · ctrl-s saves · tab next tab (Stages, Budget, Models, General, In force, Doctor) · r runs the doctor again · c copies · esc back'],
   ['Agent', 'a (on a card or inside its review) copies the prompt that hands the review to Claude Code or Codex'],
   ['Test', 'h prepares the app to test by hand (asks first); a panel shows how to reach it'],
   ['Send', 'the queue of comments and issues: x removes one · r queues the whole review · enter shows each exact text and asks y or n'],
@@ -64,8 +68,10 @@ const HELP = [
   ['', 'REVIEWKIT_TUI=classic starts the previous TUI (history, settings and usage are there for now).'],
 ] as const
 
-export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release }: {
+export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup }: {
   source: ReviewSource
+  /** What settings and doctor read and write (setup.ts); without one `s` says it can't. */
+  setup?: SetupSource
   /** A newer release, in one line when there is one (update.ts): shown under the inbox. */
   release?: () => Promise<string | undefined>
   /** Open this target's review first (`reviewkit ui 42`). */
@@ -86,6 +92,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
 }) {
   const source = useMemo(() => safeSource(given), [given])
   const starter = useMemo(() => givenStarter && safeStarter(givenStarter), [givenStarter])
+  const setup = useMemo(() => givenSetup && safeSetup(givenSetup), [givenSetup])
+  const [settingsTyping, setSettingsTyping] = useState(false)
   const terminal = useWindowSize()
   const width = size?.columns ?? terminal.columns ?? 80
   const height = size?.rows ?? terminal.rows ?? 24
@@ -485,7 +493,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }, { isActive: screen.name === 'run' && !help && !commands.asking })
   // While a note or a name is being typed, a click on a button must not type its key.
   // Also while a y/n question or the hand-off panel has the keys, and in the New review popup, which types.
-  useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating }, [mouse, prompting, commands.asking, creating])
+  useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping }, [mouse, prompting, commands.asking, creating, settingsTyping])
   // The terminal is given back its mouse when the screen goes, however it goes.
   useEffect(() => () => mouse?.pause(), [mouse])
   const tooSmall = width < MIN_SIZE.columns || height < MIN_SIZE.rows
@@ -523,6 +531,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           height={height - 2}
         />
       )
+    }
+    if (screen.name === 'settings' && setup) {
+      return <Settings setup={setup} width={width} height={height - 2} active={!help} onBack={() => { setScreen({ name: 'inbox' }); setListings((n) => n + 1) }} onNote={say} onTyping={setSettingsTyping} copy={copy ?? copyText} />
     }
     if (screen.name === 'run') return <RunBody {...(shown ? { progress: shown } : {})} {...(watch.error && !shown ? { error: watch.error } : {})} now={now} width={width} height={height - 2} />
     if (screen.name === 'walk' && opened?.pr === screen.pr) {
@@ -603,6 +614,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           open(card.pr, step)
         }}
         onAgent={(card: Card) => { let target: OpenedTarget | undefined; try { target = source.openTarget(card.pr) } catch { /* nothing to hand over */ } handToAgent(target) }}
+        onSettings={() => (setup ? setScreen({ name: 'settings' }) : say('Settings can\'t be read here.', 'warn'))}
         onNew={() => (starter ? setCreating(true) : say('Nothing can start a review from here.', 'warn'))}
         onHelp={() => setHelp(true)}
       />
@@ -613,6 +625,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const reviewTitle = review?.latest?.review?.title
   const hints = help ? ['esc close']
     : creating ? []
+    : screen.name === 'settings' ? (settingsTyping ? ['⏎ ok', 'esc cancel'] : ['↑↓ choose', 'space change', 'ctrl-s save', 'tab next tab', 'r doctor again', 'c copy', 'esc back'])
     : screen.name === 'run' ? ['⏎ open the report', 'x cancel', 'r run it', 'f finish', 'h prepare to test', 'esc inbox', '? keys']
     : review && flow ? (flow.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop'] : ['esc stop'])
     : review && prompting ? ['⏎ save', 'esc cancel']
@@ -623,7 +636,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         : screen.name === 'walk' && screen.step === 'Send' ? ['↑↓ choose', '⏎ review and send', 'x remove', 'r whole review', 'a agent prompt', 'tab step', 'esc inbox']
         : screen.name === 'walk' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'a agent prompt', 'tab step', 'esc inbox', '? keys', 'q quit']
           : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
-      : ['↑↓ choose', '⏎ open', 'n new review', '/ browse findings', 'a agent prompt', '? keys', 'q quit']
+      : ['↑↓ choose', '⏎ open', 'n new review', '/ browse findings', 'a agent prompt', 's settings', '? keys', 'q quit']
   const waiting = reviewQueue.length
   const chips = review && !help && !picker && !flow ? [
     ...(findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []),
