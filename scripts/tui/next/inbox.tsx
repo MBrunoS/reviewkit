@@ -11,6 +11,7 @@ import { Badge } from '../components/Pane'
 import { Button, columnOf } from './frame'
 import { Hit } from './mouse'
 import { inboxTitle, type Card, type StepName } from './model'
+import { Logo, LOGO_ROWS, LOGO_WIDTH } from './logo'
 
 /** A card's height in rows: its border, three lines, and the blank row after it. */
 export const CARD_ROWS = 6
@@ -117,6 +118,7 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   if (!cards.length) {
     return (
       <Box flexDirection="column" paddingLeft={column.left} width={width}>
+        {height >= LOGO_ROWS + 1 + 5 && column.width >= LOGO_WIDTH ? <><Logo /><Text> </Text></> : null}
         <Text bold>{inboxTitle(cards)}</Text>
         <Box marginTop={1}><Text color={MUTED}>Press </Text><Text color={C.accent}>n</Text><Text color={MUTED}> to start one.</Text></Box>
         {notice ? <Box marginTop={1}><Text color={C.info} wrap="truncate-end">{notice}</Text></Box> : null}
@@ -129,8 +131,11 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   const heights = cards.map((card, i) => (card.group !== 'done' ? CARD_ROWS : i === doneStart ? 2 : 1))
   // Two rows go to the title and the blank under it.
   const { start, end } = windowOf(heights, at, Math.max(CARD_ROWS - 1, height - 2))
+  // The logo shows only when every card fits under it: a long list keeps the room.
+  const showLogo = column.width >= LOGO_WIDTH && heights.reduce((sum, h) => sum + h, 0) + 2 + LOGO_ROWS + 1 <= height
   return (
     <Box flexDirection="column" paddingLeft={column.left} width={width}>
+      {showLogo ? <><Logo /><Text> </Text></> : null}
       <Text bold wrap="truncate-end">{inboxTitle(cards)}</Text>
       <Text> </Text>
       {cards.slice(start, end).map((card, i) => {

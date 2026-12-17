@@ -264,13 +264,14 @@ describe('a wide terminal, the header buttons and the New review button', () => 
     const lines = frame().split('\n')
     expect(lines).toHaveLength(58)
     // The bars: the brand at the left edge, the buttons at the right, the hints in the last row, from the left.
-    expect(lines[0].indexOf('◆ reviewkit')).toBe(1)
+    expect(lines[0].indexOf('◆ ReviewKit')).toBe(1)
     expect(lines[0].trimEnd().length).toBeGreaterThanOrEqual(230)
     expect(lines[57].indexOf('choose')).toBeLessThan(12)
     // The content: an 80-column block, centred across ((240 − 80) / 2 = 80) ...
     const title = lines.findIndex((line) => line.includes('needs you'))
     expect(lines[title].indexOf('1 review')).toBe(80)
-    const card = lines.find((line) => line.includes('╭'))!
+    // (The logo's box is also a ╭: the card's top edge is the long one.)
+    const card = lines.find((line) => /╭─{20,}/.test(line))!
     expect(card.indexOf('╭')).toBe(80)
     expect(card.trimEnd().length).toBe(160)
     // ... and above the middle of the rows between the bars, not at the top.
