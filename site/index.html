@@ -183,29 +183,34 @@
           <p>Run <code>reviewkit</code> in a repository and press <kbd>n</kbd>. It reviews pull requests, commits, ranges and uncommitted work. Quit at any time; a running review goes on.</p>
         </div>
         <figure class="terminal">
-          <div class="terminal-bar"><i></i><i></i><i></i><span>reviewkit · History</span><em>Sample data</em></div>
-          <pre role="img" aria-label="The ReviewKit terminal UI on its History screen: eleven finished reviews with their levels, open, resolved and dismissed findings, and the selected review's runs. Sample data."> <span class="grad">◆ </span><span class="grad1">review</span><span class="grad2">kit</span>        <span class="bor">│</span> <span class="b">History</span>
-                    <span class="bor">│</span> <span class="acc">Reviews · 11</span>                                                             <span class="mut">last active first</span>
-   ⌂  Home          <span class="bor">│</span> <span class="acc">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
-   ▤  Review        <span class="bor">│</span> ● <span class="b">Finished</span><span class="mut"> 11</span>
- <span class="acc">▌</span><span class="pill acc b"> ↺  History       </span><span class="bor">│</span> <span class="sel">› </span><span class="sel b">PR #4448         </span><span class="sel">3 runs  </span><span class="sel">standard  </span><span class="sel">finished  </span><span class="sel">8 open</span><span class="sel selmut"> · </span><span class="sel">9 resolved</span><span class="sel">            </span><span class="sel">Dec 11 19:29</span>
-   ∑  Usage         <span class="bor">│</span>   PR #4457         <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>5 open                         <span class="mut">Dec 10 13:02</span>
-   ⚙  Settings      <span class="bor">│</span>   b57c287..655aa59 <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>5 open                         <span class="mut">Dec 10 12:33</span>
-                    <span class="bor">│</span>   PR #4453         <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>6 open                         <span class="mut">Dec  9 20:18</span>
-                    <span class="bor">│</span>   PR #4422         <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>1 open<span class="mut"> · </span>2 dismissed           <span class="mut">Dec  9 13:03</span>
-                    <span class="bor">│</span>   PR #4305         <span class="mut">2 runs  </span><span class="mut">deep      </span><span class="mut">finished  </span><span class="good">✓ 6 dismissed</span>                  <span class="mut">Dec  9 12:55</span>
-                    <span class="bor">│</span>   PR #4232         <span class="mut">2 runs  </span><span class="mut">deep      </span><span class="mut">finished  </span>7 open<span class="mut"> · </span>12 resolved           <span class="mut">Dec  9 12:10</span>
-                    <span class="bor">│</span>   bb2f1cc..18a4f37 <span class="mut">1 run   </span><span class="mut">standard  </span><span class="mut">finished  </span>1 open<span class="mut"> · </span>6 dismissed           <span class="mut">Dec  8 20:27</span>
-                    <span class="bor">│</span>   PR #4403         <span class="mut">1 run   </span><span class="mut">standard  </span><span class="mut">finished  </span>4 open<span class="mut"> · </span>4 dismissed           <span class="mut">Dec  8 14:51</span>
-                    <span class="bor">│</span>   PR #4394         <span class="mut">1 run   </span><span class="mut">lite      </span><span class="mut">finished  </span><span class="good">✓ 2 resolved</span>                   <span class="mut">Dec  8 14:44</span>
-                    <span class="bor">│</span>   PR #4310         <span class="mut">1 run   </span><span class="mut">deep      </span><span class="mut">finished  </span>5 open                         <span class="mut">Dec  8 14:38</span>
-                    <span class="bor">│</span>
-                    <span class="bor">│</span> <span class="mut">PR #4448 · runs</span>                                                        <span class="mut">8 open · 9 resolved</span>
-                    <span class="bor">│</span> <span class="bor">──────────────────────────────────────────────────────────────────────────────────────────</span>
-<span class="mut">  storefront</span>        <span class="bor">│</span> run 3<span class="mut"> · </span>standard<span class="mut"> · </span>finished<span class="mut"> · </span>ceefd21<span class="mut"> · </span>8 findings<span class="mut"> · </span>Dec 11 19:29
-<span class="mut">  4412-checkout  </span>   <span class="bor">│</span> run 2<span class="mut"> · </span>deep<span class="mut"> · </span>cancelled<span class="mut"> · </span>ceefd21<span class="mut"> · </span>Dec 11 19:14
-                    <span class="bor">│</span> run 1<span class="mut"> · </span>deep<span class="mut"> · </span>finished<span class="mut"> · </span>0e56426<span class="mut"> · </span>11 findings<span class="mut"> · </span>Dec 10 12:48
-<span class="badge"> BROWSE </span> <span class="acc">↑/↓</span><span class="mut"> move</span><span class="mut"> · </span><span class="acc">enter</span><span class="mut"> open</span><span class="mut"> · </span><span class="acc">n</span><span class="mut"> new review</span><span class="mut"> · </span><span class="acc">s</span><span class="mut"> settings</span><span class="mut"> · </span><span class="acc">?</span><span class="mut"> help</span><span class="mut"> · </span><span class="acc">q</span><span class="mut"> quit</span>                                <span class="mut">1/11</span></pre>
+          <div class="terminal-bar"><i></i><i></i><i></i><span>reviewkit · Findings</span><em>Sample data</em></div>
+          <pre role="img" aria-label="The ReviewKit terminal UI inside a review, on the Findings step: finding 1 of 5, a blocker with high risk titled Tenant check is skipped on the retry path, with What, Why, Where, Fix and Evidence lines, and buttons to dismiss it, file an issue or post it. Sample data."> <span class="b acc">◆ reviewkit</span><span class="mut">  ›  </span><span class="b mut">PR #7 · Save tasks</span>            <span class="pill"> </span><span class="b pill acc">/ </span><span class="pill">Findings 5 </span> <span class="pill"> </span><span class="b pill acc">w </span><span class="pill">Wrap up </span> <span class="pill">  ⚙ Settings  </span> <span class="pill">  ? Keys  </span>
+
+          <span class="good"> ✓ Understand </span><span class="bor"> ─── </span><span class="good"> ✓ Read </span><span class="bor"> ─── </span><span class="b badge"> ● Findings 0/5 </span><span class="bor"> ─── </span><span class="mut"> ○ Send </span>
+
+          <span class="b">Finding 1 of 5</span>                                                         <span class="acc">● ○ ○ ○ ○</span>
+          <span class="acc">╭──────────────────────────────────────────────────────────────────────────────╮</span>
+          <span class="acc">│</span> <span class="b bad">Blocker · high risk</span>                                                <span class="mut">undecided</span> <span class="acc">│</span>
+          <span class="acc">│</span> <span class="b">Tenant check is skipped on the retry path</span>                                    <span class="acc">│</span>
+          <span class="acc">│</span>                                                                              <span class="acc">│</span>
+          <span class="acc">│</span> <span class="mut">What      </span>When a save times out, the retry branch calls save() directly, so  <span class="acc">│</span>
+          <span class="acc">│</span> <span class="mut">          </span>the tenant check on the normal path never runs.                    <span class="acc">│</span>
+          <span class="acc">│</span>                                                                              <span class="acc">│</span>
+          <span class="acc">│</span> <span class="mut">Why       </span>Any signed-in user can retry a save for a task id in another       <span class="acc">│</span>
+          <span class="acc">│</span> <span class="mut">          </span>tenant and read or overwrite it.                                   <span class="acc">│</span>
+          <span class="acc">│</span>                                                                              <span class="acc">│</span>
+          <span class="acc">│</span> <span class="mut">Where     </span>src/api/tasks.ts:41                                                <span class="acc">│</span>
+          <span class="acc">│</span>                                                                              <span class="acc">│</span>
+          <span class="acc">│</span> <span class="mut">Fix       </span><span class="good">Call assertTenant() before the retry branch, and add a test with</span>   <span class="acc">│</span>
+          <span class="acc">│</span> <span class="mut">          </span><span class="good">two tenants.</span>                                                       <span class="acc">│</span>
+          <span class="acc">│</span>                                                                              <span class="acc">│</span>
+          <span class="acc">│</span> <span class="mut">Evidence  </span>Reproduced: tenant B read tenant A task after a forced timeout     <span class="acc">│</span>
+          <span class="acc">│</span> <span class="mut">          </span>(pnpm vitest run tests/tenant.test.ts). (proof)                    <span class="acc">│</span>
+          <span class="acc">╰──────────────────────────────────────────────────────────────────────────────╯</span>
+          <span class="pill"> </span><span class="b pill acc">d </span><span class="pill">dismiss </span> <span class="pill"> </span><span class="b pill acc">f </span><span class="pill">file issue </span> <span class="pill"> </span><span class="b pill acc">p </span><span class="pill">post </span>                                     <span class="b badge"> → next </span>
+          <span class="mut">Up next  A retry can save twice</span>
+
+ <span class="acc">←→</span><span class="mut"> prev / next</span><span class="bor">   </span><span class="acc">d</span><span class="mut"> dismiss</span><span class="bor">   </span><span class="acc">f</span><span class="mut"> issue</span><span class="bor">   </span><span class="acc">p</span><span class="mut"> post</span><span class="bor">   </span><span class="acc">u</span><span class="mut"> undo</span><span class="bor">   </span><span class="acc">/</span><span class="mut"> all findings</span><span class="bor">   </span><span class="acc">tab</span><span class="mut"> step</span><span class="bor">   </span><span class="acc">esc</span><span class="mut"> inbox</span></pre>
         </figure>
         <div class="levels">
           <div class="level"><h3>Lite</h3><p class="when">Small, low-risk changes</p><p class="what">One pass over the diff, with the same categories and proof rule.</p></div>

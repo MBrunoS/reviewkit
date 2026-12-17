@@ -273,6 +273,7 @@ kbd {
 .terminal pre .mut { color: #8b84a6; }
 .terminal pre .bor { color: #4a4266; }
 .terminal pre .good { color: #5fd4a0; }
+.terminal pre .bad { color: #ff6b8b; }
 .terminal pre .pill { background: #3a2e66; }
 .terminal pre .sel { background: #5b3fa8; color: #fff; }
 .terminal pre .selmut { color: #d6c9ff; }
