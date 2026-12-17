@@ -21,6 +21,7 @@ import type { Targets } from '../targets'
 import { edited } from '../components/input'
 import { C, MUTED, PLAIN, TONE } from '../theme'
 import { Button, columnOf } from './frame'
+import { Hit } from './mouse'
 
 /** What the popup tells the screen once a run is set up: its id and what to say about it. */
 export interface Started { run: string; text: string; tone?: 'good' | 'warn' | 'bad' }
@@ -238,10 +239,12 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
               const selected = first + i === at
               return (
                 <Box key={option.id} width={inner} flexShrink={0}>
+                  <Hit fill onClick={() => pick(option)}>
                   <Text wrap="truncate-end" backgroundColor={selected && !PLAIN ? C.selectedBg : undefined} color={selected ? C.selectedFg : undefined} bold={selected}>
                     {selected ? '› ' : '  '}{truncate(option.label, Math.max(10, inner - 4))}
                     {option.note ? <Text color={selected ? C.selectedMuted : MUTED}>{`  ${option.note}`}</Text> : null}
                   </Text>
+                  </Hit>
                 </Box>
               )
             })}

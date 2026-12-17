@@ -9,6 +9,7 @@ import { truncate } from '../model'
 import { C, MUTED, PLAIN, riskTone, TONE, TONE_GLYPH } from '../theme'
 import { Badge } from '../components/Pane'
 import { Button, columnOf } from './frame'
+import { Hit } from './mouse'
 import { inboxTitle, type Card, type StepName } from './model'
 
 /** A card's height in rows: its border, three lines, and the blank row after it. */
@@ -28,12 +29,13 @@ export function windowOf(heights: number[], cursor: number, room: number): { sta
   return { start, end }
 }
 
-function CardView({ card, selected, width }: { card: Card; selected: boolean; width: number }) {
+function CardView({ card, selected, width, onSelect, onOpen }: { card: Card; selected: boolean; width: number; onSelect: () => void; onOpen: (step?: StepName) => void }) {
   const inner = width - 4
   const verdict = card.verdict
   const verdictText = verdict ? `${TONE_GLYPH[verdict.tone]} ${verdict.text}` : ''
   const right = verdict ? verdictText.length + (card.risk ? 4 : 0) : 0
   return (
+    <Hit fill onClick={onSelect}>
     <Box flexDirection="column" borderStyle={PLAIN && selected ? 'bold' : 'round'} borderColor={selected ? C.borderFocus : C.border} width={width} paddingX={1} flexShrink={0}>
       <Box justifyContent="space-between" width={inner}>
         <Text wrap="truncate-end">{PLAIN && selected ? '› ' : ''}{card.group === 'running' ? <Text color={C.info}>▶ </Text> : null}<Text bold>{card.subject}</Text>{card.title ? <Text>{`  ${truncate(card.title, Math.max(0, inner - right - card.subject.length - 6))}`}</Text> : null}{card.qa ? <Text color={C.info}>{'  QA'}</Text> : null}</Text>
@@ -46,22 +48,26 @@ function CardView({ card, selected, width }: { card: Card; selected: boolean; wi
       </Box>
       <Text color={MUTED} wrap="truncate-end">{card.headline}</Text>
       <Box justifyContent="space-between" width={inner}>
-        {card.browse ? <Button keyName="/" label={card.browse} /> : <Text> </Text>}
-        <Button keyName="⏎" label={`${card.next.label} →`} primary={selected} />
+        {card.browse ? <Button keyName="/" label={card.browse} onClick={() => onOpen('Findings')} /> : <Text> </Text>}
+        <Button keyName="⏎" label={`${card.next.label} →`} primary={selected} onClick={() => onOpen()} />
       </Box>
     </Box>
+    </Hit>
   )
 }
 
-function DoneRow({ card, selected, width }: { card: Card; selected: boolean; width: number }) {
+function DoneRow({ card, selected, width, onSelect, onOpen }: { card: Card; selected: boolean; width: number; onSelect: () => void; onOpen: () => void }) {
   const room = width - 4
   const text = `${card.subject}${card.title ? `  ${card.title}` : ''}`
   const note = card.headline
   return (
     <Box width={width} flexShrink={0}>
+      {/* A click selects the row; a click on the one selected opens it. */}
+      <Hit fill onClick={selected ? onOpen : onSelect}>
       <Text wrap="truncate-end" backgroundColor={selected ? C.selectedBg : undefined} color={selected ? C.selectedFg : undefined}>
         <Text color={selected ? C.selectedFg : TONE.good}>{PLAIN && selected ? '› ' : ''}{'✓ '}</Text>{truncate(text, Math.max(8, room - note.length - 2)).padEnd(Math.max(0, Math.min(text.length, room - note.length - 2)))}{'  '}<Text color={selected ? C.selectedMuted : MUTED}>{truncate(note, Math.max(0, room - 4))}</Text>
       </Text>
+      </Hit>
     </Box>
   )
 }
@@ -121,8 +127,8 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
           <Box key={card.pr} flexDirection="column" width={column.width}>
             {index === doneStart ? <Text color={MUTED}>{`Done ${cards.length - doneStart}`}</Text> : null}
             {card.group === 'done'
-              ? <DoneRow card={card} selected={index === at} width={column.width} />
-              : <><CardView card={card} selected={index === at} width={column.width} /><Text> </Text></>}
+              ? <DoneRow card={card} selected={index === at} width={column.width} onSelect={() => onSelect(card.pr)} onOpen={() => open(card)} />
+              : <><CardView card={card} selected={index === at} width={column.width} onSelect={() => onSelect(card.pr)} onOpen={(step) => open(card, step)} /><Text> </Text></>}
           </Box>
         )
       })}

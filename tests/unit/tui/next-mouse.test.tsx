@@ -1,0 +1,222 @@
+// The new TUI's mouse (stage 5): reading the terminal's reports, the filter in front of Ink, and clicks and the wheel doing what keys do.
+import { EventEmitter } from 'node:events'
+import { stripVTControlCharacters } from 'node:util'
+import { render } from 'ink-testing-library'
+import { NextApp, type Size } from '../../../scripts/tui/next/app'
+import { InputFilter, keysFor, MouseHub, readMouse, MOUSE_OFF, MOUSE_ON } from '../../../scripts/tui/next/mouse'
+import { memoryQueue } from '../../../scripts/tui/next/queue'
+import type { Starter } from '../../../scripts/tui/start-preview'
+import { codeReview, fixtureSource, qaReview } from './fixtures'
+
+const KEY = { enter: '\r', escape: '\u001B' }
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+const click = (x: number, y: number) => `\u001B[<0;${x + 1};${y + 1}M`
+
+describe('readMouse', () => {
+  it('takes the reports out of the input and reads the left button and the wheel', () => {
+    const { text, events, rest } = readMouse(`ab${click(4, 2)}cd\u001B[<64;1;1M\u001B[<65;1;1M`)
+    expect(text).toBe('abcd')
+    expect(rest).toBe('')
+    expect(events).toEqual([{ kind: 'click', x: 4, y: 2 }, { kind: 'wheel', dir: 'up' }, { kind: 'wheel', dir: 'down' }])
+  })
+
+  it('ignores a release, motion, the other buttons and modified clicks, but still takes them out of the input', () => {
+    const { text, events } = readMouse('\u001B[<0;5;5m\u001B[<32;5;5M\u001B[<2;5;5M\u001B[<4;5;5M\u001B[<16;5;5Mx')
+    expect(events).toEqual([])
+    expect(text).toBe('x')
+  })
+
+  it('holds a report cut short, and never a lone escape, which is the Esc key', () => {
+    const first = readMouse('k\u001B[<0;12')
+    expect(first).toMatchObject({ text: 'k', events: [], rest: '\u001B[<0;12' })
+    const second = readMouse(`${first.rest};3M`)
+    expect(second.events).toEqual([{ kind: 'click', x: 11, y: 2 }])
+    expect(readMouse('\u001B')).toMatchObject({ text: '\u001B', rest: '' })
+    expect(readMouse('\u001B[A')).toMatchObject({ text: '\u001B[A', rest: '' })
+  })
+})
+
+describe('keysFor', () => {
+  it('maps button labels to the key they stand for', () => {
+    expect(keysFor('⏎')).toBe('\r')
+    expect(keysFor('esc')).toBe('\u001B')
+    expect(keysFor('space')).toBe(' ')
+    expect(keysFor('→')).toBe('\u001B[C')
+    expect(keysFor('d')).toBe('d')
+    expect(keysFor('↑↓')).toBeUndefined()
+    expect(keysFor('←→')).toBeUndefined()
+    expect(keysFor('')).toBeUndefined()
+  })
+})
+
+describe('InputFilter', () => {
+  it('gives Ink the keys and the mouse hub the clicks, whatever the chunks', async () => {
+    const source = Object.assign(new EventEmitter(), { setRawMode: vi.fn(), ref: vi.fn(), unref: vi.fn() }) as unknown as NodeJS.ReadStream
+    const events: unknown[] = []
+    const filter = new InputFilter(source, (event) => events.push(event))
+    const seen: string[] = []
+    filter.on('data', (chunk: Buffer | string) => seen.push(String(chunk)))
+    source.emit('data', Buffer.from('a\u001B[<0;3'))
+    source.emit('data', Buffer.from(';4Mb'))
+    await settle()
+    expect(seen.join('')).toBe('ab')
+    expect(events).toEqual([{ kind: 'click', x: 2, y: 3 }])
+    filter.setRawMode(true)
+    expect(source.setRawMode).toHaveBeenCalledWith(true)
+    filter.close()
+    source.emit('data', Buffer.from('c'))
+    await settle()
+    expect(seen.join('')).toBe('ab')
+  })
+})
+
+const STARTER: Starter = {
+  runsApp: () => false,
+  preview: async (input) => ({ target: input.target ?? { kind: 'range', range: 'origin/main..HEAD' }, label: 'PR #21', notes: [], change: { files: 1, lines: 2, excluded: 0 }, estimates: [] }),
+  targets: async () => ({ branch: 'feature', base: 'origin/main', prs: [{ number: 21, title: 'Add the export button', author: 'ana', age: '1d', additions: 3, deletions: 1, draft: false, here: false }], commits: [], uncommitted: 0, staged: 0 }),
+  hosts: () => ['claude'],
+  start: async () => ({ run: '9-1', lines: [] }),
+}
+
+function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }], initial }: { runs?: Parameters<typeof fixtureSource>[0]; initial?: number } = {}) {
+  const fixture = fixtureSource(runs)
+  const written: string[] = []
+  let app: ReturnType<typeof render>
+  const hub = new MouseHub((input) => { app.stdin.write(input) }, (sequence) => written.push(sequence))
+  const tree = <NextApp source={fixture.source} repo="my-app · main" size={size} queue={memoryQueue()} mouse={hub} starter={STARTER} {...(initial ? { initial } : {})} />
+  app = render(tree)
+  Object.defineProperty(Object.getPrototypeOf(app.stdout), 'columns', { get: () => size.columns, configurable: true })
+  app.rerender(tree)
+  const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+  const press = async (...keys: string[]) => {
+    for (const key of keys) { app.stdin.write(key); await settle() }
+    return frame()
+  }
+  /** Click on the first place `text` appears, a column into it. */
+  const clickOn = async (text: string, nth = 0) => {
+    const lines = frame().split('\n')
+    let seen = 0
+    for (let y = 0; y < lines.length; y++) {
+      let from = 0
+      for (;;) {
+        const x = lines[y].indexOf(text, from)
+        if (x < 0) break
+        if (seen++ === nth) { hub.handle({ kind: 'click', x: x + 1, y }); await settle(); return frame() }
+        from = x + 1
+      }
+    }
+    throw new Error(`"${text}" is not on screen:\n${frame()}`)
+  }
+  return { app, hub, frame, press, clickOn, written, ...fixture }
+}
+
+const BIG = { columns: 100, rows: 30 }
+
+describe('the new TUI: clicking', () => {
+  it('opens a review from the card\'s buttons, and selects a card by clicking it', async () => {
+    const { app, frame, clickOn } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }] })
+    await settle()
+    // Browse opens the Findings of the card clicked, not of the one selected.
+    await clickOn('Browse 5 findings')
+    expect(frame()).toMatch(/● Findings/)
+    expect(frame()).toContain('PR #7')
+    app.unmount()
+  })
+
+  it('goes to a step by clicking the stepper, and back with the hint', async () => {
+    const { app, frame, clickOn } = open(BIG, { initial: 7 })
+    await settle()
+    expect(frame()).toContain('● Understand')
+    await clickOn('Read')
+    expect(frame()).toMatch(/● Read/)
+    await clickOn('Send')
+    expect(frame()).toMatch(/● Send/)
+    await clickOn('esc inbox')
+    expect(frame()).toContain('needs you')
+    app.unmount()
+  })
+
+  it('presses a button\'s key: dismiss asks, a chip opens Send', async () => {
+    const { app, frame, press, clickOn } = open(BIG, { initial: 7 })
+    await settle()
+    await press('\t', '\t')
+    expect(frame()).toMatch(/● Findings/)
+    await clickOn('d dismiss')
+    expect(frame()).toContain('Why dismiss')
+    await press(KEY.escape)
+    await settle()
+    await clickOn('w Wrap up')
+    expect(frame()).toMatch(/● Send/)
+    app.unmount()
+  })
+
+  it('does not type a button\'s key into a note being written', async () => {
+    const { app, frame, press, clickOn } = open(BIG, { initial: 7 })
+    await settle()
+    await press('\t', '\t', 'd')
+    expect(frame()).toContain('Why dismiss')
+    const before = frame()
+    // The header chips are still on screen: clicking one must not type "w" into the prompt.
+    await clickOn('w Wrap up')
+    expect(frame()).toContain('Why dismiss')
+    expect(frame()).not.toMatch(/● Send/)
+    expect(frame()).toBe(before)
+    app.unmount()
+  })
+
+  it('scrolls and moves with the wheel: the inbox cursor goes down and up', async () => {
+    const { app, frame, hub } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }] })
+    await settle()
+    const first = frame()
+    hub.handle({ kind: 'wheel', dir: 'down' })
+    await settle()
+    expect(frame()).not.toBe(first)
+    hub.handle({ kind: 'wheel', dir: 'up' })
+    await settle()
+    expect(frame()).toBe(first)
+    app.unmount()
+  })
+
+  it('picks a finding by clicking its row in the picker', async () => {
+    const { app, frame, press, clickOn } = open(BIG, { initial: 7 })
+    await settle()
+    await press('/')
+    expect(frame()).toContain('Go to a finding')
+    await clickOn('Timeout error is swallowed')
+    expect(frame()).toMatch(/● Findings/)
+    expect(frame()).toContain('Timeout error is swallowed')
+    app.unmount()
+  })
+
+  it('chooses a target in the New review popup by clicking it', async () => {
+    const { app, frame, press, clickOn } = open(BIG)
+    await settle()
+    await press('n')
+    await settle()
+    await clickOn('Add the export button')
+    expect(frame()).toContain('Kind')
+    app.unmount()
+  })
+
+  it('does nothing for a click on empty space, and pauses and resumes the reports for the editor', async () => {
+    const { app, frame, hub, written } = open(BIG)
+    await settle()
+    const before = frame()
+    hub.handle({ kind: 'click', x: 0, y: 20 })
+    await settle()
+    expect(frame()).toBe(before)
+    hub.pause()
+    hub.resume()
+    expect(written).toEqual([MOUSE_OFF, MOUSE_ON])
+    app.unmount()
+  })
+
+  it('fits at 40×14 with the mouse on', async () => {
+    const size = { columns: 40, rows: 14 }
+    const { app, frame } = open(size, { initial: 7 })
+    await settle()
+    for (const line of frame().split('\n')) expect(line.length).toBeLessThanOrEqual(size.columns)
+    expect(frame().split('\n').length).toBeLessThanOrEqual(size.rows)
+    app.unmount()
+  })
+})
