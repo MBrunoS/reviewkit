@@ -30,16 +30,16 @@ export interface Planned {
   why?: string
 }
 
-const KIND_TEXT = { post: 'PR comment', issue: 'issue', review: 'the whole review' } as const
+const KIND_TEXT = { post: 'PR comment', issue: 'issue', whole: 'the whole review' } as const
 
 /** The queue for a target, resolved against what its findings are now. */
 export function planOf(target: OpenedTarget, entries: readonly QueueEntry[]): Planned[] {
   return entries.map((entry): Planned => {
     // The list names a finding by what the review says now; the file's own title only when nothing raises it.
-    const live: MergedLike | undefined = entry.kind === 'review' ? undefined : target.findings.find((one) => keyOf(one) === entry.key)
+    const live: MergedLike | undefined = entry.kind === 'whole' ? undefined : target.findings.find((one) => keyOf(one) === entry.key)
     const title = live ? mergedTitle(live) : safeText(entry.title).slice(0, 80)
-    const label = entry.kind === 'review' ? `${KIND_TEXT.review} · ${target.subject} · run ${runSeq(target.latest?.run.id ?? entry.run)}` : `${KIND_TEXT[entry.kind]} · ${title}`
-    if (entry.kind === 'review') {
+    const label = entry.kind === 'whole' ? `${KIND_TEXT.whole} · ${target.subject} · run ${runSeq(target.latest?.run.id ?? entry.run)}` : `${KIND_TEXT[entry.kind]} · ${title}`
+    if (entry.kind === 'whole') {
       if (target.pr <= 0) return { entry, label, why: `${target.subject} isn't a PR: there is nothing to post on` }
       return target.latest ? { entry, label, request: { kind: 'post', run: target.latest.run.id, findingIds: [] } } : { entry, label, why: 'no finished run to post' }
     }
