@@ -31,19 +31,19 @@ At Standard (and in QA) a review **executes**: it probes untested high-risk case
 
 ## QA mode
 
-For testers: no code reading, no code review. QA plans cases from what the change says (without reading its own tests), probes the riskiest against the app, and leaves a checklist of what only a person can see. Pick **QA** in the start wizard, or `reviewkit run start 42 --qa` then `reviewkit run drive <run>`. It works on a PR, commit, range or uncommitted work with `--intent`; it always tests the whole change at Standard. It needs the notes above; without them it stops before doing any work (`reviewkit init` drafts them).
+For testers: no code reading, no code review. QA plans cases from what the change says (without reading its own tests), probes the riskiest against the app, and leaves a checklist of what only a person can see. Pick **QA** in the New review popup (`n`, then `←`/`→`), or `reviewkit run start 42 --qa` then `reviewkit run drive <run>`. It works on a PR, commit, range or uncommitted work with `--intent`; it always tests the whole change at Standard. It needs the notes above; without them it stops before doing any work (`reviewkit init` drafts them).
 
 The QA report reads: an outcome line (`6 cases · 1 failed · 2 worked · 1 couldn't tell · 1 left for a person · 1 not tested`), then **Failed**, **Needs you** (open checks, riskiest first; steps are in `checklist.md`), **What was tried** (one line per probe), **Checked by hand**, **Not tested** (with the reason), **What it should do** and **Coverage**. "Couldn't tell" and "not tested" never mean it works, and a QA report never says "nothing blocks": it looked for no code problems. `reviewkit post <run>` posts it on your yes; `export --github-check` makes a neutral check named "ReviewKit QA" (SARIF and inline review are refused). Its `review.json` is version 0.9 ([review spec](review-spec.md#testing-reviews-v08-v09)).
 
-## Prepare the app to test by hand (H)
+## Prepare the app to test by hand (h)
 
-After a review ReviewKit runs, the hand-off is recorded without an agent and the manual checks wait on the report's Manual checks tab. To get the app running for them, press `H` on a delivered review (or `reviewkit run handoff <run>`). It works in the review's own worktree, never your dev setup, and follows the same rules as execute:
+After a review ReviewKit runs, the hand-off is recorded without an agent and the manual checks wait on the Test step. To get the app running for them, press `h` on the Test step of a delivered review (or `reviewkit run handoff <run>`). It works in the review's own worktree, never your dev setup, and follows the same rules as execute:
 
 1. ReviewKit makes and installs the app worktree.
 2. A session with no sandbox and no Bash guard follows your notes: starts the app detached on free ports with a throwaway database, creates a test login per role, seeds each check's starting state (`probes/handoff-<slug>.sh`, rerunnable) and checks each deep link. Mobile checks get a bundler command pointed at the app's LAN address.
 3. It appends **Prepared environment** to `checklist.md`: directory, start command, ports, logins, and each check's deep link and seed script. It never puts a password or temporary URL in the report or `review.json`. Checks that need a real third-party call are listed as "check on staging after deploy".
 
-Record results with `m` in the TUI or `reviewkit manual <run> <check> --result pass|fail|skip`. The app **stays up until you stop it**: press `H` to open the Hand-off panel and `H` there, or `reviewkit run handoff <run> --stop`, which ends every process of yours in the app worktree that started after the preparation began. `reviewkit cleanup` stops it too. Nothing stops it when you quit the TUI or finish the review.
+Record results with `y`, `x` and `s` on the Test step or `reviewkit manual <run> <check> --result pass|fail|skip`. The app **stays up until you stop it**: press `h` to open the Hand-off panel and `h` there, or `reviewkit run handoff <run> --stop`, which ends every process of yours in the app worktree that started after the preparation began. `reviewkit cleanup` stops it too. Nothing stops it when you quit the TUI or finish the review.
 
 ## Safety
 

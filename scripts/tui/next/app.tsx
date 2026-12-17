@@ -1,5 +1,5 @@
 /**
- * The new TUI (REVIEWKIT_TUI=next): the walkthrough design. Two places: the
+ * The TUI (REVIEWKIT_TUI=classic starts the previous one): the walkthrough design. Two places: the
  * inbox, and a review with its steps. This is stage 1 of the redesign, so it
  * has the frame, the inbox, the stepper, the `/` finding picker and a
  * read-only Findings step; the rest of the steps arrive in the next stages.
@@ -45,12 +45,13 @@ type Screen =
 const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'abandoned'
 
 const HELP = [
-  ['Inbox', '↑/↓ choose · enter opens the next step · / browses the findings · q quits'],
+  ['Inbox', '↑/↓ choose · enter opens the next step · / browses the findings · a copies the agent prompt · q quits'],
   ['Review', 'tab or 1 2 3… change step · / go to a finding · w wrap up · esc inbox · enter continues'],
   ['Findings', '←/→ previous or next · d dismiss · f queue its issue · p queue a PR comment · u undo'],
   ['', 'c copy · e open in the editor · b keep the list open beside the card · ↑/↓ scroll'],
   ['Read', '←/→ previous or next file · space marks it read · e opens it in the editor'],
   ['Test', '←/→ previous or next check · y pass · x fail · s skip (each asks for a note)'],
+  ['Agent', 'a (on a card or inside its review) copies the prompt that hands the review to Claude Code or Codex'],
   ['Test', 'h prepares the app to test by hand (asks first); a panel shows how to reach it'],
   ['Send', 'the queue of comments and issues: x removes one · r queues the whole review · enter shows each exact text and asks y or n'],
   ['', 'Nothing is posted or filed before you press y on its exact text.'],
@@ -60,11 +61,13 @@ const HELP = [
   ['', ''],
   ['Mouse', 'click a button, step, hint, card or row: same as its key · wheel scrolls'],
   ['', 'Shift+drag selects text · REVIEWKIT_MOUSE=0 turns it off · tmux: set -g mouse on'],
-  ['', 'Unset REVIEWKIT_TUI to go back to the current TUI.'],
+  ['', 'REVIEWKIT_TUI=classic starts the previous TUI (history, settings and usage are there for now).'],
 ] as const
 
-export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse }: {
+export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release }: {
   source: ReviewSource
+  /** A newer release, in one line when there is one (update.ts): shown under the inbox. */
+  release?: () => Promise<string | undefined>
   /** Open this target's review first (`reviewkit ui 42`). */
   initial?: number
   repo?: string
@@ -128,6 +131,13 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     }))
   }, [source, listings])
 
+  const [releaseLine, setReleaseLine] = useState<string>()
+  useEffect(() => {
+    let alive = true
+    release?.().then((line) => { if (alive && line) setReleaseLine(safeText(line)) }, () => {})
+    return () => { alive = false }
+  }, [])
+
   /** Read a review and show it on `step` (Findings starts at the first finding still open). */
   const open = (pr: number, step: StepName = 'Understand'): boolean => {
     let target: OpenedTarget
@@ -142,6 +152,17 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     const firstCheck = Math.max(0, checks.findIndex((check) => !check.result || check.result.status === 'pending'))
     setScreen({ name: 'walk', pr, step: name, positions: { Findings: first, Read: 0, Test: firstCheck }, visited: [] })
     return true
+  }
+
+  /** Copy the prompt that hands a review to your own agent (`a`, on a review or on its inbox card). */
+  const handToAgent = (target: OpenedTarget | undefined) => {
+    // A run delivered but not yet finished counts too: its report is on disk, as `--with-report` hands it over.
+    const run = target?.runs.find((one) => one.deliveredAt && going(one)) ?? target?.latest?.run
+    if (!run || !source.agentPrompt) return say(source.agentPrompt ? 'No finished run to hand to your agent yet.' : 'There is no installation to point an agent at.', 'warn')
+    let prompt: string
+    try { prompt = source.agentPrompt(run.id) } catch (error) { return say(`refused: ${(error as Error).message}`, 'bad') }
+    const result = (copy ?? copyText)(prompt, `reviewkit-${run.id}-prompt.txt`)
+    say(result.program ? 'Copied. Paste it into Claude or Codex.' : `Copied via OSC 52. Paste it into Claude or Codex · also in ${result.file}`, 'good')
   }
 
   /** Read the review again after something changed it. */
@@ -292,6 +313,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         .catch((error: unknown) => say(`refused: ${(error as Error).message}`, 'bad'))
         .finally(() => setBusy(false))
     },
+    agent: () => handToAgent(opened),
     handoff: () => {
       if (!commandRun) return say('There is no finished run here to prepare an app for.', 'warn')
       commands.handle('H', {} as Key)
@@ -307,6 +329,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   useEffect(() => {
     if (initialised.current || initial === undefined) return
     initialised.current = true
+    // A run going for it: the running screen, as its inbox card opens.
+    let running: RunSummary | undefined
+    try { running = source.targets().find((summary) => summary.pr === initial)?.runs.find(going) } catch { /* open the review */ }
+    if (running) { setSelected(initial); setScreen({ name: 'run', pr: initial, id: running.id }); return }
     open(initial)
   }, [])
 
@@ -474,7 +500,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       const column = columnOf(width)
       return (
         <Box flexDirection="column" paddingLeft={column.left} width={width}>
-          <Text bold>Keys in this preview of the new TUI</Text>
+          <Text bold>Keys</Text>
           <Text> </Text>
           {HELP.map(([label, text], i) => <Text key={i}><Text color={C.accent} bold>{label.padEnd(14)}</Text><Text color={label ? undefined : MUTED}>{text}</Text></Text>)}
         </Box>
@@ -567,7 +593,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         selected={selected}
         onSelect={setSelected}
         width={width}
-        height={height - 2}
+        height={height - 2 - (releaseLine ? 1 : 0)}
+        notice={releaseLine}
         active={!help && !creating}
         onOpen={(card: Card, step) => {
           setSelected(card.pr)
@@ -575,6 +602,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           if (card.run && step === card.next.step) { setListings((n) => n + 1); return setScreen({ name: 'run', pr: card.pr, id: card.run }) }
           open(card.pr, step)
         }}
+        onAgent={(card: Card) => { let target: OpenedTarget | undefined; try { target = source.openTarget(card.pr) } catch { /* nothing to hand over */ } handToAgent(target) }}
         onNew={() => (starter ? setCreating(true) : say('Nothing can start a review from here.', 'warn'))}
         onHelp={() => setHelp(true)}
       />
@@ -592,10 +620,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       : screen.name === 'walk' && screen.step === 'Findings' ? ['←→ prev / next', 'd dismiss', 'f issue', 'p post', 'u undo', '/ all findings', 'tab step', 'esc inbox', '? keys']
         : screen.name === 'walk' && screen.step === 'Read' ? ['←→ prev / next', 'space mark read', 'e open', 'w wrap up', 'tab step', 'esc inbox', '? keys']
         : screen.name === 'walk' && screen.step === 'Test' ? ['←→ prev / next', 'y pass', 'x fail', 's skip', 'h prepare to test', 'w wrap up', 'tab step', 'esc inbox']
-        : screen.name === 'walk' && screen.step === 'Send' ? ['↑↓ choose', '⏎ review and send', 'x remove', 'r whole review', 'tab step', 'esc inbox']
-        : screen.name === 'walk' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'tab step', 'esc inbox', '? keys', 'q quit']
+        : screen.name === 'walk' && screen.step === 'Send' ? ['↑↓ choose', '⏎ review and send', 'x remove', 'r whole review', 'a agent prompt', 'tab step', 'esc inbox']
+        : screen.name === 'walk' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'a agent prompt', 'tab step', 'esc inbox', '? keys', 'q quit']
           : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
-      : ['↑↓ choose', '⏎ open', 'n new review', '/ browse findings', '? keys', 'q quit']
+      : ['↑↓ choose', '⏎ open', 'n new review', '/ browse findings', 'a agent prompt', '? keys', 'q quit']
   const waiting = reviewQueue.length
   const chips = review && !help && !picker && !flow ? [
     ...(findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []),

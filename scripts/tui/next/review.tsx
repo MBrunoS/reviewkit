@@ -191,6 +191,8 @@ export function Review({ target, findings, step, positions, visited, status, wid
     check: (check: ManualCheck, status: 'pass' | 'fail' | 'skip', note: string | undefined) => void
     /** Prepare the app to test by hand (`h` on Test): asks first, and shows its panel. */
     handoff: () => void
+    /** Copy the prompt that hands this review to your own agent (`a`). */
+    agent: () => void
   }
 }) {
   const { exit } = useApp()
@@ -298,6 +300,7 @@ export function Review({ target, findings, step, positions, visited, status, wid
     if (input === 'q') return exit()
     if (input === '?') return onHelp()
     if (input === 'w') return go('Send')
+    if (input === 'a') return actions.agent()
     if (input === '/') return findings.length ? onPicker() : onNote('This review has no findings.')
     if (key.tab) return go(stepBy(steps, step, key.shift ? -1 : 1))
     if (/^[1-9]$/.test(input) && steps[Number(input) - 1]) return go(steps[Number(input) - 1].name)

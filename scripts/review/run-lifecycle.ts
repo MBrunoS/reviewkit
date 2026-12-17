@@ -453,7 +453,7 @@ export class Refused extends Error {}
 const WAIT_REASONS: Partial<Record<WaitingFor, string>> = { confirmation: 'confirm the estimate' }
 /** A driven run's wait at its budget checkpoint (#161): `parkForBudget`. */
 export const BUDGET_WAIT = 'the budget is spent: continue past it, or stop optional work'
-/** A published headless draft's wait: a person reads it, then finishes it (`run finish`, the TUI's F), or the sweep does (#158). */
+/** A published headless draft's wait: a person reads it, then finishes it (`run finish`, the TUI's f), or the sweep does (#158). */
 export const HEADLESS_DRAFT_WAIT = 'the headless draft is ready to finish'
 
 

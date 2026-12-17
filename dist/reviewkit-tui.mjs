@@ -45035,7 +45035,7 @@ function DoneRow({ card, selected, width, onSelect, onOpen }) {
     /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: truncate(note, Math.max(0, room - 4)) })
   ] }) }) });
 }
-function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onHelp, active }) {
+function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onHelp, active, notice }) {
   const { exit } = useApp();
   const at3 = Math.max(0, cards.findIndex((card) => card.pr === selected));
   const go = (index) => {
@@ -45054,6 +45054,7 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onHelp
     if (key.return || input === " ") return open(cards[at3]);
     if (input === "/" && cards[at3]?.browse) return open(cards[at3], "Findings");
     if (input === "n") return onNew();
+    if (input === "a" && cards[at3]) return onAgent(cards[at3]);
     if (input === "?") return onHelp();
     if (input === "q") return exit();
   }, { isActive: active });
@@ -45064,7 +45065,8 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onHelp
         /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: "Press " }),
         /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: C.accent, children: "n" }),
         /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: " to start one." })
-      ] })
+      ] }),
+      notice ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: C.info, wrap: "truncate-end", children: notice }) }) : null
     ] });
   }
   const doneStart = cards.findIndex((card) => card.group === "done");
@@ -45082,7 +45084,8 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onHelp
           /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { children: " " })
         ] })
       ] }, card.pr);
-    })
+    }),
+    notice ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: C.info, wrap: "truncate-end", children: notice }) : null
   ] });
 }
 
@@ -45366,6 +45369,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const [targets, setTargets] = (0, import_react51.useState)({ done: !starter.targets });
   const [found, setFound] = (0, import_react51.useState)();
   const [phase, setPhase] = (0, import_react51.useState)("pick");
+  const [intentFor, setIntentFor] = (0, import_react51.useState)();
   const [target, setTarget] = (0, import_react51.useState)();
   const [purpose, setPurpose] = (0, import_react51.useState)(DEFAULT_PURPOSE);
   const [level, setLevel] = (0, import_react51.useState)("auto");
@@ -45375,7 +45379,18 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const [asking, setAsking] = (0, import_react51.useState)();
   const [runsApp] = (0, import_react51.useState)(() => starter.runsApp());
   const [hosts] = (0, import_react51.useState)(() => starter.hosts?.());
-  const host = hosts?.[0];
+  const [hostAt, setHostAt] = (0, import_react51.useState)(0);
+  const host = hosts?.[hostAt];
+  const [bills, setBills] = (0, import_react51.useState)({});
+  (0, import_react51.useEffect)(() => {
+    const key2 = host ?? "any";
+    if (bills[key2]) return;
+    starter.bill?.(host, abort.current.signal).then((read3) => {
+      if (read3 && !abort.current.signal.aborted) setBills((all) => ({ ...all, [key2]: read3 }));
+    }, () => {
+    });
+  }, [host]);
+  const bill = bills[host ?? "any"];
   const abort = (0, import_react51.useRef)(new AbortController());
   (0, import_react51.useEffect)(() => () => abort.current.abort(), []);
   (0, import_react51.useEffect)(() => {
@@ -45439,12 +45454,19 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     argvProblem = error.message;
   }
   const runProblem = !starter.start || !drive ? "nothing can run a review from here" : hosts && !hosts.length ? "neither Claude Code nor Codex is on PATH: install and sign in to one" : void 0;
+  const choose = (chosen) => {
+    setTarget(chosen);
+    setPurpose((now2) => purposeFor(now2, runsApp, chosen));
+    if (levelProblem(level, chosen, purpose)) setLevel("auto");
+    setPhase("how");
+  };
   const pick = (option) => {
     if (!option?.target) return;
-    setTarget(option.target);
-    setPurpose((now2) => purposeFor(now2, runsApp, option.target));
-    if (levelProblem(level, option.target, purpose)) setLevel("auto");
-    setPhase("how");
+    if (option.target.kind === "uncommitted" && option.target.intent === void 0) {
+      setIntentFor({ staged: option.target.staged, text: "" });
+      return setPhase("intent");
+    }
+    choose(option.target);
   };
   const kinds = purposeOptions(runsApp, target);
   const toggleKind = () => {
@@ -45468,7 +45490,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     let crowd;
     let question;
     try {
-      crowd = anyway ? void 0 : planCrowded(host && planLoad?.(host), host);
+      crowd = anyway ? void 0 : planCrowded(host && planLoad?.(host), host, bill?.kind);
       if (crowd) return setAsking({ kind: "crowd", text: crowd.text });
       const resolved = level !== "auto" ? level : (target && fixedLevel(target, purpose))?.level ?? preview?.data?.route?.level;
       question = consented || resolved && levelTraits(resolved).noRevertCheck ? void 0 : prCodeQuestion2?.();
@@ -45526,8 +45548,25 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
       }
       return;
     }
+    if (phase === "intent" && intentFor) {
+      if (k.escape) {
+        setIntentFor(void 0);
+        return setPhase("pick");
+      }
+      if (k.return) {
+        const line = intentFor.text.trim();
+        if (intentProblem(line)) return onNote(`Not a usable intent: ${intentProblem(line)}.`);
+        const chosen = { kind: "uncommitted", staged: intentFor.staged, ...line ? { intent: line } : {} };
+        setIntentFor(void 0);
+        return choose(chosen);
+      }
+      const next = edited(intentFor.text, char, k);
+      if (next !== void 0 && !/[\r\n]/.test(next)) setIntentFor({ ...intentFor, text: next });
+      return;
+    }
     if (k.escape) return setPhase("pick");
     if (k.return) return begin();
+    if (char === "h" && hosts && hosts.length > 1) return setHostAt((at4) => (at4 + 1) % hosts.length);
     if (k.leftArrow || k.rightArrow || char === "k" || char === "t" || char === "r") return toggleKind();
     if (char === "l" || k.tab) return cycleLevel();
   });
@@ -45562,6 +45601,17 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
         option.note ? /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: `  ${option.note}` }) : null
       ] }) }) }, option.id);
     })
+  ] }) : phase === "intent" && intentFor ? /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(import_jsx_runtime23.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { bold: true, children: intentFor.staged ? "Only what is staged" : "Uncommitted work" }),
+    /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: "What it is for, one line (enter alone: Lite only, and no QA)." }),
+    /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: C.accent, children: "\u203A " }),
+      intentFor.text,
+      /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: C.accent, children: "\u258F" })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: "\u23CE continue \xB7 esc back" })
   ] }) : asking ? /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(import_jsx_runtime23.Fragment, { children: [
     wrap(asking.text, inner).length + 7 <= height ? /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(import_jsx_runtime23.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { bold: true, wrap: "truncate-end", children: target ? data?.label ?? targetText(target) : "" }),
@@ -45591,12 +45641,21 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
       /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { bold: true, children: level === "auto" ? `Automatic${auto ? ` \u2192 ${levelName(auto)}` : ""}` : levelName(level) }),
       shownLevel && estimateOf(shownLevel) ? /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: `  ${estimateText(estimateOf(shownLevel))}` }) : null
     ] }),
+    hosts && hosts.length > 1 && host ? /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: "Agent     " }),
+      /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { bold: true, children: HOST_NAME[host] }),
+      /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: "  h switches" })
+    ] }) : null,
+    bill ? /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: "Bill      " }),
+      /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: bill.kind === "signed-out" ? TONE.warn : void 0, children: `${HOST_NAME[bill.host]} \xB7 ${bill.text}` })
+    ] }) : null,
     fixed && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${fixed.why}.` }) : data?.route && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${data.route.reason}.` }) : null,
     data?.unchanged ? /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: TONE.warn, wrap: "truncate-end", children: `No commits since run ${data.unchanged}: run start only points at that review.` }) : null,
     problem ? wrap(problem, inner).slice(0, 3).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: TONE.warn, children: line }, i)) : null,
     /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { children: " " }),
     /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: "\u2190\u2192 review or QA \xB7 l depth \xB7 esc back" }),
+      /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `\u2190\u2192 review or QA \xB7 l depth${hosts && hosts.length > 1 ? " \xB7 h agent" : ""} \xB7 esc back` }),
       starting ? /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: "starting\u2026" }) : problem ? /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { children: " " }) : /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Button, { keyName: "\u23CE", label: "Start \u2192", primary: true })
     ] })
   ] }) }) });
@@ -45895,6 +45954,7 @@ function Review({ target, findings, step, positions, visited, status, width, hei
     if (input === "q") return exit();
     if (input === "?") return onHelp();
     if (input === "w") return go("Send");
+    if (input === "a") return actions.agent();
     if (input === "/") return findings.length ? onPicker() : onNote("This review has no findings.");
     if (key.tab) return go(stepBy(steps2, step, key.shift ? -1 : 1));
     if (/^[1-9]$/.test(input) && steps2[Number(input) - 1]) return go(steps2[Number(input) - 1].name);
@@ -46199,12 +46259,13 @@ var import_jsx_runtime28 = __toESM(require_jsx_runtime(), 1);
 var MIN_SIZE2 = { columns: 40, rows: 10 };
 var going = (run3) => run3.state !== "finished" && run3.state !== "abandoned";
 var HELP2 = [
-  ["Inbox", "\u2191/\u2193 choose \xB7 enter opens the next step \xB7 / browses the findings \xB7 q quits"],
+  ["Inbox", "\u2191/\u2193 choose \xB7 enter opens the next step \xB7 / browses the findings \xB7 a copies the agent prompt \xB7 q quits"],
   ["Review", "tab or 1 2 3\u2026 change step \xB7 / go to a finding \xB7 w wrap up \xB7 esc inbox \xB7 enter continues"],
   ["Findings", "\u2190/\u2192 previous or next \xB7 d dismiss \xB7 f queue its issue \xB7 p queue a PR comment \xB7 u undo"],
   ["", "c copy \xB7 e open in the editor \xB7 b keep the list open beside the card \xB7 \u2191/\u2193 scroll"],
   ["Read", "\u2190/\u2192 previous or next file \xB7 space marks it read \xB7 e opens it in the editor"],
   ["Test", "\u2190/\u2192 previous or next check \xB7 y pass \xB7 x fail \xB7 s skip (each asks for a note)"],
+  ["Agent", "a (on a card or inside its review) copies the prompt that hands the review to Claude Code or Codex"],
   ["Test", "h prepares the app to test by hand (asks first); a panel shows how to reach it"],
   ["Send", "the queue of comments and issues: x removes one \xB7 r queues the whole review \xB7 enter shows each exact text and asks y or n"],
   ["", "Nothing is posted or filed before you press y on its exact text."],
@@ -46214,9 +46275,9 @@ var HELP2 = [
   ["", ""],
   ["Mouse", "click a button, step, hint, card or row: same as its key \xB7 wheel scrolls"],
   ["", "Shift+drag selects text \xB7 REVIEWKIT_MOUSE=0 turns it off \xB7 tmux: set -g mouse on"],
-  ["", "Unset REVIEWKIT_TUI to go back to the current TUI."]
+  ["", "REVIEWKIT_TUI=classic starts the previous TUI (history, settings and usage are there for now)."]
 ];
-function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse }) {
+function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release }) {
   const source = (0, import_react54.useMemo)(() => safeSource(given), [given]);
   const starter = (0, import_react54.useMemo)(() => givenStarter && safeStarter(givenStarter), [givenStarter]);
   const terminal = use_window_size_default();
@@ -46273,6 +46334,17 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       return { card: cardOf(summary, target, running2, progress), lastActive: summary.lastActive };
     }));
   }, [source, listings]);
+  const [releaseLine2, setReleaseLine] = (0, import_react54.useState)();
+  (0, import_react54.useEffect)(() => {
+    let alive = true;
+    release?.().then((line) => {
+      if (alive && line) setReleaseLine(safeText(line));
+    }, () => {
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   const open = (pr, step = "Understand") => {
     let target;
     try {
@@ -46290,6 +46362,18 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     const firstCheck = Math.max(0, checks2.findIndex((check2) => !check2.result || check2.result.status === "pending"));
     setScreen({ name: "walk", pr, step: name, positions: { Findings: first, Read: 0, Test: firstCheck }, visited: [] });
     return true;
+  };
+  const handToAgent = (target) => {
+    const run3 = target?.runs.find((one) => one.deliveredAt && going(one)) ?? target?.latest?.run;
+    if (!run3 || !source.agentPrompt) return say(source.agentPrompt ? "No finished run to hand to your agent yet." : "There is no installation to point an agent at.", "warn");
+    let prompt;
+    try {
+      prompt = source.agentPrompt(run3.id);
+    } catch (error) {
+      return say(`refused: ${error.message}`, "bad");
+    }
+    const result = (copy ?? copyText)(prompt, `reviewkit-${run3.id}-prompt.txt`);
+    say(result.program ? "Copied. Paste it into Claude or Codex." : `Copied via OSC 52. Paste it into Claude or Codex \xB7 also in ${result.file}`, "good");
   };
   const reload = (pr) => {
     const now3 = screenRef.current;
@@ -46441,6 +46525,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         if (later >= 0) setScreen((now3) => now3.name === "walk" && now3.pr === pr ? { ...now3, positions: { ...now3.positions, Test: later } } : now3);
       }).catch((error) => say(`refused: ${error.message}`, "bad")).finally(() => setBusy(false));
     },
+    agent: () => handToAgent(opened),
     handoff: () => {
       if (!commandRun) return say("There is no finished run here to prepare an app for.", "warn");
       commands2.handle("H", {});
@@ -46456,6 +46541,16 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   (0, import_react54.useEffect)(() => {
     if (initialised.current || initial === void 0) return;
     initialised.current = true;
+    let running2;
+    try {
+      running2 = source.targets().find((summary) => summary.pr === initial)?.runs.find(going);
+    } catch {
+    }
+    if (running2) {
+      setSelected(initial);
+      setScreen({ name: "run", pr: initial, id: running2.id });
+      return;
+    }
     open(initial);
   }, []);
   const seen = (0, import_react54.useRef)(void 0);
@@ -46636,7 +46731,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (help) {
       const column = columnOf(width);
       return /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(Text, { bold: true, children: "Keys in this preview of the new TUI" }),
+        /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(Text, { bold: true, children: "Keys" }),
         /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(Text, { children: " " }),
         HELP2.map(([label, text3], i) => /* @__PURE__ */ (0, import_jsx_runtime28.jsxs)(Text, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime28.jsx)(Text, { color: C.accent, bold: true, children: label.padEnd(14) }),
@@ -46742,7 +46837,8 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         selected,
         onSelect: setSelected,
         width,
-        height: height - 2,
+        height: height - 2 - (releaseLine2 ? 1 : 0),
+        notice: releaseLine2,
         active: !help && !creating,
         onOpen: (card, step) => {
           setSelected(card.pr);
@@ -46752,6 +46848,14 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
           }
           open(card.pr, step);
         },
+        onAgent: (card) => {
+          let target;
+          try {
+            target = source.openTarget(card.pr);
+          } catch {
+          }
+          handToAgent(target);
+        },
         onNew: () => starter ? setCreating(true) : say("Nothing can start a review from here.", "warn"),
         onHelp: () => setHelp(true)
       }
@@ -46759,7 +46863,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   })();
   const review = screen.name === "walk" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : creating ? [] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "? keys", "q quit"];
+  const hints = help ? ["esc close"] : creating ? [] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "a agent prompt", "? keys", "q quit"];
   const waiting = reviewQueue.length;
   const chips = review && !help && !picker && !flow ? [
     ...findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [],
@@ -46810,7 +46914,7 @@ async function main3({ positionals }) {
       process.stdout.write(screenColors.set);
       process.once("exit", restore);
     }
-    const next = process.env.REVIEWKIT_TUI === "next";
+    const next = process.env.REVIEWKIT_TUI !== "classic";
     let mouse;
     let filter;
     let mouseOff = () => {
@@ -46835,7 +46939,7 @@ async function main3({ positionals }) {
         process.kill(process.pid, signal);
       });
     }
-    const app = render_default(next ? /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(NextApp, { source, queue: fileQueue(source.root), starter: openStarter(source.root), ...mouse ? { mouse } : {}, ...initial ? { initial: initial.pr } : {}, repo: repoName(source.root) }) : /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, home: named === void 0, repo: repoName(source.root), release: releaseLine }), {
+    const app = render_default(next ? /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(NextApp, { source, queue: fileQueue(source.root), starter: openStarter(source.root), ...mouse ? { mouse } : {}, ...initial ? { initial: initial.pr } : {}, repo: repoName(source.root), release: releaseLine }) : /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, home: named === void 0, repo: repoName(source.root), release: releaseLine }), {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

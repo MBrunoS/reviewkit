@@ -72,7 +72,7 @@ function DoneRow({ card, selected, width, onSelect, onOpen }: { card: Card; sele
   )
 }
 
-export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onHelp, active }: {
+export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onHelp, active, notice }: {
   cards: Card[]
   /** The selected review's PR; kept by the caller so it survives leaving the inbox and re-sorting. */
   selected: number | undefined
@@ -82,8 +82,12 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   /** Open a review on a step: the card's primary button, or `Browse` (Findings). */
   onOpen: (card: Card, step: StepName) => void
   onNew: () => void
+  /** Copy the prompt that hands the selected review to your agent. */
+  onAgent: (card: Card) => void
   onHelp: () => void
   active: boolean
+  /** A line under the cards: a newer release is out. */
+  notice?: string
 }) {
   const { exit } = useApp()
   const at = Math.max(0, cards.findIndex((card) => card.pr === selected))
@@ -99,6 +103,7 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
     if (key.return || input === ' ') return open(cards[at])
     if (input === '/' && cards[at]?.browse) return open(cards[at], 'Findings')
     if (input === 'n') return onNew()
+    if (input === 'a' && cards[at]) return onAgent(cards[at]!)
     if (input === '?') return onHelp()
     if (input === 'q') return exit()
   }, { isActive: active })
@@ -108,6 +113,7 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
       <Box flexDirection="column" paddingLeft={column.left} width={width}>
         <Text bold>{inboxTitle(cards)}</Text>
         <Box marginTop={1}><Text color={MUTED}>Press </Text><Text color={C.accent}>n</Text><Text color={MUTED}> to start one.</Text></Box>
+        {notice ? <Box marginTop={1}><Text color={C.info} wrap="truncate-end">{notice}</Text></Box> : null}
       </Box>
     )
   }
@@ -132,6 +138,7 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
           </Box>
         )
       })}
+      {notice ? <Text color={C.info} wrap="truncate-end">{notice}</Text> : null}
     </Box>
   )
 }

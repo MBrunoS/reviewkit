@@ -34,7 +34,7 @@ Every finding is in exactly one category, and the category says what **you** do.
 
 A Blocker without proof is demoted to Should fix. Caps: 5 Should fix, 3 Test improvements, 3 Follow-ups, no cap on Blockers; overflow goes to **Also noted**, never dropped.
 
-Wherever a finding is shown, copied or posted (the TUI, `c`/`C`, `reviewkit post`, `export --inline-review`, `--sarif`) it reads: its category and risk ("Should fix · high risk"), its title, then **What** is wrong, **Why** it matters, **Where** (`path:line`), **Fix**, and **Evidence** last. `report.md` keeps the older order (What happens, Evidence, Why, Fix) so a saved report stays exactly what its `review.json` renders to. Definitions: `skills/review-pr/categories.md`.
+Wherever a finding is shown, copied or posted (the TUI, `c`, `reviewkit post`, `export --inline-review`, `--sarif`) it reads: its category and risk ("Should fix · high risk"), its title, then **What** is wrong, **Why** it matters, **Where** (`path:line`), **Fix**, and **Evidence** last. `report.md` keeps the older order (What happens, Evidence, Why, Fix) so a saved report stays exactly what its `review.json` renders to. Definitions: `skills/review-pr/categories.md`.
 
 ## The sections
 
@@ -42,14 +42,14 @@ Wherever a finding is shown, copied or posted (the TUI, `c`/`C`, `reviewkit post
 
 ## After the review
 
-- **Finish** it (`F`): the final report records finding statuses and usage. The workspace is trimmed to `report.md`, `review.json` and unfiled drafts.
+- **Finish** it (`f`): the final report records finding statuses and usage. The workspace is trimmed to `report.md`, `review.json` and unfiled drafts.
 - **Issue drafts** for Follow-ups: `reviewkit issue <run> <draft>` shows one and files it only on your yes.
-- **Manual checks:** `m` in the TUI, or `reviewkit manual <run> <check> --result pass|fail|skip [--note <text>]` (a fail needs a note). A fail is a result, not a finding: the verdict counts it and the next incremental review carries it forward.
+- **Manual checks:** the Test step in the TUI, or `reviewkit manual <run> <check> --result pass|fail|skip [--note <text>]` (a fail needs a note). A fail is a result, not a finding: the verdict counts it and the next incremental review carries it forward.
 - **Cost** is the report's last line, never posted, such as `Usage: 1.1× your usual Deep review here (~5.86M tokens read) · heaviest: explain 38%, audit 27%`. `reviewkit status <run> --verbose` shows tokens per stage ([Measuring](measuring.md)).
 
 ### Posting
 
-`reviewkit post <run>` (or `P` in the TUI) prints the PR comment it would post and a token; `--confirm <token>` posts exactly that text, once. `reviewkit post <run> <finding-id>…` (or `p`) posts chosen findings. The comment is the report without its `Usage:` line, plus **Resolved since run …** (earlier findings this run no longer raises). The token hashes the text, so any change (a new result, a decision) invalidates it, and a used token is refused. Posting records the findings as filed. `reviewkit issue <run> <draft> --confirm <token>` files a draft the same way. Nothing reaches GitHub without that token.
+`reviewkit post <run>` (in the TUI, the Send step) prints the PR comment it would post and a token; `--confirm <token>` posts exactly that text, once. `reviewkit post <run> <finding-id>…` (in the TUI, `p` queues one for Send) posts chosen findings. The comment is the report without its `Usage:` line, plus **Resolved since run …** (earlier findings this run no longer raises). The token hashes the text, so any change (a new result, a decision) invalidates it, and a used token is refused. Posting records the findings as filed. `reviewkit issue <run> <draft> --confirm <token>` files a draft the same way. Nothing reaches GitHub without that token.
 
 ## What happens to a finding
 
@@ -62,7 +62,7 @@ A code finding is identified by its rule, path and whitespace-normalized quote, 
 | **filed** | You filed it as an issue or posted it |
 | **dismissed** | You rejected it, with a kind (below) |
 
-You decide once the report is done (or later), in the TUI (`d`, `f`, `p`, `U`) or with `reviewkit finding dismiss <run> <id> --kind <kind> [--reason <text>]`, `finding file <run> <id>…`, and `finding reopen <run> <id>…` to undo (an earlier run's decision on the same finding comes back into force). `reviewkit finding status <run|pr>` lists them, merged across a PR's runs. A newer decision replaces the older one. Each is logged with where it came from (the TUI, the CLI or an agent), as a label, not authentication.
+You decide once the report is done (or later), in the TUI (`d`, `f`, `p`, `u` undoes) or with `reviewkit finding dismiss <run> <id> --kind <kind> [--reason <text>]`, `finding file <run> <id>…`, and `finding reopen <run> <id>…` to undo (an earlier run's decision on the same finding comes back into force). `reviewkit finding status <run|pr>` lists them, merged across a PR's runs. A newer decision replaces the older one. Each is logged with where it came from (the TUI, the CLI or an agent), as a label, not authentication.
 
 | Dismissal kind | Means | `--reason` |
 | --- | --- | --- |

@@ -4,7 +4,7 @@ Three optional files in two layers; no setting lives in both.
 
 | Layer | File | Decides | Written by |
 | --- | --- | --- | --- |
-| Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagents, models, budgets, retention | You (or `s` in the TUI) |
+| Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagents, models, budgets, retention | You (or `s` in the [classic TUI](tui.md#the-classic-tui)) |
 | Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `reviewkit init`, then the maintainers |
 | Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `reviewkit init`, then the maintainers |
 
@@ -22,7 +22,7 @@ Three optional files in two layers; no setting lives in both.
 }
 ```
 
-These are the defaults. The file lives in `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`. Change it by editing the file, with `s` in the TUI, or by piping a patch into `reviewkit settings set --json` (`null` clears a value). `reviewkit settings` prints what a review here will run, and why each stage that's off is off. Plan, explain, audit and the report always run.
+These are the defaults. The file lives in `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CONFIG_HOME/reviewkit`, else `~/.config/reviewkit`. Change it by editing the file, with `s` in the [classic TUI](tui.md#the-classic-tui), or by piping a patch into `reviewkit settings set --json` (`null` clears a value). `reviewkit settings` prints what a review here will run, and why each stage that's off is off. Plan, explain, audit and the report always run.
 
 | Field | Off means |
 | --- | --- |
@@ -57,7 +57,7 @@ These are the defaults. The file lives in `$REVIEWKIT_CONFIG_DIR`, else `$XDG_CO
 | `budget.tokens.<level>` | `lite`: 200000 | A soft input-token budget. Unset: no budget and no mid-review measurement |
 | `budget.headless` | `skip-optional` | Only for runs left by an older ReviewKit |
 
-A limit of `0` means none of that kind of optional work. At a token budget a running stage can overshoot, and unmeasurable usage doesn't stop a review. When it's spent with optional work left, the run stops for you: in the TUI, `R` asks, and `c` raises the budget by another budget's worth or `f` stops optional work; or run `reviewkit budget <run> --continue <tokens>` or `--finish`. Only nearby and execute are stopped. Plan, explain, audit and the report always run, and proven findings always reach the report. The header's **Review budget**, **Incomplete** and **Not checked** lines say what happened.
+A limit of `0` means none of that kind of optional work. At a token budget a running stage can overshoot, and unmeasurable usage doesn't stop a review. When it's spent with optional work left, the run stops for you: in the TUI, `r` on the running screen asks, and `c` raises the budget by another budget's worth or `f` stops optional work; or run `reviewkit budget <run> --continue <tokens>` or `--finish`. Only nearby and execute are stopped. Plan, explain, audit and the report always run, and proven findings always reach the report. The header's **Review budget**, **Incomplete** and **Not checked** lines say what happened.
 
 ## Project notes (`project.md`)
 
