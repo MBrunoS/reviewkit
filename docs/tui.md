@@ -34,13 +34,13 @@ A stepper at the top: **Understand · Read · Findings · Test · Send**. Test a
 | Test | Manual checks one at a time (start, steps, expected, how to break it) | `y` pass, `x` fail, `s` skip, each asks for a note (required for fail); `h` gets the app running with test data |
 | Send | What you queued, the whole review as one comment (`r`), and a summary | `x` removes an item; `enter` shows each exact text; `y` sends it, `n` skips it, `esc` stops |
 
-`o` lists the review's runs, newest first (level, when, findings, what was done after its report); `/` filters them, `enter` opens a run's stages (the running screen) and `esc` goes back. A **Runs N** button in the header says when there is more than one. `a`, on a card or inside its review, copies the prompt that hands it to your agent (Claude Code or Codex); see [Getting started](getting-started.md#talk-it-through-with-your-agent). `?` lists the keys of the screen you are on. `q` or Ctrl-C quits; a running review goes on.
+`o` lists the review's runs, newest first (level, when, findings, what was done after its report); `/` filters them, `enter` opens a run's stages (the running screen) and `esc` goes back. A **Runs N** button in the header says when there is more than one. `a`, on a card or inside its review, copies the prompt that hands it to your agent (Claude Code or Codex); `A` opens Claude Code or Codex right there with the same prompt (it asks which when both are installed), in the run's own checkout, and brings you back when it exits. See [Getting started](getting-started.md#talk-it-through-with-your-agent). `?` lists the keys of the screen you are on. `q` or Ctrl-C quits; a running review goes on.
 
 **Nothing is posted or filed before you say so.** `p` and `f` only queue; the queue is kept in ReviewKit's config folder (`tui-queue.json`) and survives quitting. At Send, every item is checked against the review as it is now (one a newer run resolved, you dismissed, or someone filed is listed with why and not sent), its exact text is shown, and only `y` on that text sends it. Dismissing is recorded at once, as `reviewkit finding dismiss` does.
 
 ## Starting a review
 
-`n` opens a popup. Type a PR number, a range (`a..b`) or a commit, or choose from what `run start` would pick, the open PRs, the whole branch, uncommitted or staged work. Uncommitted or staged work asks what it is for first, one line (empty means no intent: Lite only, no QA). Then **Kind** (code review or QA, `←`/`→`) and **Depth** (`l`: Automatic with routing's pick and why, or Lite, Standard, Deep, each with its token estimate); with both Claude Code and Codex installed `h` picks the agent, and a line says who pays. `enter` starts. The preview writes nothing. `--full`, `--join`, `--replace` and excluded paths are `reviewkit run start` flags.
+`n` opens a popup. Type a PR number, a range (`a..b`) or a commit, or choose from what `run start` would pick, the open PRs, the whole branch, uncommitted or staged work. Uncommitted or staged work asks what it is for first, one line (empty means no intent: Lite only, no QA). Then **Kind** (code review or QA, `←`/`→`) and **Depth** (`l`: Automatic with routing's pick and why, or Lite, Standard, Deep, each with its token estimate); with both Claude Code and Codex installed `h` picks the agent, and a line says who pays. `enter` starts. The preview writes nothing. A PR already reviewed gets only its new commits; a **Scope** line says so, and `f` asks for all of it again (`--full`). `--join`, `--replace` and excluded paths are `reviewkit run start` flags.
 
 It runs `reviewkit run start`, then `reviewkit run drive <run>` outside the TUI, so quitting doesn't stop it. On a plan, when ReviewKit already runs as many reviews on that host as `planReviews` allows (3 by default), it lists them and asks first. The first review in a repository asks once before PR code runs ([Safety](running-the-app.md#safety)).
 
@@ -69,9 +69,8 @@ With the mouse on, the terminal hands clicks to ReviewKit, so select text with S
 
 `REVIEWKIT_TUI=classic reviewkit ui` starts the previous TUI. It still has what the walkthrough does not:
 
-- The start wizard's **Advanced** step (`--full`, `--join`, `--replace`, excluded paths).
 - The History screen, the command palette and the inbox filter. The walkthrough shows only findings that are still open (resolved ones: `reviewkit finding status`), and opens older runs' stages, not their reports.
-- `A` (open `claude` or `codex` with the review), `P`/`U`, "Mark as filed elsewhere", and the report's Findings tab for QA reviews.
+- `P`/`U`, "Mark as filed elsewhere", and the report's Findings tab for QA reviews.
 
 The walkthrough shows a review's findings that are still open and its latest run. The CLI covers the rest: `reviewkit status`, `reviewkit settings`, `reviewkit doctor`, `reviewkit finding status`.
 

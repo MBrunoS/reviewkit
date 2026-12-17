@@ -44622,6 +44622,8 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
 
 // scripts/tui/next/app.tsx
 var import_react57 = __toESM(require_react(), 1);
+init_proc();
+init_process_group();
 
 // scripts/tui/next/mouse.tsx
 var import_react49 = __toESM(require_react(), 1);
@@ -45078,7 +45080,7 @@ function DoneRow({ card, selected, width, onSelect, onOpen }) {
     /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: truncate(note, Math.max(0, room - 4)) })
   ] }) }) });
 }
-function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onSettings, onUsage, onHelp, active, notice }) {
+function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onSettings, onUsage, onHelp, active, notice }) {
   const { exit } = useApp();
   const at3 = Math.max(0, cards.findIndex((card) => card.pr === selected));
   const go = (index) => {
@@ -45100,6 +45102,7 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgen
     if (input === "s") return onSettings();
     if (input === "u") return onUsage();
     if (input === "a" && cards[at3]) return onAgent(cards[at3]);
+    if (input === "A" && cards[at3]) return onOpenAgent(cards[at3]);
     if (input === "?") return onHelp();
     if (input === "q") return exit();
   }, { isActive: active });
@@ -45881,6 +45884,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const [target, setTarget] = (0, import_react54.useState)();
   const [purpose, setPurpose] = (0, import_react54.useState)(DEFAULT_PURPOSE);
   const [level, setLevel] = (0, import_react54.useState)("auto");
+  const [full, setFull] = (0, import_react54.useState)(false);
   const [previews, setPreviews] = (0, import_react54.useState)({});
   const [starting, setStarting] = (0, import_react54.useState)(false);
   const going2 = (0, import_react54.useRef)(false);
@@ -45918,7 +45922,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
       }
     );
   }, [starter]);
-  const input = target && { target, purpose, full: false, exclude: [] };
+  const input = target && { target, purpose, full, exclude: [] };
   const key = input ? JSON.stringify(input) : "";
   (0, import_react54.useEffect)(() => {
     if (!input || previews[key]) return;
@@ -45953,7 +45957,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     return out.filter((option) => option.id === "typed" || matches(text3, option.label, option.note));
   })();
   const at3 = Math.min(cursor, Math.max(0, options.length - 1));
-  const choice = target && { target, level, purpose, full: false, existing: "refuse", exclude: [] };
+  const choice = target && { target, level, purpose, full, existing: "refuse", exclude: [] };
   let argv;
   let argvProblem;
   try {
@@ -45964,6 +45968,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const runProblem = !starter.start || !drive ? "nothing can run a review from here" : hosts && !hosts.length ? "neither Claude Code nor Codex is on PATH: install and sign in to one" : void 0;
   const choose = (chosen) => {
     setTarget(chosen);
+    if (fullProblem(chosen)) setFull(false);
     setPurpose((now2) => purposeFor(now2, runsApp, chosen));
     if (levelProblem(level, chosen, purpose)) setLevel("auto");
     setPhase("how");
@@ -45983,6 +45988,11 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     if (other.disabled) return onNote(`Can't start that here: ${other.disabled}.`);
     setPurpose(other.id);
     if (target && levelProblem(level, target, other.id)) setLevel("auto");
+  };
+  const toggleFull = () => {
+    const why = target && fullProblem(target);
+    if (!target || why) return onNote(`Full review: ${why ?? "pick a target first"}.`);
+    setFull((on) => !on);
   };
   const cycleLevel = () => {
     if (!target) return;
@@ -46077,6 +46087,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     if (char === "h" && hosts && hosts.length > 1) return setHostAt((at4) => (at4 + 1) % hosts.length);
     if (k.leftArrow || k.rightArrow || char === "k" || char === "t" || char === "r") return toggleKind();
     if (char === "l" || k.tab) return cycleLevel();
+    if (char === "f") return toggleFull();
   });
   const column = columnOf(width);
   const inner = column.width - 4;
@@ -46159,11 +46170,16 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
       /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: bill.kind === "signed-out" ? TONE.warn : void 0, children: `${HOST_NAME[bill.host]} \xB7 ${bill.text}` })
     ] }) : null,
     fixed && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${fixed.why}.` }) : data?.route && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${data.route.reason}.` }) : null,
-    data?.unchanged ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: TONE.warn, wrap: "truncate-end", children: `No commits since run ${data.unchanged}: run start only points at that review.` }) : null,
+    target && !fullProblem(target) && (full || data?.incremental || data?.unchanged) ? /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: MUTED, children: "Scope     " }),
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { bold: true, children: full ? "All of it again (--full)" : data?.incremental ? `Since run ${data.incremental.run}` : "Since its last review" }),
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: MUTED, children: full ? "  f: only what is new" : "  f: all of it again" })
+    ] }) : null,
+    data?.unchanged && !full ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: TONE.warn, wrap: "truncate-end", children: `No commits since run ${data.unchanged}: run start only points at that review. f reviews it in full.` }) : null,
     problem ? wrap(problem, inner).slice(0, 3).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: TONE.warn, children: line }, i)) : null,
     /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { children: " " }),
     /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `\u2190\u2192 review or QA \xB7 l depth${hosts && hosts.length > 1 ? " \xB7 h agent" : ""} \xB7 esc back` }),
+      /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `\u2190\u2192 review or QA \xB7 l depth${target && !fullProblem(target) ? " \xB7 f scope" : ""}${hosts && hosts.length > 1 ? " \xB7 h agent" : ""} \xB7 esc back` }),
       starting ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: MUTED, children: "starting\u2026" }) : problem ? /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { children: " " }) : /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Button, { keyName: "\u23CE", label: "Start \u2192", primary: true })
     ] })
   ] }) }) });
@@ -46463,6 +46479,7 @@ function Review({ target, findings, step, positions, visited, status, width, hei
     if (input === "?") return onHelp();
     if (input === "w") return go("Send");
     if (input === "a") return actions.agent();
+    if (input === "A") return actions.openAgent();
     if (input === "o") return actions.runs();
     if (input === "/") return findings.length ? onPicker() : onNote("This review has no findings.");
     if (key.tab) return go(stepBy(steps2, step, key.shift ? -1 : 1));
@@ -46778,7 +46795,8 @@ var HELP2 = [
   ["Send", "x remove \xB7 r whole review \xB7 enter shows each text, y/n"],
   ["", "Nothing is posted or filed before you press y on its text."],
   ["Agent", "a copies the prompt that hands the review to Claude/Codex"],
-  ["New review", "type a PR, range or commit \xB7 \u2190/\u2192 kind \xB7 l depth \xB7 h agent"],
+  ["", "A opens Claude Code or Codex here with it, then comes back"],
+  ["New review", "type a PR, range or commit \xB7 \u2190/\u2192 kind \xB7 l depth \xB7 f scope \xB7 h agent"],
   ["Running", "enter opens the report \xB7 x cancel \xB7 r run \xB7 f finish \xB7 h test"],
   ["Settings", "space changes \xB7 ctrl-s saves \xB7 tab next tab \xB7 r doctor \xB7 esc"],
   ["Mouse", "click a button, step, hint, card or row \xB7 wheel scrolls"],
@@ -46786,7 +46804,7 @@ var HELP2 = [
   ["Usage", "u in the inbox: \u2190/\u2192, [ ], tab or 1\u20137 tabs \xB7 \u2191/\u2193 rows \xB7 c row \xB7 t tab"],
   ["", "REVIEWKIT_TUI=classic: the previous TUI (its history)"]
 ];
-function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup }) {
+function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup, agents }) {
   const source = (0, import_react57.useMemo)(() => safeSource(given), [given]);
   const starter = (0, import_react57.useMemo)(() => givenStarter && safeStarter(givenStarter), [givenStarter]);
   const setup = (0, import_react57.useMemo)(() => givenSetup && safeSetup(givenSetup), [givenSetup]);
@@ -46808,6 +46826,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const [toast, setToast] = (0, import_react57.useState)();
   const [busy, setBusy] = (0, import_react57.useState)(false);
   const [prompting, setPrompting] = (0, import_react57.useState)(false);
+  const [agentAsk, setAgentAsk] = (0, import_react57.useState)();
   const [creating, setCreating] = (0, import_react57.useState)(false);
   const [watch, setWatch] = (0, import_react57.useState)({});
   const [now2, setNow] = (0, import_react57.useState)(() => Date.now());
@@ -46877,8 +46896,50 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     setScreen({ name: "walk", pr, step: name, positions: { Findings: first, Read: 0, Test: firstCheck }, visited: [] });
     return true;
   };
+  const agentRunOf = (target) => target?.runs.find((one) => one.deliveredAt && going(one)) ?? target?.latest?.run;
+  const AGENT_KEYS = [{ host: "claude", name: "Claude Code", key: "c" }, { host: "codex", name: "Codex", key: "x" }];
+  const openAgent = (target) => {
+    const run3 = agentRunOf(target);
+    if (!run3 || !source.agentPrompt) return say(source.agentPrompt ? "No finished run to hand to your agent yet." : "There is no installation to point an agent at.", "warn");
+    const installed = (agents?.hosts ?? (() => AGENT_KEYS.map((one) => one.host).filter((host) => onPath(host))))();
+    if (!installed.length) return say("Neither claude nor codex is on PATH: a copies the prompt to paste.", "warn");
+    if (installed.length === 1) return void startAgent(installed[0], run3.id);
+    setAgentAsk({ run: run3.id, hosts: installed });
+  };
+  const startAgent = async (host, run3) => {
+    let prompt;
+    try {
+      prompt = source.agentPrompt(run3);
+    } catch (error) {
+      return say(`refused: ${error.message}`, "bad");
+    }
+    const env3 = withoutSession(process.env);
+    delete env3.REVIEWKIT_ORIGIN;
+    let cwd2 = source.root;
+    try {
+      cwd2 = source.checkoutOf?.(run3) ?? source.root;
+    } catch {
+      cwd2 = source.root;
+    }
+    let problem;
+    try {
+      await suspendTerminal(() => {
+        mouse?.pause();
+        try {
+          problem = agents ? agents.launch(host, prompt, cwd2) : launchAgent(host, prompt, cwd2, env3);
+        } finally {
+          mouse?.resume();
+        }
+      });
+    } catch (error) {
+      problem = error.message;
+    }
+    say(problem ?? `Back from ${AGENT_KEYS.find((one) => one.host === host)?.name ?? host}.`, problem ? "bad" : void 0);
+    setListings((n) => n + 1);
+    if (opened) reload(opened.pr);
+  };
   const handToAgent = (target) => {
-    const run3 = target?.runs.find((one) => one.deliveredAt && going(one)) ?? target?.latest?.run;
+    const run3 = agentRunOf(target);
     if (!run3 || !source.agentPrompt) return say(source.agentPrompt ? "No finished run to hand to your agent yet." : "There is no installation to point an agent at.", "warn");
     let prompt;
     try {
@@ -47042,6 +47103,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       }).catch((error) => say(`refused: ${error.message}`, "bad")).finally(() => setBusy(false));
     },
     agent: () => handToAgent(opened),
+    openAgent: () => openAgent(opened),
     runs: () => {
       if (!opened) return;
       runsView.current = void 0;
@@ -47233,11 +47295,19 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (key.escape || input === "?" || input === "q" || key.return) setHelp(false);
   }, { isActive: help });
   use_input_default((input, key) => {
+    const ask = agentAsk;
+    if (!ask) return;
+    setAgentAsk(void 0);
+    if (key.ctrl || key.meta) return;
+    const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1));
+    if (picked) void startAgent(picked.host, ask.run);
+  }, { isActive: agentAsk !== void 0 && !help });
+  use_input_default((input, key) => {
     commands2.handle(commands2.mode === "HAND-OFF" && input === "h" ? "H" : input, key);
   }, { isActive: commands2.asking && !help });
   use_input_default((input, key) => {
     if (input === "," && !key.ctrl && !key.meta && screen.name !== "settings" && screen.name !== "usage") openGear();
-  }, { isActive: !help && gear === void 0 && !creating && !prompting && !commands2.asking && !flow && !picker && !settingsTyping });
+  }, { isActive: !help && gear === void 0 && !creating && !prompting && !commands2.asking && !flow && !picker && !settingsTyping && !agentAsk });
   const RUN_KEYS = { x: "x", r: "R", f: "F", h: "H" };
   use_input_default((input, key) => {
     if (screen.name !== "run") return;
@@ -47256,8 +47326,8 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (mapped && !key.ctrl && !key.meta) commands2.handle(mapped, key);
   }, { isActive: screen.name === "run" && !help && !commands2.asking });
   (0, import_react57.useEffect)(() => {
-    if (mouse) mouse.locked = prompting || commands2.asking || creating || settingsTyping;
-  }, [mouse, prompting, commands2.asking, creating, settingsTyping]);
+    if (mouse) mouse.locked = prompting || commands2.asking || creating || settingsTyping || agentAsk !== void 0;
+  }, [mouse, prompting, commands2.asking, creating, settingsTyping, agentAsk]);
   (0, import_react57.useEffect)(() => () => mouse?.pause(), [mouse]);
   const tooSmall = width < MIN_SIZE2.columns || height < MIN_SIZE2.rows;
   use_input_default((input) => {
@@ -47392,7 +47462,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
           ...status ? { status: `Running: ${status}` } : {},
           width,
           height: height - 2,
-          active: !commands2.asking,
+          active: !commands2.asking && !agentAsk,
           busy,
           onPrompt: setPrompting,
           queue: reviewQueue,
@@ -47420,7 +47490,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         width,
         height: height - 2 - (releaseLine2 ? 1 : 0),
         notice: releaseLine2,
-        active: !help && !creating,
+        active: !help && !creating && !agentAsk,
         onOpen: (card, step) => {
           setSelected(card.pr);
           if (card.run && step === card.next.step) {
@@ -47428,6 +47498,14 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
             return setScreen({ name: "run", pr: card.pr, id: card.run });
           }
           open(card.pr, step);
+        },
+        onOpenAgent: (card) => {
+          let target;
+          try {
+            target = source.openTarget(card.pr);
+          } catch {
+          }
+          openAgent(target);
         },
         onAgent: (card) => {
           let target;
@@ -47446,15 +47524,19 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   })();
   const review = screen.name === "walk" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "a agent prompt", "s settings", "u usage", "? keys", "q quit"];
-  const tooling = !creating && !prompting && !commands2.asking && !flow && !settingsTyping && !picker;
+  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : agentAsk ? [] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "a agent prompt", "s settings", "u usage", "? keys", "q quit"];
+  const tooling = !creating && !prompting && !commands2.asking && !flow && !settingsTyping && !picker && !agentAsk;
   const waiting = reviewQueue.length;
   const chips = review && !help && !picker && !flow ? [
     ...findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [],
     ...review && review.runs.length > 1 ? [{ keyName: "o", label: `Runs ${review.runs.length}` }] : [],
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands2.prompt ? { prompt: commands2.prompt } : {}, children: body }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands2.prompt ? { prompt: commands2.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Text, { bold: true, children: `Open run ${agentAsk.run} in: ` }),
+    AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(" \xB7 "),
+    /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Text, { color: MUTED, children: " \xB7 any other key cancels" })
+  ] }) } : {}, children: body }) });
 }
 function safeProgress(source, id) {
   try {

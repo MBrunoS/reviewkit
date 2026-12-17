@@ -13,7 +13,7 @@ import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
 import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
 import type { Host } from '../../review/settings'
 import { matches, safeText, truncate, wrap } from '../model'
-import { driveStartArgv, estimateText, fixedLevel, intentProblem, levelProblem, purposeOptions, purposeFor, targetText, type Purpose, type StartChoice, type TargetChoice } from '../start'
+import { driveStartArgv, estimateText, fixedLevel, fullProblem, intentProblem, levelProblem, purposeOptions, purposeFor, targetText, type Purpose, type StartChoice, type TargetChoice } from '../start'
 import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview'
 import type { DriveOptions, DriveStarted, PlanLoad, RunSummary } from '../source'
 import { HOST_NAME, planCrowded } from '../plan-load'
@@ -64,6 +64,8 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   const [target, setTarget] = useState<TargetChoice>()
   const [purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)
   const [level, setLevel] = useState<'auto' | ReviewLevel>('auto')
+  /** `--full`: a PR already reviewed gets only its new commits unless this is on. */
+  const [full, setFull] = useState(false)
   const [previews, setPreviews] = useState<Record<string, { data?: StartPreview; error?: string }>>({})
   const [starting, setStarting] = useState(false)
   /** Set at once by begin(): two keys in one tick can't both start a run. */
@@ -96,7 +98,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     )
   }, [starter])
 
-  const input: PreviewInput | undefined = target && { target, purpose, full: false, exclude: [] }
+  const input: PreviewInput | undefined = target && { target, purpose, full, exclude: [] }
   const key = input ? JSON.stringify(input) : ''
   useEffect(() => {
     if (!input || previews[key]) return
@@ -129,7 +131,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   })()
   const at = Math.min(cursor, Math.max(0, options.length - 1))
 
-  const choice: StartChoice | undefined = target && { target, level, purpose, full: false, existing: 'refuse', exclude: [] }
+  const choice: StartChoice | undefined = target && { target, level, purpose, full, existing: 'refuse', exclude: [] }
   let argv: string[] | undefined
   let argvProblem: string | undefined
   try { argv = choice && driveStartArgv(choice, host) } catch (error) { argvProblem = (error as Error).message }
@@ -140,6 +142,8 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   /** Take `chosen` as the target and go on to the kind and depth. */
   const choose = (chosen: TargetChoice) => {
     setTarget(chosen)
+    // Only a PR can be reviewed in part, so only a PR can be asked for in full.
+    if (fullProblem(chosen)) setFull(false)
     setPurpose((now) => purposeFor(now, runsApp, chosen))
     if (levelProblem(level, chosen, purpose)) setLevel('auto')
     setPhase('how')
@@ -157,6 +161,11 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     if (other.disabled) return onNote(`Can't start that here: ${other.disabled}.`)
     setPurpose(other.id)
     if (target && levelProblem(level, target, other.id)) setLevel('auto')
+  }
+  const toggleFull = () => {
+    const why = target && fullProblem(target)
+    if (!target || why) return onNote(`Full review: ${why ?? 'pick a target first'}.`)
+    setFull((on) => !on)
   }
   const cycleLevel = () => {
     if (!target) return
@@ -241,6 +250,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     if (char === 'h' && hosts && hosts.length > 1) return setHostAt((at) => (at + 1) % hosts.length)
     if (k.leftArrow || k.rightArrow || char === 'k' || char === 't' || char === 'r') return toggleKind()
     if (char === 'l' || k.tab) return cycleLevel()
+    if (char === 'f') return toggleFull()
   })
 
   const column = columnOf(width)
@@ -306,11 +316,12 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
             {hosts && hosts.length > 1 && host ? <Text wrap="truncate-end"><Text color={MUTED}>{'Agent     '}</Text><Text bold>{HOST_NAME[host]}</Text><Text color={MUTED}>{'  h switches'}</Text></Text> : null}
             {bill ? <Text wrap="truncate-end"><Text color={MUTED}>{'Bill      '}</Text><Text color={bill.kind === 'signed-out' ? TONE.warn : undefined}>{`${HOST_NAME[bill.host]} · ${bill.text}`}</Text></Text> : null}
             {fixed && level === 'auto' ? <Text color={MUTED} wrap="truncate-end">{`Why: ${fixed.why}.`}</Text> : data?.route && level === 'auto' ? <Text color={MUTED} wrap="truncate-end">{`Why: ${data.route.reason}.`}</Text> : null}
-            {data?.unchanged ? <Text color={TONE.warn} wrap="truncate-end">{`No commits since run ${data.unchanged}: run start only points at that review.`}</Text> : null}
+            {target && !fullProblem(target) && (full || data?.incremental || data?.unchanged) ? <Text wrap="truncate-end"><Text color={MUTED}>{'Scope     '}</Text><Text bold>{full ? 'All of it again (--full)' : data?.incremental ? `Since run ${data.incremental.run}` : 'Since its last review'}</Text><Text color={MUTED}>{full ? '  f: only what is new' : '  f: all of it again'}</Text></Text> : null}
+            {data?.unchanged && !full ? <Text color={TONE.warn} wrap="truncate-end">{`No commits since run ${data.unchanged}: run start only points at that review. f reviews it in full.`}</Text> : null}
             {problem ? wrap(problem, inner).slice(0, 3).map((line, i) => <Text key={i} color={TONE.warn}>{line}</Text>) : null}
             <Text> </Text>
             <Box justifyContent="space-between" width={inner}>
-              <Text color={MUTED} wrap="truncate-end">{`←→ review or QA · l depth${hosts && hosts.length > 1 ? ' · h agent' : ''} · esc back`}</Text>
+              <Text color={MUTED} wrap="truncate-end">{`←→ review or QA · l depth${target && !fullProblem(target) ? ' · f scope' : ''}${hosts && hosts.length > 1 ? ' · h agent' : ''} · esc back`}</Text>
               {starting ? <Text color={MUTED}>starting…</Text> : problem ? <Text> </Text> : <Button keyName="⏎" label="Start →" primary />}
             </Box>
           </>
