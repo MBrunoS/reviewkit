@@ -12,7 +12,11 @@ Without a terminal, outside a repository, with `TERM=dumb` or with `CI` set, pla
 
 ## The inbox
 
-One card per review: the verdict, what is left of it, and one button, the next step (**Decide 5 findings →**, **Record 2 checks →**, **Watch →** for a run going). Reviews that need you come first, then those running; finished ones are a line each. `n` starts a review. `/` (or the card's second button) browses its findings without starting the path. `a` copies the prompt that hands the selected review to your agent. A line under the cards says when a newer release is out.
+One card per review: the verdict, what is left of it, and one button, the next step (**Decide 5 findings →**, **Record 2 checks →**, **Watch →** for a run going). Reviews that need you come first, then those running; finished ones are a line each. `n` starts a review. `s` opens Settings. `/` (or the card's second button) browses its findings without starting the path. `a` copies the prompt that hands the selected review to your agent. A line under the cards says when a newer release is out.
+
+## Settings and doctor
+
+The **⚙** at the right end of the header (or `,` from anywhere you are not typing) opens a small menu: Settings, Doctor and Keys. `s` in the inbox goes straight to Settings; `?` (or the **?** button) lists the keys of the screen you are on. Tabs for **Stages**, **Budget**, **Models** and **General** edit your settings in place (`space` or `enter` changes the selected one, `u` undoes it, changed rows are marked); `ctrl-s` (or `w`) saves them through the code `reviewkit settings set --json` uses, so it refuses what the CLI refuses. **In force** shows what a review here runs with them, each optional stage with why it is off. **Doctor** runs `reviewkit doctor` the first time its tab opens (`r` again); `c` copies the selected setting, or what `settings` and `doctor` print. `1`–`6`, `tab` and `←`/`→` change tab. `esc` goes back and `q` quits; with changes unsaved each warns once first.
 
 ## A review
 
@@ -61,7 +65,7 @@ With the mouse on, the terminal hands clicks to ReviewKit, so select text with S
 
 `REVIEWKIT_TUI=classic reviewkit ui` starts the previous TUI. It still has what the walkthrough does not:
 
-- **Settings, Usage and doctor** screens, and the start wizard's **Advanced** step (`--full`, `--join`, `--replace`, excluded paths).
+- **Usage** screen, and the start wizard's **Advanced** step (`--full`, `--join`, `--replace`, excluded paths).
 - **History** of every run, the per-run timeline with stages and older runs, resolved findings, the command palette and the inbox filter.
 - `A` (open `claude` or `codex` with the review), `P`/`U`, "Mark as filed elsewhere", and the report's Findings tab for QA reviews.
 

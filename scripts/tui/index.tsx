@@ -61,7 +61,7 @@ export async function main({ positionals }: Args): Promise<void> {
       process.stdout.write(screenColors.set)
       process.once('exit', restore)
     }
-    // The walkthrough TUI (next/) is the default. REVIEWKIT_TUI=classic starts the previous one, which still has Home's update notice, history, settings and usage.
+    // The walkthrough TUI (next/) is the default. REVIEWKIT_TUI=classic starts the previous one, which still has history and usage.
     const next = process.env.REVIEWKIT_TUI !== 'classic'
     // The mouse (next/mouse.tsx): the terminal reports clicks and the wheel, and a filter between it and Ink reads them. REVIEWKIT_MOUSE=0 leaves the mouse to the terminal.
     let mouse: MouseHub | undefined
@@ -78,7 +78,7 @@ export async function main({ positionals }: Args): Promise<void> {
       for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => { mouseOff(); process.kill(process.pid, signal) })
     }
     const app = render(next
-      ? <NextApp source={source} queue={fileQueue(source.root)} starter={openStarter(source.root)} {...(mouse ? { mouse } : {})} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} release={releaseLine} />
+      ? <NextApp source={source} queue={fileQueue(source.root)} starter={openStarter(source.root)} setup={openSetup(source.root)} {...(mouse ? { mouse } : {})} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} release={releaseLine} />
       : <App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} home={named === undefined} repo={repoName(source.root)} release={releaseLine} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.

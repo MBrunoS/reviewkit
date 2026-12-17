@@ -6,6 +6,8 @@ import { NextApp, type Size } from '../../../scripts/tui/next/app'
 import { InputFilter, keysFor, MouseHub, readMouse, MOUSE_OFF, MOUSE_ON } from '../../../scripts/tui/next/mouse'
 import { memoryQueue } from '../../../scripts/tui/next/queue'
 import type { Starter } from '../../../scripts/tui/start-preview'
+import { settingsInForce } from '../../../scripts/review/settings'
+import type { SetupSource } from '../../../scripts/tui/setup'
 import { codeReview, fixtureSource, qaReview } from './fixtures'
 
 const KEY = { enter: '\r', escape: '\u001B' }
@@ -78,12 +80,12 @@ const STARTER: Starter = {
   start: async () => ({ run: '9-1', lines: [] }),
 }
 
-function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }], initial }: { runs?: Parameters<typeof fixtureSource>[0]; initial?: number } = {}) {
+function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }], initial, setup }: { runs?: Parameters<typeof fixtureSource>[0]; initial?: number; setup?: SetupSource } = {}) {
   const fixture = fixtureSource(runs)
   const written: string[] = []
   let app: ReturnType<typeof render>
   const hub = new MouseHub((input) => { app.stdin.write(input) }, (sequence) => written.push(sequence))
-  const tree = <NextApp source={fixture.source} repo="my-app · main" size={size} queue={memoryQueue()} mouse={hub} starter={STARTER} {...(initial ? { initial } : {})} />
+  const tree = <NextApp source={fixture.source} repo="my-app · main" size={size} queue={memoryQueue()} mouse={hub} starter={STARTER} {...(setup ? { setup } : {})} {...(initial ? { initial } : {})} />
   app = render(tree)
   Object.defineProperty(Object.getPrototypeOf(app.stdout), 'columns', { get: () => size.columns, configurable: true })
   app.rerender(tree)
@@ -251,6 +253,46 @@ describe('the new TUI: clicking', () => {
     await settle()
     for (const line of frame().split('\n')) expect(line.length).toBeLessThanOrEqual(size.columns)
     expect(frame().split('\n').length).toBeLessThanOrEqual(size.rows)
+    app.unmount()
+  })
+})
+
+describe('the header\'s ⚙ and ?', () => {
+  const SETUP: SetupSource = { settings: () => settingsInForce(process.env, null), doctor: async () => ({ ready: true, checks: [{ name: 'node', status: 'ok', detail: 'Node 22' }] }) }
+
+  it('opens the gear menu on a click, then Settings from its row', async () => {
+    const { app, frame, clickOn } = open({ columns: 100, rows: 30 }, { setup: SETUP })
+    await settle()
+    expect(frame()).toContain('⚙')
+    await clickOn('⚙')
+    expect(frame()).toContain('Settings and tools')
+    await clickOn('Settings', 1)
+    expect(frame()).toContain('1 In force')
+    app.unmount()
+  })
+
+  it('opens the doctor from the menu, and the keys from the ?', async () => {
+    const { app, frame, press, clickOn } = open({ columns: 100, rows: 30 }, { setup: SETUP })
+    await settle()
+    await press(',')
+    await clickOn('Doctor')
+    await settle()
+    expect(frame()).toContain('Node 22')
+    await press(KEY.escape)
+    await settle()
+    await clickOn('?')
+    expect(frame()).toContain('Keys')
+    app.unmount()
+  })
+
+  it('does not open the gear while a note is typed', async () => {
+    const { app, frame, press } = open({ columns: 100, rows: 30 }, { initial: 7 })
+    await settle()
+    await press('\t', '\t', 'd')
+    expect(frame()).toContain('⏎ save')
+    await press(',')
+    expect(frame()).not.toContain('Settings and tools')
+    expect(frame()).toContain('⏎ save')
     app.unmount()
   })
 })

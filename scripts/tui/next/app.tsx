@@ -15,17 +15,20 @@ import type { ManualCheck } from '../../review/manual-checklist'
 import { finishedText, notify } from '../notify'
 import { settled, type RunProgress } from '../progress'
 import { useRunCommands } from '../run-commands'
+import { safeSetup, type SetupSource } from '../setup'
 import { safeStarter, type Starter } from '../start-preview'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary } from '../source'
 import { C, MUTED } from '../theme'
 import { POLL_MS } from '../screens/RunProgress'
 import { Frame, columnOf, type Toast } from './frame'
+import { GearMenu, type GearItem } from './gear'
 import { Inbox } from './inbox'
 import { cardOf, keyOf, sortCards, stageLine, walkOrder, type Card, type StepName } from './model'
 import { memoryQueue, type Queue, type QueueEntry } from './queue'
 import { Picker } from './picker'
 import { MouseContext, type MouseHub } from './mouse'
 import { RunBody } from './run'
+import { Settings } from './settings'
 import { NewReview, type Started } from './start'
 import { DRAWER_MIN, Review, type Positions } from './review'
 import { PreviewView, planOf, SendStep, summaryOf, type Planned } from './send'
@@ -40,32 +43,34 @@ type Screen =
   | { name: 'inbox' }
   | { name: 'walk'; pr: number; step: StepName; positions: Positions; visited: StepName[] }
   | { name: 'run'; pr: number; id: string }
+  | { name: 'settings'; tab?: 'Doctor' }
 
 /** A run still going, as the inbox reads it (not finished, not stopped). */
 const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'abandoned'
 
 const HELP = [
-  ['Inbox', '↑/↓ choose · enter opens the next step · / browses the findings · a copies the agent prompt · q quits'],
-  ['Review', 'tab or 1 2 3… change step · / go to a finding · w wrap up · esc inbox · enter continues'],
-  ['Findings', '←/→ previous or next · d dismiss · f queue its issue · p queue a PR comment · u undo'],
-  ['', 'c copy · e open in the editor · b keep the list open beside the card · ↑/↓ scroll'],
-  ['Read', '←/→ previous or next file · space marks it read · e opens it in the editor'],
-  ['Test', '←/→ previous or next check · y pass · x fail · s skip (each asks for a note)'],
-  ['Agent', 'a (on a card or inside its review) copies the prompt that hands the review to Claude Code or Codex'],
-  ['Test', 'h prepares the app to test by hand (asks first); a panel shows how to reach it'],
-  ['Send', 'the queue of comments and issues: x removes one · r queues the whole review · enter shows each exact text and asks y or n'],
-  ['', 'Nothing is posted or filed before you press y on its exact text.'],
-  ['', ''],
-  ['New review', 'n in the inbox: type a PR, a range or a commit, or choose; ←/→ review or QA · l depth · enter starts'],
-  ['Running', 'enter or o opens the report · x cancel · r run it (or confirm, resume) · f finish · h prepare to test · esc inbox'],
-  ['', ''],
-  ['Mouse', 'click a button, step, hint, card or row: same as its key · wheel scrolls'],
-  ['', 'Shift+drag selects text · REVIEWKIT_MOUSE=0 turns it off · tmux: set -g mouse on'],
-  ['', 'REVIEWKIT_TUI=classic starts the previous TUI (history, settings and usage are there for now).'],
+  ['Inbox', '↑/↓ choose · enter next step · / findings · a agent prompt'],
+  ['', 'n new review · s settings · , the ⚙ menu · q quit'],
+  ['Review', 'tab or 1–5 step · / find a finding · w wrap up · esc inbox'],
+  ['Findings', '←/→ prev/next · d dismiss · f issue · p comment · u undo'],
+  ['', 'c copy · e editor · b keep the list open · ↑/↓ scroll'],
+  ['Read', '←/→ prev/next file · space marks it read · e editor'],
+  ['Test', '←/→ prev/next · y pass · x fail · s skip · h prepare the app'],
+  ['Send', 'x remove · r whole review · enter shows each text, y/n'],
+  ['', 'Nothing is posted or filed before you press y on its text.'],
+  ['Agent', 'a copies the prompt that hands the review to Claude/Codex'],
+  ['New review', 'type a PR, range or commit · ←/→ kind · l depth · h agent'],
+  ['Running', 'enter opens the report · x cancel · r run · f finish · h test'],
+  ['Settings', 'space changes · ctrl-s saves · tab next tab · r doctor · esc'],
+  ['Mouse', 'click a button, step, hint, card or row · wheel scrolls'],
+  ['', 'Shift+drag selects text · REVIEWKIT_MOUSE=0 turns it off'],
+  ['', 'REVIEWKIT_TUI=classic: the previous TUI (usage, history)'],
 ] as const
 
-export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release }: {
+export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup }: {
   source: ReviewSource
+  /** What settings and doctor read and write (setup.ts); without one `s` says it can't. */
+  setup?: SetupSource
   /** A newer release, in one line when there is one (update.ts): shown under the inbox. */
   release?: () => Promise<string | undefined>
   /** Open this target's review first (`reviewkit ui 42`). */
@@ -86,6 +91,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
 }) {
   const source = useMemo(() => safeSource(given), [given])
   const starter = useMemo(() => givenStarter && safeStarter(givenStarter), [givenStarter])
+  const setup = useMemo(() => givenSetup && safeSetup(givenSetup), [givenSetup])
+  const [settingsTyping, setSettingsTyping] = useState(false)
+  const [settingsHints, setSettingsHints] = useState<string[]>([])
+  const [gear, setGear] = useState<number>()
   const terminal = useWindowSize()
   const width = size?.columns ?? terminal.columns ?? 80
   const height = size?.rows ?? terminal.rows ?? 24
@@ -325,6 +334,18 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       say(open ? (width >= DRAWER_MIN ? 'The list stays open beside the card. b closes it.' : `The list needs ${DRAWER_MIN} columns; / finds a finding anywhere.`) : 'List closed.')
     },
   }
+  const gearItems: GearItem[] = [
+    { id: 'settings', label: 'Settings', key: 's', ...(setup ? { note: 'stages, budget, models' } : { disabled: 'can\'t be read here' }) },
+    { id: 'doctor', label: 'Doctor', ...(setup ? { note: 'is this machine ready' } : { disabled: 'can\'t be read here' }) },
+    { id: 'keys', label: 'Keys', key: '?', note: 'what each key does' },
+  ]
+  const openGear = () => setGear(0)
+  const pickGear = (item: GearItem) => {
+    setGear(undefined)
+    if (item.disabled) return say(`${item.label} ${item.disabled}.`, 'warn')
+    if (item.id === 'keys') return setHelp(true)
+    setScreen({ name: 'settings', ...(item.id === 'doctor' ? { tab: 'Doctor' as const } : {}) })
+  }
   const initialised = useRef(false)
   useEffect(() => {
     if (initialised.current || initial === undefined) return
@@ -469,6 +490,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }, { isActive: help })
   // A confirmation (y/n) or the hand-off panel has every key.
   useInput((input, key) => { commands.handle(commands.mode === 'HAND-OFF' && input === 'h' ? 'H' : input, key) }, { isActive: commands.asking && !help })
+  useInput((input, key) => {
+    if (input === ',' && !key.ctrl && !key.meta && screen.name !== 'settings') openGear()
+  }, { isActive: !help && gear === undefined && !creating && !prompting && !commands.asking && !flow && !picker && !settingsTyping })
   // The running screen's keys. The commands are lowercase here; the hook's own are the old capitals.
   const RUN_KEYS: Record<string, string> = { x: 'x', r: 'R', f: 'F', h: 'H' }
   useInput((input, key) => {
@@ -485,7 +509,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }, { isActive: screen.name === 'run' && !help && !commands.asking })
   // While a note or a name is being typed, a click on a button must not type its key.
   // Also while a y/n question or the hand-off panel has the keys, and in the New review popup, which types.
-  useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating }, [mouse, prompting, commands.asking, creating])
+  useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping }, [mouse, prompting, commands.asking, creating, settingsTyping])
   // The terminal is given back its mouse when the screen goes, however it goes.
   useEffect(() => () => mouse?.pause(), [mouse])
   const tooSmall = width < MIN_SIZE.columns || height < MIN_SIZE.rows
@@ -496,16 +520,28 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }
 
   const body = (() => {
-    if (help) {
+    const helpBox = help ? (() => {
       const column = columnOf(width)
       return (
         <Box flexDirection="column" paddingLeft={column.left} width={width}>
           <Text bold>Keys</Text>
           <Text> </Text>
-          {HELP.map(([label, text], i) => <Text key={i}><Text color={C.accent} bold>{label.padEnd(14)}</Text><Text color={label ? undefined : MUTED}>{text}</Text></Text>)}
+          {HELP.map(([label, text], i) => <Text key={i} wrap="truncate-end"><Text color={C.accent} bold>{label.padEnd(12)}</Text><Text color={label ? undefined : MUTED}>{text}</Text></Text>)}
         </Box>
       )
+    })() : null
+    // Settings stays mounted under the help, with what you changed and typed in it.
+    if (screen.name === 'settings' && setup && gear === undefined) {
+      return (
+        <>
+          {helpBox}
+          <Box display={help ? 'none' : 'flex'} flexDirection="column">
+            <Settings setup={setup} width={width} height={height - 2} active={!help} {...(screen.tab ? { tab: screen.tab } : {})} onBack={() => { setToast(undefined); setScreen({ name: 'inbox' }); setListings((n) => n + 1) }} onNote={say} onClearNote={() => setToast(undefined)} onTyping={setSettingsTyping} onHints={setSettingsHints} onHelp={() => setHelp(true)} onQuit={exit} copy={copy ?? copyText} />
+          </Box>
+        </>
+      )
     }
+    if (helpBox) return helpBox
     if (commands.panel && (screen.name === 'run' || (screen.name === 'walk' && opened?.pr === screen.pr))) return commands.panel(width, height - 2)
     if (creating && starter) {
       return (
@@ -524,6 +560,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         />
       )
     }
+    if (gear !== undefined) return <GearMenu items={gearItems} at={gear} onMove={setGear} onPick={pickGear} onClose={() => setGear(undefined)} width={width} />
     if (screen.name === 'run') return <RunBody {...(shown ? { progress: shown } : {})} {...(watch.error && !shown ? { error: watch.error } : {})} now={now} width={width} height={height - 2} />
     if (screen.name === 'walk' && opened?.pr === screen.pr) {
       if (picker) {
@@ -603,6 +640,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           open(card.pr, step)
         }}
         onAgent={(card: Card) => { let target: OpenedTarget | undefined; try { target = source.openTarget(card.pr) } catch { /* nothing to hand over */ } handToAgent(target) }}
+        onSettings={() => (setup ? setScreen({ name: 'settings' }) : say('Settings can\'t be read here.', 'warn'))}
         onNew={() => (starter ? setCreating(true) : say('Nothing can start a review from here.', 'warn'))}
         onHelp={() => setHelp(true)}
       />
@@ -613,6 +651,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const reviewTitle = review?.latest?.review?.title
   const hints = help ? ['esc close']
     : creating ? []
+    : gear !== undefined ? ['↑↓ choose', '⏎ open', 'esc close']
+    : screen.name === 'settings' ? settingsHints
     : screen.name === 'run' ? ['⏎ open the report', 'x cancel', 'r run it', 'f finish', 'h prepare to test', 'esc inbox', '? keys']
     : review && flow ? (flow.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop'] : ['esc stop'])
     : review && prompting ? ['⏎ save', 'esc cancel']
@@ -623,7 +663,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         : screen.name === 'walk' && screen.step === 'Send' ? ['↑↓ choose', '⏎ review and send', 'x remove', 'r whole review', 'a agent prompt', 'tab step', 'esc inbox']
         : screen.name === 'walk' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'a agent prompt', 'tab step', 'esc inbox', '? keys', 'q quit']
           : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
-      : ['↑↓ choose', '⏎ open', 'n new review', '/ browse findings', 'a agent prompt', '? keys', 'q quit']
+      : ['↑↓ choose', '⏎ open', 'n new review', '/ browse findings', 'a agent prompt', 's settings', '? keys', 'q quit']
+  // The header's ⚙ and ? answer a click, and `,` opens the gear, unless something is being typed or asked.
+  const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker
   const waiting = reviewQueue.length
   const chips = review && !help && !picker && !flow ? [
     ...(findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []),
@@ -631,7 +673,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   ] : []
   return (
     <MouseContext value={mouse}>
-    <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : {})}>
+    <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' ? say('You are in Settings: esc goes back.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : {})}>
       {body}
     </Frame>
     </MouseContext>
