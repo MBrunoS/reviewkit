@@ -1,4 +1,4 @@
-// The new TUI's fourth stage (REVIEWKIT_TUI=next): the New review popup, the running screen with its run commands,
+// The new TUI's fourth stage (the walkthrough): the New review popup, the running screen with its run commands,
 // and `h` on Test (prepare to test by hand).
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
@@ -46,7 +46,7 @@ const PREVIEW = (label = 'PR #21'): StartPreview => ({
 
 interface Opened { app: ReturnType<typeof render>; frame: () => string; press: (...keys: string[]) => Promise<string>; source: ReviewSource; calls: { start: string[][]; drive: { id: string; options?: unknown }[]; acted: { id: string; command: string }[]; handoffs: { id: string; options?: unknown }[]; allowed: number; notified: string[]; copied: string[] }; state: { run: RunSummary; progress: RunProgress } }
 
-function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review: codeReview(), state: 'active' }], run = going(), done = 2, progressOver, drive, initial, noActive }: {
+function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review: codeReview(), state: 'active' }], run = going(), done = 2, progressOver, drive, initial, noActive, agentPrompt, release }: {
   starter?: Starter | null
   question?: string | (() => string)
   load?: PlanLoad
@@ -57,6 +57,9 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   drive?: RunSummary['drive']
   initial?: number
   noActive?: boolean
+  /** What `agentPrompt` does; null leaves the source without one (no installation). */
+  agentPrompt?: ReviewSource['agentPrompt'] | null
+  release?: () => Promise<string | undefined>
 } = {}): Opened {
   const fixture = fixtureSource(runs)
   const calls: Opened['calls'] = { start: [], drive: [], acted: [], handoffs: [], allowed: 0, notified: [], copied: [] }
@@ -75,7 +78,8 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   if (question) source.prCodeQuestion = typeof question === 'function' ? question : () => question
   source.allowPrCode = () => { calls.allowed++ }
   if (load) source.planLoad = () => load
-  source.agentPrompt = (id) => `Prompt for run ${id}`
+  if (agentPrompt !== null) source.agentPrompt = agentPrompt ?? ((id) => `Prompt for run ${id}`)
+  else delete source.agentPrompt
   const given: Starter | undefined = starter === null ? undefined : starter ?? {
     runsApp: () => false,
     preview: async (input) => (input.target ? PREVIEW() : FOUND),
@@ -83,7 +87,7 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
     hosts: () => ['claude'],
     start: async (argv) => { calls.start.push(argv); return { run: '9-1', lines: [] } },
   }
-  const tree = <NextApp source={source} repo="my-app · main" size={size} queue={memoryQueue()} pollMs={20} copy={(text) => { calls.copied.push(text); return { program: 'xclip' } }} {...(initial ? { initial } : {})} notify={(text) => { calls.notified.push(text) }} {...(given ? { starter: given } : {})} />
+  const tree = <NextApp source={source} repo="my-app · main" size={size} queue={memoryQueue()} pollMs={20} copy={(text) => { calls.copied.push(text); return { program: 'xclip' } }} {...(initial ? { initial } : {})} notify={(text) => { calls.notified.push(text) }} {...(release ? { release } : {})} {...(given ? { starter: given } : {})} />
   const app = render(tree)
   Object.defineProperty(Object.getPrototypeOf(app.stdout), 'columns', { get: () => size.columns, configurable: true })
   app.rerender(tree)
@@ -238,6 +242,69 @@ describe('the new TUI: New review', () => {
     expect(calls).toHaveLength(1)
     expect(frame()).toContain('run start refused: PR #21 is closed')
     expect(frame()).toContain('Start →')
+    app.unmount()
+  })
+
+  it('asks what uncommitted work is for, and starts with that intent', async () => {
+    const calls: string[][] = []
+    const targets: Targets = { ...TARGETS, uncommitted: 2 }
+    const { app, frame, press } = open(BIG, { starter: { runsApp: () => false, preview: async (input) => (input.target ? PREVIEW('uncommitted work') : FOUND), targets: async () => targets, hosts: () => ['claude'], start: async (argv) => { calls.push(argv); return { run: '9-1', lines: [] } } } })
+    await settle()
+    await press('n')
+    await settle()
+    await press(...'Uncommitted'.split(''))
+    expect(await press(KEY.enter)).toContain('What it is for, one line')
+    await press(...'fix the retry'.split(''))
+    expect(frame()).toContain('fix the retry')
+    await press(KEY.enter)
+    await settle()
+    expect(frame()).toContain('Depth')
+    await press(KEY.enter)
+    await settle()
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain('--intent')
+    expect(calls[0]).toContain('fix the retry')
+    app.unmount()
+  })
+
+  it('goes back from the intent line with esc, and takes an empty one as no intent', async () => {
+    const targets: Targets = { ...TARGETS, uncommitted: 2 }
+    const starter: Starter = { runsApp: () => false, preview: async (input) => (input.target ? PREVIEW('uncommitted work') : FOUND), targets: async () => targets, hosts: () => ['claude'], start: async () => ({ run: '9-1', lines: [] }) }
+    const { app, frame, press } = open(BIG, { starter })
+    await settle()
+    await press('n')
+    await settle()
+    await press(...'Uncommitted'.split(''))
+    await press(KEY.enter)
+    expect(frame()).toContain('What it is for')
+    await press(KEY.escape)
+    expect(frame()).toContain('Type a PR number')
+    await press(KEY.enter)
+    await press(KEY.enter)
+    await settle()
+    expect(frame()).toContain('Depth')
+    expect(frame()).toContain('Why: uncommitted work without an intent')
+    app.unmount()
+  })
+
+  it('switches between the agents on PATH with h and shows who pays', async () => {
+    const asked: (string | undefined)[] = []
+    const starter: Starter = {
+      runsApp: () => false, preview: async (input) => (input.target ? PREVIEW() : FOUND), targets: async () => TARGETS, hosts: () => ['claude', 'codex'],
+      bill: async (host) => { asked.push(host); return { host: host ?? 'claude', kind: 'subscription', text: `the ${host} plan` } as never },
+      start: async () => ({ run: '9-1', lines: [] }),
+    }
+    const { app, frame, press } = open(BIG, { starter })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    expect(frame()).toContain('Claude Code')
+    expect(frame()).toContain('the claude plan')
+    await press('h')
+    await settle()
+    expect(frame()).toContain('Codex')
+    expect(frame()).toContain('the codex plan')
+    expect(asked).toEqual(['claude', 'codex'])
     app.unmount()
   })
 
@@ -521,5 +588,73 @@ describe('the new TUI: handing a review to your agent (a)', () => {
     expect(calls.copied).toEqual(['Prompt for run 7-1'])
     expect(frame()).toContain('Copied. Paste it into Claude or Codex.')
     app.unmount()
+  })
+
+  it('copies it from the inbox card too, without opening the review', async () => {
+    const { app, frame, press, calls } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }], noActive: true })
+    await settle()
+    expect(frame()).toContain('a agent prompt')
+    await press('a')
+    expect(calls.copied).toEqual(['Prompt for run 7-1'])
+    expect(frame()).toContain('Copied. Paste it into Claude or Codex.')
+    expect(frame()).toContain('my-app · main')
+    app.unmount()
+  })
+
+  it('says so when there is no finished run to hand over', async () => {
+    const { app, frame, press, calls } = open(BIG, {})
+    await settle()
+    await press('a')
+    expect(calls.copied).toEqual([])
+    expect(frame()).toContain('No finished run to hand to your agent yet.')
+    app.unmount()
+  })
+
+  it('says why when the prompt cannot be made', async () => {
+    const { app, frame, press, calls } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }], initial: 7, noActive: true, agentPrompt: () => { throw new Error('the run is gone') } })
+    await settle()
+    await press('a')
+    expect(calls.copied).toEqual([])
+    expect(frame()).toContain('refused: the run is gone')
+    app.unmount()
+  })
+
+  it('says so when there is no installation to point an agent at', async () => {
+    const { app, frame, press, calls } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }], initial: 7, noActive: true, agentPrompt: null })
+    await settle()
+    await press('a')
+    expect(calls.copied).toEqual([])
+    expect(frame()).toContain('There is no installation to point an agent at.')
+    app.unmount()
+  })
+})
+
+describe('the new TUI: reviewkit ui <pr> on a PR with a run going', () => {
+  it('opens the running screen, as its inbox card does', async () => {
+    const { app, frame } = open(BIG, { initial: 9 })
+    await settle()
+    expect(frame()).toContain('running')
+    expect(frame()).toContain('x cancel')
+    app.unmount()
+  })
+})
+
+describe('the new TUI: the update notice', () => {
+  it('shows a newer release under the inbox, once it is known', async () => {
+    const { app, frame } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }], noActive: true, release: async () => 'ReviewKit 0.4.0 is out: run reviewkit update' })
+    await settle()
+    expect(frame()).toContain('ReviewKit 0.4.0 is out')
+    app.unmount()
+  })
+
+  it('shows nothing when the check finds nothing or fails', async () => {
+    const none = open(BIG, { runs: [{ id: '7-1', review: codeReview() }], noActive: true, release: async () => undefined })
+    await settle()
+    expect(none.frame()).not.toContain('is out')
+    none.app.unmount()
+    const failed = open(BIG, { runs: [{ id: '7-1', review: codeReview() }], noActive: true, release: () => Promise.reject(new Error('offline')) })
+    await settle()
+    expect(failed.frame()).toContain('PR #7')
+    failed.app.unmount()
   })
 })

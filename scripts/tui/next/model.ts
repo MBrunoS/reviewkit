@@ -1,5 +1,5 @@
 /**
- * What the new TUI (REVIEWKIT_TUI=next, the walkthrough design) decides from
+ * What the new TUI (the walkthrough, the walkthrough design) decides from
  * the review data, with no Ink in it: the steps of a review, the inbox's cards
  * and each card's next step, and the findings in the order you should look at
  * them. The screens only draw what this says.

@@ -14,7 +14,7 @@ import { HANDOFF_HELD, launched, launcherHandoff, leaseExpired, reportDone, stag
 import { Refused } from './run-lifecycle'
 
 /**
- * Finish isn't a session's stage (#158): `reviewkit run finish`, the TUI's F,
+ * Finish isn't a session's stage (#158): `reviewkit run finish`, the TUI's f,
  * delivery and the stale sweep close runs out. A headless launch never acts
  * on it. `stage begin finish` runs this; work never claims finish. Throws
  * `Refused`.

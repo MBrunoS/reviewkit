@@ -34,13 +34,15 @@ reviewkit init
 
 ## Review a PR
 
-From inside the repository, run `reviewkit` and press `n`. The wizard asks three things, each with a default:
+From inside the repository, run `reviewkit` and press `n`. Type a PR number, a range or a commit, or choose one from the list, then pick what to run:
 
 | Choice | Default | Options |
 | --- | --- | --- |
-| **Target** | The branch's open PR, else uncommitted work, else the branch's commits | Another PR, a commit, a range, uncommitted work |
-| **Level** | Picked from the change's size and risk ([How it works](how-it-works.md#review-depth)) | Lite, Standard, Deep |
-| **Purpose** | Code review | [QA](running-the-app.md#qa-mode): what to test, not what's wrong |
+| **Target** | The branch's open PR, else uncommitted work, else the branch's commits | Another PR, a commit, a range, uncommitted work (it asks what the work is for; no intent means Lite only) |
+| **Depth** | Picked from the change's size and risk ([How it works](how-it-works.md#review-depth)) | Lite, Standard, Deep (`l`) |
+| **Kind** | Code review | [QA](running-the-app.md#qa-mode): what to test, not what's wrong (`←`/`→`) |
+
+With Claude Code and Codex both installed, `h` switches which one runs it; the popup shows who pays. `--full`, `--join`, `--replace` and excluded paths are `reviewkit run start` flags.
 
 The same from a terminal:
 
@@ -51,7 +53,7 @@ reviewkit run drive <run>       # run it with your own Claude Code or Codex
 
 A review takes a few minutes and writes a **draft** to `.review/pr-<N>/runs/<seq>/report.md` (`.review/` is in `.git/info/exclude`). It **runs the PR's code**: the revert check installs dependencies and runs the changed tests, and Standard and QA start the app. The first review in a repository asks once ([Safety](running-the-app.md#safety)).
 
-Then read it in the TUI (a run that delivers its report is finished for you; `f` on its running screen, or `reviewkit run finish <run>`, finishes one that isn't), and act on it: `reviewkit post <run>` shows the report as a PR comment and posts only on your yes. See [the report](the-report.md). `reviewkit run cancel <run>` abandons an unfinished run.
+Then read it in the TUI (a run that delivers a report that renders is finished for you; `f` on its running screen, or `reviewkit run finish <run>`, finishes one that isn't), and act on it: `reviewkit post <run>` shows the report as a PR comment and posts only on your yes. See [the report](the-report.md). `reviewkit run cancel <run>` abandons an unfinished run.
 
 **Reviewing again** after new commits covers only those commits and rechecks open findings; `--full` reviews everything. With no new commits nothing starts.
 

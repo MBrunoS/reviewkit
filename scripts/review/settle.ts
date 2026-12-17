@@ -15,7 +15,7 @@
  *   later tasks (manual check results, issue drafts, a requested post) don't
  *   make a run wait (#158): `closeout` and the TUI list them, and `reviewkit
  *   manual`, `issue` and `post` do them on the finished run. A headless draft
- *   waits for a person to read and finish it (`run finish`, the TUI's F).
+ *   waits for a person to read and finish it (`run finish`, the TUI's f).
  * - **In a sweep** (`sweepRuns`), at `run start`, `reviewkit cleanup` and in
  *   `doctor`'s listing: a delivered run left over is settled the same way,
  *   and a run that waited or sat idle past the cutoff, or whose PR closed or

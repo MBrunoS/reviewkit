@@ -1,5 +1,5 @@
 /**
- * The frame of the new TUI (REVIEWKIT_TUI=next): one header row, one row of
+ * The frame of the new TUI (the walkthrough): one header row, one row of
  * hints at the bottom, and a calm centred column between them. No sidebar:
  * where you are is the stepper, and every way out is a button in the header.
  */

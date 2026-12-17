@@ -13,8 +13,8 @@ import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
 import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
 import type { Host } from '../../review/settings'
 import { matches, safeText, truncate, wrap } from '../model'
-import { driveStartArgv, estimateText, fixedLevel, levelProblem, purposeOptions, purposeFor, targetText, type Purpose, type StartChoice, type TargetChoice } from '../start'
-import type { PreviewInput, StartPreview, Starter } from '../start-preview'
+import { driveStartArgv, estimateText, fixedLevel, intentProblem, levelProblem, purposeOptions, purposeFor, targetText, type Purpose, type StartChoice, type TargetChoice } from '../start'
+import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview'
 import type { DriveOptions, DriveStarted, PlanLoad, RunSummary } from '../source'
 import { HOST_NAME, planCrowded } from '../plan-load'
 import type { Targets } from '../targets'
@@ -58,7 +58,9 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   const [cursor, setCursor] = useState(0)
   const [targets, setTargets] = useState<{ data?: Targets; error?: string; done: boolean }>({ done: !starter.targets })
   const [found, setFound] = useState<StartPreview>()
-  const [phase, setPhase] = useState<'pick' | 'how'>('pick')
+  const [phase, setPhase] = useState<'pick' | 'intent' | 'how'>('pick')
+  /** Uncommitted work asks what it is for first (no intent: Lite only, no QA): which kind, and the line so far. */
+  const [intentFor, setIntentFor] = useState<{ staged: boolean; text: string }>()
   const [target, setTarget] = useState<TargetChoice>()
   const [purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)
   const [level, setLevel] = useState<'auto' | ReviewLevel>('auto')
@@ -69,7 +71,16 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   const [asking, setAsking] = useState<{ kind: 'crowd' | 'consent'; text: string }>()
   const [runsApp] = useState(() => starter.runsApp())
   const [hosts] = useState(() => starter.hosts?.())
-  const host: Host | undefined = hosts?.[0]
+  const [hostAt, setHostAt] = useState(0)
+  const host: Host | undefined = hosts?.[hostAt]
+  /** Which bill each host would use, read in the background once per host (#161). */
+  const [bills, setBills] = useState<Partial<Record<Host | 'any', Bill>>>({})
+  useEffect(() => {
+    const key = host ?? 'any'
+    if (bills[key]) return
+    starter.bill?.(host, abort.current.signal).then((read) => { if (read && !abort.current.signal.aborted) setBills((all) => ({ ...all, [key]: read })) }, () => {})
+  }, [host])
+  const bill = bills[host ?? 'any']
   const abort = useRef(new AbortController())
   useEffect(() => () => abort.current.abort(), [])
 
@@ -126,12 +137,17 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     : hosts && !hosts.length ? 'neither Claude Code nor Codex is on PATH: install and sign in to one'
       : undefined
 
+  /** Take `chosen` as the target and go on to the kind and depth. */
+  const choose = (chosen: TargetChoice) => {
+    setTarget(chosen)
+    setPurpose((now) => purposeFor(now, runsApp, chosen))
+    if (levelProblem(level, chosen, purpose)) setLevel('auto')
+    setPhase('how')
+  }
   const pick = (option: Option | undefined) => {
     if (!option?.target) return
-    setTarget(option.target)
-    setPurpose((now) => purposeFor(now, runsApp, option.target!))
-    if (levelProblem(level, option.target, purpose)) setLevel('auto')
-    setPhase('how')
+    if (option.target.kind === 'uncommitted' && option.target.intent === undefined) { setIntentFor({ staged: option.target.staged, text: '' }); return setPhase('intent') }
+    choose(option.target)
   }
 
   const kinds = purposeOptions(runsApp, target)
@@ -157,7 +173,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     let crowd
     let question: string | undefined
     try {
-      crowd = anyway ? undefined : planCrowded(host && planLoad?.(host), host)
+      crowd = anyway ? undefined : planCrowded(host && planLoad?.(host), host, bill?.kind)
       if (crowd) return setAsking({ kind: 'crowd', text: crowd.text })
       const resolved = level !== 'auto' ? level : (target && fixedLevel(target, purpose))?.level ?? preview?.data?.route?.level
       question = consented || (resolved && levelTraits(resolved).noRevertCheck) ? undefined : prCodeQuestion?.()
@@ -207,8 +223,22 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
       if (next !== undefined) { setText(next); setCursor(0) }
       return
     }
+    if (phase === 'intent' && intentFor) {
+      if (k.escape) { setIntentFor(undefined); return setPhase('pick') }
+      if (k.return) {
+        const line = intentFor.text.trim()
+        if (intentProblem(line)) return onNote(`Not a usable intent: ${intentProblem(line)}.`)
+        const chosen: TargetChoice = { kind: 'uncommitted', staged: intentFor.staged, ...(line ? { intent: line } : {}) }
+        setIntentFor(undefined)
+        return choose(chosen)
+      }
+      const next = edited(intentFor.text, char, k)
+      if (next !== undefined && !/[\r\n]/.test(next)) setIntentFor({ ...intentFor, text: next })
+      return
+    }
     if (k.escape) return setPhase('pick')
     if (k.return) return begin()
+    if (char === 'h' && hosts && hosts.length > 1) return setHostAt((at) => (at + 1) % hosts.length)
     if (k.leftArrow || k.rightArrow || char === 'k' || char === 't' || char === 'r') return toggleKind()
     if (char === 'l' || k.tab) return cycleLevel()
   })
@@ -249,6 +279,15 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
               )
             })}
           </>
+        ) : phase === 'intent' && intentFor ? (
+          <>
+            <Text bold>{intentFor.staged ? 'Only what is staged' : 'Uncommitted work'}</Text>
+            <Text color={MUTED} wrap="truncate-end">What it is for, one line (enter alone: Lite only, and no QA).</Text>
+            <Text> </Text>
+            <Text wrap="truncate-end"><Text color={C.accent}>{'› '}</Text>{intentFor.text}<Text color={C.accent}>▏</Text></Text>
+            <Text> </Text>
+            <Text color={MUTED}>⏎ continue · esc back</Text>
+          </>
         ) : asking ? (
           <>
             {/* The whole question, whatever the width: a y answers all of it. The title and the gap go first when the screen is short. */}
@@ -264,12 +303,14 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
             <Text> </Text>
             <Text wrap="truncate-end"><Text color={MUTED}>{'Kind      '}</Text>{kinds.map((one) => <Text key={one.id} bold={one.id === purpose} color={one.disabled ? MUTED : undefined}>{`${one.id === purpose ? '● ' : '○ '}${one.label}  `}</Text>)}</Text>
             <Text wrap="truncate-end"><Text color={MUTED}>{'Depth     '}</Text><Text bold>{level === 'auto' ? `Automatic${auto ? ` → ${levelName(auto)}` : ''}` : levelName(level)}</Text>{shownLevel && estimateOf(shownLevel) ? <Text color={MUTED}>{`  ${estimateText(estimateOf(shownLevel)!)}`}</Text> : null}</Text>
+            {hosts && hosts.length > 1 && host ? <Text wrap="truncate-end"><Text color={MUTED}>{'Agent     '}</Text><Text bold>{HOST_NAME[host]}</Text><Text color={MUTED}>{'  h switches'}</Text></Text> : null}
+            {bill ? <Text wrap="truncate-end"><Text color={MUTED}>{'Bill      '}</Text><Text color={bill.kind === 'signed-out' ? TONE.warn : undefined}>{`${HOST_NAME[bill.host]} · ${bill.text}`}</Text></Text> : null}
             {fixed && level === 'auto' ? <Text color={MUTED} wrap="truncate-end">{`Why: ${fixed.why}.`}</Text> : data?.route && level === 'auto' ? <Text color={MUTED} wrap="truncate-end">{`Why: ${data.route.reason}.`}</Text> : null}
             {data?.unchanged ? <Text color={TONE.warn} wrap="truncate-end">{`No commits since run ${data.unchanged}: run start only points at that review.`}</Text> : null}
             {problem ? wrap(problem, inner).slice(0, 3).map((line, i) => <Text key={i} color={TONE.warn}>{line}</Text>) : null}
             <Text> </Text>
             <Box justifyContent="space-between" width={inner}>
-              <Text color={MUTED} wrap="truncate-end">{'←→ review or QA · l depth · esc back'}</Text>
+              <Text color={MUTED} wrap="truncate-end">{`←→ review or QA · l depth${hosts && hosts.length > 1 ? ' · h agent' : ''} · esc back`}</Text>
               {starting ? <Text color={MUTED}>starting…</Text> : problem ? <Text> </Text> : <Button keyName="⏎" label="Start →" primary />}
             </Box>
           </>

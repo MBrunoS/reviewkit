@@ -341,6 +341,27 @@ describe.skipIf(Boolean(unavailable))('the walkthrough TUI (the default) in a ps
     expect(result.output).not.toContain(MOUSE_ON)
   })
 
+  it('gives the terminal back on Ctrl-C, mouse included', () => {
+    const result = drive(['ui', '7'], [{ wait: 'Understand' }, { sleep: 0.2 }, { send: '\u0003' }], NEXT)
+    leftCleanly(result)
+    expect(result.output).toContain(MOUSE_ON)
+    expect(result.output.lastIndexOf(MOUSE_OFF)).toBeGreaterThan(result.output.lastIndexOf(MOUSE_ON))
+  })
+
+  it('does not type a click into the TUI', () => {
+    // The report is swallowed by the mouse filter: it is neither echoed to the screen nor read as keys.
+    const result = drive(['ui'], [{ wait: 'needs you' }, { sleep: 0.2 }, { send: '\u001B[<0;1;1M\u001B[<0;1;1m' }, { sleep: 0.3 }, { send: 'q' }], NEXT)
+    leftCleanly(result)
+    expect(result.output).not.toContain('<0;1;1M')
+  })
+
+  it('sends no escape sequence from review text to the terminal', () => {
+    seedRun(env.REVIEWKIT_STATE_DB!, root, withoutSummary(hostileReview()), { head: 'h2' })
+    const result = drive(['ui', '7'], [{ wait: 'Understand' }, { sleep: 0.2 }, { send: '3' }, { sleep: 0.3 }, { send: '\t' }, { sleep: 0.2 }, { send: 'q' }], NEXT)
+    leftCleanly(result)
+    expect(result.output).not.toMatch(INJECTED)
+  })
+
   it('opens a PR named on the command line on its review', () => {
     const result = drive(['ui', '7'], [{ wait: 'Understand' }, { sleep: 0.2 }, { send: 'q' }], NEXT)
     leftCleanly(result)

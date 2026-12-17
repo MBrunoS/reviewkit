@@ -31,13 +31,13 @@ At Standard (and in QA) a review **executes**: it probes untested high-risk case
 
 ## QA mode
 
-For testers: no code reading, no code review. QA plans cases from what the change says (without reading its own tests), probes the riskiest against the app, and leaves a checklist of what only a person can see. Pick **QA** in the start wizard, or `reviewkit run start 42 --qa` then `reviewkit run drive <run>`. It works on a PR, commit, range or uncommitted work with `--intent`; it always tests the whole change at Standard. It needs the notes above; without them it stops before doing any work (`reviewkit init` drafts them).
+For testers: no code reading, no code review. QA plans cases from what the change says (without reading its own tests), probes the riskiest against the app, and leaves a checklist of what only a person can see. Pick **QA** in the New review popup (`n`, then `←`/`→`), or `reviewkit run start 42 --qa` then `reviewkit run drive <run>`. It works on a PR, commit, range or uncommitted work with `--intent`; it always tests the whole change at Standard. It needs the notes above; without them it stops before doing any work (`reviewkit init` drafts them).
 
 The QA report reads: an outcome line (`6 cases · 1 failed · 2 worked · 1 couldn't tell · 1 left for a person · 1 not tested`), then **Failed**, **Needs you** (open checks, riskiest first; steps are in `checklist.md`), **What was tried** (one line per probe), **Checked by hand**, **Not tested** (with the reason), **What it should do** and **Coverage**. "Couldn't tell" and "not tested" never mean it works, and a QA report never says "nothing blocks": it looked for no code problems. `reviewkit post <run>` posts it on your yes; `export --github-check` makes a neutral check named "ReviewKit QA" (SARIF and inline review are refused). Its `review.json` is version 0.9 ([review spec](review-spec.md#testing-reviews-v08-v09)).
 
 ## Prepare the app to test by hand (h)
 
-After a review ReviewKit runs, the hand-off is recorded without an agent and the manual checks wait on the report's Manual checks tab. To get the app running for them, press `h` on the Test step of a delivered review (or `reviewkit run handoff <run>`). It works in the review's own worktree, never your dev setup, and follows the same rules as execute:
+After a review ReviewKit runs, the hand-off is recorded without an agent and the manual checks wait on the Test step. To get the app running for them, press `h` on the Test step of a delivered review (or `reviewkit run handoff <run>`). It works in the review's own worktree, never your dev setup, and follows the same rules as execute:
 
 1. ReviewKit makes and installs the app worktree.
 2. A session with no sandbox and no Bash guard follows your notes: starts the app detached on free ports with a throwaway database, creates a test login per role, seeds each check's starting state (`probes/handoff-<slug>.sh`, rerunnable) and checks each deep link. Mobile checks get a bundler command pointed at the app's LAN address.

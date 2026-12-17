@@ -283,7 +283,7 @@ const ALLOWED: { file: string; rule: Rule; code: string; why: string }[] = [
   { file: 'scripts/tui/next/start.tsx', rule: 'purpose read', code: '[purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)', why: 'the choice, kept as the popup\'s state' },
   { file: 'scripts/tui/next/start.tsx', rule: 'purpose read', code: 'one.id !== purpose', why: 'which purpose the list marks as the current one' },
   { file: 'scripts/tui/next/start.tsx', rule: 'purpose read', code: 'one.id === purpose', why: 'which purpose the list marks as the current one' },
-  { file: 'scripts/tui/next/start.tsx', rule: 'level handed to run start', code: 'levelProblem(level, option.target, purpose)', why: 'start.ts says whether the chosen level still applies' },
+  { file: 'scripts/tui/next/start.tsx', rule: 'level handed to run start', code: 'levelProblem(level, chosen, purpose)', why: 'start.ts says whether the chosen level still applies' },
   { file: 'scripts/tui/next/start.tsx', rule: 'level handed to run start', code: 'levelProblem(level, target, other.id)', why: 'start.ts says whether the chosen level still applies' },
   { file: 'scripts/tui/next/start.tsx', rule: 'level compared', code: 'e.level === of', why: 'the estimate for the level shown' },
 ]

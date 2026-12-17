@@ -1,5 +1,5 @@
 /**
- * The mouse (REVIEWKIT_TUI=next). Ink has no mouse API, so this does the three
+ * The mouse (the walkthrough). Ink has no mouse API, so this does the three
  * parts itself:
  *
  *  - InputFilter sits between the terminal and Ink: it turns on the terminal's

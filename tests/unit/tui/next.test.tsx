@@ -1,4 +1,4 @@
-// The new TUI's first stage (REVIEWKIT_TUI=next): the inbox, the stepper, the finding picker and the read-only Findings step.
+// The new TUI's first stage (the walkthrough): the inbox, the stepper, the finding picker and the read-only Findings step.
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { NextApp, type Size } from '../../../scripts/tui/next/app'
