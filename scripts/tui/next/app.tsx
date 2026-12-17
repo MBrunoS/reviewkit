@@ -69,6 +69,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [help, setHelp] = useState(false)
   const [toast, setToast] = useState<Toast>()
   const [busy, setBusy] = useState(false)
+  const [prompting, setPrompting] = useState(false)
   const queue = useMemo(() => givenQueue ?? memoryQueue(), [givenQueue])
   const [queued, setQueued] = useState(0)
   const [drawer, setDrawer] = useState(() => queue.drawer())
@@ -112,47 +113,55 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     try { setOpened(source.openTarget(pr)) } catch { /* keep what is shown */ }
     setListings((n) => n + 1)
   }
-  const decide = (pr: number, on: { run: string; findingId: string }, decision: 'dismiss' | 'reopen', reason?: string, kind?: string) => {
+  const decide = (pr: number, on: { run: string; findingId: string }, decision: 'dismiss' | 'reopen', finding: MergedLike, reason?: string, kind?: string) => {
     setBusy(true)
     source.decide(on.run, [on.findingId], decision, reason, kind)
-      .then((lines) => { say(lines.join(' · '), 'good'); reload(pr) })
+      .then((lines) => {
+        // A dismissed finding is not sent: whatever was queued for it goes.
+        if (decision === 'dismiss' && opened && finding) for (const kind of ['post', 'issue'] as const) queue.remove(opened.target, kind, keyOf(finding))
+        setQueued((n) => n + 1)
+        say(lines.join(' · ') || (decision === 'dismiss' ? 'Dismissed.' : 'Reopened.'), 'good')
+        reload(pr)
+      })
       .catch((error: unknown) => say(`refused: ${(error as Error).message}`, 'bad'))
       .finally(() => setBusy(false))
   }
   const DRAFT = /issues\/([A-Za-z0-9_][\w.-]*\.md)/
   const actions = {
     dismiss: (finding: MergedLike, kind: string, reason: string | undefined) => {
-      if (opened && finding.decideOn) decide(opened.pr, finding.decideOn, 'dismiss', reason, kind)
+      if (opened && finding.decideOn) decide(opened.pr, finding.decideOn, 'dismiss', finding, reason, kind)
     },
     reopen: (finding: MergedLike) => {
-      if (opened && finding.decision) decide(opened.pr, { run: finding.decision.run, findingId: finding.decision.findingId }, 'reopen')
+      if (opened && finding.decision) decide(opened.pr, { run: finding.decision.run, findingId: finding.decision.findingId }, 'reopen', finding)
     },
     queue: (finding: MergedLike, kind: 'post' | 'issue') => {
       if (!opened) return
       const key = keyOf(finding)
       if (queue.list(opened.target).some((entry) => entry.kind === kind && entry.key === key)) {
-        queue.remove(opened.target, kind, key)
+        const kept = queue.remove(opened.target, kind, key)
         setQueued((n) => n + 1)
-        return say(kind === 'post' ? 'Comment taken out of the queue.' : 'Issue taken out of the queue.')
+        return say(kind === 'post' ? 'Comment taken out of the queue.' : 'Issue taken out of the queue.', kept ? undefined : 'warn')
       }
+      let kept = true
       const entry = { kind, key, title: mergedTitle(finding), at: new Date().toISOString() }
       if (kind === 'post') {
         if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to post on.`, 'warn')
         if (!finding.decideOn) return say('No finished run still has this finding to post it from.', 'warn')
-        queue.add(opened.target, { ...entry, run: finding.decideOn.run, findingId: finding.decideOn.findingId })
+        kept = queue.add(opened.target, { ...entry, run: finding.decideOn.run, findingId: finding.decideOn.findingId })
       } else {
         const draft = finding.detail?.draft ? DRAFT.exec(finding.detail.draft)?.[1] : undefined
         if (!draft) return say('This finding has no issue draft to file.', 'warn')
-        queue.add(opened.target, { ...entry, run: finding.lastRaised.id, draft })
+        kept = queue.add(opened.target, { ...entry, run: finding.lastRaised.id, draft })
       }
       setQueued((n) => n + 1)
-      say(`Queued ${kind === 'post' ? 'as a PR comment' : 'as an issue'}. Nothing is sent until the Send step.`, 'good')
+      say(kept ? `Queued ${kind === 'post' ? 'as a PR comment' : 'as an issue'}. Nothing is sent until the Send step.` : `Queued, but the config folder can't be written: it is lost when you quit.`, kept ? 'good' : 'warn')
     },
     unqueue: (finding: MergedLike) => {
       if (!opened) return
-      for (const kind of ['post', 'issue'] as const) queue.remove(opened.target, kind, keyOf(finding))
+      let kept = true
+      for (const kind of ['post', 'issue'] as const) kept = queue.remove(opened.target, kind, keyOf(finding)) && kept
       setQueued((n) => n + 1)
-      say('Taken out of the queue.')
+      say('Taken out of the queue.', kept ? undefined : 'warn')
     },
     copy: (finding: MergedLike) => {
       const name = `reviewkit-${opened?.target ?? 'finding'}-${finding.findingId}.md`
@@ -164,7 +173,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       const found = checkoutFile(source.root, at.path)
       if ('problem' in found) return say(found.problem, 'warn')
       let problem: string | undefined
-      void suspendTerminal(() => { problem = openInEditor(found.file, at.line) }).then(() => say(problem ?? `Opened ${at.path}:${at.line}`, problem ? 'bad' : undefined))
+      void Promise.resolve(suspendTerminal(() => { problem = openInEditor(found.file, at.line) }))
+        .then(() => say(problem ?? `Opened ${at.path}:${at.line}`, problem ? 'bad' : undefined))
+        .catch((error: unknown) => say(`Could not open the editor: ${(error as Error).message}`, 'bad'))
     },
     drawer: () => {
       const open = !drawer
@@ -202,7 +213,12 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }, [source, pollMs, screen.name === 'review' ? screen.pr : undefined])
 
   const findings = useMemo(() => (opened ? walkOrder(opened) : []), [opened])
-  const reviewQueue = useMemo(() => (opened ? queue.list(opened.target) : []), [queue, opened, queued])
+  // Entries for findings no run raises any more are not shown (and the Send step skips them).
+  const reviewQueue = useMemo(() => {
+    if (!opened) return []
+    const live = new Set(opened.findings.map(keyOf))
+    return queue.list(opened.target).filter((entry) => live.has(entry.key))
+  }, [queue, opened, queued])
 
   useInput((input, key) => {
     if (key.escape || input === '?' || input === 'q' || key.return) setHelp(false)
@@ -253,7 +269,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           {...(status ? { status: `Running: ${status}` } : {})}
           width={width}
           height={height - 2}
-          active={!busy}
+          active
+          busy={busy}
+          onPrompt={setPrompting}
           queue={reviewQueue}
           drawer={drawer}
           actions={actions}
@@ -284,6 +302,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const review = screen.name === 'review' && opened?.pr === screen.pr ? opened : undefined
   const reviewTitle = review?.latest?.review?.title
   const hints = help ? ['esc close']
+    : review && prompting ? ['⏎ save', 'esc cancel']
     : review ? (picker ? ['↑↓ choose', '⏎ open', 'esc close']
       : screen.name === 'review' && screen.step === 'Findings' ? ['←→ prev / next', 'd dismiss', 'f issue', 'p post', 'u undo', '/ all findings', 'tab step', 'esc inbox', '? keys']
         : screen.name === 'review' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'tab step', 'esc inbox', '? keys', 'q quit']

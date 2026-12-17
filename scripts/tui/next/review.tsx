@@ -53,7 +53,7 @@ export function findingCardLines(finding: MergedLike, inner: number, queued: rea
     node: (
       <Box justifyContent="space-between" width={inner}>
         <Text color={tint} bold wrap="truncate-end">{kind}</Text>
-        <Text color={queue ? C.accent : MUTED}>{queue || (state === 'filed' || state === 'dismissed' ? `${fateMark(finding)} ${state}` : state)}</Text>
+        <Text color={queue ? C.accent : MUTED} wrap="truncate-end">{queue || (state === 'filed' || state === 'dismissed' ? `${fateMark(finding)} ${state}` : state)}</Text>
       </Box>
     ),
   })
@@ -124,12 +124,13 @@ function ListRow({ finding, current, width, queued }: { finding: MergedLike; cur
 export const DRAWER = 34
 export const DRAWER_MIN = DRAWER + 2 + 76 + 2
 
+/** A prompt: it names the finding it was opened on, so a refresh that reorders the list can't change what it acts on. */
 type Mode =
-  | { name: 'kind' }
-  | { name: 'reason'; kind: (typeof DISMISS_KINDS)[number]; text: string }
-  | { name: 'undo' }
+  | { name: 'kind'; on: string }
+  | { name: 'reason'; on: string; kind: (typeof DISMISS_KINDS)[number]; text: string }
+  | { name: 'undo'; on: string }
 
-export function Review({ target, findings, step, index, visited, status, width, height, active, queue, drawer, onStep, onIndex, onPicker, onBack, onHelp, onNote, actions }: {
+export function Review({ target, findings, step, index, visited, status, width, height, active, busy, queue, drawer, onPrompt, onStep, onIndex, onPicker, onBack, onHelp, onNote, actions }: {
   target: OpenedTarget
   /** The findings in walk order (model.ts walkOrder), read once by App. */
   findings: MergedLike[]
@@ -142,10 +143,14 @@ export function Review({ target, findings, step, index, visited, status, width, 
   width: number
   height: number
   active: boolean
+  /** A decision is being recorded: only q works until it is done. */
+  busy: boolean
   /** What is queued for the Send step on this target. */
   queue: readonly QueueEntry[]
   /** Whether the list of findings is open beside the card. */
   drawer: boolean
+  /** Tells the screen when a prompt is open, so its hints can say what the keys do now. */
+  onPrompt: (open: boolean) => void
   onStep: (step: StepName) => void
   onIndex: (index: number) => void
   onPicker: () => void
@@ -169,7 +174,8 @@ export function Review({ target, findings, step, index, visited, status, width, 
   const column = wide ? { left: 0, width: 76 } : columnOf(width)
   const inner = column.width - 4
   const [scroll, setScroll] = useState(0)
-  const [mode, setMode] = useState<Mode>()
+  const [mode, setModeState] = useState<Mode>()
+  const setMode = (next: Mode | undefined) => { setModeState(next); onPrompt(next !== undefined) }
   const steps: StepState[] = stepsOf(target, step, visited)
   const at = Math.min(index, Math.max(0, findings.length - 1))
   const finding = findings[at]
@@ -203,26 +209,28 @@ export function Review({ target, findings, step, index, visited, status, width, 
   const undoable = finding && (mine.length > 0 || Boolean(finding.decision))
 
   useInput((input, key) => {
-    if (mode?.name === 'kind') {
+    if (busy) return input === 'q' ? exit() : undefined
+    if (mode) {
+      // The prompt acts on the finding it was opened on; if a refresh took it away, drop the prompt.
+      const on = findings.find((one) => keyOf(one) === mode.on)
       if (key.escape) return setMode(undefined)
-      const kind = DISMISS_KINDS.find((one) => one.key === input)
-      if (!kind) return
-      return setMode({ name: 'reason', kind, text: '' })
-    }
-    if (mode?.name === 'reason') {
-      if (key.escape) return setMode(undefined)
-      if (key.return) {
-        const reason = mode.text.trim()
-        if (mode.kind.required && !reason) return onNote(`Say ${mode.kind.ask.toLowerCase()}`)
-        setMode(undefined)
-        return finding && actions.dismiss(finding, mode.kind.kind, reason || undefined)
+      if (!on) { setMode(undefined); return onNote('That finding changed under you, so nothing was recorded.') }
+      if (mode.name === 'kind') {
+        const kind = DISMISS_KINDS.find((one) => one.key === input)
+        return kind ? setMode({ name: 'reason', on: mode.on, kind, text: '' }) : undefined
       }
-      const next = edited(mode.text, input, key)
-      return next === undefined ? undefined : setMode({ ...mode, text: next })
-    }
-    if (mode?.name === 'undo') {
+      if (mode.name === 'reason') {
+        if (key.return) {
+          const reason = mode.text.trim()
+          if (mode.kind.required && !reason) return onNote(`Say it first: ${mode.kind.ask.toLowerCase()}.`)
+          setMode(undefined)
+          return actions.dismiss(on, mode.kind.kind, reason || undefined)
+        }
+        const next = edited(mode.text, input, key)
+        return next === undefined ? undefined : setMode({ ...mode, text: next })
+      }
       setMode(undefined)
-      return input === 'y' && finding ? actions.reopen(finding) : onNote('Kept the decision.')
+      return input === 'y' ? actions.reopen(on) : onNote('Kept the decision.')
     }
     if (key.escape) return onBack()
     if (input === 'q') return exit()
@@ -241,12 +249,16 @@ export function Review({ target, findings, step, index, visited, status, width, 
     if (!finding) return
     if (input === 'c') return actions.copy(finding)
     if (input === 'e') return actions.editor(finding)
-    if (input === 'p') return actions.queue(finding, 'post')
-    if (input === 'f') return actions.queue(finding, 'issue')
-    if (input === 'd') return decidable ? setMode({ name: 'kind' }) : onNote('No finished run still has this finding to record a decision on.')
+    if (input === 'p' || input === 'f') {
+      const kind = input === 'p' ? 'post' : 'issue'
+      // A queued one can always be taken out; a new one only for a finding still in play.
+      if (findingFate(finding) !== 'open' && !mine.some((entry) => entry.kind === kind)) return onNote('It is dismissed or settled: press u to undo that first.')
+      return actions.queue(finding, kind)
+    }
+    if (input === 'd') return decidable ? setMode({ name: 'kind', on: keyOf(finding) }) : onNote('No finished run still has this finding to record a decision on.')
     if (input === 'u') {
       if (mine.length) return actions.unqueue(finding)
-      return finding.decision ? setMode({ name: 'undo' }) : onNote('Nothing to undo on this finding.')
+      return finding.decision ? setMode({ name: 'undo', on: keyOf(finding) }) : onNote('Nothing to undo on this finding.')
     }
   }, { isActive: active })
 
@@ -254,7 +266,7 @@ export function Review({ target, findings, step, index, visited, status, width, 
   const row = dots(findings, at, column.width - 18, queuedKeys)
   const buttons: ReactNode = (() => {
     if (mode?.name === 'kind') {
-      return <Text wrap="truncate-end"><Text bold>Why dismiss it?</Text>{DISMISS_KINDS.map((one) => <Text key={one.key}>{'  '}<Text color={C.accent}>{one.key}</Text><Text color={MUTED}>{` ${one.means}`}</Text></Text>)}<Text color={MUTED}>{'  esc cancel'}</Text></Text>
+      return <Text wrap="truncate-end"><Text bold>Why dismiss it?</Text>{DISMISS_KINDS.map((one) => <Text key={one.key}>{'  '}<Text color={C.accent}>{one.key}</Text><Text color={MUTED}>{` ${one.short}`}</Text></Text>)}<Text color={MUTED}>{'  esc'}</Text></Text>
     }
     if (mode?.name === 'reason') {
       return <Text wrap="truncate-start"><Text bold>{mode.kind.ask}</Text><Text color={C.accent}>{'  › '}</Text>{mode.text}<Text color={C.accent}>▏</Text></Text>
@@ -269,15 +281,17 @@ export function Review({ target, findings, step, index, visited, status, width, 
       )
     }
     const has = (kind: 'post' | 'issue') => mine.some((entry) => entry.kind === kind)
+    // Narrow: the keys alone, so a button never breaks over two rows.
+    const narrow = column.width < 60
     return (
-      <Box width={column.width} justifyContent="space-between">
-        <Box>
-          <Button keyName="d" label="dismiss" />
-          <Text> </Text><Button keyName="f" label={has('issue') ? 'issue queued' : 'file issue'} />
-          <Text> </Text><Button keyName="p" label={has('post') ? 'comment queued' : 'post'} />
-          {undoable ? <><Text> </Text><Button keyName="u" label="undo" /></> : null}
+      <Box width={column.width} justifyContent="space-between" height={1} overflow="hidden">
+        <Box flexShrink={0}>
+          <Button keyName="d" label={narrow ? '' : 'dismiss'} />
+          <Text> </Text><Button keyName="f" label={narrow ? (has('issue') ? '◆' : '') : has('issue') ? 'issue queued' : 'file issue'} />
+          <Text> </Text><Button keyName="p" label={narrow ? (has('post') ? '◆' : '') : has('post') ? 'comment queued' : 'post'} />
+          {undoable ? <><Text> </Text><Button keyName="u" label={narrow ? '' : 'undo'} /></> : null}
         </Box>
-        <Button keyName="→" label="next" primary />
+        <Button keyName="→" label={narrow ? '' : 'next'} primary />
       </Box>
     )
   })()

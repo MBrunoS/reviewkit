@@ -7,7 +7,8 @@ import type { RunSummary } from '../../../scripts/tui/source'
 import { codeReview, fixtureSource, qaReview } from './fixtures'
 import { fileQueue, memoryQueue, type Queue } from '../../../scripts/tui/next/queue'
 import type { Copied } from '../../../scripts/tui/clipboard'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { repoKey } from '../../../scripts/review/repo'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -272,6 +273,31 @@ describe('the new TUI: Understand and acting on findings', () => {
     app.unmount()
   })
 
+  it('drops what was queued for a finding when it is dismissed, and will not queue a dismissed one', async () => {
+    const { app, frame, press, queue } = await onFindings()
+    await press('p')
+    expect(queue.list('pr-7')).toHaveLength(1)
+    await press('d', 'n', KEY.enter)
+    await settle()
+    expect(queue.list('pr-7')).toEqual([])
+    await press('p')
+    expect(frame()).toContain('press u to undo that first')
+    expect(queue.list('pr-7')).toEqual([])
+    app.unmount()
+  })
+
+  it('shows the dismiss choices in full at 80 columns and the buttons on one row at 40', async () => {
+    const wide = await onFindings({}, { columns: 80, rows: 24 })
+    await wide.press('d')
+    expect(wide.frame()).toMatch(/c handled\s+d decided\s+n skip\s+esc/)
+    expect(wide.frame()).toContain('⏎ save')
+    wide.app.unmount()
+    const size = { columns: 40, rows: 14 }
+    const narrow = await onFindings({}, size)
+    expect(narrow.frame()).toMatch(/\[d\]\s+\[f\]\s+\[p\]/)
+    narrow.app.unmount()
+  })
+
   it('copies the finding as Markdown with c', async () => {
     const copied: { text: string; name: string }[] = []
     const { app, frame, press } = await onFindings({ copy: (text, name) => { copied.push({ text, name }); return { program: 'xclip' } } })
@@ -321,6 +347,45 @@ describe('the queue file', () => {
       expect(again.drawer()).toBe(true)
       again.remove('pr-7', 'post', 'F1')
       expect(fileQueue(dir, env).list('pr-7')).toEqual([])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('the queue file, read from disk anyone can write', () => {
+  const withFile = (content: string | ((dir: string) => string), check: (env: NodeJS.ProcessEnv, dir: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), 'rk-queue-'))
+    try { writeFileSync(join(dir, 'tui-queue.json'), typeof content === 'function' ? content(dir) : content); check({ REVIEWKIT_CONFIG_DIR: dir } as NodeJS.ProcessEnv, dir) } finally { rmSync(dir, { recursive: true, force: true }) }
+  }
+
+  it('does not throw on a file of the wrong shape, and keeps a damaged one aside when it writes', () => {
+    withFile('{"queue":{"x":{"pr-7":"nope"}}}', (env, dir) => { expect(fileQueue(dir, env).list('pr-7')).toEqual([]); expect(fileQueue(dir, env).list('constructor')).toEqual([]) })
+    withFile('not json at all', (env, dir) => {
+      const queue = fileQueue(dir, env)
+      expect(queue.list('pr-7')).toEqual([])
+      expect(queue.add('pr-7', { kind: 'post', key: 'T', run: '7-1', findingId: 'F', title: 't', at: 'now' })).toBe(true)
+      expect(readFileSync(join(dir, 'tui-queue.json.damaged'), 'utf8')).toBe('not json at all')
+      expect(fileQueue(dir, env).list('pr-7')).toHaveLength(1)
+    })
+  })
+
+  it('ignores entries with a draft that is not a plain file name, or a run that is not a run id', () => {
+    const entry = { kind: 'issue', key: 'T', title: 't', at: 'now' }
+    const bad = [{ ...entry, run: '7-1', draft: '../../etc/passwd' }, { ...entry, run: '../x', draft: 'a.md' }, { ...entry, run: '7-1', draft: 'ok.md' }]
+    withFile((dir) => JSON.stringify({ queue: { [repoKey(dir)]: { 'pr-7': bad } } }), (env, dir) => {
+      const got = fileQueue(dir, env).list('pr-7')
+      expect(got.map((e) => e.draft)).toEqual(['ok.md'])
+    })
+  })
+
+  it('goes on in memory, and says so, when the config folder can not be written', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rk-queue-'))
+    try {
+      // The config "folder" is a file, so nothing can be written under it.
+      const blocker = join(dir, 'blocked')
+      writeFileSync(blocker, 'x')
+      const queue = fileQueue(dir, { REVIEWKIT_CONFIG_DIR: blocker } as NodeJS.ProcessEnv)
+      expect(queue.add('pr-7', { kind: 'post', key: 'T', run: '7-1', findingId: 'F', title: 't', at: 'now' })).toBe(false)
+      expect(queue.list('pr-7')).toHaveLength(1)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })
