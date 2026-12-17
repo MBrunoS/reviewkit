@@ -7,6 +7,7 @@ import { Box, Text } from 'ink'
 import { C, MUTED, PLAIN, TONE } from '../theme'
 import type { StepState } from './model'
 import { columnOf } from './frame'
+import { Hit } from './mouse'
 
 /** The row's text pieces at `room` columns: separators and counts shrink before a step is dropped. */
 export function stepLabels(steps: StepState[], room: number): { label: string; step: StepState }[] {
@@ -27,16 +28,17 @@ export function Stepper({ steps, width }: { steps: StepState[]; width: number })
   const rule = total + 5 * (labels.length - 1) <= column.width ? ' ─── ' : ' '
   return (
     <Box width={width} paddingLeft={column.left} flexShrink={0}>
-      <Text wrap="truncate-end">
-        {labels.map(({ label, step }, i) => (
-          <Text key={step.name}>
-            {i ? <Text color={C.border}>{rule}</Text> : null}
+      {labels.map(({ label, step }, i) => (
+        <Box key={step.name} flexShrink={0}>
+          {i ? <Text color={C.border}>{rule}</Text> : null}
+          {/* A step is the number key of its place in the row. */}
+          <Hit keys={String(i + 1)}>
             {step.mark === '●'
               ? (PLAIN ? <Text bold>{`[${label.trim()}]`}</Text> : <Text backgroundColor={C.accent} color={C.onAccent} bold>{label}</Text>)
               : <Text color={step.mark === '✓' ? TONE.good : MUTED}>{label}</Text>}
-          </Text>
-        ))}
-      </Text>
+          </Hit>
+        </Box>
+      ))}
     </Box>
   )
 }

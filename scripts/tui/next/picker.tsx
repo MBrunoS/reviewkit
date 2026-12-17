@@ -11,6 +11,7 @@ import { edited } from '../components/input'
 import { C, MUTED, PLAIN, riskTone } from '../theme'
 import { locationOf, locationText } from '../../review/finding-text'
 import { columnOf } from './frame'
+import { Hit } from './mouse'
 import { fateMark, matching, sectionOf } from './model'
 
 export function Picker({ findings, width, height, onPick, onClose }: {
@@ -58,12 +59,14 @@ export function Picker({ findings, width, height, onPick, onClose }: {
           const risk = finding.detail?.risk
           return (
             <Box key={`${finding.track}:${finding.lastRaised.id}`} width={inner} flexShrink={0}>
+              <Hit fill onClick={() => onPick(findings.indexOf(finding))}>
               <Text wrap="truncate-end" backgroundColor={selected && !PLAIN ? C.selectedBg : undefined} color={selected ? C.selectedFg : undefined} bold={selected}>
                 {selected ? '› ' : '  '}
                 {risk ? <Badge tone={riskTone(risk)}>{risk}</Badge> : null}
                 {` ${fateMark(finding) ? `${fateMark(finding)} ` : ''}${truncate(mergedTitle(finding), Math.max(8, inner - 12))}`}
                 <Text color={selected ? C.selectedMuted : MUTED}>{`  ${sectionOf(finding)}`}</Text>
               </Text>
+              </Hit>
             </Box>
           )
         })}

@@ -5,7 +5,7 @@
  * queue an issue or a PR comment for the Send step, undo. Understand opens with
  * where to spend your attention. The other steps arrive in later stages.
  */
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
 import { findingFate, findingLines, guideEntries, handoff, lineOf, mergedTitle, truncate, verdictOf, wrap, type MergedLike, type Review as ReviewData } from '../model'
 import { findingKind, locationOf, locationText } from '../../review/finding-text'
@@ -201,6 +201,8 @@ export function Review({ target, findings, step, positions, visited, status, wid
   const [scroll, setScroll] = useState(0)
   const [mode, setModeState] = useState<Mode>()
   const setMode = (next: Mode | undefined) => { setModeState(next); onPrompt(next !== undefined) }
+  // A prompt open when the review goes (a resize below the minimum) is not open any more.
+  useEffect(() => () => onPrompt(false), [])
   const steps: StepState[] = stepsOf(target, step, visited)
   const review = target.latest?.review
   const readEntries = review ? guideEntries(review) : []

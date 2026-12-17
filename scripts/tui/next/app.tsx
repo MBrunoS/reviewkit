@@ -24,6 +24,7 @@ import { Inbox } from './inbox'
 import { cardOf, keyOf, sortCards, stageLine, walkOrder, type Card, type StepName } from './model'
 import { memoryQueue, type Queue, type QueueEntry } from './queue'
 import { Picker } from './picker'
+import { MouseContext, type MouseHub } from './mouse'
 import { RunBody } from './run'
 import { NewReview, type Started } from './start'
 import { DRAWER_MIN, Review, type Positions } from './review'
@@ -57,11 +58,12 @@ const HELP = [
   ['New review', 'n in the inbox: type a PR, a range or a commit, or choose; ←/→ review or QA · l depth · enter starts'],
   ['Running', 'enter or o opens the report · x cancel · r run it (or confirm, resume) · f finish · h prepare to test · esc inbox'],
   ['', ''],
-  ['Coming', 'the mouse.'],
+  ['Mouse', 'click a button, step, hint, card or row: same as its key · wheel scrolls'],
+  ['', 'Shift+drag selects text · REVIEWKIT_MOUSE=0 turns it off · tmux: set -g mouse on'],
   ['', 'Unset REVIEWKIT_TUI to go back to the current TUI.'],
 ] as const
 
-export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith }: {
+export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse }: {
   source: ReviewSource
   /** Open this target's review first (`reviewkit ui 42`). */
   initial?: number
@@ -76,6 +78,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   starter?: Starter
   /** How the terminal is told a review you watched finished (notify.ts); tests give their own. */
   notify?: (text: string) => void
+  /** Clicks and the wheel (mouse.tsx); without one the screen is keyboard only. */
+  mouse?: MouseHub
 }) {
   const source = useMemo(() => safeSource(given), [given])
   const starter = useMemo(() => givenStarter && safeStarter(givenStarter), [givenStarter])
@@ -258,7 +262,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       const found = checkoutFile(source.root, at.path)
       if ('problem' in found) return say(found.problem, 'warn')
       let problem: string | undefined
-      void Promise.resolve(suspendTerminal(() => { problem = openInEditor(found.file, at.line) }))
+      void Promise.resolve(suspendTerminal(() => { mouse?.pause(); try { problem = openInEditor(found.file, at.line) } finally { mouse?.resume() } }))
         .then(() => say(problem ?? `Opened ${at.path}:${at.line}`, problem ? 'bad' : undefined))
         .catch((error: unknown) => say(`Could not open the editor: ${(error as Error).message}`, 'bad'))
     },
@@ -453,6 +457,11 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     const mapped = RUN_KEYS[input]
     if (mapped && !key.ctrl && !key.meta) commands.handle(mapped, key)
   }, { isActive: screen.name === 'run' && !help && !commands.asking })
+  // While a note or a name is being typed, a click on a button must not type its key.
+  // Also while a y/n question or the hand-off panel has the keys, and in the New review popup, which types.
+  useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating }, [mouse, prompting, commands.asking, creating])
+  // The terminal is given back its mouse when the screen goes, however it goes.
+  useEffect(() => () => mouse?.pause(), [mouse])
   const tooSmall = width < MIN_SIZE.columns || height < MIN_SIZE.rows
   useInput((input) => { if (input === 'q') exit() }, { isActive: tooSmall })
 
@@ -593,9 +602,11 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     { keyName: 'w', label: waiting ? `Wrap up · ${waiting} queued` : 'Wrap up' },
   ] : []
   return (
+    <MouseContext value={mouse}>
     <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : {})}>
       {body}
     </Frame>
+    </MouseContext>
   )
 }
 

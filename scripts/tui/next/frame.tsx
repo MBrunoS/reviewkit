@@ -7,6 +7,7 @@ import type { ReactNode } from 'react'
 import { Box, Text } from 'ink'
 import { truncate, type Tone } from '../model'
 import { C, GLYPH, MUTED, PLAIN, TONE } from '../theme'
+import { Hit, keysFor } from './mouse'
 
 /** The widest the centred column grows, in columns. */
 export const COLUMN = 76
@@ -22,7 +23,11 @@ export function columnOf(width: number): { left: number; width: number } {
  * in the accent; the others sit on the soft fill. Without a fill (NO_COLOR, or
  * 16 colours without one) they read as `[key label]`.
  */
-export function Button({ keyName, label, primary }: { keyName?: string; label: string; primary?: boolean }) {
+export function Button({ keyName, label, primary, onClick }: { keyName?: string; label: string; primary?: boolean; /** What a click does, in place of pressing the key. */ onClick?: () => void }) {
+  return <Hit keys={onClick ? undefined : keysFor(keyName)} onClick={onClick}><ButtonFace keyName={keyName} label={label} primary={primary} /></Hit>
+}
+
+function ButtonFace({ keyName, label, primary }: { keyName?: string | undefined; label: string; primary?: boolean | undefined }) {
   const text = (keyName ? `${keyName} ${label}` : label).trimEnd()
   if (PLAIN || (!primary && !C.pillBg)) return <Text bold={primary}>[{text}]</Text>
   if (primary) return <Text backgroundColor={C.accent} color={C.onAccent} bold>{` ${text} `}</Text>
@@ -77,14 +82,19 @@ export function Frame({ width, height, crumb, chips, hints, toast, prompt, child
         {prompt ? <Text wrap="truncate-end">{prompt}</Text> : toast ? (
           <Text wrap="truncate-end" color={toast.tone ? TONE[toast.tone] : undefined} bold>{toast.tone === 'bad' ? '✗ ' : toast.tone === 'good' ? '✓ ' : ''}{toast.text}</Text>
         ) : (
-          <Text wrap="truncate-end">
+          <Box>
             {fitted.map((hint, i) => {
               const space = hint.indexOf(' ')
               const key = space < 0 ? hint : hint.slice(0, space)
               const does = space < 0 ? '' : hint.slice(space)
-              return <Text key={hint}>{i ? <Text color={C.border}>{'   '}</Text> : null}<Text color={C.accent}>{key}</Text><Text color={MUTED}>{does}</Text></Text>
+              return (
+                <Box key={hint} flexShrink={0}>
+                  {i ? <Text color={C.border}>{'   '}</Text> : null}
+                  <Hit keys={keysFor(key)}><Text><Text color={C.accent}>{key}</Text><Text color={MUTED}>{does}</Text></Text></Hit>
+                </Box>
+              )
             })}
-          </Text>
+          </Box>
         )}
       </Box>
     </Box>

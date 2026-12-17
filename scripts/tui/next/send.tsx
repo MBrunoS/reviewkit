@@ -183,7 +183,7 @@ export function PreviewView({ preview, position, total, width, height, onSend, o
         {head.map((line, i) => <Text key={`h:${i}`} bold={i === 0} color={i === 0 ? undefined : MUTED}>{line || ' '}</Text>)}
         {body.slice(at, at + room).map((line, i) => <Text key={`b:${at + i}`} color={at + i === 0 || at + i === body.length - 1 ? MUTED : undefined}>{line || ' '}</Text>)}
       </Box>
-      <Box width={column}>
+      <Box width={column} flexWrap="wrap">
         <Button keyName="y" label={preview.kind === 'post' ? 'post it' : 'file it'} primary />
         <Text> </Text><Button keyName="n" label="skip, keep queued" />
         <Text> </Text><Button keyName="esc" label="stop" />

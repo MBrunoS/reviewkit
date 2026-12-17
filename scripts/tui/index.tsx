@@ -15,6 +15,7 @@ import { git } from '../review/proc'
 import { App } from './app'
 import { NextApp } from './next/app'
 import { fileQueue } from './next/queue'
+import { InputFilter, MouseHub, MOUSE_OFF, MOUSE_ON } from './next/mouse'
 import { parseRunId } from '../review/runs'
 import { initialRun, openSource, safeSource } from './source'
 import { keptCommands, keptGroups, waitingMessage } from '../review/process-group'
@@ -62,8 +63,22 @@ export async function main({ positionals }: Args): Promise<void> {
     }
     // REVIEWKIT_TUI=next: the walkthrough redesign, being built in stages beside the current TUI.
     const next = process.env.REVIEWKIT_TUI === 'next'
+    // The mouse (next/mouse.tsx): the terminal reports clicks and the wheel, and a filter between it and Ink reads them. REVIEWKIT_MOUSE=0 leaves the mouse to the terminal.
+    let mouse: MouseHub | undefined
+    let filter: InputFilter | undefined
+    let mouseOff = () => {}
+    if (next && process.stdin.isTTY && process.stdout.isTTY && process.env.REVIEWKIT_MOUSE !== '0') {
+      const out = (sequence: string) => { process.stdout.write(sequence) }
+      filter = new InputFilter(process.stdin, (event) => mouse?.handle(event))
+      mouse = new MouseHub((input) => { filter?.write(input) }, out)
+      out(MOUSE_ON)
+      mouseOff = () => { out(MOUSE_OFF); filter?.close(); process.off('exit', mouseOff) }
+      process.once('exit', mouseOff)
+      // A default death by signal runs no exit handler: give the terminal its mouse back, then die as the signal says.
+      for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => { mouseOff(); process.kill(process.pid, signal) })
+    }
     const app = render(next
-      ? <NextApp source={source} queue={fileQueue(source.root)} starter={openStarter(source.root)} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} />
+      ? <NextApp source={source} queue={fileQueue(source.root)} starter={openStarter(source.root)} {...(mouse ? { mouse } : {})} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} />
       : <App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} home={named === undefined} repo={repoName(source.root)} release={releaseLine} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
@@ -73,8 +88,10 @@ export async function main({ positionals }: Args): Promise<void> {
       exitOnCtrlC: true,
       // cli.ts has checked for a terminal. Ink would otherwise draw nothing until exit when CI is set.
       interactive: true,
+      ...(filter ? { stdin: filter } : {}),
     })
     await app.waitUntilExit().finally(() => {
+      mouseOff()
       if (recolor) { restore(); process.off('exit', restore) }
     })
     // Closed while run start writes the run, or run cancel or finish changes it: this process waits for it (process-group.ts), and says which.
