@@ -74,6 +74,8 @@ export async function main({ positionals }: Args): Promise<void> {
       out(MOUSE_ON)
       mouseOff = () => { out(MOUSE_OFF); filter?.close(); process.off('exit', mouseOff) }
       process.once('exit', mouseOff)
+      // A default death by signal runs no exit handler: give the terminal its mouse back, then die as the signal says.
+      for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => { mouseOff(); process.kill(process.pid, signal) })
     }
     const app = render(next
       ? <NextApp source={source} queue={fileQueue(source.root)} starter={openStarter(source.root)} {...(mouse ? { mouse } : {})} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} />

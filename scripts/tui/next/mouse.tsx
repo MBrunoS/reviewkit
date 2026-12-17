@@ -72,7 +72,10 @@ interface Region {
 
 export class MouseHub {
   private regions = new Set<Region>()
-  /** Set while the screen takes typed text: a click then runs no key, which would be typed. */
+  /**
+   * Set while the screen takes typed text or asks a question: a click then writes no key (it would be typed, or
+   * answer the question), except Enter and Esc, which type nothing and are how a note is saved or a question dropped.
+   */
   locked = false
   constructor(private press: (input: string) => void, private terminal: (sequence: string) => void = () => {}) {}
 
@@ -100,12 +103,15 @@ export class MouseHub {
   }
 
   handle(event: MouseEvent): void {
-    if (event.kind === 'wheel') { if (!this.locked) this.press(event.dir === 'up' ? '\u001B[A' : '\u001B[B'); return }
-    const region = this.at(event.x, event.y)
-    if (!region) return
-    const { keys, onClick } = region.current()
-    if (onClick) return onClick()
-    if (keys && !this.locked) this.press(keys)
+    // A handler that throws must not take the process down from inside the input stream.
+    try {
+      if (event.kind === 'wheel') { if (!this.locked) this.press(event.dir === 'up' ? '\u001B[A' : '\u001B[B'); return }
+      const region = this.at(event.x, event.y)
+      if (!region) return
+      const { keys, onClick } = region.current()
+      if (onClick) return onClick()
+      if (keys && (!this.locked || keys === '\r' || keys === '\u001B')) this.press(keys)
+    } catch { /* the click does nothing */ }
   }
 }
 

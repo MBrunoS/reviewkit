@@ -44673,7 +44673,10 @@ var MouseHub = class {
   press;
   terminal;
   regions = /* @__PURE__ */ new Set();
-  /** Set while the screen takes typed text: a click then runs no key, which would be typed. */
+  /**
+   * Set while the screen takes typed text or asks a question: a click then writes no key (it would be typed, or
+   * answer the question), except Enter and Esc, which type nothing and are how a note is saved or a question dropped.
+   */
   locked = false;
   /** The reports off while something else has the terminal (the editor), and on again. */
   pause() {
@@ -44709,15 +44712,18 @@ var MouseHub = class {
     return best;
   }
   handle(event) {
-    if (event.kind === "wheel") {
-      if (!this.locked) this.press(event.dir === "up" ? "\x1B[A" : "\x1B[B");
-      return;
+    try {
+      if (event.kind === "wheel") {
+        if (!this.locked) this.press(event.dir === "up" ? "\x1B[A" : "\x1B[B");
+        return;
+      }
+      const region = this.at(event.x, event.y);
+      if (!region) return;
+      const { keys, onClick } = region.current();
+      if (onClick) return onClick();
+      if (keys && (!this.locked || keys === "\r" || keys === "\x1B")) this.press(keys);
+    } catch {
     }
-    const region = this.at(event.x, event.y);
-    if (!region) return;
-    const { keys, onClick } = region.current();
-    if (onClick) return onClick();
-    if (keys && !this.locked) this.press(keys);
   }
 };
 var MouseContext = (0, import_react49.createContext)(void 0);
@@ -45797,6 +45803,7 @@ function Review({ target, findings, step, positions, visited, status, width, hei
     setModeState(next2);
     onPrompt(next2 !== void 0);
   };
+  (0, import_react52.useEffect)(() => () => onPrompt(false), []);
   const steps2 = stepsOf(target, step, visited);
   const review = target.latest?.review;
   const readEntries = review ? guideEntries(review) : [];
@@ -46177,7 +46184,7 @@ function PreviewView({ preview, position, total, width, height, onSend, onSkip, 
       head.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { bold: i === 0, color: i === 0 ? void 0 : MUTED, children: line || " " }, `h:${i}`)),
       body.slice(at3, at3 + room).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { color: at3 + i === 0 || at3 + i === body.length - 1 ? MUTED : void 0, children: line || " " }, `b:${at3 + i}`))
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)(Box_default, { width: column, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime27.jsxs)(Box_default, { width: column, flexWrap: "wrap", children: [
       /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Button, { keyName: "y", label: preview.kind === "post" ? "post it" : "file it", primary: true }),
       /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Text, { children: " " }),
       /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Button, { keyName: "n", label: "skip, keep queued" }),
@@ -46205,8 +46212,8 @@ var HELP2 = [
   ["New review", "n in the inbox: type a PR, a range or a commit, or choose; \u2190/\u2192 review or QA \xB7 l depth \xB7 enter starts"],
   ["Running", "enter or o opens the report \xB7 x cancel \xB7 r run it (or confirm, resume) \xB7 f finish \xB7 h prepare to test \xB7 esc inbox"],
   ["", ""],
-  ["Mouse", "click a button, a step, a hint, a card or a list row: it does what its key does \xB7 the wheel moves and scrolls"],
-  ["", "The terminal selects text with Shift held (Option in some terminals). REVIEWKIT_MOUSE=0 gives the mouse back to the terminal; in tmux, set -g mouse on."],
+  ["Mouse", "click a button, step, hint, card or row: same as its key \xB7 wheel scrolls"],
+  ["", "Shift+drag selects text \xB7 REVIEWKIT_MOUSE=0 turns it off \xB7 tmux: set -g mouse on"],
   ["", "Unset REVIEWKIT_TUI to go back to the current TUI."]
 ];
 function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse }) {
@@ -46405,8 +46412,11 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       let problem;
       void Promise.resolve(suspendTerminal(() => {
         mouse?.pause();
-        problem = openInEditor(found.file, at3.line);
-        mouse?.resume();
+        try {
+          problem = openInEditor(found.file, at3.line);
+        } finally {
+          mouse?.resume();
+        }
       })).then(() => say(problem ?? `Opened ${at3.path}:${at3.line}`, problem ? "bad" : void 0)).catch((error) => say(`Could not open the editor: ${error.message}`, "bad"));
     },
     read: (key) => {
@@ -46612,8 +46622,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (mapped && !key.ctrl && !key.meta) commands2.handle(mapped, key);
   }, { isActive: screen.name === "run" && !help && !commands2.asking });
   (0, import_react54.useEffect)(() => {
-    if (mouse) mouse.locked = prompting;
-  }, [mouse, prompting]);
+    if (mouse) mouse.locked = prompting || commands2.asking || creating;
+  }, [mouse, prompting, commands2.asking, creating]);
+  (0, import_react54.useEffect)(() => () => mouse?.pause(), [mouse]);
   const tooSmall = width < MIN_SIZE2.columns || height < MIN_SIZE2.rows;
   use_input_default((input) => {
     if (input === "q") exit();
@@ -46819,6 +46830,10 @@ async function main3({ positionals }) {
         process.off("exit", mouseOff);
       };
       process.once("exit", mouseOff);
+      for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => {
+        mouseOff();
+        process.kill(process.pid, signal);
+      });
     }
     const app = render_default(next ? /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(NextApp, { source, queue: fileQueue(source.root), starter: openStarter(source.root), ...mouse ? { mouse } : {}, ...initial ? { initial: initial.pr } : {}, repo: repoName(source.root) }) : /* @__PURE__ */ (0, import_jsx_runtime29.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, home: named === void 0, repo: repoName(source.root), release: releaseLine }), {
       // A full-screen app: the reader's scrollback is untouched, and on the

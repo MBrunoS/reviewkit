@@ -177,6 +177,40 @@ describe('the new TUI: clicking', () => {
     app.unmount()
   })
 
+  it('does not let a click answer a question: y pass cannot say yes to "prepare the app?", the wheel cannot drop it', async () => {
+    const { app, frame, press, clickOn, hub, handoffs } = open(BIG, { runs: [{ id: '7-1', review: qaReview() }], initial: 7 })
+    await settle()
+    for (let i = 0; i < 6 && !/● Test/.test(frame()); i++) await press('\t')
+    await press('h')
+    expect(frame()).toContain('Prepare run 7-1 to test by hand?')
+    await clickOn('y pass')
+    expect(handoffs).toHaveLength(0)
+    expect(frame()).toContain('Prepare run 7-1 to test by hand?')
+    hub.handle({ kind: 'wheel', dir: 'down' })
+    await settle()
+    expect(frame()).toContain('Prepare run 7-1 to test by hand?')
+    // The keyboard still answers it.
+    await press('y')
+    await settle()
+    expect(handoffs).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('lets Enter and Esc through while a note is typed: the hints save and cancel it', async () => {
+    const { app, frame, press, clickOn } = open(BIG, { initial: 7 })
+    await settle()
+    await press('\t', '\t', 'd')
+    expect(frame()).toContain('Why dismiss')
+    await clickOn('esc cancel')
+    expect(frame()).not.toContain('Why dismiss')
+    app.unmount()
+  })
+
+  it('catches a click handler that throws', () => {
+    const hub = new MouseHub(() => { throw new Error('boom') })
+    expect(() => hub.handle({ kind: 'wheel', dir: 'up' })).not.toThrow()
+  })
+
   it('picks a finding by clicking its row in the picker', async () => {
     const { app, frame, press, clickOn } = open(BIG, { initial: 7 })
     await settle()
