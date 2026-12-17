@@ -18,7 +18,7 @@ import { edited } from '../components/input'
 import { Viewport, type Row } from '../components/Viewport'
 import { doctorRows, settingsRows } from './settings-rows'
 import { C, MUTED, PLAIN, TONE } from '../theme'
-import { columnOf } from './frame'
+import { columnOf, TabBar } from './frame'
 import { Hit } from './mouse'
 
 const TABS = [...SECTIONS, 'In force', 'Doctor'] as const
@@ -100,8 +100,6 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
 
   const column = columnOf(width)
   const inner = column.width
-  // Every tab by name takes (number, label, two spaces) each; narrower than that, only the open one keeps its name.
-  const crowded = tabs.reduce((sum, label, i) => sum + `${i + 1} ${label}`.length + 2, 0) > inner
   const isForm = (SECTIONS as readonly string[]).includes(tabName)
   const hasEdits = edits.size > 0
   useEffect(() => {
@@ -281,15 +279,7 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
         <Text bold>Settings</Text>
         <Text color={edits.size && tabName !== 'Doctor' ? TONE.warn : MUTED}>{status}</Text>
       </Box>
-      <Box width={inner} height={1} flexShrink={0}>
-        {tabs.map((label, i) => (
-          <Box key={label} marginRight={2} flexShrink={0}>
-            <Hit keys={String(i + 1)}>
-              <Text bold={i === tab} color={i === tab ? C.accent : MUTED} underline={i === tab}>{i === tab || !crowded ? `${i + 1} ${label}` : String(i + 1)}</Text>
-            </Hit>
-          </Box>
-        ))}
-      </Box>
+      <TabBar labels={tabs} active={tab} width={inner} />
       <Text color={MUTED} wrap="truncate-end">{DESCRIPTION[tabName]}</Text>
       <Text> </Text>
       <Viewport rows={rows} focus={isForm ? [cursor, cursor] : [top, Math.min(rows.length - 1, top + listHeight - 1)]} height={listHeight} width={inner} />

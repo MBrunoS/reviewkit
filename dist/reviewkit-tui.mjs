@@ -40289,6 +40289,15 @@ function Frame({ width, height, crumb, chips, tools, hints, toast, prompt, child
     }) }) })
   ] });
 }
+function tabLabels(labels, active, room) {
+  const named = labels.map((label, i) => ` ${i + 1} ${label} `);
+  if (named.reduce((sum2, text3) => sum2 + text3.length + 1, 0) <= room) return named;
+  return labels.map((label, i) => i === active ? ` ${i + 1} ${label} ` : ` ${i + 1} `);
+}
+function TabBar({ labels, active, width }) {
+  const texts = tabLabels(labels, active, width);
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width, height: 1, flexShrink: 0, children: texts.map((text3, i) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginRight: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Hit, { keys: String(i + 1), children: i === active ? PLAIN || !C.accent ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { bold: true, children: `[${text3.trim()}]` }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { backgroundColor: C.accent, color: C.onAccent, bold: true, children: text3 }) : PLAIN || !C.pillBg ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: text3 }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { backgroundColor: C.pillBg, color: MUTED, children: text3 }) }) }, labels[i])) });
+}
 
 // scripts/tui/next/gear.tsx
 var import_jsx_runtime7 = __toESM(require_jsx_runtime(), 1);
@@ -41261,7 +41270,6 @@ function Settings({ setup, width, height, active, tab: firstTab, onBack, onNote,
   }, [tab]);
   const column = columnOf(width);
   const inner = column.width;
-  const crowded = tabs.reduce((sum2, label, i) => sum2 + `${i + 1} ${label}`.length + 2, 0) > inner;
   const isForm = SECTIONS2.includes(tabName);
   const hasEdits = edits.size > 0;
   (0, import_react40.useEffect)(() => {
@@ -41428,7 +41436,7 @@ function Settings({ setup, width, height, active, tab: firstTab, onBack, onNote,
       /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: true, children: "Settings" }),
       /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: edits.size && tabName !== "Doctor" ? TONE.warn : MUTED, children: status })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Box_default, { width: inner, height: 1, flexShrink: 0, children: tabs.map((label, i) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Box_default, { marginRight: 2, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Hit, { keys: String(i + 1), children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: i === tab, color: i === tab ? C.accent : MUTED, underline: i === tab, children: i === tab || !crowded ? `${i + 1} ${label}` : String(i + 1) }) }) }, label)) }),
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(TabBar, { labels: tabs, active: tab, width: inner }),
     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: DESCRIPTION[tabName] }),
     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }),
     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Viewport, { rows, focus: isForm ? [cursor, cursor] : [top, Math.min(rows.length - 1, top + listHeight - 1)], height: listHeight, width: inner }),
@@ -41976,7 +41984,6 @@ function Usage({ source, width, height, active, onBack, onNote, onClearNote, onH
   const details = !!view.details && room >= 10;
   const notes = room >= 8 ? view.notes : [];
   const rowsHeight = Math.max(1, room - (notes.length ? notes.length + 1 : 0) - (foot ? 2 : 0) - (details ? 2 : 0));
-  const crowded = USAGE_TABS.reduce((sum2, label, i) => sum2 + `${i + 1} ${label}`.length + 2, 0) > inner;
   const labelWidth = Math.min(22, Math.max(8, ...lines.map((line) => line.label.length + 2 * line.depth))) + 2;
   const valueWidth = Math.max(5, ...lines.map((line) => line.value.length)) + 1;
   const shares = lines.some((line) => line.share !== void 0);
@@ -42026,7 +42033,7 @@ function Usage({ source, width, height, active, onBack, onNote, onClearNote, onH
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, children: lines.length > 1 ? `${at3 + 1}/${lines.length}` : "" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Box_default, { width: inner, height: 1, flexShrink: 0, children: USAGE_TABS.map((label, i) => /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Box_default, { marginRight: 2, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Hit, { keys: String(i + 1), children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { bold: i === tab, color: i === tab ? C.accent : MUTED, underline: i === tab, children: i === tab || !crowded ? `${i + 1} ${label}` : String(i + 1) }) }) }, label)) }),
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(TabBar, { labels: USAGE_TABS, active: tab, width: inner }),
     /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: " " }),
     error ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: safeText(error) }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { flexDirection: "column", width: inner, height: room, children: [
       notes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: n.color ?? MUTED, wrap: "truncate-end", children: n.text }, `n:${i}`)),

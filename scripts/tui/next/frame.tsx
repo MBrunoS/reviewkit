@@ -122,3 +122,32 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
     </Box>
   )
 }
+
+/** What a tab strip takes at `room` columns: every tab named, or only the open one named when that is too wide. */
+export function tabLabels(labels: readonly string[], active: number, room: number): string[] {
+  const named = labels.map((label, i) => ` ${i + 1} ${label} `)
+  if (named.reduce((sum, text) => sum + text.length + 1, 0) <= room) return named
+  return labels.map((label, i) => (i === active ? ` ${i + 1} ${label} ` : ` ${i + 1} `))
+}
+
+/**
+ * The tabs of Settings and Usage, drawn as tabs: the open one filled in the
+ * accent like the open step, the others on the soft fill, each a button for its
+ * number key. Without colour the open one is `[1 Name]` and the rest are plain.
+ */
+export function TabBar({ labels, active, width }: { labels: readonly string[]; active: number; width: number }) {
+  const texts = tabLabels(labels, active, width)
+  return (
+    <Box width={width} height={1} flexShrink={0}>
+      {texts.map((text, i) => (
+        <Box key={labels[i]} marginRight={1} flexShrink={0}>
+          <Hit keys={String(i + 1)}>
+            {i === active
+              ? (PLAIN || !C.accent ? <Text bold>{`[${text.trim()}]`}</Text> : <Text backgroundColor={C.accent} color={C.onAccent} bold>{text}</Text>)
+              : (PLAIN || !C.pillBg ? <Text color={MUTED}>{text}</Text> : <Text backgroundColor={C.pillBg} color={MUTED}>{text}</Text>)}
+          </Hit>
+        </Box>
+      ))}
+    </Box>
+  )
+}

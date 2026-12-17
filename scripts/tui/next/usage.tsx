@@ -16,7 +16,7 @@ import {
   ANALYTICS_VIEWS, OVERVIEW_VIEWS, percent, readAnalytics, readOverview, showsShare, tabText, USAGE_MORE, USAGE_MORE_SHORT, USAGE_READING, USAGE_TABS,
   type Line, type TabView,
 } from '../usage-views'
-import { columnOf } from './frame'
+import { columnOf, TabBar } from './frame'
 import { Hit } from './mouse'
 
 export function Usage({ source, width, height, active, onBack, onNote, onClearNote, onHints, onHelp, onQuit, copy }: {
@@ -99,8 +99,6 @@ export function Usage({ source, width, height, active, onBack, onNote, onClearNo
   const details = !!view.details && room >= 10
   const notes = room >= 8 ? view.notes : []
   const rowsHeight = Math.max(1, room - (notes.length ? notes.length + 1 : 0) - (foot ? 2 : 0) - (details ? 2 : 0))
-  // Every tab by name takes (number, label, two spaces) each; narrower than that, only the open one keeps its name.
-  const crowded = USAGE_TABS.reduce((sum, label, i) => sum + `${i + 1} ${label}`.length + 2, 0) > inner
 
   // Columns: a cursor, the name, the count, its share, a bar where there is room, then what else it says.
   const labelWidth = Math.min(22, Math.max(8, ...lines.map((line) => line.label.length + 2 * line.depth))) + 2
@@ -144,15 +142,7 @@ export function Usage({ source, width, height, active, onBack, onNote, onClearNo
         <Text bold wrap="truncate-end">Usage{overview ? <Text color={MUTED}>{`  ›  ${overview.repository}`}</Text> : null}</Text>
         <Text color={MUTED}>{lines.length > 1 ? `${at + 1}/${lines.length}` : ''}</Text>
       </Box>
-      <Box width={inner} height={1} flexShrink={0}>
-        {USAGE_TABS.map((label, i) => (
-          <Box key={label} marginRight={2} flexShrink={0}>
-            <Hit keys={String(i + 1)}>
-              <Text bold={i === tab} color={i === tab ? C.accent : MUTED} underline={i === tab}>{i === tab || !crowded ? `${i + 1} ${label}` : String(i + 1)}</Text>
-            </Hit>
-          </Box>
-        ))}
-      </Box>
+      <TabBar labels={USAGE_TABS} active={tab} width={inner} />
       <Text> </Text>
       {error ? <Text color={TONE.bad} wrap="wrap">{safeText(error)}</Text> : (
         <Box flexDirection="column" width={inner} height={room}>
