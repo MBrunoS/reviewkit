@@ -280,6 +280,7 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
         <Text color={edits.size && tabName !== 'Doctor' ? TONE.warn : MUTED}>{status}</Text>
       </Box>
       <TabBar labels={tabs} active={tab} width={inner} />
+      <Text> </Text>
       <Text color={MUTED} wrap="truncate-end">{DESCRIPTION[tabName]}</Text>
       <Text> </Text>
       <Viewport rows={rows} focus={isForm ? [cursor, cursor] : [top, Math.min(rows.length - 1, top + listHeight - 1)]} height={listHeight} width={inner} />

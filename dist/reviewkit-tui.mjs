@@ -41438,6 +41438,7 @@ function Settings({ setup, width, height, active, tab: firstTab, onBack, onNote,
       /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: edits.size && tabName !== "Doctor" ? TONE.warn : MUTED, children: status })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(TabBar, { labels: tabs, active: tab, width: inner }),
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }),
     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: DESCRIPTION[tabName] }),
     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }),
     /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Viewport, { rows, focus: isForm ? [cursor, cursor] : [top, Math.min(rows.length - 1, top + listHeight - 1)], height: listHeight, width: inner }),
