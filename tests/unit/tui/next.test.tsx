@@ -5,20 +5,29 @@ import { NextApp, type Size } from '../../../scripts/tui/next/app'
 import { cardOf, inboxTitle, matching, sortCards, stepsOf, walkOrder } from '../../../scripts/tui/next/model'
 import type { RunSummary } from '../../../scripts/tui/source'
 import { codeReview, fixtureSource, qaReview } from './fixtures'
+import { fileQueue, memoryQueue, type Queue } from '../../../scripts/tui/next/queue'
+import type { Copied } from '../../../scripts/tui/clipboard'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 const KEY = { enter: '\r', escape: '\u001B', tab: '\t', shiftTab: '\u001B[Z', down: '\u001B[B', up: '\u001B[A', left: '\u001B[D', right: '\u001B[C' }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
-function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], active = [] as RunSummary[], initial }: { runs?: Parameters<typeof fixtureSource>[0]; active?: RunSummary[]; initial?: number } = {}) {
+function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], active = [] as RunSummary[], initial, queue = memoryQueue(), copy }: { runs?: Parameters<typeof fixtureSource>[0]; active?: RunSummary[]; initial?: number; queue?: Queue; copy?: (text: string, name: string) => Copied } = {}) {
   const fixture = fixtureSource(runs)
   fixture.source.active = () => active
-  const app = render(<NextApp source={fixture.source} repo="my-app · main" size={size} {...(initial ? { initial } : {})} />)
+  const tree = <NextApp source={fixture.source} repo="my-app · main" size={size} queue={queue} {...(copy ? { copy } : {})} {...(initial ? { initial } : {})} />
+  const app = render(tree)
+  // ink-testing-library's stdout is always 100 columns wide: lay out at the size asked.
+  Object.defineProperty(Object.getPrototypeOf(app.stdout), 'columns', { get: () => size.columns, configurable: true })
+  app.rerender(tree)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
     for (const key of keys) { app.stdin.write(key); await settle() }
     return frame()
   }
-  return { app, frame, press, ...fixture }
+  return { app, frame, press, queue, ...fixture }
 }
 
 function fits(frame: string, { columns, rows }: Size) {
@@ -176,6 +185,143 @@ describe('the new TUI: a review', () => {
     await press(KEY.shiftTab)
     expect(frame()).toContain('● Understand')
     app.unmount()
+  })
+})
+
+describe('the new TUI: Understand and acting on findings', () => {
+  const onFindings = async (options: Parameters<typeof open>[1] = {}, size: Size = { columns: 100, rows: 30 }) => {
+    const opened = open(size, { initial: 7, ...options })
+    await settle()
+    await opened.press(KEY.tab, KEY.tab)
+    return opened
+  }
+
+  it('opens on where to spend your attention, and enter goes on to the next step', async () => {
+    const { app, frame, press } = open({ columns: 100, rows: 30 }, { initial: 7 })
+    await settle()
+    expect(frame()).toContain('Where to spend your attention')
+    expect(frame()).toContain('Tenant check is skipped on the retry path')
+    expect(frame()).toContain('Browse 5 findings')
+    expect(await press(KEY.enter)).toMatch(/● Read/)
+    app.unmount()
+  })
+
+  it('dismisses with a reason, records it as the CLI would, and shows it dismissed', async () => {
+    const { app, frame, press, decisions } = await onFindings()
+    await press('d')
+    expect(frame()).toContain('Why dismiss it?')
+    await press('n')
+    expect(frame()).toContain('Why (optional)')
+    await press('t', 'o', 'o', ' ', 's', 'm', 'a', 'l', 'l', KEY.enter)
+    await settle()
+    expect(decisions).toEqual([{ id: '7-1', findingIds: [codeReview().findings[0].findingId], decision: 'dismiss', reason: 'too small', kind: 'not-worth-it' }])
+    expect(frame()).toContain('dismissed')
+    expect(frame()).toContain('Findings 1/5')
+    app.unmount()
+  })
+
+  it('will not dismiss as decided elsewhere without saying where', async () => {
+    const { app, frame, press, decisions } = await onFindings()
+    await press('d', 'd', KEY.enter)
+    expect(frame()).toContain('Where it was decided')
+    expect(decisions).toEqual([])
+    await press(KEY.escape)
+    expect(frame()).toContain('Finding 1 of 5')
+    app.unmount()
+  })
+
+  it('undoes a dismissal only after y', async () => {
+    const { app, frame, press, decisions } = await onFindings()
+    await press('d', 'n', KEY.enter)
+    await settle()
+    await press('u', 'x')
+    expect(decisions.map((one) => one.decision)).toEqual(['dismiss'])
+    await press('u', 'y')
+    await settle()
+    expect(decisions.map((one) => one.decision)).toEqual(['dismiss', 'reopen'])
+    expect(frame()).toContain('undecided')
+    app.unmount()
+  })
+
+  it('queues a PR comment and an issue, shows them, and takes them out again; nothing is sent', async () => {
+    const review = codeReview()
+    review.findings[0].draft = 'Steps in issues/tenant.md'
+    const { app, frame, press, queue, sent, previewed } = await onFindings({ runs: [{ id: '7-1', review }] })
+    await press('p')
+    expect(frame()).toContain('queued: PR comment')
+    await press('f')
+    expect(frame()).toContain('queued: PR comment · issue')
+    expect(queue.list('pr-7').map((entry) => entry.kind).sort()).toEqual(['issue', 'post'])
+    expect(queue.list('pr-7').find((entry) => entry.kind === 'issue')?.draft).toBe('tenant.md')
+    expect(sent).toEqual([])
+    expect(previewed).toEqual([])
+    // u takes both back out.
+    await press('u')
+    expect(queue.list('pr-7')).toEqual([])
+    expect(frame()).not.toContain('queued')
+    app.unmount()
+  })
+
+  it('says why an issue cannot be queued without a draft, and toggles a comment with a second p', async () => {
+    const { app, frame, press, queue } = await onFindings()
+    await press('f')
+    expect(frame()).toContain('no issue draft')
+    expect(queue.list('pr-7')).toEqual([])
+    await press('p', 'p')
+    expect(queue.list('pr-7')).toEqual([])
+    app.unmount()
+  })
+
+  it('copies the finding as Markdown with c', async () => {
+    const copied: { text: string; name: string }[] = []
+    const { app, frame, press } = await onFindings({ copy: (text, name) => { copied.push({ text, name }); return { program: 'xclip' } } })
+    await press('c')
+    expect(copied[0]?.text).toContain('Tenant check is skipped on the retry path')
+    expect(copied[0]?.name).toContain('pr-7')
+    expect(frame()).toContain('copied Tenant check')
+    app.unmount()
+  })
+
+  it('keeps the list open beside the card with b when the terminal is wide enough, and says when it is not', async () => {
+    const wide = await onFindings({}, { columns: 130, rows: 30 })
+    await wide.press('b')
+    expect(wide.frame()).toContain('Retry log line has no r')
+    expect(wide.queue.drawer()).toBe(true)
+    fits(wide.frame(), { columns: 130, rows: 30 })
+    await wide.press('b')
+    expect(wide.frame()).not.toContain('Retry log line has no r')
+    wide.app.unmount()
+    const narrow = await onFindings({}, { columns: 100, rows: 30 })
+    await narrow.press('b')
+    expect(narrow.frame()).toContain('columns')
+    narrow.app.unmount()
+  })
+
+  it('fits the buttons at 40 columns', async () => {
+    const size = { columns: 40, rows: 14 }
+    const { app, frame, press } = await onFindings({}, size)
+    fits(frame(), size)
+    await press('d')
+    fits(frame(), size)
+    app.unmount()
+  })
+})
+
+describe('the queue file', () => {
+  it('keeps entries per repository and target across instances, and the drawer choice', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rk-queue-'))
+    const env = { REVIEWKIT_CONFIG_DIR: dir } as NodeJS.ProcessEnv
+    try {
+      const entry = { kind: 'post' as const, key: 'F1', run: '7-1', findingId: 'F1', title: 'Tenant', at: '2026-12-17T00:00:00.000Z' }
+      fileQueue(dir, env).add('pr-7', entry)
+      fileQueue(dir, env).setDrawer(true)
+      const again = fileQueue(dir, env)
+      expect(again.list('pr-7')).toEqual([entry])
+      expect(again.list('pr-8')).toEqual([])
+      expect(again.drawer()).toBe(true)
+      again.remove('pr-7', 'post', 'F1')
+      expect(fileQueue(dir, env).list('pr-7')).toEqual([])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })
 

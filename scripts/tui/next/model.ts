@@ -21,6 +21,16 @@ export interface StepState {
   count?: string
 }
 
+/** The finding as the queue and the lists name it (the same as the report browser's mergedId). */
+export const keyOf = (finding: MergedLike): string => `${finding.track}:${finding.lastRaised.id}:${finding.findingId}`
+
+/** Why a finding is dismissed (`finding dismiss --kind`): the key that picks it, what it means, and what to say about it. */
+export const DISMISS_KINDS = [
+  { key: 'c', kind: 'contradicted', means: 'the code handles it', ask: 'Where the code handles it, as path:line', required: true },
+  { key: 'd', kind: 'decided', means: 'decided elsewhere', ask: 'Where it was decided: a link or a note', required: true },
+  { key: 'n', kind: 'not-worth-it', means: 'not worth acting on', ask: 'Why (optional)', required: false },
+] as const
+
 /** A finding's results of its merged state: what the list's mark says. */
 export const fateMark = (finding: MergedLike): string => {
   const fate = findingFate(finding)

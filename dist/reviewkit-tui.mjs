@@ -12196,13 +12196,13 @@ var require_boolSchema = __commonJS({
       }
     }
     exports.topBoolOrEmptySchema = topBoolOrEmptySchema;
-    function boolOrEmptySchema(it, valid) {
+    function boolOrEmptySchema(it, valid2) {
       const { gen, schema } = it;
       if (schema === false) {
-        gen.var(valid, false);
+        gen.var(valid2, false);
         falseSchemaError(it);
       } else {
-        gen.var(valid, true);
+        gen.var(valid2, true);
       }
     }
     exports.boolOrEmptySchema = boolOrEmptySchema;
@@ -12583,15 +12583,15 @@ var require_code2 = __commonJS({
     exports.usePattern = usePattern;
     function validateArray(cxt) {
       const { gen, data, keyword, it } = cxt;
-      const valid = gen.name("valid");
+      const valid2 = gen.name("valid");
       if (it.allErrors) {
         const validArr = gen.let("valid", true);
         validateItems(() => gen.assign(validArr, false));
         return validArr;
       }
-      gen.var(valid, true);
+      gen.var(valid2, true);
       validateItems(() => gen.break());
-      return valid;
+      return valid2;
       function validateItems(notValid) {
         const len = gen.const("len", (0, codegen_1._)`${data}.length`);
         gen.forRange("i", 0, len, (i) => {
@@ -12599,8 +12599,8 @@ var require_code2 = __commonJS({
             keyword,
             dataProp: i,
             dataPropType: util_1.Type.Num
-          }, valid);
-          gen.if((0, codegen_1.not)(valid), notValid);
+          }, valid2);
+          gen.if((0, codegen_1.not)(valid2), notValid);
         });
       }
     }
@@ -12612,7 +12612,7 @@ var require_code2 = __commonJS({
       const alwaysValid = schema.some((sch) => (0, util_1.alwaysValidSchema)(it, sch));
       if (alwaysValid && !it.opts.unevaluated)
         return;
-      const valid = gen.let("valid", false);
+      const valid2 = gen.let("valid", false);
       const schValid = gen.name("_valid");
       gen.block(() => schema.forEach((_sch, i) => {
         const schCxt = cxt.subschema({
@@ -12620,12 +12620,12 @@ var require_code2 = __commonJS({
           schemaProp: i,
           compositeRule: true
         }, schValid);
-        gen.assign(valid, (0, codegen_1._)`${valid} || ${schValid}`);
+        gen.assign(valid2, (0, codegen_1._)`${valid2} || ${schValid}`);
         const merged = cxt.mergeValidEvaluated(schCxt, schValid);
         if (!merged)
-          gen.if((0, codegen_1.not)(valid));
+          gen.if((0, codegen_1.not)(valid2));
       }));
-      cxt.result(valid, () => cxt.reset(), () => cxt.error(true));
+      cxt.result(valid2, () => cxt.reset(), () => cxt.error(true));
     }
     exports.validateUnion = validateUnion;
   }
@@ -12647,15 +12647,15 @@ var require_keyword = __commonJS({
       const schemaRef = useKeyword(gen, keyword, macroSchema);
       if (it.opts.validateSchema !== false)
         it.self.validateSchema(macroSchema, true);
-      const valid = gen.name("valid");
+      const valid2 = gen.name("valid");
       cxt.subschema({
         schema: macroSchema,
         schemaPath: codegen_1.nil,
         errSchemaPath: `${it.errSchemaPath}/${keyword}`,
         topSchemaRef: schemaRef,
         compositeRule: true
-      }, valid);
-      cxt.pass(valid, () => cxt.error(true));
+      }, valid2);
+      cxt.pass(valid2, () => cxt.error(true));
     }
     exports.macroKeywordCode = macroKeywordCode;
     function funcKeywordCode(cxt, def) {
@@ -12664,9 +12664,9 @@ var require_keyword = __commonJS({
       checkAsyncKeyword(it, def);
       const validate3 = !$data && def.compile ? def.compile.call(it.self, schema, parentSchema, it) : def.validate;
       const validateRef = useKeyword(gen, keyword, validate3);
-      const valid = gen.let("valid");
-      cxt.block$data(valid, validateKeyword);
-      cxt.ok((_a = def.valid) !== null && _a !== void 0 ? _a : valid);
+      const valid2 = gen.let("valid");
+      cxt.block$data(valid2, validateKeyword);
+      cxt.ok((_a = def.valid) !== null && _a !== void 0 ? _a : valid2);
       function validateKeyword() {
         if (def.errors === false) {
           assignValid();
@@ -12682,7 +12682,7 @@ var require_keyword = __commonJS({
       }
       function validateAsync() {
         const ruleErrs = gen.let("ruleErrs", null);
-        gen.try(() => assignValid((0, codegen_1._)`await `), (e) => gen.assign(valid, false).if((0, codegen_1._)`${e} instanceof ${it.ValidationError}`, () => gen.assign(ruleErrs, (0, codegen_1._)`${e}.errors`), () => gen.throw(e)));
+        gen.try(() => assignValid((0, codegen_1._)`await `), (e) => gen.assign(valid2, false).if((0, codegen_1._)`${e} instanceof ${it.ValidationError}`, () => gen.assign(ruleErrs, (0, codegen_1._)`${e}.errors`), () => gen.throw(e)));
         return ruleErrs;
       }
       function validateSync() {
@@ -12694,11 +12694,11 @@ var require_keyword = __commonJS({
       function assignValid(_await = def.async ? (0, codegen_1._)`await ` : codegen_1.nil) {
         const passCxt = it.opts.passContext ? names_1.default.this : names_1.default.self;
         const passSchema = !("compile" in def && !$data || def.schema === false);
-        gen.assign(valid, (0, codegen_1._)`${_await}${(0, code_1.callValidateCode)(cxt, validateRef, passCxt, passSchema)}`, def.modifying);
+        gen.assign(valid2, (0, codegen_1._)`${_await}${(0, code_1.callValidateCode)(cxt, validateRef, passCxt, passSchema)}`, def.modifying);
       }
       function reportErrs(errors) {
         var _a2;
-        gen.if((0, codegen_1.not)((_a2 = def.valid) !== null && _a2 !== void 0 ? _a2 : valid), errors);
+        gen.if((0, codegen_1.not)((_a2 = def.valid) !== null && _a2 !== void 0 ? _a2 : valid2), errors);
       }
     }
     exports.funcKeywordCode = funcKeywordCode;
@@ -12735,8 +12735,8 @@ var require_keyword = __commonJS({
         throw new Error(`parent schema must have dependencies of ${keyword}: ${deps.join(",")}`);
       }
       if (def.validateSchema) {
-        const valid = def.validateSchema(schema[keyword]);
-        if (!valid) {
+        const valid2 = def.validateSchema(schema[keyword]);
+        if (!valid2) {
           const msg = `keyword "${keyword}" value is invalid at path "${errSchemaPath}": ` + self.errorsText(def.validateSchema.errors);
           if (opts.validateSchema === "log")
             self.logger.error(msg);
@@ -13196,15 +13196,15 @@ var require_validate = __commonJS({
       const schId = typeof schema == "object" && schema[opts.schemaId];
       return schId && (opts.code.source || opts.code.process) ? (0, codegen_1._)`/*# sourceURL=${schId} */` : codegen_1.nil;
     }
-    function subschemaCode(it, valid) {
+    function subschemaCode(it, valid2) {
       if (isSchemaObj(it)) {
         checkKeywords(it);
         if (schemaCxtHasRules(it)) {
-          subSchemaObjCode(it, valid);
+          subSchemaObjCode(it, valid2);
           return;
         }
       }
-      (0, boolSchema_1.boolOrEmptySchema)(it, valid);
+      (0, boolSchema_1.boolOrEmptySchema)(it, valid2);
     }
     function schemaCxtHasRules({ schema, self }) {
       if (typeof schema == "boolean")
@@ -13217,7 +13217,7 @@ var require_validate = __commonJS({
     function isSchemaObj(it) {
       return typeof it.schema != "boolean";
     }
-    function subSchemaObjCode(it, valid) {
+    function subSchemaObjCode(it, valid2) {
       const { schema, gen, opts } = it;
       if (opts.$comment && schema.$comment)
         commentKeyword(it);
@@ -13225,7 +13225,7 @@ var require_validate = __commonJS({
       checkAsyncSchema(it);
       const errsCount = gen.const("_errs", names_1.default.errors);
       typeAndKeywords(it, errsCount);
-      gen.var(valid, (0, codegen_1._)`${errsCount} === ${names_1.default.errors}`);
+      gen.var(valid2, (0, codegen_1._)`${errsCount} === ${names_1.default.errors}`);
     }
     function checkKeywords(it) {
       (0, util_1.checkUnknownRules)(it);
@@ -13492,24 +13492,24 @@ var require_validate = __commonJS({
         else
           this.params = obj;
       }
-      block$data(valid, codeBlock, $dataValid = codegen_1.nil) {
+      block$data(valid2, codeBlock, $dataValid = codegen_1.nil) {
         this.gen.block(() => {
-          this.check$data(valid, $dataValid);
+          this.check$data(valid2, $dataValid);
           codeBlock();
         });
       }
-      check$data(valid = codegen_1.nil, $dataValid = codegen_1.nil) {
+      check$data(valid2 = codegen_1.nil, $dataValid = codegen_1.nil) {
         if (!this.$data)
           return;
         const { gen, schemaCode, schemaType, def } = this;
         gen.if((0, codegen_1.or)((0, codegen_1._)`${schemaCode} === undefined`, $dataValid));
-        if (valid !== codegen_1.nil)
-          gen.assign(valid, true);
+        if (valid2 !== codegen_1.nil)
+          gen.assign(valid2, true);
         if (schemaType.length || def.validateSchema) {
           gen.elseIf(this.invalid$data());
           this.$dataError();
-          if (valid !== codegen_1.nil)
-            gen.assign(valid, false);
+          if (valid2 !== codegen_1.nil)
+            gen.assign(valid2, false);
         }
         gen.else();
       }
@@ -13533,12 +13533,12 @@ var require_validate = __commonJS({
           return codegen_1.nil;
         }
       }
-      subschema(appl, valid) {
+      subschema(appl, valid2) {
         const subschema = (0, subschema_1.getSubschema)(this.it, appl);
         (0, subschema_1.extendSubschemaData)(subschema, this.it, appl);
         (0, subschema_1.extendSubschemaMode)(subschema, appl);
         const nextContext = { ...this.it, ...subschema, items: void 0, props: void 0 };
-        subschemaCode(nextContext, valid);
+        subschemaCode(nextContext, valid2);
         return nextContext;
       }
       mergeEvaluated(schemaCxt, toName) {
@@ -13552,10 +13552,10 @@ var require_validate = __commonJS({
           it.items = util_1.mergeEvaluated.items(gen, schemaCxt.items, it.items, toName);
         }
       }
-      mergeValidEvaluated(schemaCxt, valid) {
+      mergeValidEvaluated(schemaCxt, valid2) {
         const { it, gen } = this;
         if (it.opts.unevaluated && (it.props !== true || it.items !== true)) {
-          gen.if(valid, () => this.mergeEvaluated(schemaCxt, codegen_1.Name));
+          gen.if(valid2, () => this.mergeEvaluated(schemaCxt, codegen_1.Name));
           return true;
         }
       }
@@ -15245,10 +15245,10 @@ var require_core = __commonJS({
         } else {
           v = this.compile(schemaKeyRef);
         }
-        const valid = v(data);
+        const valid2 = v(data);
         if (!("$async" in v))
           this.errors = v.errors;
-        return valid;
+        return valid2;
       }
       compile(schema, _meta) {
         const sch = this._addSchema(schema, _meta);
@@ -15345,15 +15345,15 @@ var require_core = __commonJS({
           this.errors = null;
           return true;
         }
-        const valid = this.validate($schema, schema);
-        if (!valid && throwOrLogError) {
+        const valid2 = this.validate($schema, schema);
+        if (!valid2 && throwOrLogError) {
           const message = "schema is invalid: " + this.errorsText();
           if (this.opts.validateSchema === "log")
             this.logger.error(message);
           else
             throw new Error(message);
         }
-        return valid;
+        return valid2;
       }
       // Get compiled schema by `key` or `ref`.
       // (`key` that was passed to `addSchema` or full schema reference - `schema.$id` or resolved id)
@@ -15746,16 +15746,16 @@ var require_ref = __commonJS({
         }
         function inlineRefSchema(sch) {
           const schName = gen.scopeValue("schema", opts.code.source === true ? { ref: sch, code: (0, codegen_1.stringify)(sch) } : { ref: sch });
-          const valid = gen.name("valid");
+          const valid2 = gen.name("valid");
           const schCxt = cxt.subschema({
             schema: sch,
             dataTypes: [],
             schemaPath: codegen_1.nil,
             topSchemaRef: schName,
             errSchemaPath: $ref
-          }, valid);
+          }, valid2);
           cxt.mergeEvaluated(schCxt);
-          cxt.ok(valid);
+          cxt.ok(valid2);
         }
       }
     };
@@ -15775,19 +15775,19 @@ var require_ref = __commonJS({
       function callAsyncRef() {
         if (!env3.$async)
           throw new Error("async schema referenced by sync schema");
-        const valid = gen.let("valid");
+        const valid2 = gen.let("valid");
         gen.try(() => {
           gen.code((0, codegen_1._)`await ${(0, code_1.callValidateCode)(cxt, v, passCxt)}`);
           addEvaluatedFrom(v);
           if (!allErrors)
-            gen.assign(valid, true);
+            gen.assign(valid2, true);
         }, (e) => {
           gen.if((0, codegen_1._)`!(${e} instanceof ${it.ValidationError})`, () => gen.throw(e));
           addErrorsFrom(e);
           if (!allErrors)
-            gen.assign(valid, false);
+            gen.assign(valid2, false);
         });
-        cxt.ok(valid);
+        cxt.ok(valid2);
       }
       function callSyncRef() {
         cxt.result((0, code_1.callValidateCode)(cxt, v, passCxt), () => addEvaluatedFrom(v), () => addErrorsFrom(v));
@@ -15992,9 +15992,9 @@ var require_pattern = __commonJS({
         if ($data) {
           const { regExp } = it.opts.code;
           const regExpCode = regExp.code === "new RegExp" ? (0, codegen_1._)`new RegExp` : (0, util_1.useFunc)(gen, regExp);
-          const valid = gen.let("valid");
-          gen.try(() => gen.assign(valid, (0, codegen_1._)`${regExpCode}(${schemaCode}, ${u}).test(${data})`), () => gen.assign(valid, false));
-          cxt.fail$data((0, codegen_1._)`!${valid}`);
+          const valid2 = gen.let("valid");
+          gen.try(() => gen.assign(valid2, (0, codegen_1._)`${regExpCode}(${schemaCode}, ${u}).test(${data})`), () => gen.assign(valid2, false));
+          cxt.fail$data((0, codegen_1._)`!${valid2}`);
         } else {
           const regExp = (0, code_1.usePattern)(cxt, schema);
           cxt.fail$data((0, codegen_1._)`!${regExp}.test(${data})`);
@@ -16085,9 +16085,9 @@ var require_required = __commonJS({
         function exitOnErrorMode() {
           const missing = gen.let("missing");
           if (useLoop || $data) {
-            const valid = gen.let("valid", true);
-            cxt.block$data(valid, () => loopUntilMissing(missing, valid));
-            cxt.ok(valid);
+            const valid2 = gen.let("valid", true);
+            cxt.block$data(valid2, () => loopUntilMissing(missing, valid2));
+            cxt.ok(valid2);
           } else {
             gen.if((0, code_1.checkMissingProp)(cxt, schema, missing));
             (0, code_1.reportMissingProp)(cxt, missing);
@@ -16100,11 +16100,11 @@ var require_required = __commonJS({
             gen.if((0, code_1.noPropertyInData)(gen, data, prop2, opts.ownProperties), () => cxt.error());
           });
         }
-        function loopUntilMissing(missing, valid) {
+        function loopUntilMissing(missing, valid2) {
           cxt.setParams({ missingProperty: missing });
           gen.forOf(missing, schemaCode, () => {
-            gen.assign(valid, (0, code_1.propertyInData)(gen, data, missing, opts.ownProperties));
-            gen.if((0, codegen_1.not)(valid), () => {
+            gen.assign(valid2, (0, code_1.propertyInData)(gen, data, missing, opts.ownProperties));
+            gen.if((0, codegen_1.not)(valid2), () => {
               cxt.error();
               gen.break();
             });
@@ -16179,15 +16179,15 @@ var require_uniqueItems = __commonJS({
         const { gen, data, $data, schema, parentSchema, schemaCode, it } = cxt;
         if (!$data && !schema)
           return;
-        const valid = gen.let("valid");
+        const valid2 = gen.let("valid");
         const itemTypes = parentSchema.items ? (0, dataType_1.getSchemaTypes)(parentSchema.items) : [];
-        cxt.block$data(valid, validateUniqueItems, (0, codegen_1._)`${schemaCode} === false`);
-        cxt.ok(valid);
+        cxt.block$data(valid2, validateUniqueItems, (0, codegen_1._)`${schemaCode} === false`);
+        cxt.ok(valid2);
         function validateUniqueItems() {
           const i = gen.let("i", (0, codegen_1._)`${data}.length`);
           const j = gen.let("j");
           cxt.setParams({ i, j });
-          gen.assign(valid, true);
+          gen.assign(valid2, true);
           gen.if((0, codegen_1._)`${i} > 1`, () => (canOptimize() ? loopN : loopN2)(i, j));
         }
         function canOptimize() {
@@ -16205,7 +16205,7 @@ var require_uniqueItems = __commonJS({
             gen.if((0, codegen_1._)`typeof ${indices}[${item}] == "number"`, () => {
               gen.assign(j, (0, codegen_1._)`${indices}[${item}]`);
               cxt.error();
-              gen.assign(valid, false).break();
+              gen.assign(valid2, false).break();
             }).code((0, codegen_1._)`${indices}[${item}] = ${i}`);
           });
         }
@@ -16214,7 +16214,7 @@ var require_uniqueItems = __commonJS({
           const outer = gen.name("outer");
           gen.label(outer).for((0, codegen_1._)`;${i}--;`, () => gen.for((0, codegen_1._)`${j} = ${i}; ${j}--;`, () => gen.if((0, codegen_1._)`${eql}(${data}[${i}], ${data}[${j}])`, () => {
             cxt.error();
-            gen.assign(valid, false).break(outer);
+            gen.assign(valid2, false).break(outer);
           })));
         }
       }
@@ -16276,20 +16276,20 @@ var require_enum = __commonJS({
         const useLoop = schema.length >= it.opts.loopEnum;
         let eql;
         const getEql = () => eql !== null && eql !== void 0 ? eql : eql = (0, util_1.useFunc)(gen, equal_1.default);
-        let valid;
+        let valid2;
         if (useLoop || $data) {
-          valid = gen.let("valid");
-          cxt.block$data(valid, loopEnum);
+          valid2 = gen.let("valid");
+          cxt.block$data(valid2, loopEnum);
         } else {
           if (!Array.isArray(schema))
             throw new Error("ajv implementation error");
           const vSchema = gen.const("vSchema", schemaCode);
-          valid = (0, codegen_1.or)(...schema.map((_x, i) => equalCode(vSchema, i)));
+          valid2 = (0, codegen_1.or)(...schema.map((_x, i) => equalCode(vSchema, i)));
         }
-        cxt.pass(valid);
+        cxt.pass(valid2);
         function loopEnum() {
-          gen.assign(valid, false);
-          gen.forOf("v", schemaCode, (v) => gen.if((0, codegen_1._)`${getEql()}(${data}, ${v})`, () => gen.assign(valid, true).break()));
+          gen.assign(valid2, false);
+          gen.forOf("v", schemaCode, (v) => gen.if((0, codegen_1._)`${getEql()}(${data}, ${v})`, () => gen.assign(valid2, true).break()));
         }
         function equalCode(vSchema, i) {
           const sch = schema[i];
@@ -16375,15 +16375,15 @@ var require_additionalItems = __commonJS({
         cxt.setParams({ len: items.length });
         cxt.pass((0, codegen_1._)`${len} <= ${items.length}`);
       } else if (typeof schema == "object" && !(0, util_1.alwaysValidSchema)(it, schema)) {
-        const valid = gen.var("valid", (0, codegen_1._)`${len} <= ${items.length}`);
-        gen.if((0, codegen_1.not)(valid), () => validateItems(valid));
-        cxt.ok(valid);
+        const valid2 = gen.var("valid", (0, codegen_1._)`${len} <= ${items.length}`);
+        gen.if((0, codegen_1.not)(valid2), () => validateItems(valid2));
+        cxt.ok(valid2);
       }
-      function validateItems(valid) {
+      function validateItems(valid2) {
         gen.forRange("i", items.length, len, (i) => {
-          cxt.subschema({ keyword, dataProp: i, dataPropType: util_1.Type.Num }, valid);
+          cxt.subschema({ keyword, dataProp: i, dataPropType: util_1.Type.Num }, valid2);
           if (!it.allErrors)
-            gen.if((0, codegen_1.not)(valid), () => gen.break());
+            gen.if((0, codegen_1.not)(valid2), () => gen.break());
         });
       }
     }
@@ -16422,7 +16422,7 @@ var require_items = __commonJS({
       if (it.opts.unevaluated && schArr.length && it.items !== true) {
         it.items = util_1.mergeEvaluated.items(gen, schArr.length, it.items);
       }
-      const valid = gen.name("valid");
+      const valid2 = gen.name("valid");
       const len = gen.const("len", (0, codegen_1._)`${data}.length`);
       schArr.forEach((sch, i) => {
         if ((0, util_1.alwaysValidSchema)(it, sch))
@@ -16431,8 +16431,8 @@ var require_items = __commonJS({
           keyword,
           schemaProp: i,
           dataProp: i
-        }, valid));
-        cxt.ok(valid);
+        }, valid2));
+        cxt.ok(valid2);
       });
       function checkStrictTuple(sch) {
         const { opts, errSchemaPath } = it;
@@ -16549,18 +16549,18 @@ var require_contains = __commonJS({
           return;
         }
         it.items = true;
-        const valid = gen.name("valid");
+        const valid2 = gen.name("valid");
         if (max === void 0 && min === 1) {
-          validateItems(valid, () => gen.if(valid, () => gen.break()));
+          validateItems(valid2, () => gen.if(valid2, () => gen.break()));
         } else if (min === 0) {
-          gen.let(valid, true);
+          gen.let(valid2, true);
           if (max !== void 0)
             gen.if((0, codegen_1._)`${data}.length > 0`, validateItemsWithCount);
         } else {
-          gen.let(valid, false);
+          gen.let(valid2, false);
           validateItemsWithCount();
         }
-        cxt.result(valid, () => cxt.reset());
+        cxt.result(valid2, () => cxt.reset());
         function validateItemsWithCount() {
           const schValid = gen.name("_valid");
           const count3 = gen.let("count", 0);
@@ -16580,13 +16580,13 @@ var require_contains = __commonJS({
         function checkLimits(count3) {
           gen.code((0, codegen_1._)`${count3}++`);
           if (max === void 0) {
-            gen.if((0, codegen_1._)`${count3} >= ${min}`, () => gen.assign(valid, true).break());
+            gen.if((0, codegen_1._)`${count3} >= ${min}`, () => gen.assign(valid2, true).break());
           } else {
-            gen.if((0, codegen_1._)`${count3} > ${max}`, () => gen.assign(valid, false).break());
+            gen.if((0, codegen_1._)`${count3} > ${max}`, () => gen.assign(valid2, false).break());
             if (min === 1)
-              gen.assign(valid, true);
+              gen.assign(valid2, true);
             else
-              gen.if((0, codegen_1._)`${count3} >= ${min}`, () => gen.assign(valid, true));
+              gen.if((0, codegen_1._)`${count3} >= ${min}`, () => gen.assign(valid2, true));
           }
         }
       }
@@ -16668,20 +16668,20 @@ var require_dependencies = __commonJS({
     exports.validatePropertyDeps = validatePropertyDeps;
     function validateSchemaDeps(cxt, schemaDeps = cxt.schema) {
       const { gen, data, keyword, it } = cxt;
-      const valid = gen.name("valid");
+      const valid2 = gen.name("valid");
       for (const prop2 in schemaDeps) {
         if ((0, util_1.alwaysValidSchema)(it, schemaDeps[prop2]))
           continue;
         gen.if(
           (0, code_1.propertyInData)(gen, data, prop2, it.opts.ownProperties),
           () => {
-            const schCxt = cxt.subschema({ keyword, schemaProp: prop2 }, valid);
-            cxt.mergeValidEvaluated(schCxt, valid);
+            const schCxt = cxt.subschema({ keyword, schemaProp: prop2 }, valid2);
+            cxt.mergeValidEvaluated(schCxt, valid2);
           },
-          () => gen.var(valid, true)
+          () => gen.var(valid2, true)
           // TODO var
         );
-        cxt.ok(valid);
+        cxt.ok(valid2);
       }
     }
     exports.validateSchemaDeps = validateSchemaDeps;
@@ -16709,7 +16709,7 @@ var require_propertyNames = __commonJS({
         const { gen, schema, data, it } = cxt;
         if ((0, util_1.alwaysValidSchema)(it, schema))
           return;
-        const valid = gen.name("valid");
+        const valid2 = gen.name("valid");
         gen.forIn("key", data, (key) => {
           cxt.setParams({ propertyName: key });
           cxt.subschema({
@@ -16718,14 +16718,14 @@ var require_propertyNames = __commonJS({
             dataTypes: ["string"],
             propertyName: key,
             compositeRule: true
-          }, valid);
-          gen.if((0, codegen_1.not)(valid), () => {
+          }, valid2);
+          gen.if((0, codegen_1.not)(valid2), () => {
             cxt.error(true);
             if (!it.allErrors)
               gen.break();
           });
         });
-        cxt.ok(valid);
+        cxt.ok(valid2);
       }
     };
     exports.default = def;
@@ -16803,21 +16803,21 @@ var require_additionalProperties = __commonJS({
             return;
           }
           if (typeof schema == "object" && !(0, util_1.alwaysValidSchema)(it, schema)) {
-            const valid = gen.name("valid");
+            const valid2 = gen.name("valid");
             if (opts.removeAdditional === "failing") {
-              applyAdditionalSchema(key, valid, false);
-              gen.if((0, codegen_1.not)(valid), () => {
+              applyAdditionalSchema(key, valid2, false);
+              gen.if((0, codegen_1.not)(valid2), () => {
                 cxt.reset();
                 deleteAdditional(key);
               });
             } else {
-              applyAdditionalSchema(key, valid);
+              applyAdditionalSchema(key, valid2);
               if (!allErrors)
-                gen.if((0, codegen_1.not)(valid), () => gen.break());
+                gen.if((0, codegen_1.not)(valid2), () => gen.break());
             }
           }
         }
-        function applyAdditionalSchema(key, valid, errors) {
+        function applyAdditionalSchema(key, valid2, errors) {
           const subschema = {
             keyword: "additionalProperties",
             dataProp: key,
@@ -16830,7 +16830,7 @@ var require_additionalProperties = __commonJS({
               allErrors: false
             });
           }
-          cxt.subschema(subschema, valid);
+          cxt.subschema(subschema, valid2);
         }
       }
     };
@@ -16866,7 +16866,7 @@ var require_properties = __commonJS({
         const properties = allProps.filter((p) => !(0, util_1.alwaysValidSchema)(it, schema[p]));
         if (properties.length === 0)
           return;
-        const valid = gen.name("valid");
+        const valid2 = gen.name("valid");
         for (const prop2 of properties) {
           if (hasDefault(prop2)) {
             applyPropertySchema(prop2);
@@ -16874,11 +16874,11 @@ var require_properties = __commonJS({
             gen.if((0, code_1.propertyInData)(gen, data, prop2, it.opts.ownProperties));
             applyPropertySchema(prop2);
             if (!it.allErrors)
-              gen.else().var(valid, true);
+              gen.else().var(valid2, true);
             gen.endIf();
           }
           cxt.it.definedProperties.add(prop2);
-          cxt.ok(valid);
+          cxt.ok(valid2);
         }
         function hasDefault(prop2) {
           return it.opts.useDefaults && !it.compositeRule && schema[prop2].default !== void 0;
@@ -16888,7 +16888,7 @@ var require_properties = __commonJS({
             keyword: "properties",
             schemaProp: prop2,
             dataProp: prop2
-          }, valid);
+          }, valid2);
         }
       }
     };
@@ -16918,7 +16918,7 @@ var require_patternProperties = __commonJS({
           return;
         }
         const checkProperties = opts.strictSchema && !opts.allowMatchingProperties && parentSchema.properties;
-        const valid = gen.name("valid");
+        const valid2 = gen.name("valid");
         if (it.props !== true && !(it.props instanceof codegen_1.Name)) {
           it.props = (0, util_2.evaluatedPropsToName)(gen, it.props);
         }
@@ -16931,9 +16931,9 @@ var require_patternProperties = __commonJS({
             if (it.allErrors) {
               validateProperties(pat);
             } else {
-              gen.var(valid, true);
+              gen.var(valid2, true);
               validateProperties(pat);
-              gen.if(valid);
+              gen.if(valid2);
             }
           }
         }
@@ -16954,12 +16954,12 @@ var require_patternProperties = __commonJS({
                   schemaProp: pat,
                   dataProp: key,
                   dataPropType: util_2.Type.Str
-                }, valid);
+                }, valid2);
               }
               if (it.opts.unevaluated && props !== true) {
                 gen.assign((0, codegen_1._)`${props}[${key}]`, true);
               } else if (!alwaysValid && !it.allErrors) {
-                gen.if((0, codegen_1.not)(valid), () => gen.break());
+                gen.if((0, codegen_1.not)(valid2), () => gen.break());
               }
             });
           });
@@ -16986,14 +16986,14 @@ var require_not = __commonJS({
           cxt.fail();
           return;
         }
-        const valid = gen.name("valid");
+        const valid2 = gen.name("valid");
         cxt.subschema({
           keyword: "not",
           compositeRule: true,
           createErrors: false,
           allErrors: false
-        }, valid);
-        cxt.failResult(valid, () => cxt.reset(), () => cxt.error());
+        }, valid2);
+        cxt.failResult(valid2, () => cxt.reset(), () => cxt.error());
       },
       error: { message: "must NOT be valid" }
     };
@@ -17041,12 +17041,12 @@ var require_oneOf = __commonJS({
         if (it.opts.discriminator && parentSchema.discriminator)
           return;
         const schArr = schema;
-        const valid = gen.let("valid", false);
+        const valid2 = gen.let("valid", false);
         const passing = gen.let("passing", null);
         const schValid = gen.name("_valid");
         cxt.setParams({ passing });
         gen.block(validateOneOf);
-        cxt.result(valid, () => cxt.reset(), () => cxt.error(true));
+        cxt.result(valid2, () => cxt.reset(), () => cxt.error(true));
         function validateOneOf() {
           schArr.forEach((sch, i) => {
             let schCxt;
@@ -17060,10 +17060,10 @@ var require_oneOf = __commonJS({
               }, schValid);
             }
             if (i > 0) {
-              gen.if((0, codegen_1._)`${schValid} && ${valid}`).assign(valid, false).assign(passing, (0, codegen_1._)`[${passing}, ${i}]`).else();
+              gen.if((0, codegen_1._)`${schValid} && ${valid2}`).assign(valid2, false).assign(passing, (0, codegen_1._)`[${passing}, ${i}]`).else();
             }
             gen.if(schValid, () => {
-              gen.assign(valid, true);
+              gen.assign(valid2, true);
               gen.assign(passing, i);
               if (schCxt)
                 cxt.mergeEvaluated(schCxt, codegen_1.Name);
@@ -17089,12 +17089,12 @@ var require_allOf = __commonJS({
         const { gen, schema, it } = cxt;
         if (!Array.isArray(schema))
           throw new Error("ajv implementation error");
-        const valid = gen.name("valid");
+        const valid2 = gen.name("valid");
         schema.forEach((sch, i) => {
           if ((0, util_1.alwaysValidSchema)(it, sch))
             return;
-          const schCxt = cxt.subschema({ keyword: "allOf", schemaProp: i }, valid);
-          cxt.ok(valid);
+          const schCxt = cxt.subschema({ keyword: "allOf", schemaProp: i }, valid2);
+          cxt.ok(valid2);
           cxt.mergeEvaluated(schCxt);
         });
       }
@@ -17128,7 +17128,7 @@ var require_if = __commonJS({
         const hasElse = hasSchema(it, "else");
         if (!hasThen && !hasElse)
           return;
-        const valid = gen.let("valid", true);
+        const valid2 = gen.let("valid", true);
         const schValid = gen.name("_valid");
         validateIf();
         cxt.reset();
@@ -17141,7 +17141,7 @@ var require_if = __commonJS({
         } else {
           gen.if((0, codegen_1.not)(schValid), validateClause("else"));
         }
-        cxt.pass(valid, () => cxt.error(true));
+        cxt.pass(valid2, () => cxt.error(true));
         function validateIf() {
           const schCxt = cxt.subschema({
             keyword: "if",
@@ -17154,8 +17154,8 @@ var require_if = __commonJS({
         function validateClause(keyword, ifClause) {
           return () => {
             const schCxt = cxt.subschema({ keyword }, schValid);
-            gen.assign(valid, schValid);
-            cxt.mergeValidEvaluated(schCxt, valid);
+            gen.assign(valid2, schValid);
+            cxt.mergeValidEvaluated(schCxt, valid2);
             if (ifClause)
               gen.assign(ifClause, (0, codegen_1._)`${keyword}`);
             else
@@ -17430,16 +17430,16 @@ var require_discriminator = __commonJS({
           throw new Error("discriminator: mapping is not supported");
         if (!oneOf)
           throw new Error("discriminator: requires oneOf keyword");
-        const valid = gen.let("valid", false);
+        const valid2 = gen.let("valid", false);
         const tag = gen.const("tag", (0, codegen_1._)`${data}${(0, codegen_1.getProperty)(tagName)}`);
         gen.if((0, codegen_1._)`typeof ${tag} == "string"`, () => validateMapping(), () => cxt.error(false, { discrError: types_1.DiscrError.Tag, tag, tagName }));
-        cxt.ok(valid);
+        cxt.ok(valid2);
         function validateMapping() {
           const mapping = getMapping();
           gen.if(false);
           for (const tagValue in mapping) {
             gen.elseIf((0, codegen_1._)`${tag} === ${tagValue}`);
-            gen.assign(valid, applyTagSchema(mapping[tagValue]));
+            gen.assign(valid2, applyTagSchema(mapping[tagValue]));
           }
           gen.else();
           cxt.error(false, { discrError: types_1.DiscrError.Mapping, tag, tagName });
@@ -20857,15 +20857,15 @@ function keptCommand(line, depth = 0) {
   const edits = [];
   for (const cmd of shellCommands(line)) {
     const written = writesOf(cmd);
-    const read2 = written.some(readByRule);
+    const read3 = written.some(readByRule);
     const { program } = programOf(cmd.words);
     for (const [from, to] of cmd.bodies ?? []) {
       const body = line.slice(from, to);
-      const kept2 = read2 ? body : SHELL.test(program) && depth < NESTING ? keptCommand(body, depth + 1) : body.includes("*** Begin Patch") ? keptPatch(body) : markerLines(body);
+      const kept2 = read3 ? body : SHELL.test(program) && depth < NESTING ? keptCommand(body, depth + 1) : body.includes("*** Begin Patch") ? keptPatch(body) : markerLines(body);
       if (kept2 !== body) edits.push({ from, to, text: kept2 });
     }
     const at3 = programAt(cmd.words);
-    if ((program === "printf" || program === "echo") && written.length && !read2 && !MARKER.test(cmd.words.slice(at3 + 1).join(" "))) {
+    if ((program === "printf" || program === "echo") && written.length && !read3 && !MARKER.test(cmd.words.slice(at3 + 1).join(" "))) {
       for (const [from, to] of cmd.spans.slice(at3 + 1)) edits.push({ from, to, text: "" });
     }
   }
@@ -22777,8 +22777,8 @@ function findingTitles(db, run3) {
   let findings = reviewRecordOf(db, run3.key)?.review?.findings;
   if (!findings) {
     try {
-      const read2 = JSON.parse(readFileSync8(join9(run3.root, run3.workspace, "review.json"), "utf8"));
-      findings = Array.isArray(read2.findings) ? read2.findings : void 0;
+      const read3 = JSON.parse(readFileSync8(join9(run3.root, run3.workspace, "review.json"), "utf8"));
+      findings = Array.isArray(read3.findings) ? read3.findings : void 0;
     } catch {
       findings = void 0;
     }
@@ -23675,7 +23675,7 @@ function noteProblem(note) {
 }
 function readChecks(db, run3) {
   const ws = join12(run3.root, run3.workspace);
-  const read2 = (file) => {
+  const read3 = (file) => {
     try {
       return JSON.parse(readFileSync9(join12(ws, file), "utf8")).manualChecks;
     } catch {
@@ -23683,7 +23683,7 @@ function readChecks(db, run3) {
     }
   };
   const stored = run3.state === "finished" ? reviewRecordOf(db, run3.key)?.review?.manualChecks : void 0;
-  const checks2 = stored ?? read2("report-prose.json") ?? read2("review.json");
+  const checks2 = stored ?? read3("report-prose.json") ?? read3("review.json");
   if (checks2 === void 0 || manualCheckProblems(checks2).length) return void 0;
   const report = checks2;
   const checklist = join12(ws, "checklist.md");
@@ -23711,14 +23711,14 @@ function withRecorded(db, run3, checks2) {
   });
 }
 function checkResults(db, run3) {
-  const read2 = readChecks(db, run3);
-  if (!read2) return [];
+  const read3 = readChecks(db, run3);
+  if (!read3) return [];
   const recorded = latestBySubject(db, run3, ["manual"]);
-  return read2.withChecklist.map((check2, i) => {
+  return read3.withChecklist.map((check2, i) => {
     const base = { id: check2.id, title: check2.title, risk: check2.risk };
     const action = recorded.get(check2.id);
     if (action && recordedWins(check2, action)) {
-      const inReport = sameResult(read2.report[i].result, action.detail);
+      const inReport = sameResult(read3.report[i].result, action.detail);
       return {
         ...base,
         status: action.detail.status,
@@ -23729,7 +23729,7 @@ function checkResults(db, run3) {
     }
     const result = check2.result;
     if (!result || result.status === "pending") return { ...base, status: "pending", note: result?.notes ?? "", from: "none" };
-    const own = read2.report[i].result;
+    const own = read3.report[i].result;
     return { ...base, status: result.status, note: result.notes, from: own && own.status !== "pending" ? "report" : "checklist" };
   });
 }
@@ -37855,9 +37855,9 @@ function initialRun(recent, arg, active = []) {
   throw new Error(`reviewkit ui: not a run, PR or target: ${arg}. usage: reviewkit ui [<run|pr>]`);
 }
 function safeSource(source) {
-  const clean2 = (read2) => {
+  const clean2 = (read3) => {
     try {
-      return sanitize(read2());
+      return sanitize(read3());
     } catch (error) {
       throw new Error(safeText(error instanceof Error ? error.message : String(error)));
     }
@@ -39123,8 +39123,8 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged, stamp })
   }, [panel?.id]);
   const statusOf2 = (id, logs = false) => {
     try {
-      const read2 = source.handoffStatus?.(id, { logs });
-      if (read2) return read2;
+      const read3 = source.handoffStatus?.(id, { logs });
+      if (read3) return read3;
     } catch {
     }
     return { state: run3?.id === id && run3.handoff ? run3.handoff : "none", log: [] };
@@ -42394,8 +42394,8 @@ function StartWizard({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQu
   (0, import_react46.useEffect)(() => {
     const key = host ?? "any";
     if (bills[key]) return;
-    starter.bill?.(host, abort.current.signal).then((read2) => {
-      if (read2 && !abort.current.signal.aborted) setBills((all) => ({ ...all, [key]: read2 }));
+    starter.bill?.(host, abort.current.signal).then((read3) => {
+      if (read3 && !abort.current.signal.aborted) setBills((all) => ({ ...all, [key]: read3 }));
     }, () => {
     });
   }, [host]);
@@ -44577,6 +44577,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
 
 // scripts/tui/next/app.tsx
 var import_react51 = __toESM(require_react(), 1);
+init_finding_text();
 
 // scripts/tui/next/frame.tsx
 var import_jsx_runtime18 = __toESM(require_jsx_runtime(), 1);
@@ -44646,6 +44647,12 @@ function Frame({ width, height, crumb, chips, hints, toast, children }) {
 
 // scripts/tui/next/model.ts
 var STEP_NAMES = ["Understand", "Read", "Findings", "Test", "Send"];
+var keyOf2 = (finding) => `${finding.track}:${finding.lastRaised.id}:${finding.findingId}`;
+var DISMISS_KINDS = [
+  { key: "c", kind: "contradicted", means: "the code handles it", ask: "Where the code handles it, as path:line", required: true },
+  { key: "d", kind: "decided", means: "decided elsewhere", ask: "Where it was decided: a link or a note", required: true },
+  { key: "n", kind: "not-worth-it", means: "not worth acting on", ask: "Why (optional)", required: false }
+];
 var fateMark = (finding) => {
   const fate = findingFate(finding);
   if (fate === "dismissed") return "\u25CC";
@@ -44879,6 +44886,87 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onHelp
   ] });
 }
 
+// scripts/tui/next/queue.ts
+init_repo();
+init_settings();
+import { mkdirSync as mkdirSync7, readFileSync as readFileSync26, renameSync as renameSync4, writeFileSync as writeFileSync9 } from "node:fs";
+import { join as join30 } from "node:path";
+function memoryQueue() {
+  const entries = /* @__PURE__ */ new Map();
+  let drawer = false;
+  return {
+    list: (target) => [...entries.get(target) ?? []],
+    add(target, entry) {
+      const rest = (entries.get(target) ?? []).filter((e) => !(e.kind === entry.kind && e.key === entry.key));
+      entries.set(target, [...rest, entry]);
+    },
+    remove(target, kind, key) {
+      entries.set(target, (entries.get(target) ?? []).filter((e) => !(e.kind === kind && e.key === key)));
+    },
+    clear(target) {
+      entries.delete(target);
+    },
+    drawer: () => drawer,
+    setDrawer(open) {
+      drawer = open;
+    }
+  };
+}
+var queuePath = (env3 = process.env) => join30(configDir(env3), "tui-queue.json");
+function read2(env3) {
+  try {
+    const parsed = JSON.parse(readFileSync26(queuePath(env3), "utf8"));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function write(saved, env3) {
+  const path = queuePath(env3);
+  mkdirSync7(configDir(env3), { recursive: true });
+  const temporary = `${path}.${process.pid}.tmp`;
+  writeFileSync9(temporary, JSON.stringify(saved, null, 2) + "\n");
+  renameSync4(temporary, path);
+}
+var valid = (entry) => {
+  const e = entry;
+  return Boolean(e) && (e?.kind === "post" || e?.kind === "issue") && typeof e.key === "string" && typeof e.run === "string" && typeof e.title === "string";
+};
+function fileQueue(root, env3 = process.env) {
+  let key;
+  const repo = () => key ??= repoKey(root);
+  const update = (change) => {
+    const saved = read2(env3);
+    const queue = saved.queue ?? {};
+    const mine = { ...queue[repo()] ?? {} };
+    change(mine);
+    try {
+      write({ ...saved, queue: { ...queue, [repo()]: mine } }, env3);
+    } catch {
+    }
+  };
+  const list2 = (target) => (read2(env3).queue?.[repo()]?.[target] ?? []).filter(valid);
+  return {
+    list: list2,
+    add: (target, entry) => update((mine) => {
+      mine[target] = [...list2(target).filter((e) => !(e.kind === entry.kind && e.key === entry.key)), entry];
+    }),
+    remove: (target, kind, entryKey) => update((mine) => {
+      mine[target] = list2(target).filter((e) => !(e.kind === kind && e.key === entryKey));
+    }),
+    clear: (target) => update((mine) => {
+      delete mine[target];
+    }),
+    drawer: () => read2(env3).drawer === true,
+    setDrawer(open) {
+      try {
+        write({ ...read2(env3), drawer: open }, env3);
+      } catch {
+      }
+    }
+  };
+}
+
 // scripts/tui/next/picker.tsx
 var import_react49 = __toESM(require_react(), 1);
 init_finding_text();
@@ -44971,10 +45059,15 @@ function stateText(finding) {
   return fate === "dismissed" ? "dismissed" : fate === "resolved" ? "resolved" : "undecided";
 }
 var LABEL = 10;
-function findingCardLines(finding, inner) {
+function queuedText(queued) {
+  const kinds = queued.map((entry) => entry.kind === "post" ? "PR comment" : "issue");
+  return kinds.length ? `\u25C6 queued: ${kinds.join(" \xB7 ")}` : "";
+}
+function findingCardLines(finding, inner, queued = []) {
   const detail = finding.detail;
   const lines = [];
   const state = stateText(finding);
+  const queue = queuedText(queued);
   if (!detail) {
     lines.push({ key: "rule", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: finding.rule }) });
     lines.push({ key: "gone", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "This finding's details can't be read: its run kept no review.json." }) });
@@ -44986,7 +45079,7 @@ function findingCardLines(finding, inner) {
     key: "kind",
     node: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
       /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: tint, bold: true, wrap: "truncate-end", children: kind }),
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: state === "filed" || state === "dismissed" ? `${fateMark(finding)} ${state}` : state })
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: queue ? C.accent : MUTED, children: queue || (state === "filed" || state === "dismissed" ? `${fateMark(finding)} ${state}` : state) })
     ] })
   });
   wrap(detail.title ?? detail.rule, inner).forEach((text2, i) => lines.push({ key: `title:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: text2 }) }));
@@ -45002,13 +45095,34 @@ function findingCardLines(finding, inner) {
   }
   return lines;
 }
-function dots(findings, at3, room) {
+function dots(findings, at3, room, queued = /* @__PURE__ */ new Set()) {
   if (findings.length * 2 > room) return "";
-  return findings.map((finding, i) => i === at3 ? "\u25CF" : fateMark(finding) || "\u25CB").join(" ");
+  return findings.map((finding, i) => i === at3 ? "\u25CF" : fateMark(finding) || (queued.has(keyOf2(finding)) ? "\u25C6" : "\u25CB")).join(" ");
 }
-function understandLines(review, inner) {
+function attention(findings) {
+  const open = findings.filter((finding) => findingFate(finding) === "open");
+  return (open.length ? open : findings).slice(0, 3);
+}
+function understandLines(review, findings, inner) {
   const verdict = verdictOf2(review);
   const lines = [{ key: "verdict", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: TONE[verdict.tone], bold: true, children: `${TONE_GLYPH[verdict.tone]} ${verdict.text}` }) }];
+  const top = attention(findings);
+  if (top.length) {
+    lines.push({ key: "gap-a", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }) }, { key: "attention", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: "Where to spend your attention" }) });
+    top.forEach((finding, n) => {
+      const risk = finding.detail?.risk;
+      const where = finding.detail ? locationText(locationOf(finding.detail)) : "";
+      lines.push({
+        key: `a:${n}`,
+        node: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-end", children: [
+          `${n + 1}  `,
+          risk ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Badge, { tone: riskTone(risk), children: risk }) : null,
+          ` ${truncate(mergedTitle(finding), Math.max(10, inner - 8 - where.length))}`,
+          where ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: `  ${where}` }) : null
+        ] })
+      });
+    });
+  }
   if (review.summary?.length) {
     lines.push({ key: "gap0", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }) }, { key: "does", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: "What this PR does" }) });
     review.summary.forEach((point, n) => wrap(point, inner - 2).forEach((text2, i) => lines.push({ key: `s:${n}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
@@ -45018,18 +45132,35 @@ function understandLines(review, inner) {
   }
   return lines;
 }
-function Review({ target, findings, step, index, visited, status, width, height, active, onStep, onIndex, onPicker, onBack, onHelp, onNote }) {
+function ListRow({ finding, current, width, queued }) {
+  const risk = finding.detail?.risk;
+  const mark = fateMark(finding) || (queued ? "\u25C6" : " ");
+  return /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-end", backgroundColor: current && !PLAIN ? C.selectedBg : void 0, color: current ? C.selectedFg : fateMark(finding) === "\u25CC" ? MUTED : void 0, bold: current, children: [
+    current ? "\u203A " : "  ",
+    risk ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Badge, { tone: riskTone(risk), children: risk }) : " ",
+    ` ${mark} ${truncate(mergedTitle(finding), Math.max(4, width - 8))}`
+  ] }) });
+}
+var DRAWER = 34;
+var DRAWER_MIN = DRAWER + 2 + 76 + 2;
+function Review({ target, findings, step, index, visited, status, width, height, active, queue, drawer, onStep, onIndex, onPicker, onBack, onHelp, onNote, actions }) {
   const { exit } = useApp();
-  const column = columnOf(width);
+  const wide = step === "Findings" && drawer && width >= DRAWER_MIN;
+  const lead = Math.max(0, Math.floor((width - (DRAWER + 2 + 76)) / 2));
+  const column = wide ? { left: 0, width: 76 } : columnOf(width);
   const inner = column.width - 4;
   const [scroll, setScroll] = (0, import_react50.useState)(0);
+  const [mode, setMode] = (0, import_react50.useState)();
   const steps2 = stepsOf(target, step, visited);
   const at3 = Math.min(index, Math.max(0, findings.length - 1));
   const finding = findings[at3];
   const review = target.latest?.review;
-  const lines = step === "Findings" ? finding ? findingCardLines(finding, inner) : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "No findings to go through." }) }] : step === "Understand" && review ? understandLines(review, inner) : status && !review ? [{ key: "running", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: status }) }, { key: "gap", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }) }, { key: "hint", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "The report opens here when the run finishes." }) }] : [{ key: "later", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "This step is drawn in a later stage of the redesign. tab goes to the next step." }) }];
+  const queuedKeys = new Set(queue.map((entry) => entry.key));
+  const mine = finding ? queue.filter((entry) => entry.key === keyOf2(finding)) : [];
+  const lines = step === "Findings" ? finding ? findingCardLines(finding, inner, mine) : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "No findings to go through." }) }] : step === "Understand" && review ? understandLines(review, findings, inner) : status && !review ? [{ key: "running", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: status }) }, { key: "gap", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }) }, { key: "hint", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "The report opens here when the run finishes." }) }] : [{ key: "later", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "This step is drawn in a later stage of the redesign. tab goes to the next step." }) }];
   const withCounter = step === "Findings" && findings.length > 0;
-  const available = Math.max(3, height - 2 - (withCounter ? 3 : 1));
+  const withButtons = step === "Findings" && findings.length > 0 || step === "Understand" && Boolean(review);
+  const available = Math.max(3, height - 2 - (withCounter ? 3 : 1) - (withButtons ? 1 : 0));
   const cardRows = Math.min(available, Math.max(lines.length + 2, 12));
   const room = cardRows - 2;
   const last = Math.max(0, lines.length - room);
@@ -45038,15 +45169,40 @@ function Review({ target, findings, step, index, visited, status, width, height,
   const shown3 = lines.slice(top, top + (more && top < last ? room - 1 : room));
   const move = (to) => {
     setScroll(0);
+    setMode(void 0);
     onIndex(Math.max(0, Math.min(findings.length - 1, to)));
   };
   const go = (name) => {
     if (name) {
       setScroll(0);
+      setMode(void 0);
       onStep(name);
     }
   };
+  const decidable = finding && finding.decideOn;
+  const undoable = finding && (mine.length > 0 || Boolean(finding.decision));
   use_input_default((input, key) => {
+    if (mode?.name === "kind") {
+      if (key.escape) return setMode(void 0);
+      const kind = DISMISS_KINDS.find((one) => one.key === input);
+      if (!kind) return;
+      return setMode({ name: "reason", kind, text: "" });
+    }
+    if (mode?.name === "reason") {
+      if (key.escape) return setMode(void 0);
+      if (key.return) {
+        const reason = mode.text.trim();
+        if (mode.kind.required && !reason) return onNote(`Say ${mode.kind.ask.toLowerCase()}`);
+        setMode(void 0);
+        return finding && actions.dismiss(finding, mode.kind.kind, reason || void 0);
+      }
+      const next2 = edited(mode.text, input, key);
+      return next2 === void 0 ? void 0 : setMode({ ...mode, text: next2 });
+    }
+    if (mode?.name === "undo") {
+      setMode(void 0);
+      return input === "y" && finding ? actions.reopen(finding) : onNote("Kept the decision.");
+    }
     if (key.escape) return onBack();
     if (input === "q") return exit();
     if (input === "?") return onHelp();
@@ -45055,23 +45211,92 @@ function Review({ target, findings, step, index, visited, status, width, height,
     if (/^[1-9]$/.test(input) && steps2[Number(input) - 1]) return go(steps2[Number(input) - 1].name);
     if (input === "j" || key.downArrow) return setScroll(Math.min(top + 1, last));
     if (input === "k" || key.upArrow) return setScroll(Math.max(0, top - 1));
-    if (step === "Findings" && (input === "l" || key.rightArrow)) return move(at3 + 1);
-    if (step === "Findings" && (input === "h" || key.leftArrow)) return move(at3 - 1);
+    if (step === "Understand" && key.return) return go(stepBy(steps2, step, 1));
+    if (step !== "Findings") return;
+    if (key.return && at3 >= findings.length - 1) return onNote("That was the last finding. tab goes to the next step.");
+    if (input === "l" || key.rightArrow || key.return) return move(at3 + 1);
+    if (input === "h" || key.leftArrow) return move(at3 - 1);
+    if (input === "b") return actions.drawer();
+    if (!finding) return;
+    if (input === "c") return actions.copy(finding);
+    if (input === "e") return actions.editor(finding);
+    if (input === "p") return actions.queue(finding, "post");
+    if (input === "f") return actions.queue(finding, "issue");
+    if (input === "d") return decidable ? setMode({ name: "kind" }) : onNote("No finished run still has this finding to record a decision on.");
+    if (input === "u") {
+      if (mine.length) return actions.unqueue(finding);
+      return finding.decision ? setMode({ name: "undo" }) : onNote("Nothing to undo on this finding.");
+    }
   }, { isActive: active });
   const next = findings[at3 + 1];
-  const row = dots(findings, at3, column.width - 18);
+  const row = dots(findings, at3, column.width - 18, queuedKeys);
+  const buttons = (() => {
+    if (mode?.name === "kind") {
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-end", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: "Why dismiss it?" }),
+        DISMISS_KINDS.map((one) => /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
+          "  ",
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: one.key }),
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: ` ${one.means}` })
+        ] }, one.key)),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "  esc cancel" })
+      ] });
+    }
+    if (mode?.name === "reason") {
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-start", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: mode.kind.ask }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: "  \u203A " }),
+        mode.text,
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: "\u258F" })
+      ] });
+    }
+    if (mode?.name === "undo") return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: "Undo your decision on this finding?" }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "  y yes \xB7 any other key keeps it" })
+    ] });
+    if (step === "Understand") {
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", children: [
+        findings.length ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "/", label: `Browse ${findings.length} finding${findings.length === 1 ? "" : "s"}` }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "\u23CE", label: `${stepBy(steps2, step, 1)} \u2192`, primary: true })
+      ] });
+    }
+    const has = (kind) => mine.some((entry) => entry.kind === kind);
+    return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "d", label: "dismiss" }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "f", label: has("issue") ? "issue queued" : "file issue" }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "p", label: has("post") ? "comment queued" : "post" }),
+        undoable ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "u", label: "undo" })
+        ] }) : null
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "\u2192", label: "next", primary: true })
+    ] });
+  })();
+  const right = /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { flexDirection: "column", width: column.width, flexShrink: 0, children: [
+    withCounter ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: `Finding ${at3 + 1} of ${findings.length}` }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: row })
+    ] }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, height: cardRows, paddingX: 1, flexDirection: "column", overflow: "hidden", children: [
+      shown3.map((line) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { flexShrink: 0, children: line.node }, line.key)),
+      more && top < last ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "\u2193 more \xB7 \u2191/\u2193 scroll" }) : null
+    ] }),
+    withButtons ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { width: column.width, children: buttons }) : null,
+    withCounter && next ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Up next  ${next.detail?.title ?? next.rule}` }) : null
+  ] });
+  const listRows = cardRows + 1 - 2;
+  const first = Math.max(0, Math.min(at3 - Math.floor(listRows / 2), Math.max(0, findings.length - listRows)));
   return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { flexDirection: "column", width, children: [
     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Stepper, { steps: steps2, width }),
     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
-    withCounter ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: `Finding ${at3 + 1} of ${findings.length}` }),
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: row })
-    ] }) }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, height: cardRows, paddingX: 1, flexDirection: "column", overflow: "hidden", children: [
-      shown3.map((line) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { flexShrink: 0, children: line.node }, line.key)),
-      more && top < last ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "\u2193 more \xB7 \u2191/\u2193 scroll" }) : null
-    ] }) }),
-    withCounter && next ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Up next  ${next.detail?.title ?? next.rule}` }) }) : null
+    wide ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { width, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { position: "absolute", marginLeft: lead, borderStyle: "round", borderColor: C.border, width: DRAWER, height: cardRows + 1, flexDirection: "column", overflow: "hidden", children: findings.slice(first, first + listRows).map((one, i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(ListRow, { finding: one, current: first + i === at3, width: DRAWER - 2, queued: queuedKeys.has(keyOf2(one)) }, keyOf2(one))) }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: lead + DRAWER + 2, width, children: right })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: column.left, width, children: right })
   ] });
 }
 
@@ -45081,13 +45306,16 @@ var MIN_SIZE2 = { columns: 40, rows: 10 };
 var going = (run3) => run3.state !== "finished" && run3.state !== "abandoned";
 var HELP2 = [
   ["Inbox", "\u2191/\u2193 choose \xB7 enter opens the next step \xB7 / browses the findings \xB7 q quits"],
-  ["Review", "\u2190/\u2192 previous or next finding \xB7 \u2191/\u2193 scroll \xB7 / go to a finding \xB7 tab, or 1 2 3\u2026 for the steps shown, changes step \xB7 esc inbox"],
+  ["Review", "tab or 1 2 3\u2026 change step \xB7 / go to a finding \xB7 esc inbox \xB7 enter continues"],
+  ["Findings", "\u2190/\u2192 previous or next \xB7 d dismiss \xB7 f queue its issue \xB7 p queue a PR comment \xB7 u undo"],
+  ["", "c copy \xB7 e open in the editor \xB7 b keep the list open beside the card \xB7 \u2191/\u2193 scroll"],
+  ["", "Queued comments and issues are only sent from the Send step."],
   ["", ""],
-  ["Built so far", "the inbox, the stepper, the finding picker and a read-only Findings step."],
-  ["Coming", "dismiss, file and post \xB7 the list beside the card \xB7 Read, Test and Send \xB7 new review \xB7 the mouse."],
+  ["Built so far", "inbox, stepper, finding picker and list, Understand, Findings with its actions."],
+  ["Coming", "Read, Test and Send \xB7 new review \xB7 the mouse."],
   ["", "Unset REVIEWKIT_TUI to go back to the current TUI."]
 ];
-function NextApp({ source: given, initial, repo, size, pollMs }) {
+function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy }) {
   const source = (0, import_react51.useMemo)(() => safeSource(given), [given]);
   const terminal = use_window_size_default();
   const width = size?.columns ?? terminal.columns ?? 80;
@@ -45099,6 +45327,11 @@ function NextApp({ source: given, initial, repo, size, pollMs }) {
   const [selected, setSelected] = (0, import_react51.useState)();
   const [help, setHelp] = (0, import_react51.useState)(false);
   const [toast, setToast] = (0, import_react51.useState)();
+  const [busy, setBusy] = (0, import_react51.useState)(false);
+  const queue = (0, import_react51.useMemo)(() => givenQueue ?? memoryQueue(), [givenQueue]);
+  const [queued, setQueued] = (0, import_react51.useState)(0);
+  const [drawer, setDrawer] = (0, import_react51.useState)(() => queue.drawer());
+  const { exit, suspendTerminal } = useApp();
   const timer = (0, import_react51.useRef)(void 0);
   const say = (text2, tone) => {
     setToast({ text: text2, ...tone ? { tone } : {} });
@@ -45144,6 +45377,76 @@ function NextApp({ source: given, initial, repo, size, pollMs }) {
     setPicker(false);
     setScreen({ name: "review", pr, step: name, index: keep2?.index ?? first, visited: keep2?.visited ?? [] });
   };
+  const reload = (pr) => {
+    try {
+      setOpened(source.openTarget(pr));
+    } catch {
+    }
+    setListings((n) => n + 1);
+  };
+  const decide = (pr, on, decision, reason, kind) => {
+    setBusy(true);
+    source.decide(on.run, [on.findingId], decision, reason, kind).then((lines) => {
+      say(lines.join(" \xB7 "), "good");
+      reload(pr);
+    }).catch((error) => say(`refused: ${error.message}`, "bad")).finally(() => setBusy(false));
+  };
+  const DRAFT2 = /issues\/([A-Za-z0-9_][\w.-]*\.md)/;
+  const actions = {
+    dismiss: (finding, kind, reason) => {
+      if (opened && finding.decideOn) decide(opened.pr, finding.decideOn, "dismiss", reason, kind);
+    },
+    reopen: (finding) => {
+      if (opened && finding.decision) decide(opened.pr, { run: finding.decision.run, findingId: finding.decision.findingId }, "reopen");
+    },
+    queue: (finding, kind) => {
+      if (!opened) return;
+      const key = keyOf2(finding);
+      if (queue.list(opened.target).some((entry2) => entry2.kind === kind && entry2.key === key)) {
+        queue.remove(opened.target, kind, key);
+        setQueued((n) => n + 1);
+        return say(kind === "post" ? "Comment taken out of the queue." : "Issue taken out of the queue.");
+      }
+      const entry = { kind, key, title: mergedTitle(finding), at: (/* @__PURE__ */ new Date()).toISOString() };
+      if (kind === "post") {
+        if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to post on.`, "warn");
+        if (!finding.decideOn) return say("No finished run still has this finding to post it from.", "warn");
+        queue.add(opened.target, { ...entry, run: finding.decideOn.run, findingId: finding.decideOn.findingId });
+      } else {
+        const draft = finding.detail?.draft ? DRAFT2.exec(finding.detail.draft)?.[1] : void 0;
+        if (!draft) return say("This finding has no issue draft to file.", "warn");
+        queue.add(opened.target, { ...entry, run: finding.lastRaised.id, draft });
+      }
+      setQueued((n) => n + 1);
+      say(`Queued ${kind === "post" ? "as a PR comment" : "as an issue"}. Nothing is sent until the Send step.`, "good");
+    },
+    unqueue: (finding) => {
+      if (!opened) return;
+      for (const kind of ["post", "issue"]) queue.remove(opened.target, kind, keyOf2(finding));
+      setQueued((n) => n + 1);
+      say("Taken out of the queue.");
+    },
+    copy: (finding) => {
+      const name = `reviewkit-${opened?.target ?? "finding"}-${finding.findingId}.md`;
+      say(copiedMessage(mergedTitle(finding), (copy ?? copyText)(mergedFindingMarkdown(finding, mergedMark(finding)), name), " as Markdown"), "good");
+    },
+    editor: (finding) => {
+      const at3 = finding.detail ? locationOf(finding.detail) : void 0;
+      if (!at3) return say("This finding has no path:line to open.");
+      const found = checkoutFile(source.root, at3.path);
+      if ("problem" in found) return say(found.problem, "warn");
+      let problem;
+      void suspendTerminal(() => {
+        problem = openInEditor(found.file, at3.line);
+      }).then(() => say(problem ?? `Opened ${at3.path}:${at3.line}`, problem ? "bad" : void 0));
+    },
+    drawer: () => {
+      const open2 = !drawer;
+      setDrawer(open2);
+      queue.setDrawer(open2);
+      say(open2 ? width >= DRAWER_MIN ? "The list stays open beside the card. b closes it." : `The list needs ${DRAWER_MIN} columns; / finds a finding anywhere.` : "List closed.");
+    }
+  };
   const initialised = (0, import_react51.useRef)(false);
   (0, import_react51.useEffect)(() => {
     if (initialised.current || initial === void 0) return;
@@ -45177,10 +45480,10 @@ function NextApp({ source: given, initial, repo, size, pollMs }) {
     return () => clearInterval(id);
   }, [source, pollMs, screen.name === "review" ? screen.pr : void 0]);
   const findings = (0, import_react51.useMemo)(() => opened ? walkOrder(opened) : [], [opened]);
+  const reviewQueue = (0, import_react51.useMemo)(() => opened ? queue.list(opened.target) : [], [queue, opened, queued]);
   use_input_default((input, key) => {
     if (key.escape || input === "?" || input === "q" || key.return) setHelp(false);
   }, { isActive: help });
-  const { exit } = useApp();
   const tooSmall = width < MIN_SIZE2.columns || height < MIN_SIZE2.rows;
   use_input_default((input) => {
     if (input === "q") exit();
@@ -45229,7 +45532,10 @@ function NextApp({ source: given, initial, repo, size, pollMs }) {
           ...status ? { status: `Running: ${status}` } : {},
           width,
           height: height - 2,
-          active: true,
+          active: !busy,
+          queue: reviewQueue,
+          drawer,
+          actions,
           onStep: (step) => setScreen({ ...screen, step, visited: [.../* @__PURE__ */ new Set([...screen.visited, screen.step])] }),
           onIndex: (index) => setScreen({ ...screen, index }),
           onPicker: () => setPicker(true),
@@ -45263,7 +45569,7 @@ function NextApp({ source: given, initial, repo, size, pollMs }) {
   })();
   const review = screen.name === "review" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "review" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "\u2191\u2193 scroll", "/ all findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "/ browse findings", "? keys", "q quit"];
+  const hints = help ? ["esc close"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "review" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "review" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "/ browse findings", "? keys", "q quit"];
   const chips = review && !help && !picker && findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [];
   return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : repo ? { crumb: repo } : {}, chips, hints, toast, children: body });
 }
@@ -45311,7 +45617,7 @@ async function main3({ positionals }) {
       process.once("exit", restore);
     }
     const next = process.env.REVIEWKIT_TUI === "next";
-    const app = render_default(next ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(NextApp, { source, ...initial ? { initial: initial.pr } : {}, repo: repoName(source.root) }) : /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, home: named === void 0, repo: repoName(source.root), release: releaseLine }), {
+    const app = render_default(next ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(NextApp, { source, queue: fileQueue(source.root), ...initial ? { initial: initial.pr } : {}, repo: repoName(source.root) }) : /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, home: named === void 0, repo: repoName(source.root), release: releaseLine }), {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

@@ -14,6 +14,7 @@ import { usageError, type Args } from '../review/args'
 import { git } from '../review/proc'
 import { App } from './app'
 import { NextApp } from './next/app'
+import { fileQueue } from './next/queue'
 import { parseRunId } from '../review/runs'
 import { initialRun, openSource, safeSource } from './source'
 import { keptCommands, keptGroups, waitingMessage } from '../review/process-group'
@@ -62,7 +63,7 @@ export async function main({ positionals }: Args): Promise<void> {
     // REVIEWKIT_TUI=next: the walkthrough redesign, being built in stages beside the current TUI.
     const next = process.env.REVIEWKIT_TUI === 'next'
     const app = render(next
-      ? <NextApp source={source} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} />
+      ? <NextApp source={source} queue={fileQueue(source.root)} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} />
       : <App source={source} starter={openStarter(source.root)} setup={openSetup(source.root)} initial={initial} home={named === undefined} repo={repoName(source.root)} release={releaseLine} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
