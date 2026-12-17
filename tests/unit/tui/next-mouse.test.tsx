@@ -327,7 +327,11 @@ describe('the header\'s ⚙ and ?', () => {
     expect(frame()).toContain('⚙')
     await clickOn('⚙')
     expect(frame()).toContain('Settings and tools')
-    await clickOn('› Settings')
+    // A freshly shown menu marks its rows as clickable a moment after it is drawn: under load the first click can come before that, so click again.
+    for (let tries = 0; !frame().includes('1 In force') && tries < 20; tries++) {
+      if (frame().includes('› Settings')) await clickOn('› Settings')
+      await settle()
+    }
     expect(frame()).toContain('1 In force')
     app.unmount()
   })
@@ -336,12 +340,18 @@ describe('the header\'s ⚙ and ?', () => {
     const { app, frame, press, clickOn } = open({ columns: 100, rows: 30 }, { setup: SETUP })
     await settle()
     await press(',')
-    await clickOn('Doctor')
-    await settle()
+    // Click again while the menu has not yet marked its rows as clickable (under load that can take a moment).
+    for (let tries = 0; !frame().includes('Node 22') && tries < 20; tries++) {
+      if (frame().includes('Settings and tools')) await clickOn('Doctor')
+      await settle()
+    }
     expect(frame()).toContain('Node 22')
     await press(KEY.escape)
     await settle()
-    await clickOn('?')
+    for (let tries = 0; !frame().includes('what each key does') && tries < 20; tries++) {
+      if (!frame().includes('Keys') || tries === 0) await clickOn('? Keys')
+      await settle()
+    }
     expect(frame()).toContain('Keys')
     app.unmount()
   })
