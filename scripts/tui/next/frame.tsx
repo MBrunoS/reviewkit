@@ -46,7 +46,7 @@ export function fitHints(hints: readonly string[], width: number): string[] {
   return shown
 }
 
-export function Frame({ width, height, crumb, chips, hints, toast, children }: {
+export function Frame({ width, height, crumb, chips, hints, toast, prompt, children }: {
   width: number
   height: number
   /** Where you are, after the brand: "PR #7 · Save tasks". */
@@ -55,6 +55,8 @@ export function Frame({ width, height, crumb, chips, hints, toast, children }: {
   chips?: { keyName?: string; label: string }[]
   hints: readonly string[]
   toast?: Toast
+  /** A question or a panel's keys, in the bottom row in place of the hints (and of a toast, which it would hide). */
+  prompt?: ReactNode
   children: ReactNode
 }) {
   const brand = `${GLYPH.brand} reviewkit`
@@ -72,7 +74,7 @@ export function Frame({ width, height, crumb, chips, hints, toast, children }: {
       </Box>
       <Box height={bodyHeight} width={width} flexShrink={0} flexDirection="column" overflow="hidden">{children}</Box>
       <Box height={1} width={width} flexShrink={0} paddingX={1}>
-        {toast ? (
+        {prompt ? <Text wrap="truncate-end">{prompt}</Text> : toast ? (
           <Text wrap="truncate-end" color={toast.tone ? TONE[toast.tone] : undefined} bold>{toast.tone === 'bad' ? '✗ ' : toast.tone === 'good' ? '✓ ' : ''}{toast.text}</Text>
         ) : (
           <Text wrap="truncate-end">

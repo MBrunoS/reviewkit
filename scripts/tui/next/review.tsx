@@ -189,6 +189,8 @@ export function Review({ target, findings, step, positions, visited, status, wid
     read: (key: string) => void
     /** Record a manual check's result. */
     check: (check: ManualCheck, status: 'pass' | 'fail' | 'skip', note: string | undefined) => void
+    /** Prepare the app to test by hand (`h` on Test): asks first, and shows its panel. */
+    handoff: () => void
   }
 }) {
   const { exit } = useApp()
@@ -302,6 +304,7 @@ export function Review({ target, findings, step, positions, visited, status, wid
     if (input === 'k' || key.upArrow) return setScroll(Math.max(0, top - 1))
     if (step === 'Understand' && key.return) return go(stepBy(steps, step, 1))
     if (!one) return
+    if (step === 'Test' && input === 'h') return actions.handoff()
     if (key.return && at >= count - 1) {
       if (step === 'Findings' && count) return setMode({ name: 'end' })
       return onNote(step === 'Read' ? 'That was the last file. tab goes to the next step.' : 'That was the last check. tab goes to the next step.')

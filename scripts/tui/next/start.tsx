@@ -1,0 +1,263 @@
+/**
+ * New review, as a popup of two moves: pick what to review (type a PR number,
+ * a range or a commit, or choose from the open PRs, this branch and your
+ * uncommitted work), then say how (review or QA, how deep) and start. It uses
+ * the start wizard's own pieces: the Starter's preview (read-only), `run start`
+ * to set the run up and `run drive` to run it with your own agent, the
+ * plan-limit question and the one-time question before a repository's PR code
+ * runs here (#185).
+ */
+import { useEffect, useRef, useState } from 'react'
+import { Box, Text, useInput } from 'ink'
+import { DEFAULT_PURPOSE, levelTraits } from '../../review/profiles'
+import { LEVELS, levelName, type ReviewLevel } from '../../review/depth'
+import type { Host } from '../../review/settings'
+import { matches, safeText, truncate, wrap } from '../model'
+import { driveStartArgv, estimateText, fixedLevel, levelProblem, purposeOptions, purposeFor, targetText, type Purpose, type StartChoice, type TargetChoice } from '../start'
+import type { PreviewInput, StartPreview, Starter } from '../start-preview'
+import type { DriveOptions, DriveStarted, PlanLoad, RunSummary } from '../source'
+import { HOST_NAME, planCrowded } from '../plan-load'
+import type { Targets } from '../targets'
+import { edited } from '../components/input'
+import { C, MUTED, PLAIN, TONE } from '../theme'
+import { Button, columnOf } from './frame'
+
+/** What the popup tells the screen once a run is set up: its id and what to say about it. */
+export interface Started { run: string; text: string; tone?: 'good' | 'warn' | 'bad' }
+
+interface Option { id: string; label: string; note?: string; target?: TargetChoice; disabled?: string }
+
+/** A typed value as a target: a PR number, a range, or a commit. */
+export function typedTarget(text: string): TargetChoice | undefined {
+  const value = text.trim().replace(/^#/, '')
+  if (/^\d{1,7}$/.test(value)) return { kind: 'pr', pr: Number(value) }
+  if (/^[A-Za-z0-9._/~^@{}+:-]+\.\.[A-Za-z0-9._/~^@{}+:-]+$/.test(value)) return { kind: 'range', range: value }
+  if (/^[0-9a-f]{7,40}$/i.test(value) || /^HEAD(~\d+)?$/.test(value)) return { kind: 'commit', rev: value }
+  return undefined
+}
+
+const sameTarget = (a: TargetChoice, b: TargetChoice) => JSON.stringify(a) === JSON.stringify(b)
+
+export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, allowPrCode, onStarted, onClose, onNote, width, height }: {
+  starter: Starter
+  drive?: (id: string, options?: DriveOptions) => Promise<DriveStarted>
+  runOf?: (id: string) => RunSummary | undefined
+  planLoad?: (host: Host) => PlanLoad
+  prCodeQuestion?: () => string | undefined
+  allowPrCode?: () => void
+  onStarted: (started: Started) => void
+  onClose: () => void
+  onNote: (text: string) => void
+  width: number
+  height: number
+}) {
+  const [text, setText] = useState('')
+  const [cursor, setCursor] = useState(0)
+  const [targets, setTargets] = useState<{ data?: Targets; error?: string; done: boolean }>({ done: !starter.targets })
+  const [found, setFound] = useState<StartPreview>()
+  const [phase, setPhase] = useState<'pick' | 'how'>('pick')
+  const [target, setTarget] = useState<TargetChoice>()
+  const [purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)
+  const [level, setLevel] = useState<'auto' | ReviewLevel>('auto')
+  const [previews, setPreviews] = useState<Record<string, { data?: StartPreview; error?: string }>>({})
+  const [starting, setStarting] = useState(false)
+  const [asking, setAsking] = useState<{ kind: 'crowd' | 'consent'; text: string }>()
+  const [runsApp] = useState(() => starter.runsApp())
+  const [hosts] = useState(() => starter.hosts?.())
+  const host: Host | undefined = hosts?.[0]
+  const abort = useRef(new AbortController())
+  useEffect(() => () => abort.current.abort(), [])
+
+  useEffect(() => {
+    starter.targets?.(abort.current.signal).then(
+      (data) => { if (!abort.current.signal.aborted) setTargets({ data, done: true }) },
+      (error: unknown) => { if (!abort.current.signal.aborted) setTargets({ error: safeText((error as Error).message), done: true }) },
+    )
+    // What `run start` with no target would pick, as the first suggestion.
+    starter.preview({ purpose: DEFAULT_PURPOSE, full: false, exclude: [] }, abort.current.signal).then(
+      (preview) => { if (!abort.current.signal.aborted) setFound(preview) },
+      () => {},
+    )
+  }, [starter])
+
+  const input: PreviewInput | undefined = target && { target, purpose, full: false, exclude: [] }
+  const key = input ? JSON.stringify(input) : ''
+  useEffect(() => {
+    if (!input || previews[key]) return
+    setPreviews((all) => ({ ...all, [key]: {} }))
+    starter.preview(input, abort.current.signal).then(
+      (data) => { if (!abort.current.signal.aborted) setPreviews((all) => ({ ...all, [key]: { data } })) },
+      (error: unknown) => { if (!abort.current.signal.aborted) setPreviews((all) => ({ ...all, [key]: { error: safeText((error as Error).message) } })) },
+    )
+  }, [key])
+  const preview = previews[key]
+
+  const options = ((): Option[] => {
+    const t = targets.data
+    const typed = typedTarget(text)
+    const out: Option[] = []
+    if (typed) out.push({ id: 'typed', label: `${targetText(typed)}`, note: 'what you typed', target: typed })
+    if (found && !typed) out.push({ id: 'found', label: `${found.label} (this branch)`, note: 'what reviewkit run start picks', target: found.target })
+    for (const pr of t?.prs ?? []) {
+      const choice: TargetChoice = { kind: 'pr', pr: pr.number }
+      if (found && sameTarget(found.target, choice)) continue
+      out.push({ id: `pr:${pr.number}`, label: `#${pr.number}  ${safeText(pr.title)}`, note: `${pr.here ? 'this branch · ' : ''}${pr.draft ? 'draft · ' : ''}${safeText(pr.author)} · ${pr.age} · +${pr.additions} −${pr.deletions}`, target: choice })
+    }
+    const ahead = (t?.commits ?? []).filter((c) => c.ahead).length
+    if (t && ahead > 1) out.push({ id: 'branch', label: `The whole branch: ${t.base}..HEAD`, note: `${ahead} commits`, target: { kind: 'range', range: `${t.base}..HEAD` } })
+    if (t?.uncommitted) {
+      out.push({ id: 'uncommitted', label: 'Uncommitted work', note: `${t.uncommitted} file${t.uncommitted === 1 ? '' : 's'}`, target: { kind: 'uncommitted', staged: false } })
+      if (t.staged) out.push({ id: 'staged', label: 'Only what is staged', note: `${t.staged} file${t.staged === 1 ? '' : 's'}`, target: { kind: 'uncommitted', staged: true } })
+    }
+    return out.filter((option) => option.id === 'typed' || matches(text, option.label, option.note))
+  })()
+  const at = Math.min(cursor, Math.max(0, options.length - 1))
+
+  const choice: StartChoice | undefined = target && { target, level, purpose, full: false, existing: 'refuse', exclude: [] }
+  let argv: string[] | undefined
+  let argvProblem: string | undefined
+  try { argv = choice && driveStartArgv(choice, host) } catch (error) { argvProblem = (error as Error).message }
+  const runProblem = !starter.start || !drive ? 'nothing can run a review from here'
+    : hosts && !hosts.length ? 'neither Claude Code nor Codex is on PATH: install and sign in to one'
+      : undefined
+
+  const pick = (option: Option | undefined) => {
+    if (!option?.target) return
+    setTarget(option.target)
+    setPurpose((now) => purposeFor(now, runsApp, option.target!))
+    if (levelProblem(level, option.target, purpose)) setLevel('auto')
+    setPhase('how')
+  }
+
+  const kinds = purposeOptions(runsApp, target)
+  const toggleKind = () => {
+    const other = kinds.find((one) => one.id !== purpose)
+    if (!other) return
+    if (other.disabled) return onNote(`Can't start that here: ${other.disabled}.`)
+    setPurpose(other.id)
+    if (target && levelProblem(level, target, other.id)) setLevel('auto')
+  }
+  const cycleLevel = () => {
+    if (!target) return
+    const all: ('auto' | ReviewLevel)[] = ['auto', ...LEVELS]
+    const from = all.indexOf(level)
+    for (let step = 1; step <= all.length; step++) {
+      const next = all[(from + step) % all.length]
+      if (next === 'auto' || !levelProblem(next, target, purpose)) return setLevel(next)
+    }
+  }
+
+  const begin = (anyway = false, consented = false) => {
+    if (!argv || starting || !starter.start || !drive || runProblem) return
+    const crowd = anyway ? undefined : planCrowded(host && planLoad?.(host), host)
+    if (crowd) return setAsking({ kind: 'crowd', text: crowd.text })
+    const resolved = level !== 'auto' ? level : (target && fixedLevel(target, purpose))?.level ?? preview?.data?.route?.level
+    const question = consented || (resolved && levelTraits(resolved).noRevertCheck) ? undefined : prCodeQuestion?.()
+    if (question) return setAsking({ kind: 'consent', text: question })
+    setStarting(true)
+    onNote(`Setting up ${target ? targetText(target) : 'the review'}: run start fetches and captures the change…`)
+    starter.start(argv).then(async ({ run }) => {
+      if (abort.current.signal.aborted) return
+      const recorded = runOf?.(run)
+      if (recorded?.waitingFor === 'confirmation') {
+        return onStarted({ run, text: `Run ${run} waits for you: ${recorded.waitingReason ?? 'confirm its estimate'}. r confirms it and runs it.`, tone: 'warn' })
+      }
+      const who = host ? HOST_NAME[host] : 'your agent'
+      try {
+        const how = await drive(run, host ? { host } : {})
+        onStarted({ run, text: how === 'done' ? `Run ${run} ran to its report.` : `Run ${run} is running with ${who}: it goes on if you quit.`, tone: 'good' })
+      } catch (error) {
+        onStarted({ run, text: `Run ${run} is set up, but run drive stopped: ${(error as Error).message}. r runs it again.`, tone: 'bad' })
+      }
+    }, (error: unknown) => {
+      if (abort.current.signal.aborted) return
+      setStarting(false)
+      onNote(`run start refused: ${(error as Error).message}`)
+    })
+  }
+
+  useInput((char, k) => {
+    if (starting) return
+    if (asking) {
+      const answer = k.ctrl || k.meta ? '' : char.toLowerCase()
+      const kind = asking.kind
+      setAsking(undefined)
+      if (kind === 'crowd') return answer === 'y' ? begin(true) : onNote('Not started.')
+      if (answer === 'y') { try { allowPrCode?.() } catch (error) { return onNote(`Not started: could not record your answer: ${(error as Error).message}`) } return begin(true, true) }
+      return answer === 'n' ? begin(true, true) : onNote('Not started.')
+    }
+    if (phase === 'pick') {
+      if (k.escape) return onClose()
+      if (k.return) return pick(options[at])
+      if (k.downArrow || (k.ctrl && char === 'n')) return setCursor(Math.min(at + 1, options.length - 1))
+      if (k.upArrow || (k.ctrl && char === 'p')) return setCursor(Math.max(at - 1, 0))
+      const next = edited(text, char, k)
+      if (next !== undefined) { setText(next); setCursor(0) }
+      return
+    }
+    if (k.escape) return setPhase('pick')
+    if (k.return) return begin()
+    if (k.leftArrow || k.rightArrow || char === 'k' || char === 't' || char === 'r') return toggleKind()
+    if (char === 'l' || k.tab) return cycleLevel()
+  })
+
+  const column = columnOf(width)
+  const inner = column.width - 4
+  const rows = Math.max(3, height - 8)
+  const first = Math.max(0, Math.min(at - Math.floor(rows / 2), Math.max(0, options.length - rows)))
+  const data = preview?.data
+  const fixed = target && fixedLevel(target, purpose)
+  const auto = fixed?.level ?? data?.route?.level
+  const estimateOf = (of: ReviewLevel) => data?.estimates.find((e) => e.level === of)
+  const shownLevel = level === 'auto' ? auto : level
+  const problem = argvProblem ?? runProblem ?? preview?.error ?? data?.problem
+  return (
+    <Box paddingLeft={column.left} width={width}>
+      <Box borderStyle="round" borderColor={C.borderFocus} width={column.width} paddingX={1} flexDirection="column" overflow="hidden">
+        {phase === 'pick' ? (
+          <>
+            <Box justifyContent="space-between" width={inner}>
+              <Text wrap="truncate-end"><Text bold>New review</Text><Text color={C.accent}>{'  › '}</Text>{text}<Text color={C.accent}>▏</Text></Text>
+              <Text color={MUTED}>{targets.done ? '' : 'listing…'}</Text>
+            </Box>
+            <Text color={MUTED} wrap="truncate-end">Type a PR number, a range (a..b) or a commit, or choose.</Text>
+            <Text> </Text>
+            {options.length === 0 ? <Text color={MUTED}>{targets.error ?? (targets.done ? 'Nothing matches. Type a PR number, a range or a commit.' : 'Listing the open PRs and this branch…')}</Text> : null}
+            {options.slice(first, first + rows).map((option, i) => {
+              const selected = first + i === at
+              return (
+                <Box key={option.id} width={inner} flexShrink={0}>
+                  <Text wrap="truncate-end" backgroundColor={selected && !PLAIN ? C.selectedBg : undefined} color={selected ? C.selectedFg : undefined} bold={selected}>
+                    {selected ? '› ' : '  '}{truncate(option.label, Math.max(10, inner - 4))}
+                    {option.note ? <Text color={selected ? C.selectedMuted : MUTED}>{`  ${option.note}`}</Text> : null}
+                  </Text>
+                </Box>
+              )
+            })}
+          </>
+        ) : (
+          <>
+            <Text bold wrap="truncate-end">{target ? (data?.label ?? targetText(target)) : ''}</Text>
+            {data?.change ? <Text color={MUTED}>{`${data.change.files} file${data.change.files === 1 ? '' : 's'} · ${data.change.lines} lines${data.change.excluded ? ` · ${data.change.excluded} excluded` : ''}`}</Text> : <Text color={MUTED}>{preview?.error ? '' : 'Reading the change…'}</Text>}
+            <Text> </Text>
+            <Text><Text color={MUTED}>{'Kind      '}</Text>{kinds.map((one) => <Text key={one.id} bold={one.id === purpose} color={one.disabled ? MUTED : undefined}>{`${one.id === purpose ? '● ' : '○ '}${one.label}  `}</Text>)}</Text>
+            <Text wrap="truncate-end"><Text color={MUTED}>{'Depth     '}</Text><Text bold>{level === 'auto' ? `Automatic${auto ? ` → ${levelName(auto)}` : ''}` : levelName(level)}</Text>{shownLevel && estimateOf(shownLevel) ? <Text color={MUTED}>{`  ${estimateText(estimateOf(shownLevel)!)}`}</Text> : null}</Text>
+            {fixed && level === 'auto' ? <Text color={MUTED} wrap="truncate-end">{`Why: ${fixed.why}.`}</Text> : data?.route && level === 'auto' ? <Text color={MUTED} wrap="truncate-end">{`Why: ${data.route.reason}.`}</Text> : null}
+            {data?.unchanged ? <Text color={TONE.warn} wrap="truncate-end">{`No commits since run ${data.unchanged}: run start only points at that review.`}</Text> : null}
+            {problem ? wrap(problem, inner).slice(0, 3).map((line, i) => <Text key={i} color={TONE.warn}>{line}</Text>) : null}
+            {asking ? wrap(asking.text, inner).slice(0, 4).map((line, i) => <Text key={`a${i}`} bold>{line}</Text>) : null}
+            <Text> </Text>
+            {asking
+              ? <Text><Text color={C.accent}>y</Text><Text color={MUTED}>{asking.kind === 'consent' ? ' allow and start · ' : ' start anyway · '}</Text>{asking.kind === 'consent' ? <><Text color={C.accent}>n</Text><Text color={MUTED}>{' start without it · '}</Text></> : null}<Text color={MUTED}>any other key: not now</Text></Text>
+              : (
+                <Box justifyContent="space-between" width={inner}>
+                  <Text color={MUTED} wrap="truncate-end">{'←→ review or QA · l depth · esc back'}</Text>
+                  {starting ? <Text color={MUTED}>starting…</Text> : problem ? <Text> </Text> : <Button keyName="⏎" label="Start →" primary />}
+                </Box>
+              )}
+          </>
+        )}
+      </Box>
+    </Box>
+  )
+}
