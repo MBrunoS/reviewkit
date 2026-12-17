@@ -13,7 +13,7 @@ How ReviewKit is put together, and how to work on it.
 | `scripts/review/` | The CLI. `cli.ts` is the table of commands (`reviewkit help [agent\|--all]` lists them; flags are parsed strictly). Each command is a module exporting `main(args)`. `profiles.ts` holds one run profile per purpose and level; every other module asks it instead of checking purpose or level (enforced by `profile-lint.test.ts`) |
 | `scripts/tui/` | The TUI, in Ink and React. It changes state only through the CLI's own functions or child processes, and draws all review text through a sanitizer, since agents write that text from untrusted code |
 | `scripts/install/`, `install.sh` | The installer (prompts, plan, apply, with a manifest of what it owns) and the one-line entry |
-| `bin/reviewkit`, `dist/` | The command, and the committed bundles (`reviewkit.mjs`, and `reviewkit-tui.mjs` loaded only by `reviewkit ui`), so a review needs no `node_modules` |
+| `bin/reviewkit`, `dist/` | The command, and the committed bundles (`reviewkit.mjs`, a launcher that turns on Node's compile cache and loads the CLI in `reviewkit-core.mjs`, and `reviewkit-tui.mjs` loaded only by `reviewkit ui`), so a review needs no `node_modules` |
 | `spec/`, `templates/`, `site/` | The JSON schemas, the PR template, the landing page |
 | `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` | Plugin manifests (they ship the `reviewkit` skill) |
 
@@ -68,7 +68,7 @@ Every start and a plain `reviewkit cleanup` settle unfinished runs, then remove 
 pnpm install
 pnpm build      # bundles scripts/review/ and scripts/tui/ into dist/
 pnpm typecheck
-pnpm test       # vitest; about 4 minutes. cli.test.ts runs the built dist/, so build first
+pnpm test       # vitest; about a minute. The cli-*.test.ts files run the built dist/, so build first
 ```
 
 **Rebuild after changing `scripts/` and commit `dist/` with it:** `reviewkit` runs the bundle, and CI fails when it's stale (`esbuild` is pinned because its output changes between versions). Run from sources with `pnpm exec tsx scripts/review/entry.ts <command>`. Tests live in `tests/unit/{review,tui,install}`, named after the module they cover. `revert-check.test.ts`'s jest, vitest, mocha and JUnit cases need `REVIEWKIT_E2E_INSTALL=1`; `pty.test.ts` needs python3. `docs.test.ts` checks the docs against the code (commands and flags they name, configuration defaults, `project.md` sections, routing thresholds, stage prerequisites, the report header). **Never test against the real home folder or this checkout's `.git`:** set `REVIEWKIT_STATE_DB` to a temp file and use temp repositories. Errors print `reviewkit: <message>`; `REVIEWKIT_DEBUG=1` adds the stack.

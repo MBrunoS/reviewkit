@@ -27,7 +27,7 @@ pnpm test         # about 4 minutes
 ```
 
 - **`dist/` is committed.** CI runs `pnpm build` and fails if `dist/` differs from what you pushed, so commit the rebuilt bundle with your source change.
-- **Build before you test.** `tests/unit/review/cli.test.ts` runs against the built `dist/`.
+- **Build before you test.** The `tests/unit/review/cli-*.test.ts` files run against the built `dist/`.
 - **While you fix a failure,** run only the test that failed (`pnpm exec vitest run <file> -t "<name>"`), then the whole suite once at the end.
 - **Docs are tested.** `tests/unit/review/docs.test.ts` checks that every command, flag, module and database table appears in `docs/architecture.md`. If you add or rename one, update the doc in the same change.
 

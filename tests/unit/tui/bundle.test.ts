@@ -1,5 +1,6 @@
-// The TUI is its own bundle (#124): dist/reviewkit.mjs holds no Ink, React or Yoga, and
-// imports dist/reviewkit-tui.mjs only when the TUI opens, so plain commands get no slower.
+// The TUI is its own bundle (#124): the CLI (dist/reviewkit-core.mjs, behind the dist/reviewkit.mjs
+// launcher) holds no Ink, React or Yoga, and imports dist/reviewkit-tui.mjs only when the TUI opens,
+// so plain commands get no slower.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,7 +8,7 @@ import { join } from 'node:path'
 import { helpText } from '../../../scripts/review/cli'
 
 const dist = join(__dirname, '..', '..', '..', 'dist')
-const cli = readFileSync(join(dist, 'reviewkit.mjs'), 'utf8')
+const cli = readFileSync(join(dist, 'reviewkit-core.mjs'), 'utf8')
 const tui = readFileSync(join(dist, 'reviewkit-tui.mjs'), 'utf8')
 /** esbuild marks each bundled module with a `// node_modules/.pnpm/<package>@<version>/…` comment. */
 const bundled = (code: string, name: string) => new RegExp(`^// node_modules/\\.pnpm/${name.replace('/', '\\+')}@`, 'm').test(code)
@@ -52,7 +53,7 @@ describe('the two bundles', () => {
   it('runs every plain command without the TUI bundle, and plain reviewkit without a terminal prints the help', () => {
     const alone = join(dir, 'alone')
     mkdirSync(alone)
-    copyFileSync(join(dist, 'reviewkit.mjs'), join(alone, 'reviewkit.mjs'))
+    for (const file of ['reviewkit.mjs', 'reviewkit-core.mjs']) copyFileSync(join(dist, file), join(alone, file))
     const help = reviewkit(join(alone, 'reviewkit.mjs'))
     expect(help).toMatchObject({ status: 0, stdout: helpText() + '\n' })
     expect(reviewkit(join(alone, 'reviewkit.mjs'), 'status')).toMatchObject({ status: 0, stderr: '' })
