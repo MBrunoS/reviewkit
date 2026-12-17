@@ -81,7 +81,7 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
   prompt?: ReactNode
   children: ReactNode
 }) {
-  const brand = `${GLYPH.brand} reviewkit`
+  const brand = `${GLYPH.brand} ReviewKit`
   const buttonsWidth = (chips ?? []).reduce((sum, chip) => sum + buttonWidth(chip.label, chip.keyName) + 1, 0)
   // The gear and the ? come last, named when the buttons before them leave the room, bare when they leave less, else not at all (`,` and `?` work either way).
   const namedWidth = buttonWidth(TOOLS.named.gear, undefined, true) + buttonWidth(TOOLS.named.help, undefined, true) + 2

@@ -7,7 +7,7 @@
   <meta name="description" content="Plain code runs the tests, picks the review depth and checks the evidence. Your own Claude Code or Codex is kept for the questions that need judgment. You get a report that says what it found and what it did not check, and it never posts without your yes.">
   <meta name="theme-color" content="#0e0d16">
   <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=5">
   <script>document.documentElement.classList.add('js')</script>
   <script src="copy.js?v=4" defer></script>
 </head>
@@ -183,8 +183,34 @@
           <p>Run <code>reviewkit</code> in a repository and press <kbd>n</kbd>. It reviews pull requests, commits, ranges and uncommitted work. Quit at any time; a running review goes on.</p>
         </div>
         <figure class="terminal">
+          <div class="terminal-bar"><i></i><i></i><i></i><span>reviewkit · Inbox</span><em>Sample data</em></div>
+          <pre role="img" aria-label="The ReviewKit inbox: the logo, then two reviews. PR 8 has one failed manual check; PR 7 is a request for changes with a blocker and five findings to decide. Sample data."> <span class="b acc">◆ ReviewKit</span><span class="mut">  ›  </span><span class="b mut">my-app · main</span>                            <span class="pill"> </span><span class="b pill acc">n </span><span class="pill">New review </span> <span class="pill">  ⚙ Settings  </span> <span class="pill">  ? Keys  </span>
+
+          <span class="bor">╭──────────╮</span>
+          <span class="bor">│</span><span class="mut"> ─── ──   </span><span class="bor">│</span>   <span class="b" style="color:#b18cff">R</span><span class="b" style="color:#bb8af5">e</span><span class="b" style="color:#c488ec">v</span><span class="b" style="color:#ce85e2">i</span><span class="b" style="color:#d883d8">e</span><span class="b" style="color:#e281cf">w</span><span class="b" style="color:#ec7ec5">K</span><span class="b" style="color:#f57cbc">i</span><span class="b" style="color:#ff7ab2">t</span>
+          <span class="bor">│ </span><span class="grad2">━━━━━━ ◆</span><span class="bor"> │</span><span class="mut">   Smart code review:</span>
+          <span class="bor">│</span><span class="mut"> ──  ───  </span><span class="bor">│</span><span class="mut">   scripts check, AI judges</span>
+          <span class="bor">╰──────────╯</span>
+
+          <span class="mut">2 reviews need you</span>
+
+          <span class="acc">╭──────────────────────────────────────────────────────────────────────────────╮</span>
+          <span class="acc">│</span> <span class="b">PR #8</span>  Save tasks<span class="info">  QA</span>                                                        <span class="acc">│</span>
+          <span class="acc">│</span> 1 manual check failed                                                        <span class="acc">│</span>
+          <span class="acc">│</span>                                                   <span class="badge"> ⏎ See the failed check → </span> <span class="acc">│</span>
+          <span class="acc">╰──────────────────────────────────────────────────────────────────────────────╯</span>
+
+          <span class="bor">╭──────────────────────────────────────────────────────────────────────────────╮</span>
+          <span class="bor">│</span> <span class="b">PR #7</span>  Save tasks                                      <span class="b bad">✗ Request changes</span> <span class="badge-bad"> H </span> <span class="bor">│</span>
+          <span class="bor">│</span> Start with the blocker · 1 blocker · 2 should fix · 2 noted                  <span class="bor">│</span>
+          <span class="bor">│</span> <span class="pill"> </span><span class="b pill acc">/ </span><span class="pill">Browse 5 findings </span>                                <span class="pill"> </span><span class="b pill acc">⏎ </span><span class="pill">Decide 5 findings → </span> <span class="bor">│</span>
+          <span class="bor">╰──────────────────────────────────────────────────────────────────────────────╯</span>
+
+ <span class="acc">↑↓</span><span class="mut"> choose</span><span class="bor">   </span><span class="acc">⏎</span><span class="mut"> open</span><span class="bor">   </span><span class="acc">n</span><span class="mut"> new review</span><span class="bor">   </span><span class="acc">/</span><span class="mut"> browse findings</span><span class="bor">   </span><span class="acc">a</span><span class="mut"> agent prompt</span><span class="bor">   </span><span class="acc">s</span><span class="mut"> settings</span><span class="bor">   </span><span class="acc">u</span><span class="mut"> usage</span></pre>
+        </figure>
+        <figure class="terminal">
           <div class="terminal-bar"><i></i><i></i><i></i><span>reviewkit · Findings</span><em>Sample data</em></div>
-          <pre role="img" aria-label="The ReviewKit terminal UI inside a review, on the Findings step: finding 1 of 5, a blocker with high risk titled Tenant check is skipped on the retry path, with What, Why, Where, Fix and Evidence lines, and buttons to dismiss it, file an issue or post it. Sample data."> <span class="b acc">◆ reviewkit</span><span class="mut">  ›  </span><span class="b mut">PR #7 · Save tasks</span>            <span class="pill"> </span><span class="b pill acc">/ </span><span class="pill">Findings 5 </span> <span class="pill"> </span><span class="b pill acc">w </span><span class="pill">Wrap up </span> <span class="pill">  ⚙ Settings  </span> <span class="pill">  ? Keys  </span>
+          <pre role="img" aria-label="The ReviewKit terminal UI inside a review, on the Findings step: finding 1 of 5, a blocker with high risk titled Tenant check is skipped on the retry path, with What, Why, Where, Fix and Evidence lines, and buttons to dismiss it, file an issue or post it. Sample data."> <span class="b acc">◆ ReviewKit</span><span class="mut">  ›  </span><span class="b mut">PR #7 · Save tasks</span>            <span class="pill"> </span><span class="b pill acc">/ </span><span class="pill">Findings 5 </span> <span class="pill"> </span><span class="b pill acc">w </span><span class="pill">Wrap up </span> <span class="pill">  ⚙ Settings  </span> <span class="pill">  ? Keys  </span>
 
           <span class="good"> ✓ Understand </span><span class="bor"> ─── </span><span class="good"> ✓ Read </span><span class="bor"> ─── </span><span class="b badge"> ● Findings 0/5 </span><span class="bor"> ─── </span><span class="mut"> ○ Send </span>
 

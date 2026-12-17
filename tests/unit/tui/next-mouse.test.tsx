@@ -264,7 +264,7 @@ describe('a wide terminal, the header buttons and the New review button', () => 
     const lines = frame().split('\n')
     expect(lines).toHaveLength(58)
     // The bars: the brand at the left edge, the buttons at the right, the hints in the last row, from the left.
-    expect(lines[0].indexOf('◆ reviewkit')).toBe(1)
+    expect(lines[0].indexOf('◆ ReviewKit')).toBe(1)
     expect(lines[0].trimEnd().length).toBeGreaterThanOrEqual(230)
     expect(lines[57].indexOf('choose')).toBeLessThan(12)
     // The content: an 80-column block, centred across ((240 − 80) / 2 = 80) ...

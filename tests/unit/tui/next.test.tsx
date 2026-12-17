@@ -49,7 +49,7 @@ describe('the new TUI: inbox', () => {
     const { app, frame } = open(size)
     await settle()
     const text = frame()
-    expect(text).toContain('◆ reviewkit')
+    expect(text).toContain('◆ ReviewKit')
     expect(text).toContain('PR #7')
     expect(text).toContain('Save tasks')
     expect(text).toContain('Request changes')

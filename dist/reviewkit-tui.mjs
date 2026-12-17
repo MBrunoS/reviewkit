@@ -40246,7 +40246,7 @@ function fitHints(hints, width) {
   return shown3;
 }
 function Frame({ width, height, crumb, chips, tools, hints, toast, prompt, children }) {
-  const brand = `${GLYPH.brand} reviewkit`;
+  const brand = `${GLYPH.brand} ReviewKit`;
   const buttonsWidth = (chips ?? []).reduce((sum2, chip) => sum2 + buttonWidth(chip.label, chip.keyName) + 1, 0);
   const namedWidth = buttonWidth(TOOLS.named.gear, void 0, true) + buttonWidth(TOOLS.named.help, void 0, true) + 2;
   const bareWidth = buttonWidth(TOOLS.bare.gear) + buttonWidth(TOOLS.bare.help) + 2;
