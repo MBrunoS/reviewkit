@@ -22306,7 +22306,7 @@ function allChangesCovered(input, checks2) {
   const covered = unionCoverage([cited]);
   return input.sourceLines.every(({ path, lines }) => lines.every(([start, end]) => contains(covered, path, start, end)));
 }
-function fastApprovalOf(input, rawChecks, findings, unchecked) {
+function fastApprovalOf(input, rawChecks, findings, unchecked2) {
   const checks2 = fastApprovalChecks(rawChecks);
   const reasons = [];
   if (findings.some(({ category }) => category === "Blocker")) reasons.push("blocker");
@@ -22314,14 +22314,14 @@ function fastApprovalOf(input, rawChecks, findings, unchecked) {
   if (input.claimsIncomplete || checks2?.claims !== "checked" || findings.some(({ rule }) => rule === "claims")) reasons.push("unchecked-claim");
   if (input.removedBehaviour || checks2?.removedBehaviour === "found" || findings.some(({ removedBehaviour }) => removedBehaviour?.length)) reasons.push("removed-behaviour");
   if (input.riskySignal || checks2?.risk === "found") reasons.push("risky-signal");
-  if (input.incomplete || unchecked || checks2 === void 0) reasons.push("incomplete-review");
+  if (input.incomplete || unchecked2 || checks2 === void 0) reasons.push("incomplete-review");
   if (!allChangesCovered(input, checks2)) reasons.push("uncovered-change");
   return { outcome: reasons.length ? "closer-look" : "ready", reasons };
 }
-function fastApprovalForRun(run3, prose, findings, unchecked) {
+function fastApprovalForRun(run3, prose, findings, unchecked2) {
   const input = fastApprovalInput(run3);
   if (input === void 0) return void 0;
-  return fastApprovalOf({ ...input, riskySignal: input.riskySignal || Boolean(prose?.header) }, prose?.liteChecks, findings, unchecked);
+  return fastApprovalOf({ ...input, riskySignal: input.riskySignal || Boolean(prose?.header) }, prose?.liteChecks, findings, unchecked2);
 }
 function fastApprovalLine(verdict) {
   if (verdict.outcome === "ready") {
@@ -24316,7 +24316,7 @@ function removalEvidence(file, rows) {
   return { reason: `${what}: check the old behaviour and its replacement${partly}` };
 }
 function buildReadingGuide(files, input) {
-  const { mechanical, findings = [], concerns = [], unchecked = [], removedBehaviour = [] } = input;
+  const { mechanical, findings = [], concerns = [], unchecked: unchecked2 = [], removedBehaviour = [] } = input;
   return files.map(({ removedRanges, ...entry }) => {
     const file = { ...entry, ...removedRanges ? { removedRanges } : {} };
     const found = findings.filter((f) => f.path === file.path);
@@ -24328,7 +24328,7 @@ function buildReadingGuide(files, input) {
       ...file.excluded ? ["Excluded from the review diffs; coverage is unknown"] : [],
       ...file.opaque ? ["No text change to inspect: check binary content or file metadata"] : [],
       ...concerns.filter((concern) => mentionsPath(concern, file.path)).map(() => "Unresolved high-risk case or unexplained change"),
-      ...unchecked.filter((item) => mentionsPath(item, file.path)).map(() => "Not checked in this review")
+      ...unchecked2.filter((item) => mentionsPath(item, file.path)).map(() => "Not checked in this review")
     ];
     if (reasons.length) return { ...entry, line: found[0]?.startLine ?? file.line, group: "Read closely", evidence: [...new Set(reasons)] };
     const groups = mechanical?.groups.filter((g) => g.files.includes(file.path)) ?? [];
@@ -24937,8 +24937,8 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
     };
   });
   if (drift) exportedFindings.unshift(drift);
-  const unchecked = uncheckedOf(db, run3.key);
-  const fastApproval = fastApprovalForRun(run3, prose, exportedFindings, unchecked.length > 0);
+  const unchecked2 = uncheckedOf(db, run3.key);
+  const fastApproval = fastApprovalForRun(run3, prose, exportedFindings, unchecked2.length > 0);
   const stages = stagesOf(db, run3.key);
   if (prose.explainerDisagreements !== void 0) throw new Error("report-prose.json: explainerDisagreements is only for a second explainer, which ReviewKit no longer runs");
   const skippedStages = stages.filter((row) => row.state === "skipped");
@@ -24973,8 +24973,8 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
     ...run3.scope ? { scope: run3.scope } : {},
     ...isStoredLevel(run3.level) ? { level: run3.level } : {},
     coverage: {
-      complete: !unchecked.some((item) => item.required),
-      unchecked,
+      complete: !unchecked2.some((item) => item.required),
+      unchecked: unchecked2,
       skipped: skippedStages.map((row) => ({ stage: row.stage, reason: row.reason ?? "" })),
       ...budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}
     }
@@ -24994,8 +24994,8 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
     })) ?? "" : "",
     inlineNote(stages),
     budgetNote(db, run3),
-    unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain2(item.what)).join("; ")})` : "",
-    uncheckedNote(unchecked, plain2),
+    unchecked2.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked2.filter((item) => item.required).map((item) => plain2(item.what)).join("; ")})` : "",
+    uncheckedNote(unchecked2, plain2),
     hasModelResult ? `Independent verification: ${checked} checked, ${refuted} refuted` : notRun ? `Independent verification: not run (${plain2(notRun)})` : "",
     hasExclusions ? `Excluded from verification: ${[
       `${excluded.unknownAttribution} with unknown producer attribution`,
@@ -25020,7 +25020,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title3, prose, fina
       ...guideConcerns(explain ?? "", ["Not explained by the intent", "Open questions", "Needs Deep"]),
       ...guideConcerns(readIfThere(join16(ws, "audit.md")) ?? "", ["Untested high-risk cases", "Needs Deep"])
     ],
-    unchecked: unchecked.map((item) => item.what),
+    unchecked: unchecked2.map((item) => item.what),
     removedBehaviour: removals
   });
   if (prose.focusReasons !== void 0) {
@@ -25371,7 +25371,7 @@ function renderTestingRun(db, run3, ws, { subject, title: title3, prose, final, 
   const saved = reviewRecordOf(db, run3.key);
   const citations = citationsOf(run3);
   const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run3.head ? { localHead: run3.head } : {};
-  const unchecked = uncheckedOf(db, run3.key);
+  const unchecked2 = uncheckedOf(db, run3.key);
   const stages = stagesOf(db, run3.key);
   const budgetRow = budgetRowOf(db, run3.key);
   const budgetTokens = tokensOf(db, run3);
@@ -25396,8 +25396,8 @@ function renderTestingRun(db, run3, ws, { subject, title: title3, prose, final, 
     provenance: prose.provenance ?? {},
     ...isStoredLevel(run3.level) ? { level: run3.level } : {},
     coverage: {
-      complete: !unchecked.some((item) => item.required),
-      unchecked,
+      complete: !unchecked2.some((item) => item.required),
+      unchecked: unchecked2,
       skipped: stages.filter((row) => row.state === "skipped").map((row) => ({ stage: row.stage, reason: row.reason ?? "" })),
       ...budgetTokens !== null ? { budget: { tokens: budgetTokens, used: budgetRow?.used ?? null, decision: budgetRow?.decision ?? null } } : {}
     }
@@ -25406,8 +25406,8 @@ function renderTestingRun(db, run3, ws, { subject, title: title3, prose, final, 
     local.localHead ? `Tested at ${short(run3.head)}, which was not on GitHub when this report was first rendered.` : "",
     inlineNote(stages),
     budgetNote(db, run3),
-    unchecked.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked.filter((item) => item.required).map((item) => plain2(item.what)).join("; ")})` : "",
-    uncheckedNote(unchecked, plain2)
+    unchecked2.some((item) => item.required) ? `Incomplete: required work was not done (${unchecked2.filter((item) => item.required).map((item) => plain2(item.what)).join("; ")})` : "",
+    uncheckedNote(unchecked2, plain2)
   ].filter(Boolean);
   const { checks: checks2, checklist } = checklistFor(ws, prose, saved, `${subjectLabel(review.subject)}: ${title3}`, (list2) => withRecorded(db, run3, list2));
   Object.assign(review, {
@@ -37417,7 +37417,7 @@ function progressOf(db, run3, measured, settingOn) {
   const stages = stagesOf(db, run3.key);
   const details = runDetails(db, run3, stages);
   const next = nextStages(details.state, stages);
-  const going = details.state === "active" || details.state === "preparing";
+  const going2 = details.state === "active" || details.state === "preparing";
   const satisfied2 = (stage) => ["done", "skipped"].includes(stages.find((s) => s.stage === stage)?.state ?? "pending");
   const profile = profileOf(run3);
   const timings = timingsOf(db, run3.key);
@@ -37438,7 +37438,7 @@ function progressOf(db, run3, measured, settingOn) {
     ...row2.endedAt ? { endedAt: row2.endedAt } : {},
     ...row2.model ? { model: row2.model } : {},
     ...row2.inlineReason ? { inlineReason: row2.inlineReason } : {},
-    waitingOn: row2.state === "pending" && going ? PREREQUISITES[row2.stage].filter((s) => !satisfied2(s)) : [],
+    waitingOn: row2.state === "pending" && going2 ? PREREQUISITES[row2.stage].filter((s) => !satisfied2(s)) : [],
     ready: (row2.state === "pending" || row2.state === "failed") && next.ready.includes(row2.stage),
     ...profileNote(profile, row2.stage) ? { note: profileNote(profile, row2.stage) } : {},
     ...attemptsOf(row2.stage),
@@ -38679,25 +38679,25 @@ function Wordmark({ width }) {
 function Home({ runs, latest, canStart, canSettings, width, height, onStart, onFollow, onReport, onHistory, onSettings, release }) {
   const { exit } = useApp();
   const { active } = useShell();
-  const going = runs.find((run3) => run3.state !== "finished" && waitsForYou(run3)) ?? runs.find((run3) => run3.state !== "finished");
-  const waiting = going && waitsForYou(going);
+  const going2 = runs.find((run3) => run3.state !== "finished" && waitsForYou(run3)) ?? runs.find((run3) => run3.state !== "finished");
+  const waiting = going2 && waitsForYou(going2);
   const finished = runs.find((run3) => run3.state === "finished");
   const verdict = latest?.review && verdictOf2(latest.review);
   const entries = [
     { kind: "start", label: "Start a new review", detail: "a PR, commits or uncommitted work", ...canStart ? {} : { off: "no review can start here" } },
     // A delivered run or a headless draft is finished with F (#158); an estimate to confirm or a spent budget is answered.
-    going && waiting ? { kind: "follow", label: going.waitingFor === "confirmation" || going.waitingFor === "budget" ? "Answer the review waiting for you" : "Finish the review waiting for you", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
-      going.subject,
+    going2 && waiting ? { kind: "follow", label: going2.waitingFor === "confirmation" || going2.waitingFor === "budget" ? "Answer the review waiting for you" : "Finish the review waiting for you", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
+      going2.subject,
       " \xB7 ",
       waiting,
       " ",
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: TONE.warn, children: "!" })
-    ] }) } : going ? { kind: "follow", label: "Follow the running review", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
-      going.subject,
+    ] }) } : going2 ? { kind: "follow", label: "Follow the running review", detail: /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { children: [
+      going2.subject,
       " \xB7 ",
-      runLevelText(going),
+      runLevelText(going2),
       " \xB7 since ",
-      when(going.createdAt).slice(11),
+      when(going2.createdAt).slice(11),
       " ",
       /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: C.info, children: "\u25CF" })
     ] }) } : { kind: "follow", label: "Follow the running review", detail: "", off: "nothing running" },
@@ -38726,7 +38726,7 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
       case "start":
         return onStart();
       case "follow":
-        return going && onFollow(going.id);
+        return going2 && onFollow(going2.id);
       case "report":
         return finished && onReport(finished.id);
       case "history":
@@ -38753,8 +38753,8 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
   const hide = [...canStart ? [] : ["n"], ...canSettings ? [] : ["s"]];
   if (help) return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(KeyHelp, { screen: "home", width, height, hide, onClose: () => setHelp(false) });
   const body = shellBody(width, height, false);
-  const buttonWidth = Math.min(72, body.width - 2);
-  const inner = buttonWidth - 4;
+  const buttonWidth2 = Math.min(72, body.width - 2);
+  const inner = buttonWidth2 - 4;
   const spaced = body.height >= 5 * 2 + 1 + WORDMARK.length + 4;
   const question = runs.length ? "What do you want to do now?" : "No reviews here yet. What do you want to do now?";
   const line = (entry, i, selected) => {
@@ -38774,8 +38774,8 @@ function Home({ runs, latest, canStart, canSettings, width, height, onStart, onF
     entries.flatMap((entry, i) => {
       const selected = i === at3 && !entry.off;
       const fill = (j) => j === at3 && !entries[j]?.off && !PLAIN ? C.selectedBg : void 0;
-      const row = /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: buttonWidth, height: 1, flexShrink: 0, paddingX: 2, backgroundColor: selected ? C.selectedBg : void 0, children: line(entry, i, selected) }, entry.kind);
-      const gap2 = (key, above, below) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: buttonWidth, height: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(HalfRow, { width: buttonWidth, above, below }) }, key);
+      const row = /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: buttonWidth2, height: 1, flexShrink: 0, paddingX: 2, backgroundColor: selected ? C.selectedBg : void 0, children: line(entry, i, selected) }, entry.kind);
+      const gap2 = (key, above, below) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width: buttonWidth2, height: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(HalfRow, { width: buttonWidth2, above, below }) }, key);
       if (!spaced) return [row];
       return [gap2(`gap:${entry.kind}`, i ? fill(i - 1) : void 0, fill(i)), row, ...i === entries.length - 1 ? [gap2("gap:end", fill(i))] : []];
     }),
@@ -38854,13 +38854,13 @@ function deliveredAt(progress) {
 function runElapsed(progress, now2) {
   const start = at2(progress.createdAt);
   if (start === void 0) return "-";
-  const going = progress.state === "active" || progress.state === "preparing";
+  const going2 = progress.state === "active" || progress.state === "preparing";
   const finish = progress.stages.find((s) => s.stage === "finish");
   const delivered = deliveredAt(progress);
-  if (going && finish?.state === "running" && delivered !== void 0 && at2(finish.startedAt) !== void 0) {
+  if (going2 && finish?.state === "running" && delivered !== void 0 && at2(finish.startedAt) !== void 0) {
     return duration2(delivered - start + Math.max(0, now2 - at2(finish.startedAt)));
   }
-  const end = progress.state === "finished" ? deliveredAt(progress) ?? at2(progress.finishedAt) ?? now2 : going ? progress.run.deliveredAt ? deliveredAt(progress) ?? now2 : now2 : at2(progress.finishedAt) ?? at2(progress.dispositionAt) ?? now2;
+  const end = progress.state === "finished" ? deliveredAt(progress) ?? at2(progress.finishedAt) ?? now2 : going2 ? progress.run.deliveredAt ? deliveredAt(progress) ?? now2 : now2 : at2(progress.finishedAt) ?? at2(progress.dispositionAt) ?? now2;
   return duration2(end - start);
 }
 function attemptsMs(attempts, now2) {
@@ -40431,8 +40431,8 @@ function targetCrumb(target) {
 // scripts/tui/screens/RunPicker.tsx
 var import_react43 = __toESM(require_react(), 1);
 var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
-function hidden({ back, start, settings, going, drive = false }) {
-  return [...back ? [] : ["esc"], ...start ? [] : ["n"], ...settings ? [] : ["s"], ...going ? [] : ["x", "F"], ...drive ? [] : ["R"]];
+function hidden({ back, start, settings, going: going2, drive = false }) {
+  return [...back ? [] : ["esc"], ...start ? [] : ["n"], ...settings ? [] : ["s"], ...going2 ? [] : ["x", "F"], ...drive ? [] : ["R"]];
 }
 var GOING = ["active", "preparing", "interrupted"];
 var goingRun = (target) => target.runs.find((run3) => GOING.includes(run3.state));
@@ -40444,8 +40444,8 @@ function RunPicker({ targets, source, current, width, height, onOpen, onBack, on
   const [filter, setFilter] = (0, import_react43.useState)("");
   const [filtering, setFiltering] = (0, import_react43.useState)(false);
   const [help, setHelp] = (0, import_react43.useState)(false);
-  const going = (target) => Boolean(goingRun(target));
-  const ordered = [...targets.filter(going), ...targets.filter((target) => !going(target))];
+  const going2 = (target) => Boolean(goingRun(target));
+  const ordered = [...targets.filter(going2), ...targets.filter((target) => !going2(target))];
   const listed2 = (by) => ordered.filter((target) => matches(by, target.subject, target.target, statusOf(target).text, ...target.runs.flatMap((run3) => [run3.id, runLevelText(run3), run3.head, runState(run3)])));
   const shown3 = listed2(filter);
   const [cursor, setCursorAt] = (0, import_react43.useState)(() => {
@@ -40512,7 +40512,7 @@ ${selected.runs.map(runLine2).join("\n")}
   const whenWidth = inner >= 64 ? 13 : 0;
   const rows = [];
   let focusRow = 0;
-  const sections = [["Still going", shown3.filter(going)], ["Finished", shown3.filter((target) => !going(target))]];
+  const sections = [["Still going", shown3.filter(going2)], ["Finished", shown3.filter((target) => !going2(target))]];
   for (const [heading2, list2] of sections) {
     if (!list2.length) continue;
     if (rows.length) rows.push({ key: `gap:${heading2}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }) });
@@ -40543,7 +40543,7 @@ ${selected.runs.map(runLine2).join("\n")}
             runLevelText(target.runs[0]).padEnd(levelWidth)
           ] }),
           stateWidth ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : stand.color, children: stand.text.padEnd(stateWidth) }) : null,
-          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : status.color, children: truncate(`${stateWidth ? status.text : going(target) ? stand.text : status.text}${target.pr === current ? " \xB7 viewing" : ""}`, room).padEnd(room) }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : status.color, children: truncate(`${stateWidth ? status.text : going2(target) ? stand.text : status.text}${target.pr === current ? " \xB7 viewing" : ""}`, room).padEnd(room) }),
           whenWidth ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : MUTED, children: runDate(target.lastActive).padStart(whenWidth) }) : null
         ] })
       });
@@ -40608,9 +40608,9 @@ function statusOf(target) {
   const counts = target.findings;
   if (!counts) {
     if (target.runs.some((run3) => run3.state === "finished")) return { text: `${TONE_GLYPH.good} done`, color: TONE.good };
-    const going = goingRun(target);
-    if (going?.deliveredAt) return { text: "report delivered", color: MUTED };
-    return going ? { text: "no report yet", color: MUTED } : { text: `no report \xB7 ${runState(target.runs[0])}`, color: MUTED };
+    const going2 = goingRun(target);
+    if (going2?.deliveredAt) return { text: "report delivered", color: MUTED };
+    return going2 ? { text: "no report yet", color: MUTED } : { text: `no report \xB7 ${runState(target.runs[0])}`, color: MUTED };
   }
   const { open, dismissed, resolved } = counts;
   if (!open && !dismissed && !resolved) return { text: `${TONE_GLYPH.good} no findings`, color: TONE.good };
@@ -43060,8 +43060,8 @@ function runsTab(overview) {
   ];
   for (const { level: name, levelLabel, runs } of inLevelOrder(levels)) {
     const stopped = runs.interrupted.total + runs.abandoned.total;
-    const going = runs.active + runs.preparing;
-    const parts = [`${count2(runs.finished)} finished`, ...going ? [`${count2(going)} going`] : [], ...stopped ? [`${count2(stopped)} stopped`] : []];
+    const going2 = runs.active + runs.preparing;
+    const parts = [`${count2(runs.finished)} finished`, ...going2 ? [`${count2(going2)} going`] : [], ...stopped ? [`${count2(stopped)} stopped`] : []];
     entries.push({
       kind: "row",
       label: levelLabel,
@@ -44346,9 +44346,9 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   (0, import_react48.useEffect)(() => {
     for (const run3 of runs) if (run3.state === "finished" && watching.current.has(run3.id)) tell(run3.id, run3.subject);
   }, [runs]);
-  const going = runs.filter((run3) => run3.state !== "finished");
+  const going2 = runs.filter((run3) => run3.state !== "finished");
   const finished = runs.filter((run3) => run3.state === "finished");
-  const goingTargets = [...new Set(going.filter(going_).map((run3) => run3.pr))];
+  const goingTargets = [...new Set(going2.filter(going_).map((run3) => run3.pr))];
   const nextGoing = (() => {
     if (screen.name !== "run") return void 0;
     const after = goingTargets.slice(goingTargets.indexOf(screen.pr) + 1);
@@ -44369,7 +44369,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
     {
       id: "run",
       label: "Review",
-      live: going.some((run3) => !waitsForYou(run3)),
+      live: going2.some((run3) => !waitsForYou(run3)),
       // The reviews Review goes through, so the count and the key agree.
       liveCount: goingTargets.length,
       ...nextGoing !== void 0 ? { again: `Go to the next review still going: ${targets.find((t) => t.pr === nextGoing)?.subject ?? `#${nextGoing}`}` } : {},
@@ -44394,7 +44394,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
           if (opened?.pr !== open.pr) load(open.pr);
           return push(open);
         }
-        const pr = lastReview.current ?? going[0]?.pr ?? finished[0]?.pr;
+        const pr = lastReview.current ?? going2[0]?.pr ?? finished[0]?.pr;
         return pr !== void 0 ? review(pr) : void 0;
       }
       case "history":
@@ -44575,10 +44575,710 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
   return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(ShellContext.Provider, { value: shell, children: content });
 }
 
+// scripts/tui/next/app.tsx
+var import_react51 = __toESM(require_react(), 1);
+
+// scripts/tui/next/frame.tsx
+var import_jsx_runtime18 = __toESM(require_jsx_runtime(), 1);
+var COLUMN2 = 76;
+function columnOf(width) {
+  const wide = Math.max(20, Math.min(COLUMN2, width - 4));
+  return { left: Math.max(0, Math.floor((width - wide) / 2)), width: wide };
+}
+function Button({ keyName: keyName2, label, primary }) {
+  const text2 = keyName2 ? `${keyName2} ${label}` : label;
+  if (PLAIN || !primary && !C.pillBg) return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { bold: primary, children: [
+    "[",
+    text2,
+    "]"
+  ] });
+  if (primary) return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { backgroundColor: C.accent, color: C.onAccent, bold: true, children: ` ${text2} ` });
+  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { backgroundColor: C.pillBg, children: [
+    " ",
+    keyName2 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { color: C.accent, bold: true, children: [
+      keyName2,
+      " "
+    ] }) : null,
+    label,
+    " "
+  ] });
+}
+var buttonWidth = (label, keyName2) => (keyName2 ? keyName2.length + 1 : 0) + label.length + 2;
+function fitHints(hints, width) {
+  const shown3 = [...hints];
+  const line = () => shown3.join("   ").length;
+  while (shown3.length > 1 && line() > width - 2) shown3.pop();
+  return shown3;
+}
+function Frame({ width, height, crumb, chips, hints, toast, children }) {
+  const brand = `${GLYPH.brand} reviewkit`;
+  const chipWidth = (chips ?? []).reduce((sum2, chip) => sum2 + buttonWidth(chip.label, chip.keyName) + 1, 0);
+  const room = Math.max(0, width - brand.length - 4 - chipWidth);
+  const bodyHeight = Math.max(1, height - 2);
+  const fitted = fitHints(hints, width);
+  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { flexDirection: "column", width, height, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { height: 1, width, flexShrink: 0, justifyContent: "space-between", paddingX: 1, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-end", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.brand, bold: true, children: brand }),
+        crumb && room > 4 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { color: MUTED, children: [
+          `  \u203A  `,
+          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, color: void 0, children: truncate(crumb, room - 5) })
+        ] }) : null
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { flexShrink: 0, children: (chips ?? []).map((chip, i) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { marginLeft: i ? 1 : 0, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: chip.keyName, label: chip.label }) }, chip.label)) })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { height: bodyHeight, width, flexShrink: 0, flexDirection: "column", overflow: "hidden", children }),
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { height: 1, width, flexShrink: 0, paddingX: 1, children: toast ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-end", color: toast.tone ? TONE[toast.tone] : void 0, bold: true, children: [
+      toast.tone === "bad" ? "\u2717 " : toast.tone === "good" ? "\u2713 " : "",
+      toast.text
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { wrap: "truncate-end", children: fitted.map((hint, i) => {
+      const space = hint.indexOf(" ");
+      const key = space < 0 ? hint : hint.slice(0, space);
+      const does = space < 0 ? "" : hint.slice(space);
+      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { children: [
+        i ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.border, children: "   " }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.accent, children: key }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: does })
+      ] }, hint);
+    }) }) })
+  ] });
+}
+
+// scripts/tui/next/model.ts
+var STEP_NAMES = ["Understand", "Read", "Findings", "Test", "Send"];
+var fateMark = (finding) => {
+  const fate = findingFate(finding);
+  if (fate === "dismissed") return "\u25CC";
+  if (finding.decision?.status === "filed") return "\u25C6";
+  return "";
+};
+var unchecked = (review) => (review?.manualChecks ?? []).filter((check2) => !check2.result || check2.result.status === "pending").length;
+function walkOrder(target) {
+  const live2 = target.findings.filter((finding) => findingFate(finding) !== "resolved");
+  const rank = (finding) => {
+    const category = finding.detail?.category;
+    const at3 = SECTIONS.findIndex((section) => section.categories.includes(category ?? ""));
+    return at3 < 0 ? SECTIONS.length : at3;
+  };
+  const risk = (finding) => ["H", "M", "L"].indexOf(finding.detail?.risk ?? "L");
+  return live2.map((finding, index) => ({ finding, index })).sort((a, b) => rank(a.finding) - rank(b.finding) || risk(a.finding) - risk(b.finding) || a.index - b.index).map(({ finding }) => finding);
+}
+var sectionOf2 = (finding) => SECTIONS.find((section) => section.categories.includes(finding.detail?.category ?? ""))?.name ?? "Other";
+function matching(findings, text2) {
+  const words = text2.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return findings;
+  return findings.filter((finding) => {
+    const hay = [mergedTitle(finding), finding.rule, finding.detail?.category, finding.detail && "path" in finding.detail ? finding.detail.path : "", finding.detail?.what, finding.detail?.reason].filter(Boolean).join(" ").toLowerCase();
+    return words.every((word2) => hay.includes(word2));
+  });
+}
+function stepsOf(target, current, visited) {
+  const review = target.latest?.review;
+  const names = STEP_NAMES.filter((name) => {
+    if (name === "Read") return Boolean(review?.readingGuide?.length);
+    if (name === "Test") return Boolean(review?.testing?.cases.length || review?.manualChecks?.length);
+    if (name === "Findings") return target.codeReview;
+    return true;
+  });
+  const live2 = walkOrder(target);
+  const decided = live2.filter((finding) => findingFate(finding) === "dismissed" || finding.decision?.status === "filed").length;
+  return names.map((name) => {
+    const count3 = name === "Findings" ? `${decided}/${live2.length}` : name === "Test" ? `${(review?.manualChecks?.length ?? 0) - unchecked(review)}/${review?.manualChecks?.length ?? 0}` : void 0;
+    return { name, mark: name === current ? "\u25CF" : visited.has(name) ? "\u2713" : "\u25CB", ...count3 && !(name === "Test" && count3.endsWith("/0")) ? { count: count3 } : {} };
+  });
+}
+function stepBy(steps2, current, by) {
+  const at3 = steps2.findIndex((step) => step.name === current);
+  return steps2[Math.min(steps2.length - 1, Math.max(0, at3 + by))]?.name ?? current;
+}
+var plural4 = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+function stageLine(progress) {
+  if (!progress?.stages.length) return "starting";
+  const total = progress.stages.length;
+  const at3 = progress.stages.findIndex((stage) => stage.state === "running");
+  const index = at3 >= 0 ? at3 : progress.stages.findIndex((stage) => stage.state === "pending");
+  if (index < 0) return "finishing";
+  const name = progress.stages[index].stage;
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)} \xB7 stage ${index + 1} of ${total}`;
+}
+function cardOf(summary, opened, running2, progress) {
+  const review = opened?.latest?.review;
+  const qa = review ? !opened.codeReview || review.purpose === "testing" : summary.runs[0]?.label === "QA";
+  const verdict = review ? verdictOf2(review) : void 0;
+  const base = {
+    pr: summary.pr,
+    subject: summary.subject,
+    ...review?.title ? { title: review.title } : {},
+    qa,
+    ...verdict && !qa ? { verdict: { ...verdict, text: verdict.text.split(" \xB7 ")[0] } } : {},
+    ...review && !qa ? { risk: review.verdict.risk } : {}
+  };
+  const live2 = opened ? walkOrder(opened) : [];
+  const browse = live2.length ? `Browse ${plural4(live2.length, "finding")}` : void 0;
+  const waiting = running2 ? waitsForYou(running2) : void 0;
+  if (running2 && !waiting) {
+    return { ...base, group: "running", headline: stageLine(progress), next: { label: "Watch", step: "Understand" }, ...browse ? { browse: `Last run: ${plural4(live2.length, "finding")}` } : {} };
+  }
+  if (running2?.state === "interrupted") {
+    return { ...base, group: "needs", headline: "Interrupted before it finished", next: { label: "Open", step: "Understand" }, ...browse ? { browse } : {} };
+  }
+  if (waiting) {
+    return { ...base, group: "needs", headline: `Waiting for you: ${waiting}`, next: { label: "Open", step: "Understand" }, ...browse ? { browse } : {} };
+  }
+  const open = live2.filter((finding) => findingFate(finding) === "open");
+  const checks2 = unchecked(review);
+  if (open.length) {
+    const first = open[0];
+    const section = sectionOf2(first);
+    const tally = SECTIONS.map((one) => ({ name: one.name, n: open.filter((finding) => sectionOf2(finding) === one.name).length })).filter((one) => one.n).map((one) => one.name === "Blockers" ? plural4(one.n, "blocker") : `${one.n} ${one.name === "Should fix" ? "should fix" : "noted"}`).join(" \xB7 ");
+    const start = section === "Blockers" ? "Start with the blocker" : section === "Should fix" ? "Start with a should-fix" : "Only notes are left";
+    return { ...base, group: "needs", headline: `${start} \xB7 ${tally}`, next: { label: `Decide ${plural4(open.length, "finding")}`, step: "Findings" }, ...browse ? { browse } : {} };
+  }
+  if (checks2) {
+    const cases2 = review ? handoff(review).cases : [];
+    const worked = cases2.filter((item) => item.outcome === "worked").length;
+    const head = cases2.length ? `${worked} of ${cases2.length} cases worked \xB7 ` : "";
+    return { ...base, group: "needs", headline: `${head}${plural4(checks2, "check")} ${checks2 === 1 ? "is" : "are"} yours`, next: { label: `Record ${plural4(checks2, "check")}`, step: "Test" }, ...browse ? { browse } : {} };
+  }
+  const failed = (review?.manualChecks ?? []).filter((check2) => check2.result?.status === "fail").length;
+  if (failed) {
+    return { ...base, group: "needs", headline: `${plural4(failed, "manual check")} failed`, next: { label: `See the failed ${failed === 1 ? "check" : "checks"}`, step: "Test" }, ...browse ? { browse } : {} };
+  }
+  const counts = summary.findings;
+  const parts = counts ? [counts.dismissed && `${counts.dismissed} dismissed`, counts.resolved && `${counts.resolved} resolved`].filter(Boolean) : [];
+  const headline = review ? parts.join(" \xB7 ") || "Nothing left to decide" : "No report yet";
+  return { ...base, group: "done", headline, next: { label: "Open", step: "Understand" }, ...browse ? { browse } : {} };
+}
+function sortCards(cards) {
+  const order = { needs: 0, running: 1, done: 2 };
+  return [...cards].sort((a, b) => order[a.card.group] - order[b.card.group] || b.lastActive.localeCompare(a.lastActive)).map(({ card }) => card);
+}
+function inboxTitle(cards) {
+  const needs = cards.filter((card) => card.group === "needs").length;
+  const running2 = cards.filter((card) => card.group === "running").length;
+  const parts = [
+    needs ? `${plural4(needs, "review")} ${needs === 1 ? "needs" : "need"} you` : cards.length ? "Nothing needs you" : "No reviews yet",
+    ...running2 ? [`${running2} ${running2 === 1 ? "is" : "are"} running`] : []
+  ];
+  return parts.join(" \xB7 ");
+}
+
+// scripts/tui/next/inbox.tsx
+var import_jsx_runtime19 = __toESM(require_jsx_runtime(), 1);
+var CARD_ROWS = 6;
+function windowOf(heights, cursor, room) {
+  let start = Math.min(cursor, Math.max(0, heights.length - 1));
+  let end = start + 1;
+  let used = heights[start] ?? 0;
+  for (; ; ) {
+    if (end < heights.length && used + heights[end] <= room) {
+      used += heights[end];
+      end++;
+      continue;
+    }
+    if (start > 0 && used + heights[start - 1] <= room) {
+      start--;
+      used += heights[start];
+      continue;
+    }
+    break;
+  }
+  return { start, end };
+}
+function CardView({ card, selected, width }) {
+  const inner = width - 4;
+  const verdict = card.verdict;
+  const verdictText = verdict ? `${TONE_GLYPH[verdict.tone]} ${verdict.text}` : "";
+  const right = verdict ? verdictText.length + (card.risk ? 4 : 0) : 0;
+  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexDirection: "column", borderStyle: PLAIN && selected ? "bold" : "round", borderColor: selected ? C.borderFocus : C.border, width, paddingX: 1, flexShrink: 0, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { wrap: "truncate-end", children: [
+        PLAIN && selected ? "\u203A " : "",
+        card.group === "running" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.info, children: "\u25B6 " }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: card.subject }),
+        card.title ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: `  ${truncate(card.title, Math.max(0, inner - right - card.subject.length - 6))}` }) : null,
+        card.qa ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.info, children: "  QA" }) : null
+      ] }),
+      verdict ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: TONE[verdict.tone], bold: true, children: verdictText }),
+        card.risk ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { children: [
+          " ",
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Badge, { tone: riskTone(card.risk), children: card.risk })
+        ] }) : null
+      ] }) : null
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: card.headline }),
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      card.browse ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "/", label: card.browse }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "\u23CE", label: `${card.next.label} \u2192`, primary: selected })
+    ] })
+  ] });
+}
+function DoneRow({ card, selected, width }) {
+  const room = width - 4;
+  const text2 = `${card.subject}${card.title ? `  ${card.title}` : ""}`;
+  const note = card.headline;
+  return /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Box_default, { width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { color: selected ? C.selectedFg : TONE.good, children: [
+      PLAIN && selected ? "\u203A " : "",
+      "\u2713 "
+    ] }),
+    truncate(text2, Math.max(8, room - note.length - 2)).padEnd(Math.max(0, Math.min(text2.length, room - note.length - 2))),
+    "  ",
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: truncate(note, Math.max(0, room - 4)) })
+  ] }) });
+}
+function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onHelp, active }) {
+  const { exit } = useApp();
+  const at3 = Math.max(0, cards.findIndex((card) => card.pr === selected));
+  const go = (index) => {
+    const card = cards[Math.max(0, Math.min(index, cards.length - 1))];
+    if (card) onSelect(card.pr);
+  };
+  const column = columnOf(width);
+  const open = (card, step) => {
+    if (card) onOpen(card, step ?? card.next.step);
+  };
+  use_input_default((input, key) => {
+    if (input === "j" || key.downArrow) return go(at3 + 1);
+    if (input === "k" || key.upArrow) return go(at3 - 1);
+    if (input === "g" || key.home) return go(0);
+    if (input === "G" || key.end) return go(cards.length - 1);
+    if (key.return || input === " ") return open(cards[at3]);
+    if (input === "/" && cards[at3]?.browse) return open(cards[at3], "Findings");
+    if (input === "n") return onNew();
+    if (input === "?") return onHelp();
+    if (input === "q") return exit();
+  }, { isActive: active });
+  if (!cards.length) {
+    return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: inboxTitle(cards) }),
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { marginTop: 1, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "Press " }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.accent, children: "n" }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: " to start one." })
+      ] })
+    ] });
+  }
+  const doneStart = cards.findIndex((card) => card.group === "done");
+  const heights = cards.map((card, i) => card.group !== "done" ? CARD_ROWS : i === doneStart ? 2 : 1);
+  const { start, end } = windowOf(heights, at3, Math.max(CARD_ROWS - 1, height - 2));
+  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, wrap: "truncate-end", children: inboxTitle(cards) }),
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+    cards.slice(start, end).map((card, i) => {
+      const index = start + i;
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexDirection: "column", width: column.width, children: [
+        index === doneStart ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: `Done ${cards.length - doneStart}` }) : null,
+        card.group === "done" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(DoneRow, { card, selected: index === at3, width: column.width }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(CardView, { card, selected: index === at3, width: column.width }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " })
+        ] })
+      ] }, card.pr);
+    })
+  ] });
+}
+
+// scripts/tui/next/picker.tsx
+var import_react49 = __toESM(require_react(), 1);
+init_finding_text();
+var import_jsx_runtime20 = __toESM(require_jsx_runtime(), 1);
+function Picker({ findings, width, height, onPick, onClose }) {
+  const [text2, setText] = (0, import_react49.useState)("");
+  const [cursor, setCursor] = (0, import_react49.useState)(0);
+  const hits = matching(findings, text2);
+  const at3 = Math.min(cursor, Math.max(0, hits.length - 1));
+  const column = columnOf(width);
+  const inner = column.width - 4;
+  const previewRows = height >= 18 ? 4 : 0;
+  const listRows = Math.max(1, height - 2 - 3 - previewRows - (previewRows ? 1 : 0));
+  const first = Math.max(0, Math.min(at3 - Math.floor(listRows / 2), Math.max(0, hits.length - listRows)));
+  const chosen = hits[at3];
+  const rows = Math.min(listRows, Math.max(1, hits.length));
+  use_input_default((input, key) => {
+    if (key.escape) return onClose();
+    if (key.return) return chosen ? onPick(findings.indexOf(chosen)) : void 0;
+    if (key.downArrow || key.ctrl && input === "n") return setCursor(Math.min(at3 + 1, hits.length - 1));
+    if (key.upArrow || key.ctrl && input === "p") return setCursor(Math.max(at3 - 1, 0));
+    const next = edited(text2, input, key);
+    if (next !== void 0) {
+      setText(next);
+      setCursor(0);
+    }
+  });
+  const where = chosen?.detail ? locationText(locationOf(chosen.detail)) : "";
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, height: Math.min(Math.max(5, height - 1), 2 + 2 + rows + (previewRows && chosen ? previewRows : 0)), paddingX: 1, flexDirection: "column", overflow: "hidden", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { wrap: "truncate-end", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { bold: true, children: "Go to a finding" }),
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: C.accent, children: "  \u203A " }),
+        text2,
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: C.accent, children: "\u258F" })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: `${hits.length} of ${findings.length}` })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { children: " " }),
+    hits.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: `Nothing matches "${text2}".` }) : null,
+    hits.slice(first, first + listRows).map((finding, i) => {
+      const selected = first + i === at3;
+      const risk = finding.detail?.risk;
+      return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { width: inner, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected && !PLAIN ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, bold: selected, children: [
+        selected ? "\u203A " : "  ",
+        risk ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Badge, { tone: riskTone(risk), children: risk }) : null,
+        ` ${fateMark(finding) ? `${fateMark(finding)} ` : ""}${truncate(mergedTitle(finding), Math.max(8, inner - 12))}`,
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: `  ${sectionOf2(finding)}` })
+      ] }) }, `${finding.track}:${finding.lastRaised.id}`);
+    }),
+    previewRows && chosen ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, flexShrink: 0, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: C.accent, underline: true, wrap: "truncate-end", children: where || sectionOf2(chosen) }),
+      wrap(chosen.detail?.what ?? chosen.rule, inner).slice(0, previewRows - 1).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: line }, i))
+    ] }) : null
+  ] }) });
+}
+
+// scripts/tui/next/review.tsx
+var import_react50 = __toESM(require_react(), 1);
+init_finding_text();
+
+// scripts/tui/next/stepper.tsx
+var import_jsx_runtime21 = __toESM(require_jsx_runtime(), 1);
+function stepLabels(steps2, room) {
+  const make = (counts) => steps2.map((step) => ({ step, label: ` ${step.mark} ${step.name}${counts && step.count ? ` ${step.count}` : ""} ` }));
+  for (const counts of [true, false]) {
+    const labels = make(counts);
+    const total = labels.reduce((sum2, one) => sum2 + one.label.length, 0);
+    if (total + 5 * (labels.length - 1) <= room) return labels;
+    if (total + (labels.length - 1) <= room) return labels;
+  }
+  return make(false);
+}
+function Stepper({ steps: steps2, width }) {
+  const column = columnOf(width);
+  const labels = stepLabels(steps2, column.width);
+  const total = labels.reduce((sum2, one) => sum2 + one.label.length, 0);
+  const rule = total + 5 * (labels.length - 1) <= column.width ? " \u2500\u2500\u2500 " : " ";
+  return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Box_default, { width, paddingLeft: column.left, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { wrap: "truncate-end", children: labels.map(({ label, step }, i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(Text, { children: [
+    i ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: C.border, children: rule }) : null,
+    step.mark === "\u25CF" ? PLAIN ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { bold: true, children: `[${label.trim()}]` }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { backgroundColor: C.accent, color: C.onAccent, bold: true, children: label }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: step.mark === "\u2713" ? TONE.good : MUTED, children: label })
+  ] }, step.name)) }) });
+}
+
+// scripts/tui/next/review.tsx
+var import_jsx_runtime22 = __toESM(require_jsx_runtime(), 1);
+function stateText(finding) {
+  if (finding.decision?.status === "filed") return "filed";
+  const fate = findingFate(finding);
+  return fate === "dismissed" ? "dismissed" : fate === "resolved" ? "resolved" : "undecided";
+}
+var LABEL = 10;
+function findingCardLines(finding, inner) {
+  const detail = finding.detail;
+  const lines = [];
+  const state = stateText(finding);
+  if (!detail) {
+    lines.push({ key: "rule", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: finding.rule }) });
+    lines.push({ key: "gone", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "This finding's details can't be read: its run kept no review.json." }) });
+    return lines;
+  }
+  const kind = findingKind(detail);
+  const tint = detail.category === "Blocker" ? TONE.bad : detail.category === "Should fix" ? TONE.warn : C.info;
+  lines.push({
+    key: "kind",
+    node: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: tint, bold: true, wrap: "truncate-end", children: kind }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: state === "filed" || state === "dismissed" ? `${fateMark(finding)} ${state}` : state })
+    ] })
+  });
+  wrap(detail.title ?? detail.rule, inner).forEach((text2, i) => lines.push({ key: `title:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: text2 }) }));
+  for (const { label, text: text2 } of findingLines(detail)) {
+    lines.push({ key: `gap:${label}`, node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }) });
+    wrap(text2, inner - LABEL).forEach((part, i) => lines.push({
+      key: `${label}:${i}`,
+      node: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: (i ? "" : label).padEnd(LABEL) }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: label === "Fix" ? TONE.good : void 0, children: part })
+      ] })
+    }));
+  }
+  return lines;
+}
+function dots(findings, at3, room) {
+  if (findings.length * 2 > room) return "";
+  return findings.map((finding, i) => i === at3 ? "\u25CF" : fateMark(finding) || "\u25CB").join(" ");
+}
+function understandLines(review, inner) {
+  const verdict = verdictOf2(review);
+  const lines = [{ key: "verdict", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: TONE[verdict.tone], bold: true, children: `${TONE_GLYPH[verdict.tone]} ${verdict.text}` }) }];
+  if (review.summary?.length) {
+    lines.push({ key: "gap0", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }) }, { key: "does", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: "What this PR does" }) });
+    review.summary.forEach((point, n) => wrap(point, inner - 2).forEach((text2, i) => lines.push({ key: `s:${n}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
+      i ? "  " : "\u2022 ",
+      text2
+    ] }) })));
+  }
+  return lines;
+}
+function Review({ target, findings, step, index, visited, status, width, height, active, onStep, onIndex, onPicker, onBack, onHelp, onNote }) {
+  const { exit } = useApp();
+  const column = columnOf(width);
+  const inner = column.width - 4;
+  const [scroll, setScroll] = (0, import_react50.useState)(0);
+  const steps2 = stepsOf(target, step, visited);
+  const at3 = Math.min(index, Math.max(0, findings.length - 1));
+  const finding = findings[at3];
+  const review = target.latest?.review;
+  const lines = step === "Findings" ? finding ? findingCardLines(finding, inner) : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "No findings to go through." }) }] : step === "Understand" && review ? understandLines(review, inner) : status && !review ? [{ key: "running", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: status }) }, { key: "gap", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }) }, { key: "hint", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "The report opens here when the run finishes." }) }] : [{ key: "later", node: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "This step is drawn in a later stage of the redesign. tab goes to the next step." }) }];
+  const withCounter = step === "Findings" && findings.length > 0;
+  const available = Math.max(3, height - 2 - (withCounter ? 3 : 1));
+  const cardRows = Math.min(available, Math.max(lines.length + 2, 12));
+  const room = cardRows - 2;
+  const last = Math.max(0, lines.length - room);
+  const top = Math.min(scroll, last);
+  const more = lines.length > room;
+  const shown3 = lines.slice(top, top + (more && top < last ? room - 1 : room));
+  const move = (to) => {
+    setScroll(0);
+    onIndex(Math.max(0, Math.min(findings.length - 1, to)));
+  };
+  const go = (name) => {
+    if (name) {
+      setScroll(0);
+      onStep(name);
+    }
+  };
+  use_input_default((input, key) => {
+    if (key.escape) return onBack();
+    if (input === "q") return exit();
+    if (input === "?") return onHelp();
+    if (input === "/") return findings.length ? onPicker() : onNote("This review has no findings.");
+    if (key.tab) return go(stepBy(steps2, step, key.shift ? -1 : 1));
+    if (/^[1-9]$/.test(input) && steps2[Number(input) - 1]) return go(steps2[Number(input) - 1].name);
+    if (input === "j" || key.downArrow) return setScroll(Math.min(top + 1, last));
+    if (input === "k" || key.upArrow) return setScroll(Math.max(0, top - 1));
+    if (step === "Findings" && (input === "l" || key.rightArrow)) return move(at3 + 1);
+    if (step === "Findings" && (input === "h" || key.leftArrow)) return move(at3 - 1);
+  }, { isActive: active });
+  const next = findings[at3 + 1];
+  const row = dots(findings, at3, column.width - 18);
+  return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { flexDirection: "column", width, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Stepper, { steps: steps2, width }),
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+    withCounter ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: `Finding ${at3 + 1} of ${findings.length}` }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: row })
+    ] }) }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, height: cardRows, paddingX: 1, flexDirection: "column", overflow: "hidden", children: [
+      shown3.map((line) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { flexShrink: 0, children: line.node }, line.key)),
+      more && top < last ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "\u2193 more \xB7 \u2191/\u2193 scroll" }) : null
+    ] }) }),
+    withCounter && next ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Up next  ${next.detail?.title ?? next.rule}` }) }) : null
+  ] });
+}
+
+// scripts/tui/next/app.tsx
+var import_jsx_runtime23 = __toESM(require_jsx_runtime(), 1);
+var MIN_SIZE2 = { columns: 40, rows: 10 };
+var going = (run3) => run3.state !== "finished" && run3.state !== "abandoned";
+var HELP2 = [
+  ["Inbox", "\u2191/\u2193 choose \xB7 enter opens the next step \xB7 / browses the findings \xB7 q quits"],
+  ["Review", "\u2190/\u2192 previous or next finding \xB7 \u2191/\u2193 scroll \xB7 / go to a finding \xB7 tab, or 1 2 3\u2026 for the steps shown, changes step \xB7 esc inbox"],
+  ["", ""],
+  ["Built so far", "the inbox, the stepper, the finding picker and a read-only Findings step."],
+  ["Coming", "dismiss, file and post \xB7 the list beside the card \xB7 Read, Test and Send \xB7 new review \xB7 the mouse."],
+  ["", "Unset REVIEWKIT_TUI to go back to the current TUI."]
+];
+function NextApp({ source: given, initial, repo, size, pollMs }) {
+  const source = (0, import_react51.useMemo)(() => safeSource(given), [given]);
+  const terminal = use_window_size_default();
+  const width = size?.columns ?? terminal.columns ?? 80;
+  const height = size?.rows ?? terminal.rows ?? 24;
+  const [screen, setScreen] = (0, import_react51.useState)({ name: "inbox" });
+  const [opened, setOpened] = (0, import_react51.useState)();
+  const [listings, setListings] = (0, import_react51.useState)(0);
+  const [picker, setPicker] = (0, import_react51.useState)(false);
+  const [selected, setSelected] = (0, import_react51.useState)();
+  const [help, setHelp] = (0, import_react51.useState)(false);
+  const [toast, setToast] = (0, import_react51.useState)();
+  const timer = (0, import_react51.useRef)(void 0);
+  const say = (text2, tone) => {
+    setToast({ text: text2, ...tone ? { tone } : {} });
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setToast(void 0), 4e3);
+  };
+  (0, import_react51.useEffect)(() => () => clearTimeout(timer.current), []);
+  const cards = (0, import_react51.useMemo)(() => {
+    let targets;
+    try {
+      targets = source.targets();
+    } catch {
+      return [];
+    }
+    return sortCards(targets.map((summary) => {
+      const running2 = summary.runs.find(going);
+      let target;
+      try {
+        target = source.openTarget(summary.pr);
+      } catch {
+      }
+      let progress;
+      if (running2) {
+        try {
+          progress = source.progress(running2.id);
+        } catch {
+        }
+      }
+      return { card: cardOf(summary, target, running2, progress), lastActive: summary.lastActive };
+    }));
+  }, [source, listings]);
+  const open = (pr, step = "Understand", keep2) => {
+    let target;
+    try {
+      target = source.openTarget(pr);
+    } catch (failed) {
+      return say(failed.message, "bad");
+    }
+    setOpened(target);
+    const walk = walkOrder(target);
+    const first = Math.max(0, walk.findIndex((finding) => findingFate(finding) === "open"));
+    const name = step === "Findings" && !target.codeReview ? "Understand" : step;
+    setPicker(false);
+    setScreen({ name: "review", pr, step: name, index: keep2?.index ?? first, visited: keep2?.visited ?? [] });
+  };
+  const initialised = (0, import_react51.useRef)(false);
+  (0, import_react51.useEffect)(() => {
+    if (initialised.current || initial === void 0) return;
+    initialised.current = true;
+    open(initial);
+  }, []);
+  const seen = (0, import_react51.useRef)(void 0);
+  (0, import_react51.useEffect)(() => {
+    if (!source.changeMark) return;
+    const check2 = () => {
+      let now2;
+      try {
+        now2 = source.changeMark();
+      } catch {
+        return;
+      }
+      const last = seen.current;
+      seen.current = now2;
+      if (last !== void 0 && last !== now2) {
+        setListings((n) => n + 1);
+        if (screen.name === "review") {
+          try {
+            setOpened(source.openTarget(screen.pr));
+          } catch {
+          }
+        }
+      }
+    };
+    check2();
+    const id = setInterval(check2, pollMs ?? POLL_MS);
+    return () => clearInterval(id);
+  }, [source, pollMs, screen.name === "review" ? screen.pr : void 0]);
+  const findings = (0, import_react51.useMemo)(() => opened ? walkOrder(opened) : [], [opened]);
+  use_input_default((input, key) => {
+    if (key.escape || input === "?" || input === "q" || key.return) setHelp(false);
+  }, { isActive: help });
+  const { exit } = useApp();
+  const tooSmall = width < MIN_SIZE2.columns || height < MIN_SIZE2.rows;
+  use_input_default((input) => {
+    if (input === "q") exit();
+  }, { isActive: tooSmall });
+  if (tooSmall) {
+    return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { wrap: "wrap", children: `Terminal too small: ${MIN_SIZE2.columns}\xD7${MIN_SIZE2.rows} at least.` });
+  }
+  const body = (() => {
+    if (help) {
+      const column = columnOf(width);
+      return /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { bold: true, children: "Keys in this preview of the new TUI" }),
+        /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { children: " " }),
+        HELP2.map(([label, text2], i) => /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(Text, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: C.accent, bold: true, children: label.padEnd(14) }),
+          /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: label ? void 0 : MUTED, children: text2 })
+        ] }, i))
+      ] });
+    }
+    if (screen.name === "review" && opened?.pr === screen.pr) {
+      if (picker) {
+        return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
+          Picker,
+          {
+            findings,
+            width,
+            height: height - 2,
+            onClose: () => setPicker(false),
+            onPick: (index) => {
+              setPicker(false);
+              setScreen({ ...screen, step: "Findings", index, visited: [.../* @__PURE__ */ new Set([...screen.visited, "Findings"])] });
+            }
+          }
+        );
+      }
+      const latestRun = opened.runs.at(-1);
+      const status = latestRun && going(latestRun) ? stageLine(safeProgress(source, latestRun.id)) : void 0;
+      return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
+        Review,
+        {
+          target: opened,
+          findings,
+          step: screen.step,
+          index: screen.index,
+          visited: new Set(screen.visited),
+          ...status ? { status: `Running: ${status}` } : {},
+          width,
+          height: height - 2,
+          active: true,
+          onStep: (step) => setScreen({ ...screen, step, visited: [.../* @__PURE__ */ new Set([...screen.visited, screen.step])] }),
+          onIndex: (index) => setScreen({ ...screen, index }),
+          onPicker: () => setPicker(true),
+          onBack: () => {
+            setScreen({ name: "inbox" });
+            setListings((n) => n + 1);
+          },
+          onHelp: () => setHelp(true),
+          onNote: say
+        },
+        `${screen.pr}`
+      );
+    }
+    return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
+      Inbox,
+      {
+        cards,
+        selected,
+        onSelect: setSelected,
+        width,
+        height: height - 2,
+        active: !help,
+        onOpen: (card, step) => {
+          setSelected(card.pr);
+          open(card.pr, step);
+        },
+        onNew: () => say("New review is not in the new TUI yet. Unset REVIEWKIT_TUI, or run reviewkit run start."),
+        onHelp: () => setHelp(true)
+      }
+    );
+  })();
+  const review = screen.name === "review" && opened?.pr === screen.pr ? opened : void 0;
+  const reviewTitle = review?.latest?.review?.title;
+  const hints = help ? ["esc close"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "review" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "\u2191\u2193 scroll", "/ all findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "/ browse findings", "? keys", "q quit"];
+  const chips = review && !help && !picker && findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [];
+  return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : repo ? { crumb: repo } : {}, chips, hints, toast, children: body });
+}
+function safeProgress(source, id) {
+  try {
+    return source.progress(id);
+  } catch {
+    return void 0;
+  }
+}
+
 // scripts/tui/index.tsx
 init_runs();
 init_process_group();
-var import_jsx_runtime18 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime24 = __toESM(require_jsx_runtime(), 1);
 var releaseLine = () => checkForUpdate().then(({ info }) => info ? updateNotice(info).replace(/`/g, "") : void 0);
 function repoName(root) {
   const name = basename5(root);
@@ -44610,7 +45310,8 @@ async function main3({ positionals }) {
       process.stdout.write(screenColors.set);
       process.once("exit", restore);
     }
-    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime18.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, home: named === void 0, repo: repoName(source.root), release: releaseLine }), {
+    const next = process.env.REVIEWKIT_TUI === "next";
+    const app = render_default(next ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(NextApp, { source, ...initial ? { initial: initial.pr } : {}, repo: repoName(source.root) }) : /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(App2, { source, starter: openStarter(source.root), setup: openSetup(source.root), initial, home: named === void 0, repo: repoName(source.root), release: releaseLine }), {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,
