@@ -633,7 +633,7 @@ describe('the new TUI: handing a review to your agent (a)', () => {
 })
 
 describe('the new TUI: New review, full scope (f)', () => {
-  const again = (full: boolean): Starter => ({
+  const again = (): Starter => ({
     runsApp: () => false,
     preview: async (input) => (input.target ? { ...PREVIEW(), ...(input.full ? {} : { incremental: { run: '21-1', since: 'abc1234' }, change: { files: 1, lines: 3, excluded: 0 } }) } : FOUND),
     targets: async () => TARGETS,
@@ -642,7 +642,7 @@ describe('the new TUI: New review, full scope (f)', () => {
   })
   it('says a PR reviewed before gets only what is new, and f asks for all of it again with --full', async () => {
     const calls: string[][] = []
-    const starter: Starter = { ...again(false), start: async (argv) => { calls.push(argv); return { run: '9-1', lines: [] } } }
+    const starter: Starter = { ...again(), start: async (argv) => { calls.push(argv); return { run: '9-1', lines: [] } } }
     const { app, frame, press } = open(BIG, { starter })
     await settle()
     await press('n', KEY.down, KEY.enter)
@@ -652,11 +652,38 @@ describe('the new TUI: New review, full scope (f)', () => {
     await press('f')
     await settle()
     expect(frame()).toContain('All of it again (--full)')
+    // f again goes back to what is new.
+    await press('f')
+    await settle()
+    expect(frame()).toContain('Since run 21-1')
+    await press('f')
+    await settle()
     expect(frame()).toContain('34 lines')
     await press(KEY.enter)
     await settle()
     expect(calls[0]).toContain('--full')
     app.unmount()
+  })
+
+  it('does not carry --full over to the next target, and says when there is nothing to redo', async () => {
+    const { app, frame, press } = open(BIG, { starter: again() })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    await press('f')
+    await settle()
+    expect(frame()).toContain('All of it again')
+    await press(KEY.escape, KEY.enter)
+    await settle()
+    expect(frame()).not.toContain('All of it again')
+    app.unmount()
+    const plain = open(BIG)
+    await settle()
+    await plain.press('n', KEY.down, KEY.enter)
+    await settle()
+    await plain.press('f')
+    expect(plain.frame()).toContain('no earlier review')
+    plain.app.unmount()
   })
 
   it('refuses it for a range or a commit, which are always reviewed whole', async () => {
@@ -697,6 +724,18 @@ describe('the new TUI: A opens the agent', () => {
     await press('A', 'x')
     await settle()
     expect(calls.launched.map((one) => one.host)).toEqual(['codex'])
+    app.unmount()
+  })
+
+  it('does not let the choice keys reach the Send step behind it', async () => {
+    const { app, press, calls } = open(BIG, { ...ONE, agents: { hosts: ['claude', 'codex'] } })
+    await settle()
+    await press('\r', 'w')
+    await settle()
+    await press('A', 'x')
+    await settle()
+    expect(calls.launched.map((one) => one.host)).toEqual(['codex'])
+    expect(calls.acted).toEqual([])
     app.unmount()
   })
 

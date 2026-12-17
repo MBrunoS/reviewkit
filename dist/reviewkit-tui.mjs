@@ -44622,6 +44622,7 @@ function App2({ source: given, starter: givenStarter, setup: givenSetup, initial
 
 // scripts/tui/next/app.tsx
 var import_react57 = __toESM(require_react(), 1);
+import { existsSync as existsSync24 } from "node:fs";
 init_proc();
 init_process_group();
 
@@ -45968,7 +45969,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const runProblem = !starter.start || !drive ? "nothing can run a review from here" : hosts && !hosts.length ? "neither Claude Code nor Codex is on PATH: install and sign in to one" : void 0;
   const choose = (chosen) => {
     setTarget(chosen);
-    if (fullProblem(chosen)) setFull(false);
+    setFull(false);
     setPurpose((now2) => purposeFor(now2, runsApp, chosen));
     if (levelProblem(level, chosen, purpose)) setLevel("auto");
     setPhase("how");
@@ -45992,6 +45993,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const toggleFull = () => {
     const why = target && fullProblem(target);
     if (!target || why) return onNote(`Full review: ${why ?? "pick a target first"}.`);
+    if (!full && preview?.data && !preview.data.incremental && !preview.data.unchanged) return onNote("Full review: this PR has no earlier review, so it is reviewed whole already.");
     setFull((on) => !on);
   };
   const cycleLevel = () => {
@@ -46903,10 +46905,10 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (!run3 || !source.agentPrompt) return say(source.agentPrompt ? "No finished run to hand to your agent yet." : "There is no installation to point an agent at.", "warn");
     const installed = (agents?.hosts ?? (() => AGENT_KEYS.map((one) => one.host).filter((host) => onPath(host))))();
     if (!installed.length) return say("Neither claude nor codex is on PATH: a copies the prompt to paste.", "warn");
-    if (installed.length === 1) return void startAgent(installed[0], run3.id);
-    setAgentAsk({ run: run3.id, hosts: installed });
+    if (installed.length === 1) return void startAgent(installed[0], run3.id, run3.pr);
+    setAgentAsk({ run: run3.id, pr: run3.pr, hosts: installed });
   };
-  const startAgent = async (host, run3) => {
+  const startAgent = async (host, run3, pr) => {
     let prompt;
     try {
       prompt = source.agentPrompt(run3);
@@ -46921,6 +46923,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     } catch {
       cwd2 = source.root;
     }
+    if (!existsSync24(cwd2) && existsSync24(source.root)) cwd2 = source.root;
     let problem;
     try {
       await suspendTerminal(() => {
@@ -46936,7 +46939,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     }
     say(problem ?? `Back from ${AGENT_KEYS.find((one) => one.host === host)?.name ?? host}.`, problem ? "bad" : void 0);
     setListings((n) => n + 1);
-    if (opened) reload(opened.pr);
+    reload(pr);
   };
   const handToAgent = (target) => {
     const run3 = agentRunOf(target);
@@ -47300,7 +47303,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     setAgentAsk(void 0);
     if (key.ctrl || key.meta) return;
     const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1));
-    if (picked) void startAgent(picked.host, ask.run);
+    if (picked) void startAgent(picked.host, ask.run, ask.pr);
   }, { isActive: agentAsk !== void 0 && !help });
   use_input_default((input, key) => {
     commands2.handle(commands2.mode === "HAND-OFF" && input === "h" ? "H" : input, key);
@@ -47453,7 +47456,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
           step: screen.step,
           positions: screen.positions,
           readDone: new Set(readDone[opened.target] ?? []),
-          send: /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(SendStep, { planned, summary: summaryOf2(opened, findings), width: columnOf(width).width - 4, rows: sendListRows, active: screen.step === "Send" && !prompting && !busy && !flow, onStart: startSend, onRemove: (item) => {
+          send: /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(SendStep, { planned, summary: summaryOf2(opened, findings), width: columnOf(width).width - 4, rows: sendListRows, active: screen.step === "Send" && !prompting && !busy && !flow && !agentAsk, onStart: startSend, onRemove: (item) => {
             queue.remove(opened.target, item.entry.kind, item.entry.key);
             setQueued((n) => n + 1);
           }, onReview: toggleReview, reviewQueued: entries.some((entry) => entry.kind === "whole") }),
@@ -47524,7 +47527,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   })();
   const review = screen.name === "walk" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : agentAsk ? [] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "a agent prompt", "s settings", "u usage", "? keys", "q quit"];
+  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : agentAsk ? ["c/x choose", "other key cancels"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "a agent prompt", "s settings", "u usage", "? keys", "q quit"];
   const tooling = !creating && !prompting && !commands2.asking && !flow && !settingsTyping && !picker && !agentAsk;
   const waiting = reviewQueue.length;
   const chips = review && !help && !picker && !flow ? [
@@ -47533,9 +47536,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
   return /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands2.prompt ? { prompt: commands2.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime32.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Text, { bold: true, children: `Open run ${agentAsk.run} in: ` }),
+    /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Text, { bold: true, children: "Open in: " }),
     AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(" \xB7 "),
-    /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Text, { color: MUTED, children: " \xB7 any other key cancels" })
+    /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Text, { color: MUTED, children: " \xB7 other key cancels" })
   ] }) } : {}, children: body }) });
 }
 function safeProgress(source, id) {

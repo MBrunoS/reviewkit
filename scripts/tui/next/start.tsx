@@ -143,7 +143,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   const choose = (chosen: TargetChoice) => {
     setTarget(chosen)
     // Only a PR can be reviewed in part, so only a PR can be asked for in full.
-    if (fullProblem(chosen)) setFull(false)
+    setFull(false)
     setPurpose((now) => purposeFor(now, runsApp, chosen))
     if (levelProblem(level, chosen, purpose)) setLevel('auto')
     setPhase('how')
@@ -165,6 +165,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   const toggleFull = () => {
     const why = target && fullProblem(target)
     if (!target || why) return onNote(`Full review: ${why ?? 'pick a target first'}.`)
+    if (!full && preview?.data && !preview.data.incremental && !preview.data.unchanged) return onNote('Full review: this PR has no earlier review, so it is reviewed whole already.')
     setFull((on) => !on)
   }
   const cycleLevel = () => {

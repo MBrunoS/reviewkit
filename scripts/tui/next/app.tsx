@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput, useWindowSize, type Key } from 'ink'
 import { copiedMessage, copyText, type Copied } from '../clipboard'
 import { checkoutFile, openInEditor } from '../editor'
+import { existsSync } from 'node:fs'
 import { launchAgent } from '../../review/agent-guide'
 import { onPath } from '../../review/proc'
 import { withoutSession } from '../../review/process-group'
@@ -125,7 +126,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [busy, setBusy] = useState(false)
   const [prompting, setPrompting] = useState(false)
   /** `A` with two agents installed asks which: the run it opens, and the choices. */
-  const [agentAsk, setAgentAsk] = useState<{ run: string; hosts: Host[] }>()
+  const [agentAsk, setAgentAsk] = useState<{ run: string; pr: number; hosts: Host[] }>()
   const [creating, setCreating] = useState(false)
   const [watch, setWatch] = useState<{ progress?: RunProgress; error?: string }>({})
   const [now, setNow] = useState(() => Date.now())
@@ -189,10 +190,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (!run || !source.agentPrompt) return say(source.agentPrompt ? 'No finished run to hand to your agent yet.' : 'There is no installation to point an agent at.', 'warn')
     const installed = (agents?.hosts ?? (() => AGENT_KEYS.map((one) => one.host).filter((host) => onPath(host))))()
     if (!installed.length) return say('Neither claude nor codex is on PATH: a copies the prompt to paste.', 'warn')
-    if (installed.length === 1) return void startAgent(installed[0]!, run.id)
-    setAgentAsk({ run: run.id, hosts: installed })
+    if (installed.length === 1) return void startAgent(installed[0]!, run.id, run.pr)
+    setAgentAsk({ run: run.id, pr: run.pr, hosts: installed })
   }
-  const startAgent = async (host: Host, run: string) => {
+  const startAgent = async (host: Host, run: string, pr: number) => {
     let prompt: string
     try { prompt = source.agentPrompt!(run) } catch (error) { return say(`refused: ${(error as Error).message}`, 'bad') }
     // The agent is yours, in your own session: not this TUI's child, so nothing it records reads as the TUI's.
@@ -200,13 +201,15 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     delete env.REVIEWKIT_ORIGIN
     let cwd = source.root
     try { cwd = source.checkoutOf?.(run) ?? source.root } catch { cwd = source.root }
+    // A worktree that is gone would read as the agent failing to start.
+    if (!existsSync(cwd) && existsSync(source.root)) cwd = source.root
     let problem: string | undefined
     try {
       await suspendTerminal(() => { mouse?.pause(); try { problem = agents ? agents.launch(host, prompt, cwd) : launchAgent(host, prompt, cwd, env) } finally { mouse?.resume() } })
     } catch (error) { problem = (error as Error).message }
     say(problem ?? `Back from ${AGENT_KEYS.find((one) => one.host === host)?.name ?? host}.`, problem ? 'bad' : undefined)
     setListings((n) => n + 1)
-    if (opened) reload(opened.pr)
+    reload(pr)
   }
   const handToAgent = (target: OpenedTarget | undefined) => {
     // A run delivered but not yet finished counts too: its report is on disk, as `--with-report` hands it over.
@@ -551,7 +554,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     setAgentAsk(undefined)
     if (key.ctrl || key.meta) return
     const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1))
-    if (picked) void startAgent(picked.host, ask.run)
+    if (picked) void startAgent(picked.host, ask.run, ask.pr)
   }, { isActive: agentAsk !== undefined && !help })
   useInput((input, key) => { commands.handle(commands.mode === 'HAND-OFF' && input === 'h' ? 'H' : input, key) }, { isActive: commands.asking && !help })
   useInput((input, key) => {
@@ -687,7 +690,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           step={screen.step}
           positions={screen.positions}
           readDone={new Set(readDone[opened.target] ?? [])}
-          send={<SendStep planned={planned} summary={summaryOf(opened, findings)} width={columnOf(width).width - 4} rows={sendListRows} active={screen.step === 'Send' && !prompting && !busy && !flow} onStart={startSend} onRemove={(item) => { queue.remove(opened.target, item.entry.kind, item.entry.key); setQueued((n) => n + 1) }} onReview={toggleReview} reviewQueued={entries.some((entry) => entry.kind === 'whole')} />}
+          send={<SendStep planned={planned} summary={summaryOf(opened, findings)} width={columnOf(width).width - 4} rows={sendListRows} active={screen.step === 'Send' && !prompting && !busy && !flow && !agentAsk} onStart={startSend} onRemove={(item) => { queue.remove(opened.target, item.entry.kind, item.entry.key); setQueued((n) => n + 1) }} onReview={toggleReview} reviewQueued={entries.some((entry) => entry.kind === 'whole')} />}
           sendRows={3 + (planned.length ? 1 + Math.min(planned.length, sendListRows) : 0)}
           visited={new Set(screen.visited)}
           {...(status ? { status: `Running: ${status}` } : {})}
@@ -743,7 +746,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     : screen.name === 'runs' ? (settingsTyping ? ['⏎ keep it', 'esc clear'] : ['↑↓ choose', '⏎ stages', '/ filter', 'esc back', '? keys', 'q quit'])
     : screen.name === 'run' ? ['⏎ open the report', 'x cancel', 'r run it', 'f finish', 'h prepare to test', 'esc inbox', '? keys']
     : review && flow ? (flow.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop'] : ['esc stop'])
-    : agentAsk ? []
+    : agentAsk ? ['c/x choose', 'other key cancels']
     : review && prompting ? ['⏎ save', 'esc cancel']
     : review ? (picker ? ['↑↓ choose', '⏎ open', 'esc close']
       : screen.name === 'walk' && screen.step === 'Findings' ? ['←→ prev / next', 'd dismiss', 'f issue', 'p post', 'u undo', '/ all findings', 'tab step', 'esc inbox', '? keys']
@@ -763,7 +766,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   ] : []
   return (
     <MouseContext value={mouse}>
-    <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{`Open run ${agentAsk.run} in: `}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · any other key cancels'}</Text></Text> } : {})}>
+    <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
       {body}
     </Frame>
     </MouseContext>
