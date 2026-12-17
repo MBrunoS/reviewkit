@@ -24,9 +24,11 @@ function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }, { id: '
   Object.defineProperty(Object.getPrototypeOf(app.stdout), 'columns', { get: () => size.columns, configurable: true })
   app.rerender(tree)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+  let opened = !initial
   const press = async (...keys: string[]) => {
-    // A review named at the start opens in an effect: under load the first key can come before it, so wait for the stepper.
-    for (let tries = 0; initial && !frame().includes('Understand') && tries < 300; tries++) await new Promise((resolve) => setTimeout(resolve, 10))
+    // A review named at the start opens in an effect: under load the first key can come before it, so wait (once) for the stepper.
+    for (let tries = 0; !opened && !frame().includes('Understand') && tries < 300; tries++) await new Promise((resolve) => setTimeout(resolve, 10))
+    opened = true
     for (const key of keys) { app.stdin.write(key); await settle() }
     return frame()
   }
