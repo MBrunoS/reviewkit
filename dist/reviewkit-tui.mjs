@@ -44709,7 +44709,7 @@ function stageLine(progress) {
 }
 function cardOf(summary, opened, running2, progress) {
   const review = opened?.latest?.review;
-  const qa = review ? !opened.codeReview || review.purpose === "testing" : summary.runs[0]?.label === "QA";
+  const qa = review ? !opened.codeReview || layoutOf(review) === "cases" : summary.runs[0]?.label === "QA";
   const verdict = review ? verdictOf2(review) : void 0;
   const base = {
     pr: summary.pr,
@@ -44960,7 +44960,7 @@ function validEntry(entry) {
   if (!text2(e.key) || !text2(e.run, RUN_ID2) || typeof e.title !== "string" || typeof e.at !== "string") return false;
   if (e.kind === "issue") return text2(e.draft, DRAFT_NAME);
   if (e.kind === "post") return text2(e.findingId);
-  return e.kind === "review" && e.key === "review";
+  return e.kind === "whole" && e.key === "whole";
 }
 var own = (object, key) => object && typeof object === "object" && Object.hasOwn(object, key) ? object[key] : void 0;
 function fileQueue(root, env3 = process.env) {
@@ -45867,13 +45867,13 @@ var import_react52 = __toESM(require_react(), 1);
 init_actions();
 var import_jsx_runtime26 = __toESM(require_jsx_runtime(), 1);
 var DRAFT2 = /issues\/([A-Za-z0-9_][\w.-]*\.md)/;
-var KIND_TEXT = { post: "PR comment", issue: "issue", review: "the whole review" };
+var KIND_TEXT = { post: "PR comment", issue: "issue", whole: "the whole review" };
 function planOf(target, entries) {
   return entries.map((entry) => {
-    const live2 = entry.kind === "review" ? void 0 : target.findings.find((one) => keyOf2(one) === entry.key);
+    const live2 = entry.kind === "whole" ? void 0 : target.findings.find((one) => keyOf2(one) === entry.key);
     const title4 = live2 ? mergedTitle(live2) : safeText(entry.title).slice(0, 80);
-    const label = entry.kind === "review" ? `${KIND_TEXT.review} \xB7 ${target.subject} \xB7 run ${runSeq(target.latest?.run.id ?? entry.run)}` : `${KIND_TEXT[entry.kind]} \xB7 ${title4}`;
-    if (entry.kind === "review") {
+    const label = entry.kind === "whole" ? `${KIND_TEXT.whole} \xB7 ${target.subject} \xB7 run ${runSeq(target.latest?.run.id ?? entry.run)}` : `${KIND_TEXT[entry.kind]} \xB7 ${title4}`;
+    if (entry.kind === "whole") {
       if (target.pr <= 0) return { entry, label, why: `${target.subject} isn't a PR: there is nothing to post on` };
       return target.latest ? { entry, label, request: { kind: "post", run: target.latest.run.id, findingIds: [] } } : { entry, label, why: "no finished run to post" };
     }
@@ -46085,12 +46085,12 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     setPicker(false);
     const checks2 = target.latest?.review?.manualChecks ?? [];
     const firstCheck = Math.max(0, checks2.findIndex((check2) => !check2.result || check2.result.status === "pending"));
-    setScreen({ name: "review", pr, step: name, positions: { Findings: first, Read: 0, Test: firstCheck }, visited: [] });
+    setScreen({ name: "walk", pr, step: name, positions: { Findings: first, Read: 0, Test: firstCheck }, visited: [] });
     return true;
   };
   const reload = (pr) => {
     const now3 = screenRef.current;
-    if (now3.name !== "review" || now3.pr === pr) {
+    if (now3.name !== "walk" || now3.pr === pr) {
       try {
         setOpened(source.openTarget(pr));
       } catch {
@@ -46120,7 +46120,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     return () => clearInterval(timer2);
   }, [source, watching, pollMs]);
   const shown3 = watch.progress && watch.progress.run.id === watching ? watch.progress : void 0;
-  const commandRun = screen.name === "run" ? shown3?.run : screen.name === "review" && screen.step === "Test" && opened?.pr === screen.pr ? opened.latest?.run : void 0;
+  const commandRun = screen.name === "run" ? shown3?.run : screen.name === "walk" && screen.step === "Test" && opened?.pr === screen.pr ? opened.latest?.run : void 0;
   const commands2 = useRunCommands({
     source,
     run: commandRun,
@@ -46133,7 +46133,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     onChanged: () => {
       const now3 = screenRef.current;
       if (now3.name === "run") setWatch(readRun(now3.id));
-      if (now3.name === "review") reload(now3.pr);
+      if (now3.name === "walk") reload(now3.pr);
       else setListings((n) => n + 1);
     }
   });
@@ -46230,7 +46230,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         const list2 = opened.latest?.review?.manualChecks ?? [];
         const from = list2.findIndex((one) => one.id === check2.id);
         const later = list2.findIndex((one, i) => i > from && (!one.result || one.result.status === "pending"));
-        if (later >= 0) setScreen((now3) => now3.name === "review" && now3.pr === pr ? { ...now3, positions: { ...now3.positions, Test: later } } : now3);
+        if (later >= 0) setScreen((now3) => now3.name === "walk" && now3.pr === pr ? { ...now3, positions: { ...now3.positions, Test: later } } : now3);
       }).catch((error) => say(`refused: ${error.message}`, "bad")).finally(() => setBusy(false));
     },
     handoff: () => {
@@ -46264,7 +46264,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       seen.current = now3;
       if (last !== void 0 && last !== now3) {
         setListings((n) => n + 1);
-        if (screen.name === "review") {
+        if (screen.name === "walk") {
           try {
             setOpened(source.openTarget(screen.pr));
           } catch {
@@ -46275,12 +46275,12 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     check2();
     const id = setInterval(check2, pollMs ?? POLL_MS);
     return () => clearInterval(id);
-  }, [source, pollMs, screen.name === "review" ? screen.pr : void 0]);
+  }, [source, pollMs, screen.name === "walk" ? screen.pr : void 0]);
   const findings = (0, import_react53.useMemo)(() => opened ? walkOrder(opened) : [], [opened]);
   const entries = (0, import_react53.useMemo)(() => opened ? queue.list(opened.target) : [], [queue, opened, queued]);
   const reviewQueue = (0, import_react53.useMemo)(() => {
     const live2 = new Set((opened?.findings ?? []).map(keyOf2));
-    return entries.filter((entry) => entry.kind === "review" || live2.has(entry.key));
+    return entries.filter((entry) => entry.kind === "whole" || live2.has(entry.key));
   }, [opened, entries]);
   const sendListRows = Math.max(1, height - 12);
   const planned = (0, import_react53.useMemo)(() => opened ? planOf(opened, entries) : [], [opened, entries]);
@@ -46303,14 +46303,14 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   };
   const toggleReview = () => {
     if (!opened) return;
-    if (entries.some((entry) => entry.kind === "review")) {
-      queue.remove(opened.target, "review", "review");
+    if (entries.some((entry) => entry.kind === "whole")) {
+      queue.remove(opened.target, "whole", "whole");
       setQueued((n) => n + 1);
       return say("The whole review is out of the queue.");
     }
     if (!opened.latest) return say("No finished run to post yet.", "warn");
     if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to post on.`, "warn");
-    const kept2 = queue.add(opened.target, { kind: "review", key: "review", run: opened.latest.run.id, title: "the whole review", at: (/* @__PURE__ */ new Date()).toISOString() });
+    const kept2 = queue.add(opened.target, { kind: "whole", key: "whole", run: opened.latest.run.id, title: "the whole review", at: (/* @__PURE__ */ new Date()).toISOString() });
     setQueued((n) => n + 1);
     say("The whole review is queued as a PR comment.", kept2 ? "good" : "warn");
   };
@@ -46432,7 +46432,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         ] }, i))
       ] });
     }
-    if (commands2.panel && (screen.name === "run" || screen.name === "review" && opened?.pr === screen.pr)) return commands2.panel(width, height - 2);
+    if (commands2.panel && (screen.name === "run" || screen.name === "walk" && opened?.pr === screen.pr)) return commands2.panel(width, height - 2);
     if (creating && starter) {
       return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(
         NewReview,
@@ -46452,7 +46452,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       );
     }
     if (screen.name === "run") return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(RunBody, { ...shown3 ? { progress: shown3 } : {}, ...watch.error && !shown3 ? { error: watch.error } : {}, now: now2, width, height: height - 2 });
-    if (screen.name === "review" && opened?.pr === screen.pr) {
+    if (screen.name === "walk" && opened?.pr === screen.pr) {
       if (picker) {
         return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(
           Picker,
@@ -46498,7 +46498,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
           send: /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(SendStep, { planned, summary: summaryOf2(opened, findings), width: columnOf(width).width - 4, rows: sendListRows, active: screen.step === "Send" && !prompting && !busy && !flow, onStart: startSend, onRemove: (item) => {
             queue.remove(opened.target, item.entry.kind, item.entry.key);
             setQueued((n) => n + 1);
-          }, onReview: toggleReview, reviewQueued: entries.some((entry) => entry.kind === "review") }),
+          }, onReview: toggleReview, reviewQueued: entries.some((entry) => entry.kind === "whole") }),
           sendRows: 3 + (planned.length ? 1 + Math.min(planned.length, sendListRows) : 0),
           visited: new Set(screen.visited),
           ...status ? { status: `Running: ${status}` } : {},
@@ -46545,9 +46545,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       }
     );
   })();
-  const review = screen.name === "review" && opened?.pr === screen.pr ? opened : void 0;
+  const review = screen.name === "walk" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : creating ? [] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "review" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "review" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "review" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "review" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "tab step", "esc inbox"] : screen.name === "review" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "? keys", "q quit"];
+  const hints = help ? ["esc close"] : creating ? [] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "? keys", "q quit"];
   const waiting = reviewQueue.length;
   const chips = review && !help && !picker && !flow ? [
     ...findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [],

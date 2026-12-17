@@ -37,7 +37,7 @@ export const MIN_SIZE: Size = { columns: 40, rows: 10 }
 
 type Screen =
   | { name: 'inbox' }
-  | { name: 'review'; pr: number; step: StepName; positions: Positions; visited: StepName[] }
+  | { name: 'walk'; pr: number; step: StepName; positions: Positions; visited: StepName[] }
   | { name: 'run'; pr: number; id: string }
 
 /** A run still going, as the inbox reads it (not finished, not stopped). */
@@ -136,7 +136,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     // Test opens on the first check still waiting for a result.
     const checks = target.latest?.review?.manualChecks ?? []
     const firstCheck = Math.max(0, checks.findIndex((check) => !check.result || check.result.status === 'pending'))
-    setScreen({ name: 'review', pr, step: name, positions: { Findings: first, Read: 0, Test: firstCheck }, visited: [] })
+    setScreen({ name: 'walk', pr, step: name, positions: { Findings: first, Read: 0, Test: firstCheck }, visited: [] })
     return true
   }
 
@@ -144,7 +144,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const reload = (pr: number) => {
     // A command that finishes later (a hand-off, a decision) may find another review open: that one is left alone.
     const now = screenRef.current
-    if (now.name !== 'review' || now.pr === pr) { try { setOpened(source.openTarget(pr)) } catch { /* keep what is shown */ } }
+    if (now.name !== 'walk' || now.pr === pr) { try { setOpened(source.openTarget(pr)) } catch { /* keep what is shown */ } }
     setListings((n) => n + 1)
   }
 
@@ -172,7 +172,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const shown = watch.progress && watch.progress.run.id === watching ? watch.progress : undefined
   // Run commands (x, r, f, h): on the run being watched, or, on the Test step, the review's own run for h.
   const commandRun = screen.name === 'run' ? shown?.run
-    : screen.name === 'review' && screen.step === 'Test' && opened?.pr === screen.pr ? opened.latest?.run : undefined
+    : screen.name === 'walk' && screen.step === 'Test' && opened?.pr === screen.pr ? opened.latest?.run : undefined
   const commands = useRunCommands({
     source, run: commandRun, copy: copy ?? copyText, stamp: shown ?? opened,
     setToast: (next) => { if (next) say(next.text, next.tone) },
@@ -180,7 +180,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     onChanged: () => {
       const now = screenRef.current
       if (now.name === 'run') setWatch(readRun(now.id))
-      if (now.name === 'review') reload(now.pr)
+      if (now.name === 'walk') reload(now.pr)
       else setListings((n) => n + 1)
     },
   })
@@ -283,7 +283,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           const list = opened.latest?.review?.manualChecks ?? []
           const from = list.findIndex((one) => one.id === check.id)
           const later = list.findIndex((one, i) => i > from && (!one.result || one.result.status === 'pending'))
-          if (later >= 0) setScreen((now) => (now.name === 'review' && now.pr === pr ? { ...now, positions: { ...now.positions, Test: later } } : now))
+          if (later >= 0) setScreen((now) => (now.name === 'walk' && now.pr === pr ? { ...now, positions: { ...now.positions, Test: later } } : now))
         })
         .catch((error: unknown) => say(`refused: ${(error as Error).message}`, 'bad'))
         .finally(() => setBusy(false))
@@ -317,7 +317,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       seen.current = now
       if (last !== undefined && last !== now) {
         setListings((n) => n + 1)
-        if (screen.name === 'review') {
+        if (screen.name === 'walk') {
           try { setOpened(source.openTarget(screen.pr)) } catch { /* keep what is shown */ }
         }
       }
@@ -325,14 +325,14 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     check()
     const id = setInterval(check, pollMs ?? POLL_MS)
     return () => clearInterval(id)
-  }, [source, pollMs, screen.name === 'review' ? screen.pr : undefined])
+  }, [source, pollMs, screen.name === 'walk' ? screen.pr : undefined])
 
   const findings = useMemo(() => (opened ? walkOrder(opened) : []), [opened])
   const entries = useMemo(() => (opened ? queue.list(opened.target) : []), [queue, opened, queued])
   // The cards show only entries of findings a run still raises; the Send step lists them all and says why one can't go.
   const reviewQueue = useMemo(() => {
     const live = new Set((opened?.findings ?? []).map(keyOf))
-    return entries.filter((entry) => entry.kind === 'review' || live.has(entry.key))
+    return entries.filter((entry) => entry.kind === 'whole' || live.has(entry.key))
   }, [opened, entries])
   /** How many queued items the Send step has room to list: what is left under the stepper, the card's border and its own lines. */
   const sendListRows = Math.max(1, height - 12)
@@ -351,14 +351,14 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
 
   const toggleReview = () => {
     if (!opened) return
-    if (entries.some((entry) => entry.kind === 'review')) {
-      queue.remove(opened.target, 'review', 'review')
+    if (entries.some((entry) => entry.kind === 'whole')) {
+      queue.remove(opened.target, 'whole', 'whole')
       setQueued((n) => n + 1)
       return say('The whole review is out of the queue.')
     }
     if (!opened.latest) return say('No finished run to post yet.', 'warn')
     if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to post on.`, 'warn')
-    const kept = queue.add(opened.target, { kind: 'review', key: 'review', run: opened.latest.run.id, title: 'the whole review', at: new Date().toISOString() })
+    const kept = queue.add(opened.target, { kind: 'whole', key: 'whole', run: opened.latest.run.id, title: 'the whole review', at: new Date().toISOString() })
     setQueued((n) => n + 1)
     say('The whole review is queued as a PR comment.', kept ? 'good' : 'warn')
   }
@@ -471,7 +471,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         </Box>
       )
     }
-    if (commands.panel && (screen.name === 'run' || (screen.name === 'review' && opened?.pr === screen.pr))) return commands.panel(width, height - 2)
+    if (commands.panel && (screen.name === 'run' || (screen.name === 'walk' && opened?.pr === screen.pr))) return commands.panel(width, height - 2)
     if (creating && starter) {
       return (
         <NewReview
@@ -490,7 +490,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       )
     }
     if (screen.name === 'run') return <RunBody {...(shown ? { progress: shown } : {})} {...(watch.error && !shown ? { error: watch.error } : {})} now={now} width={width} height={height - 2} />
-    if (screen.name === 'review' && opened?.pr === screen.pr) {
+    if (screen.name === 'walk' && opened?.pr === screen.pr) {
       if (picker) {
         return (
           <Picker
@@ -531,7 +531,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           step={screen.step}
           positions={screen.positions}
           readDone={new Set(readDone[opened.target] ?? [])}
-          send={<SendStep planned={planned} summary={summaryOf(opened, findings)} width={columnOf(width).width - 4} rows={sendListRows} active={screen.step === 'Send' && !prompting && !busy && !flow} onStart={startSend} onRemove={(item) => { queue.remove(opened.target, item.entry.kind, item.entry.key); setQueued((n) => n + 1) }} onReview={toggleReview} reviewQueued={entries.some((entry) => entry.kind === 'review')} />}
+          send={<SendStep planned={planned} summary={summaryOf(opened, findings)} width={columnOf(width).width - 4} rows={sendListRows} active={screen.step === 'Send' && !prompting && !busy && !flow} onStart={startSend} onRemove={(item) => { queue.remove(opened.target, item.entry.kind, item.entry.key); setQueued((n) => n + 1) }} onReview={toggleReview} reviewQueued={entries.some((entry) => entry.kind === 'whole')} />}
           sendRows={3 + (planned.length ? 1 + Math.min(planned.length, sendListRows) : 0)}
           visited={new Set(screen.visited)}
           {...(status ? { status: `Running: ${status}` } : {})}
@@ -572,7 +572,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     )
   })()
 
-  const review = screen.name === 'review' && opened?.pr === screen.pr ? opened : undefined
+  const review = screen.name === 'walk' && opened?.pr === screen.pr ? opened : undefined
   const reviewTitle = review?.latest?.review?.title
   const hints = help ? ['esc close']
     : creating ? []
@@ -580,11 +580,11 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     : review && flow ? (flow.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop'] : ['esc stop'])
     : review && prompting ? ['⏎ save', 'esc cancel']
     : review ? (picker ? ['↑↓ choose', '⏎ open', 'esc close']
-      : screen.name === 'review' && screen.step === 'Findings' ? ['←→ prev / next', 'd dismiss', 'f issue', 'p post', 'u undo', '/ all findings', 'tab step', 'esc inbox', '? keys']
-        : screen.name === 'review' && screen.step === 'Read' ? ['←→ prev / next', 'space mark read', 'e open', 'w wrap up', 'tab step', 'esc inbox', '? keys']
-        : screen.name === 'review' && screen.step === 'Test' ? ['←→ prev / next', 'y pass', 'x fail', 's skip', 'h prepare to test', 'w wrap up', 'tab step', 'esc inbox']
-        : screen.name === 'review' && screen.step === 'Send' ? ['↑↓ choose', '⏎ review and send', 'x remove', 'r whole review', 'tab step', 'esc inbox']
-        : screen.name === 'review' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'tab step', 'esc inbox', '? keys', 'q quit']
+      : screen.name === 'walk' && screen.step === 'Findings' ? ['←→ prev / next', 'd dismiss', 'f issue', 'p post', 'u undo', '/ all findings', 'tab step', 'esc inbox', '? keys']
+        : screen.name === 'walk' && screen.step === 'Read' ? ['←→ prev / next', 'space mark read', 'e open', 'w wrap up', 'tab step', 'esc inbox', '? keys']
+        : screen.name === 'walk' && screen.step === 'Test' ? ['←→ prev / next', 'y pass', 'x fail', 's skip', 'h prepare to test', 'w wrap up', 'tab step', 'esc inbox']
+        : screen.name === 'walk' && screen.step === 'Send' ? ['↑↓ choose', '⏎ review and send', 'x remove', 'r whole review', 'tab step', 'esc inbox']
+        : screen.name === 'walk' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'tab step', 'esc inbox', '? keys', 'q quit']
           : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
       : ['↑↓ choose', '⏎ open', 'n new review', '/ browse findings', '? keys', 'q quit']
   const waiting = reviewQueue.length
