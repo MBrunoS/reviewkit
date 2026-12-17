@@ -45652,13 +45652,20 @@ function Settings2({ setup, width, height, active, tab: firstTab, onBack, onNote
 var import_react52 = __toESM(require_react(), 1);
 var import_jsx_runtime25 = __toESM(require_jsx_runtime(), 1);
 var STATE_TONE = { finished: TONE.good, running: C.accent, "waiting for you": TONE.warn, interrupted: TONE.warn, cancelled: MUTED, expired: MUTED };
-function Runs({ target, width, height, active, onOpen, onBack, onHelp }) {
+function Runs({ target, width, height, active, view, onView, onTyping, onOpen, onBack, onHelp, onQuit }) {
   const all = [...target.runs].reverse();
-  const [filter, setFilter] = (0, import_react52.useState)();
+  const [filter, setFilter] = (0, import_react52.useState)(view?.filter);
   const [typing, setTyping] = (0, import_react52.useState)(false);
-  const [cursor, setCursor] = (0, import_react52.useState)(0);
+  (0, import_react52.useEffect)(() => {
+    onTyping(typing);
+  }, [typing]);
+  (0, import_react52.useEffect)(() => () => onTyping(false), []);
+  const [cursor, setCursor] = (0, import_react52.useState)(view?.cursor ?? 0);
   const runs = filter ? all.filter((run3) => matches(filter, run3.id, run3.level, run3.label ?? "", run3.head, runState(run3))) : all;
   const at3 = Math.min(cursor, Math.max(0, runs.length - 1));
+  (0, import_react52.useEffect)(() => {
+    onView({ cursor: at3, ...filter ? { filter } : {} });
+  }, [at3, filter]);
   const column = columnOf(width);
   const inner = column.width;
   const room = Math.max(1, height - 2);
@@ -45684,6 +45691,7 @@ function Runs({ target, width, height, active, onOpen, onBack, onHelp }) {
     }
     if (key.escape) return filter ? setFilter(void 0) : onBack();
     if (input === "?") return onHelp();
+    if (input === "q") return onQuit();
     if (input === "/") {
       setTyping(true);
       return setFilter("");
@@ -45700,7 +45708,7 @@ function Runs({ target, width, height, active, onOpen, onBack, onHelp }) {
         "Runs",
         /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(Text, { color: MUTED, children: `  \u203A  ${safeText(target.subject)}` })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(Text, { color: MUTED, children: typing ? `filter: ${filter ?? ""}\u258F` : filter ? `filter: ${filter}  \xB7  ${runs.length} run${runs.length === 1 ? "" : "s"}` : `${runs.length} run${runs.length === 1 ? "" : "s"}` })
+      /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: typing ? `filter: ${filter ?? ""}\u258F` : filter ? `filter: ${filter}  \xB7  ${runs.length} run${runs.length === 1 ? "" : "s"}` : `${runs.length} run${runs.length === 1 ? "" : "s"}` })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(Text, { children: " " }),
     runs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(Text, { color: MUTED, children: filter ? "No run matches." : "No runs." }) : null,
@@ -45813,7 +45821,7 @@ function Usage2({ source, width, height, active, onBack, onNote, onClearNote, on
       key: `r:${i}`,
       bg: filled && !PLAIN ? C.selectedBg : void 0,
       fg: filled ? C.selectedFg : void 0,
-      node: /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)(Text, { children: [
+      node: /* @__PURE__ */ (0, import_jsx_runtime26.jsxs)(Text, { wrap: "truncate-end", children: [
         /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(Text, { color: here && !filled ? C.accent : void 0, bold: here, children: here ? `${GLYPH.cursor} ` : "  " }),
         /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(Text, { bold: here || !entry.depth, color: filled ? void 0 : entry.color, children: truncate(label, labelWidth - 1).padEnd(labelWidth) }),
         /* @__PURE__ */ (0, import_jsx_runtime26.jsx)(Text, { bold: !entry.depth, children: entry.value.padStart(valueWidth) }),
@@ -46762,7 +46770,7 @@ var going = (run3) => run3.state !== "finished" && run3.state !== "abandoned";
 var HELP2 = [
   ["Inbox", "\u2191/\u2193 choose \xB7 enter next step \xB7 / findings \xB7 a agent prompt"],
   ["", "n new review \xB7 s settings \xB7 u usage \xB7 , the \u2699 menu \xB7 q quit"],
-  ["Review", "tab or 1\u20135 step \xB7 / find a finding \xB7 w wrap up \xB7 o runs \xB7 esc"],
+  ["Review", "tab or 1\u20135 step \xB7 / find a finding \xB7 w wrap up \xB7 o its runs \xB7 esc inbox"],
   ["Findings", "\u2190/\u2192 prev/next \xB7 d dismiss \xB7 f issue \xB7 p comment \xB7 u undo"],
   ["", "c copy \xB7 e editor \xB7 b keep the list open \xB7 \u2191/\u2193 scroll"],
   ["Read", "\u2190/\u2192 prev/next file \xB7 space marks it read \xB7 e editor"],
@@ -46775,7 +46783,7 @@ var HELP2 = [
   ["Settings", "space changes \xB7 ctrl-s saves \xB7 tab next tab \xB7 r doctor \xB7 esc"],
   ["Mouse", "click a button, step, hint, card or row \xB7 wheel scrolls"],
   ["", "Shift+drag selects text \xB7 REVIEWKIT_MOUSE=0 turns it off"],
-  ["Usage", "u in the inbox: \u2190/\u2192 or 1\u20137 tabs \xB7 \u2191/\u2193 rows \xB7 c copy row \xB7 t copy tab"],
+  ["Usage", "u in the inbox: \u2190/\u2192, [ ], tab or 1\u20137 tabs \xB7 \u2191/\u2193 rows \xB7 c row \xB7 t tab"],
   ["", "REVIEWKIT_TUI=classic: the previous TUI (its history)"]
 ];
 function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup }) {
@@ -46900,6 +46908,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     }
   };
   const sawGoing = (0, import_react57.useRef)(false);
+  const runsView = (0, import_react57.useRef)(void 0);
   (0, import_react57.useEffect)(() => {
     if (!watching) return;
     sawGoing.current = false;
@@ -46939,6 +46948,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     }
     if (progress.state !== "finished") return;
     const watched = sawGoing.current;
+    if (!watched && screen.name === "run" && screen.back === "runs") return;
     if (!open(progress.run.pr)) return;
     if (watched) {
       (notifyWith ?? notify)(finishedText(progress.run.subject));
@@ -47033,7 +47043,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     },
     agent: () => handToAgent(opened),
     runs: () => {
-      if (opened) setScreen({ name: "runs", pr: opened.pr });
+      if (!opened) return;
+      runsView.current = void 0;
+      setScreen((now3) => ({ name: "runs", pr: opened.pr, ...now3.name === "walk" && now3.pr === opened.pr ? { from: now3 } : {} }));
     },
     handoff: () => {
       if (!commandRun) return say("There is no finished run here to prepare an app for.", "warn");
@@ -47232,7 +47244,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (input === "q") return exit();
     if (input === "?") return setHelp(true);
     if (key.escape) {
-      if (screen.back === "runs") return setScreen({ name: "runs", pr: screen.pr });
+      if (screen.back === "runs") return setScreen({ name: "runs", pr: screen.pr, ...screen.from ? { from: screen.from } : {} });
       setListings((n) => n + 1);
       return setScreen({ name: "inbox" });
     }
@@ -47316,7 +47328,16 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         }
       }
       if (!target) return /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Text, { color: "red", children: "That review can't be read." });
-      return /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Runs, { target, width, height: height - 2, active: !help, onBack: () => open(screen.pr), onHelp: () => setHelp(true), onOpen: (run3) => setScreen({ name: "run", pr: screen.pr, id: run3.id, back: "runs" }) });
+      return /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(Runs, { target, width, height: height - 2, active: !help, view: runsView.current, onView: (view) => {
+        runsView.current = view;
+      }, onTyping: setSettingsTyping, onQuit: exit, onBack: () => {
+        setSettingsTyping(false);
+        if (screen.from) setScreen(screen.from);
+        else open(screen.pr);
+      }, onHelp: () => setHelp(true), onOpen: (run3) => {
+        setSettingsTyping(false);
+        setScreen({ name: "run", pr: screen.pr, id: run3.id, back: "runs", ...screen.from ? { from: screen.from } : {} });
+      } });
     }
     if (screen.name === "run") return /* @__PURE__ */ (0, import_jsx_runtime32.jsx)(RunBody, { ...shown3 ? { progress: shown3 } : {}, ...watch.error && !shown3 ? { error: watch.error } : {}, now: now2, width, height: height - 2 });
     if (screen.name === "walk" && opened?.pr === screen.pr) {
@@ -47425,7 +47446,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   })();
   const review = screen.name === "walk" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "runs" ? ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back to the review", "? keys"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "a agent prompt", "s settings", "u usage", "? keys", "q quit"];
+  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "a agent prompt", "s settings", "u usage", "? keys", "q quit"];
   const tooling = !creating && !prompting && !commands2.asking && !flow && !settingsTyping && !picker;
   const waiting = reviewQueue.length;
   const chips = review && !help && !picker && !flow ? [

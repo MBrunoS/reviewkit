@@ -69,8 +69,8 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   source.active = () => (noActive || state.run.state === 'finished' ? [] : [state.run])
   source.progress = (id) => {
     if (id === state.run.id) return { ...state.progress, run: state.run }
-    const other = runs.find((r) => r.id === id)
-    if (other) return { ...state.progress, run: fixture.source.targets().flatMap((t) => t.runs).find((r) => r.id === id) ?? state.run }
+    const other = fixture.source.targets().flatMap((t) => t.runs).find((r) => r.id === id)
+    if (other) return progressOf(other, other.state === 'finished' ? STAGES.length : 1)
     throw new Error(`no run ${id}`)
   }
   source.drive = async (id, options) => { calls.drive.push({ id, options }); return 'running' }
@@ -662,31 +662,43 @@ describe('the new TUI: the update notice', () => {
 })
 
 describe('the new TUI: a review\'s runs (o)', () => {
-  it('lists the runs newest first, opens one\'s stages, and esc goes back through the list to the review', async () => {
-    const { app, frame, press } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], initial: 7, noActive: true })
+  const RUNS = [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), finishedAt: '2026-11-21T09:00:00.000Z' }]
+
+  it('lists the runs newest first, opens a finished one\'s stages without leaving them, and esc goes back through the list to the step you were on', async () => {
+    const { app, frame, press } = open(BIG, { runs: RUNS, initial: 7, noActive: true })
     await settle()
     expect(frame()).toContain('Runs 2')
+    await press('\t')
     const list = await press('o')
-    expect(list).toContain('Runs')
+    expect(list).toContain('2 runs')
     expect(list.indexOf('7-2')).toBeLessThan(list.indexOf('7-1'))
     expect(list).toContain('finished')
     await press('j', '\r')
     await settle()
-    expect(frame()).toContain('PR #7')
+    await settle()
+    // The stages of the finished run, not its review.
     expect(frame()).toContain('x cancel')
+    expect(frame()).not.toContain('Understand')
     await press(KEY.escape)
     await settle()
-    expect(frame()).toContain('7-1')
+    // Back on the list with the second row still chosen.
+    expect(frame()).toMatch(/›\s+\S*\s*7-1/)
     await press(KEY.escape)
     await settle()
-    expect(frame()).toContain('● Understand')
+    // The step it was left on, not Understand.
+    expect(frame()).toContain('● Read')
     app.unmount()
   })
 
-  it('filters the list with / and says when nothing matches', async () => {
-    const { app, frame, press } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], initial: 7, noActive: true })
+  it('filters the list with / (a comma typed there is text), and says when nothing matches', async () => {
+    const { app, frame, press } = open(BIG, { runs: RUNS, initial: 7, noActive: true })
     await settle()
-    await press('o', '/', '7', '-', '2', '\r')
+    await press('o', '/', '7', '-', '2')
+    expect(frame()).not.toContain('7-1')
+    await press(',')
+    expect(frame()).toContain('filter: 7-2,')
+    expect(frame()).not.toContain('Settings')
+    await press('\u007F', '\r')
     expect(frame()).toContain('1 run')
     expect(frame()).not.toContain('7-1')
     await press('/', 'z', 'z', '\r')

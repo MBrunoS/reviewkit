@@ -126,7 +126,7 @@ export function Usage({ source, width, height, active, onBack, onNote, onClearNo
       bg: filled && !PLAIN ? C.selectedBg : undefined,
       fg: filled ? C.selectedFg : undefined,
       node: (
-        <Text>
+        <Text wrap="truncate-end">
           <Text color={here && !filled ? C.accent : undefined} bold={here}>{here ? `${GLYPH.cursor} ` : '  '}</Text>
           <Text bold={here || !entry.depth} color={filled ? undefined : entry.color}>{truncate(label, labelWidth - 1).padEnd(labelWidth)}</Text>
           <Text bold={!entry.depth}>{entry.value.padStart(valueWidth)}</Text>

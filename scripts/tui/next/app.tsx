@@ -41,11 +41,13 @@ export interface Size { columns: number; rows: number }
 /** Below this the frame does not fit, so the screens say so. */
 export const MIN_SIZE: Size = { columns: 40, rows: 10 }
 
+type Walk = { name: 'walk'; pr: number; step: StepName; positions: Positions; visited: StepName[] }
 type Screen =
   | { name: 'inbox' }
-  | { name: 'walk'; pr: number; step: StepName; positions: Positions; visited: StepName[] }
-  | { name: 'run'; pr: number; id: string; back?: 'runs' }
-  | { name: 'runs'; pr: number }
+  | Walk
+  /** `back: 'runs'`: opened from a review's runs list, which esc returns to (and from there to `from`, the step you were on). */
+  | { name: 'run'; pr: number; id: string; back?: 'runs'; from?: Walk }
+  | { name: 'runs'; pr: number; from?: Walk }
   | { name: 'settings'; tab?: 'Doctor' }
   | { name: 'usage' }
 
@@ -55,7 +57,7 @@ const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'ab
 const HELP = [
   ['Inbox', '↑/↓ choose · enter next step · / findings · a agent prompt'],
   ['', 'n new review · s settings · u usage · , the ⚙ menu · q quit'],
-  ['Review', 'tab or 1–5 step · / find a finding · w wrap up · o runs · esc'],
+  ['Review', 'tab or 1–5 step · / find a finding · w wrap up · o its runs · esc inbox'],
   ['Findings', '←/→ prev/next · d dismiss · f issue · p comment · u undo'],
   ['', 'c copy · e editor · b keep the list open · ↑/↓ scroll'],
   ['Read', '←/→ prev/next file · space marks it read · e editor'],
@@ -68,7 +70,7 @@ const HELP = [
   ['Settings', 'space changes · ctrl-s saves · tab next tab · r doctor · esc'],
   ['Mouse', 'click a button, step, hint, card or row · wheel scrolls'],
   ['', 'Shift+drag selects text · REVIEWKIT_MOUSE=0 turns it off'],
-  ['Usage', 'u in the inbox: ←/→ or 1–7 tabs · ↑/↓ rows · c copy row · t copy tab'],
+  ['Usage', 'u in the inbox: ←/→, [ ], tab or 1–7 tabs · ↑/↓ rows · c row · t tab'],
   ['', 'REVIEWKIT_TUI=classic: the previous TUI (its history)'],
 ] as const
 
@@ -194,6 +196,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     try { return { progress: source.progress(id) } } catch (failed) { return { error: safeText((failed as Error).message) } }
   }
   const sawGoing = useRef(false)
+  // The runs list's cursor and filter, kept while a run's stages or the help are on screen.
+  const runsView = useRef<{ cursor: number; filter?: string } | undefined>(undefined)
   useEffect(() => {
     if (!watching) return
     sawGoing.current = false
@@ -231,6 +235,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (!settled(progress)) { sawGoing.current = true; return }
     if (progress.state !== 'finished') return
     const watched = sawGoing.current
+    // A finished run opened from the runs list stays: its stages are what was asked for.
+    if (!watched && screen.name === 'run' && screen.back === 'runs') return
     // The review opens only if it can be read; otherwise the error stays on screen and nothing is announced.
     if (!open(progress.run.pr)) return
     if (watched) {
@@ -329,7 +335,11 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         .finally(() => setBusy(false))
     },
     agent: () => handToAgent(opened),
-    runs: () => { if (opened) setScreen({ name: 'runs', pr: opened.pr }) },
+    runs: () => {
+      if (!opened) return
+      runsView.current = undefined
+      setScreen((now) => ({ name: 'runs', pr: opened.pr, ...(now.name === 'walk' && now.pr === opened.pr ? { from: now } : {}) }))
+    },
     handoff: () => {
       if (!commandRun) return say('There is no finished run here to prepare an app for.', 'warn')
       commands.handle('H', {} as Key)
@@ -509,7 +519,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (input === 'q') return exit()
     if (input === '?') return setHelp(true)
     if (key.escape) {
-      if (screen.back === 'runs') return setScreen({ name: 'runs', pr: screen.pr })
+      if (screen.back === 'runs') return setScreen({ name: 'runs', pr: screen.pr, ...(screen.from ? { from: screen.from } : {}) })
       setListings((n) => n + 1)
       return setScreen({ name: 'inbox' })
     }
@@ -588,7 +598,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       let target = opened?.pr === screen.pr ? opened : undefined
       if (!target) { try { target = source.openTarget(screen.pr) } catch { /* shown below */ } }
       if (!target) return <Text color="red">That review can't be read.</Text>
-      return <Runs target={target} width={width} height={height - 2} active={!help} onBack={() => open(screen.pr)} onHelp={() => setHelp(true)} onOpen={(run) => setScreen({ name: 'run', pr: screen.pr, id: run.id, back: 'runs' })} />
+      return <Runs target={target} width={width} height={height - 2} active={!help} view={runsView.current} onView={(view) => { runsView.current = view }} onTyping={setSettingsTyping} onQuit={exit} onBack={() => { setSettingsTyping(false); if (screen.from) setScreen(screen.from); else open(screen.pr) }} onHelp={() => setHelp(true)} onOpen={(run) => { setSettingsTyping(false); setScreen({ name: 'run', pr: screen.pr, id: run.id, back: 'runs', ...(screen.from ? { from: screen.from } : {}) }) }} />
     }
     if (screen.name === 'run') return <RunBody {...(shown ? { progress: shown } : {})} {...(watch.error && !shown ? { error: watch.error } : {})} now={now} width={width} height={height - 2} />
     if (screen.name === 'walk' && opened?.pr === screen.pr) {
@@ -684,7 +694,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     : gear !== undefined ? ['↑↓ choose', '⏎ open', 'esc close']
     : screen.name === 'settings' ? settingsHints
     : screen.name === 'usage' ? usageHints
-    : screen.name === 'runs' ? ['↑↓ choose', '⏎ stages', '/ filter', 'esc back to the review', '? keys']
+    : screen.name === 'runs' ? (settingsTyping ? ['⏎ keep it', 'esc clear'] : ['↑↓ choose', '⏎ stages', '/ filter', 'esc back', '? keys', 'q quit'])
     : screen.name === 'run' ? ['⏎ open the report', 'x cancel', 'r run it', 'f finish', 'h prepare to test', 'esc inbox', '? keys']
     : review && flow ? (flow.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop'] : ['esc stop'])
     : review && prompting ? ['⏎ save', 'esc cancel']
