@@ -5,7 +5,7 @@
  * them. The screens only draw what this says.
  */
 import {
-  findingFate, handoff, SECTIONS, verdictOf, waitsForYou, mergedTitle, type MergedLike, type Review, type Tone,
+  findingFate, handoff, layoutOf, SECTIONS, verdictOf, waitsForYou, mergedTitle, type MergedLike, type Review, type Tone,
 } from '../model'
 import type { OpenedTarget, RunSummary, TargetSummary } from '../source'
 import type { RunProgress } from '../progress'
@@ -145,7 +145,7 @@ export function stageLine(progress: Pick<RunProgress, 'stages' | 'activity' | 'w
 /** What one target's card says. `opened` is its review (undefined when it has no finished run to read); `running` is its run still going. */
 export function cardOf(summary: TargetSummary, opened: OpenedTarget | undefined, running: RunSummary | undefined, progress?: RunProgress): Card {
   const review = opened?.latest?.review
-  const qa = review ? !opened!.codeReview || review.purpose === 'testing' : summary.runs[0]?.label === 'QA'
+  const qa = review ? !opened!.codeReview || layoutOf(review) === 'cases' : summary.runs[0]?.label === 'QA'
   const verdict = review ? verdictOf(review) : undefined
   const base = {
     pr: summary.pr,

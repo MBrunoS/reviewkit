@@ -44710,7 +44710,7 @@ function stageLine(progress) {
 }
 function cardOf(summary, opened, running2, progress) {
   const review = opened?.latest?.review;
-  const qa = review ? !opened.codeReview || review.purpose === "testing" : summary.runs[0]?.label === "QA";
+  const qa = review ? !opened.codeReview || layoutOf(review) === "cases" : summary.runs[0]?.label === "QA";
   const verdict = review ? verdictOf2(review) : void 0;
   const base = {
     pr: summary.pr,
@@ -45433,7 +45433,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     const first = Math.max(0, walk.findIndex((finding) => findingFate(finding) === "open"));
     const name = step === "Findings" && !target.codeReview ? "Understand" : step;
     setPicker(false);
-    setScreen({ name: "review", pr, step: name, index: keep2?.index ?? first, visited: keep2?.visited ?? [] });
+    setScreen({ name: "walk", pr, step: name, index: keep2?.index ?? first, visited: keep2?.visited ?? [] });
   };
   const reload = (pr) => {
     try {
@@ -45529,7 +45529,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       seen.current = now2;
       if (last !== void 0 && last !== now2) {
         setListings((n) => n + 1);
-        if (screen.name === "review") {
+        if (screen.name === "walk") {
           try {
             setOpened(source.openTarget(screen.pr));
           } catch {
@@ -45540,7 +45540,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     check2();
     const id = setInterval(check2, pollMs ?? POLL_MS);
     return () => clearInterval(id);
-  }, [source, pollMs, screen.name === "review" ? screen.pr : void 0]);
+  }, [source, pollMs, screen.name === "walk" ? screen.pr : void 0]);
   const findings = (0, import_react51.useMemo)(() => opened ? walkOrder(opened) : [], [opened]);
   const reviewQueue = (0, import_react51.useMemo)(() => {
     if (!opened) return [];
@@ -45569,7 +45569,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         ] }, i))
       ] });
     }
-    if (screen.name === "review" && opened?.pr === screen.pr) {
+    if (screen.name === "walk" && opened?.pr === screen.pr) {
       if (picker) {
         return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
           Picker,
@@ -45635,9 +45635,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       }
     );
   })();
-  const review = screen.name === "review" && opened?.pr === screen.pr ? opened : void 0;
+  const review = screen.name === "walk" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "review" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "review" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "/ browse findings", "? keys", "q quit"];
+  const hints = help ? ["esc close"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "/ browse findings", "? keys", "q quit"];
   const chips = review && !help && !picker && findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [];
   return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : repo ? { crumb: repo } : {}, chips, hints, toast, children: body });
 }
