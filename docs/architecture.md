@@ -13,7 +13,7 @@ How ReviewKit is put together, and how to work on it.
 | `scripts/review/` | The CLI. `cli.ts` is the table of commands (`reviewkit help [agent\|--all]` lists them; flags are parsed strictly). Each command is a module exporting `main(args)`. `profiles.ts` holds one run profile per purpose and level; every other module asks it instead of checking purpose or level (enforced by `profile-lint.test.ts`) |
 | `scripts/tui/` | The TUI, in Ink and React. It changes state only through the CLI's own functions or child processes, and draws all review text through a sanitizer, since agents write that text from untrusted code |
 | `scripts/install/`, `install.sh` | The installer (prompts, plan, apply, with a manifest of what it owns) and the one-line entry |
-| `bin/reviewkit`, `dist/` | The command, and the committed bundles (`reviewkit.mjs`, and `reviewkit-tui.mjs` loaded only by `reviewkit ui`), so a review needs no `node_modules` |
+| `bin/reviewkit`, `dist/` | The command, and the committed bundles (`reviewkit.mjs`, a launcher that turns on Node's compile cache and loads the CLI in `reviewkit-core.mjs`, and `reviewkit-tui.mjs` loaded only by `reviewkit ui`), so a review needs no `node_modules` |
 | `spec/`, `templates/`, `site/` | The JSON schemas, the PR template, the landing page |
 | `.claude-plugin/`, `.codex-plugin/`, `.agents/plugins/` | Plugin manifests (they ship the `reviewkit` skill) |
 

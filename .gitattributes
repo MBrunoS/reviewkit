@@ -1,2 +1,3 @@
 dist/reviewkit.mjs linguist-generated=true
+dist/reviewkit-core.mjs linguist-generated=true
 dist/reviewkit-tui.mjs linguist-generated=true
