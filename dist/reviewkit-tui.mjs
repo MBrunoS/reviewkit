@@ -45536,15 +45536,18 @@ var DRAFT2 = /issues\/([A-Za-z0-9_][\w.-]*\.md)/;
 var KIND_TEXT = { post: "PR comment", issue: "issue", review: "the whole review" };
 function planOf(target, entries) {
   return entries.map((entry) => {
-    const label = entry.kind === "review" ? `${KIND_TEXT.review} \xB7 ${target.subject}` : `${KIND_TEXT[entry.kind]} \xB7 ${entry.title}`;
+    const live2 = entry.kind === "review" ? void 0 : target.findings.find((one) => keyOf2(one) === entry.key);
+    const title3 = live2 ? mergedTitle(live2) : safeText(entry.title).slice(0, 80);
+    const label = entry.kind === "review" ? `${KIND_TEXT.review} \xB7 ${target.subject} \xB7 run ${runSeq(target.latest?.run.id ?? entry.run)}` : `${KIND_TEXT[entry.kind]} \xB7 ${title3}`;
     if (entry.kind === "review") {
       if (target.pr <= 0) return { entry, label, why: `${target.subject} isn't a PR: there is nothing to post on` };
       return target.latest ? { entry, label, request: { kind: "post", run: target.latest.run.id, findingIds: [] } } : { entry, label, why: "no finished run to post" };
     }
-    const finding = target.findings.find((one) => keyOf2(one) === entry.key);
+    const finding = live2;
     if (!finding) return { entry, label, why: "no run raises it any more" };
     const fate = findingFate(finding);
     if (fate !== "open") return { entry, label, why: fate === "resolved" ? "a newer run resolved it" : "you dismissed it since" };
+    if (finding.decision?.status === "filed") return { entry, label, why: "already filed or posted" };
     if (entry.kind === "post") {
       if (target.pr <= 0) return { entry, label, why: `${target.subject} isn't a PR: there is nothing to post on` };
       return finding.decideOn ? { entry, label, request: { kind: "post", run: finding.decideOn.run, findingIds: [finding.decideOn.findingId] } } : { entry, label, why: "no finished run still has it to post it from" };
@@ -45573,10 +45576,10 @@ function summaryLines(summary, planned) {
   const ready = planned.filter((item) => item.request).length;
   return [
     done.length ? `Decided: ${done.join(" \xB7 ")}` : "Nothing decided yet.",
-    ready ? `${plural5(ready, "item")} ready to send. Nothing leaves your machine until you confirm each one.` : planned.length ? "Nothing here can be sent any more." : "Nothing is queued: press p or f on a finding to queue a comment or an issue."
+    ready ? `${plural5(ready, "item")} ready. Each one asks first.` : planned.length ? "Nothing here can be sent any more." : "Nothing queued: p or f on a finding queues one."
   ];
 }
-function SendStep({ planned, summary, width, active, onStart, onRemove, onReview, reviewQueued }) {
+function SendStep({ planned, summary, width, rows, active, onStart, onRemove, onReview, reviewQueued }) {
   const [cursor, setCursor] = (0, import_react51.useState)(0);
   const at3 = Math.min(cursor, Math.max(0, planned.length - 1));
   use_input_default((input, key) => {
@@ -45586,26 +45589,31 @@ function SendStep({ planned, summary, width, active, onStart, onRemove, onReview
     if (input === "x" && planned[at3]) return onRemove(planned[at3]);
     if (input === "r") return onReview();
   }, { isActive: active });
+  const first = Math.max(0, Math.min(at3 - Math.floor(rows / 2), Math.max(0, planned.length - rows)));
+  const narrow = width < 52;
   const [lead, next] = summaryLines(summary, planned);
   const ready = planned.filter((item) => item.request).length;
   return /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(Box_default, { flexDirection: "column", width, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { bold: true, children: lead }),
-    /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { color: MUTED, wrap: "wrap", children: next }),
+    /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { bold: true, wrap: "truncate-end", children: lead }),
+    /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: next }),
     planned.length ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { children: " " }) : null,
-    planned.slice(0, Math.max(1, 12)).map((item, i) => /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(Text, { wrap: "truncate-end", backgroundColor: i === at3 && !PLAIN ? C.selectedBg : void 0, color: i === at3 ? C.selectedFg : item.request ? void 0 : MUTED, children: [
-      i === at3 ? "\u203A " : "  ",
-      item.request ? "\u25C6 " : "\u2717 ",
-      truncate(item.label, Math.max(8, width - 6)),
-      item.why ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { color: i === at3 ? C.selectedMuted : TONE.warn, children: `  ${item.why}` }) : null
-    ] }, `${item.entry.kind}:${item.entry.key}`)),
+    planned.slice(first, first + rows).map((item, n) => {
+      const i = first + n;
+      return /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(Text, { wrap: "truncate-end", backgroundColor: i === at3 && !PLAIN ? C.selectedBg : void 0, color: i === at3 ? C.selectedFg : item.request ? void 0 : MUTED, children: [
+        i === at3 ? "\u203A " : "  ",
+        item.request ? "\u25C6 " : "\u2717 ",
+        item.why ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { color: i === at3 ? C.selectedMuted : TONE.warn, children: `${truncate(item.why, Math.max(6, Math.floor(width / 2)))}  ` }) : null,
+        truncate(item.label, Math.max(8, width - 6))
+      ] }, `${item.entry.kind}:${item.entry.key}`);
+    }),
     /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(Box_default, { justifyContent: "space-between", width, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(Box_default, { children: [
-        planned.length ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Button, { keyName: "x", label: "remove" }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(Box_default, { justifyContent: "space-between", width, height: 1, overflow: "hidden", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime24.jsxs)(Box_default, { flexShrink: 0, children: [
+        planned.length ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Button, { keyName: "x", label: narrow ? "" : "remove" }) : null,
         /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { children: " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Button, { keyName: "r", label: reviewQueued ? "review queued" : "post the whole review" })
+        /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Button, { keyName: "r", label: narrow ? reviewQueued ? "\u25C6" : "" : reviewQueued ? "review queued" : "post the whole review" })
       ] }),
-      ready ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Button, { keyName: "\u23CE", label: `Review and send ${plural5(ready, "item")} \u2192`, primary: true }) : /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { children: " " })
+      ready ? /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Button, { keyName: "\u23CE", label: narrow ? `send ${ready} \u2192` : `Review and send ${plural5(ready, "item")} \u2192`, primary: true }) : /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(Text, { children: " " })
     ] })
   ] });
 }
@@ -45867,6 +45875,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     const live2 = new Set((opened?.findings ?? []).map(keyOf2));
     return entries.filter((entry) => entry.kind === "review" || live2.has(entry.key));
   }, [opened, entries]);
+  const sendListRows = Math.max(1, height - 12);
   const planned = (0, import_react52.useMemo)(() => opened ? planOf(opened, entries) : [], [opened, entries]);
   const toggleReview = () => {
     if (!opened) return;
@@ -45881,45 +45890,82 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     setQueued((n) => n + 1);
     say("The whole review is queued as a PR comment.", kept2 ? "good" : "warn");
   };
-  const showPreview = (items, at3, sent, skipped) => {
-    const item = items[at3];
-    if (!item?.request || !source.preview) {
-      setFlow(void 0);
-      return say(`Sent ${sent}, kept ${skipped} queued.`, sent ? "good" : void 0);
-    }
-    setBusy(true);
-    source.preview(item.request).then((preview) => setFlow({ items, at: at3, preview, sent, skipped })).catch((error) => {
-      setFlow(void 0);
-      say(`refused: ${error.message}`, "bad");
-    }).finally(() => setBusy(false));
+  const lock = (0, import_react52.useRef)(false);
+  const gen = (0, import_react52.useRef)(0);
+  const stopFlow = (message, tone) => {
+    gen.current++;
+    lock.current = false;
+    setFlow(void 0);
+    setBusy(false);
+    say(message, tone);
   };
-  const advance = (f, sent, skipped) => {
-    let next = f.at + 1;
-    while (next < f.items.length && !f.items[next].request) next++;
-    next < f.items.length ? showPreview(f.items, next, sent, skipped) : (setFlow(void 0), say(`Sent ${sent}, kept ${skipped} queued.`, sent ? "good" : void 0));
+  const outcome = (sent, skipped) => `Sent ${sent}, kept ${skipped} queued.`;
+  const showPreview = (pr, entries2, at3, sent, skipped) => {
+    const mine = gen.current;
+    let fresh;
+    try {
+      fresh = source.openTarget(pr);
+    } catch (error) {
+      return stopFlow(`refused: ${error.message}`, "bad");
+    }
+    let index = at3;
+    let item;
+    while (index < entries2.length) {
+      item = planOf(fresh, [entries2[index]])[0];
+      if (item?.request) break;
+      index++;
+    }
+    if (!item?.request || !source.preview) return stopFlow(outcome(sent, skipped), sent ? "good" : void 0);
+    lock.current = true;
+    setBusy(true);
+    setFlow({ entries: entries2, at: index, sent, skipped, item });
+    source.preview(item.request).then((preview) => {
+      if (gen.current === mine) setFlow({ entries: entries2, at: index, sent, skipped, item, preview });
+    }).catch((error) => {
+      if (gen.current === mine) stopFlow(`refused: ${error.message}${sent ? ` ${outcome(sent, skipped)}` : ""}`, "bad");
+    }).finally(() => {
+      if (gen.current === mine) {
+        lock.current = false;
+        setBusy(false);
+      }
+    });
   };
   const startSend = () => {
-    const items = planned.filter((item) => item.request);
+    if (lock.current || !opened) return;
+    const items = planned.filter((item) => item.request).map((item) => item.entry);
     if (!items.length) return say("Nothing here can be sent.", "warn");
     if (!source.preview || !source.send) return say("Nothing can be sent from here.", "warn");
-    showPreview(items, 0, 0, 0);
+    gen.current++;
+    showPreview(opened.pr, items, 0, 0, 0);
   };
   const sendNow = () => {
-    if (!flow?.preview || !opened || !source.send) return;
-    const item = flow.items[flow.at];
-    const request = item.request;
+    if (lock.current || !flow?.preview || !opened || !source.send || !flow.item.request) return;
+    const mine = gen.current;
+    const { entries: entries2, at: at3, sent, skipped, item } = flow;
     const pr = opened.pr;
+    lock.current = true;
     setBusy(true);
-    source.send(request, flow.preview.token).then((lines) => {
+    source.send(flow.item.request, flow.preview.token).then((lines) => {
       queue.remove(opened.target, item.entry.kind, item.entry.key);
       setQueued((n) => n + 1);
       say(lines.join(" \xB7 "), "good");
       reload(pr);
-      advance(flow, flow.sent + 1, flow.skipped);
+      if (gen.current !== mine) return;
+      lock.current = false;
+      showPreview(pr, entries2, at3 + 1, sent + 1, skipped);
     }).catch((error) => {
-      setFlow(void 0);
-      say(`not sent: ${error.message}`, "bad");
-    }).finally(() => setBusy(false));
+      if (gen.current === mine) stopFlow(`not sent: ${error.message}${sent ? ` ${outcome(sent, skipped)}` : ""}`, "bad");
+    });
+  };
+  const skipNow = () => {
+    if (lock.current || !flow?.preview || !opened) return;
+    const { entries: entries2, at: at3, sent, skipped } = flow;
+    showPreview(opened.pr, entries2, at3 + 1, sent, skipped + 1);
+  };
+  const cancelNow = () => {
+    if (!flow) return;
+    if (lock.current && flow.preview) return say("It is being sent: wait a moment.", "warn");
+    stopFlow(`Stopped. Sent ${flow.sent}, the rest is still queued.`);
   };
   use_input_default((input, key) => {
     if (key.escape || input === "?" || input === "q" || key.return) setHelp(false);
@@ -45959,22 +46005,21 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
           }
         );
       }
-      if (flow?.preview) {
+      if (flow) {
+        if (!flow.preview) return /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(Box_default, { paddingLeft: columnOf(width).left, children: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(Text, { color: MUTED, children: flow.item.request?.kind === "issue" ? "Preparing the issue, and asking GitHub for its label\u2026" : "Preparing the exact text\u2026" }) });
         return /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(
           PreviewView,
           {
             preview: flow.preview,
             position: flow.at + 1,
-            total: flow.items.length,
+            total: flow.entries.length,
             width,
             height: height - 2,
             onSend: sendNow,
-            onSkip: () => advance(flow, flow.sent, flow.skipped + 1),
-            onCancel: () => {
-              setFlow(void 0);
-              say(`Stopped. Sent ${flow.sent}, the rest is still queued.`);
-            }
-          }
+            onSkip: skipNow,
+            onCancel: cancelNow
+          },
+          flow.preview.token
         );
       }
       const latestRun = opened.runs.at(-1);
@@ -45987,11 +46032,11 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
           step: screen.step,
           positions: screen.positions,
           readDone: new Set(readDone[opened.target] ?? []),
-          send: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(SendStep, { planned, summary: summaryOf2(opened, findings), width: columnOf(width).width - 4, active: screen.step === "Send" && !prompting && !busy, onStart: startSend, onRemove: (item) => {
+          send: /* @__PURE__ */ (0, import_jsx_runtime25.jsx)(SendStep, { planned, summary: summaryOf2(opened, findings), width: columnOf(width).width - 4, rows: sendListRows, active: screen.step === "Send" && !prompting && !busy && !flow, onStart: startSend, onRemove: (item) => {
             queue.remove(opened.target, item.entry.kind, item.entry.key);
             setQueued((n) => n + 1);
           }, onReview: toggleReview, reviewQueued: entries.some((entry) => entry.kind === "review") }),
-          sendRows: 4 + (planned.length ? 1 + Math.min(planned.length, 12) : 0),
+          sendRows: 3 + (planned.length ? 1 + Math.min(planned.length, sendListRows) : 0),
           visited: new Set(screen.visited),
           ...status ? { status: `Running: ${status}` } : {},
           width,
@@ -46035,9 +46080,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   })();
   const review = screen.name === "review" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : review && flow?.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "review" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "review" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "review" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "w wrap up", "tab step", "esc inbox"] : screen.name === "review" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "tab step", "esc inbox"] : screen.name === "review" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "/ browse findings", "? keys", "q quit"];
+  const hints = help ? ["esc close"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "review" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "review" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "review" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "w wrap up", "tab step", "esc inbox"] : screen.name === "review" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "tab step", "esc inbox"] : screen.name === "review" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "/ browse findings", "? keys", "q quit"];
   const waiting = reviewQueue.length;
-  const chips = review && !help && !picker && !flow?.preview ? [
+  const chips = review && !help && !picker && !flow ? [
     ...findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [],
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
