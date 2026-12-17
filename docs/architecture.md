@@ -68,7 +68,7 @@ Every start and a plain `reviewkit cleanup` settle unfinished runs, then remove 
 pnpm install
 pnpm build      # bundles scripts/review/ and scripts/tui/ into dist/
 pnpm typecheck
-pnpm test       # vitest; about 4 minutes. cli.test.ts runs the built dist/, so build first
+pnpm test       # vitest; about a minute. The cli-*.test.ts files run the built dist/, so build first
 ```
 
 **Rebuild after changing `scripts/` and commit `dist/` with it:** `reviewkit` runs the bundle, and CI fails when it's stale (`esbuild` is pinned because its output changes between versions). Run from sources with `pnpm exec tsx scripts/review/entry.ts <command>`. Tests live in `tests/unit/{review,tui,install}`, named after the module they cover. `revert-check.test.ts`'s jest, vitest, mocha and JUnit cases need `REVIEWKIT_E2E_INSTALL=1`; `pty.test.ts` needs python3. `docs.test.ts` checks the docs against the code (commands and flags they name, configuration defaults, `project.md` sections, routing thresholds, stage prerequisites, the report header). **Never test against the real home folder or this checkout's `.git`:** set `REVIEWKIT_STATE_DB` to a temp file and use temp repositories. Errors print `reviewkit: <message>`; `REVIEWKIT_DEBUG=1` adds the stack.

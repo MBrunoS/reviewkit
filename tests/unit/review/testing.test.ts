@@ -357,7 +357,7 @@ describe('the testing review contract (v0.8)', () => {
   })
 })
 
-// The CLI, run from the committed bundle as cli.test.ts does: rebuild with `pnpm build` first.
+// The CLI, run from the committed bundle as the cli-*.test.ts files do: rebuild with `pnpm build` first.
 describe('the CLI', () => {
   const bundle = join(root, 'dist', 'reviewkit.mjs')
   let repo: string
