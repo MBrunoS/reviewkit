@@ -7,7 +7,7 @@
  */
 import { useState, type ReactNode } from 'react'
 import { Box, Text, useApp, useInput } from 'ink'
-import { findingFate, findingLines, mergedTitle, truncate, verdictOf, wrap, type MergedLike, type Review as ReviewData } from '../model'
+import { findingFate, findingLines, guideEntries, handoff, lineOf, mergedTitle, truncate, verdictOf, wrap, type MergedLike, type Review as ReviewData } from '../model'
 import { findingKind, locationOf, locationText } from '../../review/finding-text'
 import type { OpenedTarget } from '../source'
 import { Badge } from '../components/Pane'
@@ -17,6 +17,8 @@ import { Button, columnOf } from './frame'
 import { DISMISS_KINDS, fateMark, keyOf, stepBy, stepsOf, type StepName, type StepState } from './model'
 import type { QueueEntry } from './queue'
 import { Stepper } from './stepper'
+import { casesCardLines, checkCardLines, readCardLines, readKey } from './steps'
+import type { ManualCheck } from '../../review/manual-checklist'
 
 /** What a finding stands at, in a word. */
 export function stateText(finding: MergedLike): string {
@@ -124,19 +126,30 @@ function ListRow({ finding, current, width, queued }: { finding: MergedLike; cur
 export const DRAWER = 34
 export const DRAWER_MIN = DRAWER + 2 + 76 + 2
 
-/** A prompt: it names the finding it was opened on, so a refresh that reorders the list can't change what it acts on. */
+/** A prompt: it names the finding or check it was opened on, so a refresh that reorders the list can't change what it acts on. */
 type Mode =
   | { name: 'kind'; on: string }
   | { name: 'reason'; on: string; kind: (typeof DISMISS_KINDS)[number]; text: string }
   | { name: 'undo'; on: string }
+  | { name: 'result'; on: string; status: 'pass' | 'fail' | 'skip'; text: string }
+  | { name: 'end' }
 
-export function Review({ target, findings, step, index, visited, status, width, height, active, busy, queue, drawer, onPrompt, onStep, onIndex, onPicker, onBack, onHelp, onNote, actions }: {
+/** The steps that show one item at a time, and where you are in each. */
+export type Positions = Record<'Findings' | 'Read' | 'Test', number>
+
+const RESULTS = {
+  y: { status: 'pass', ask: 'What you saw (optional)', required: false },
+  x: { status: 'fail', ask: 'What you saw (required)', required: true },
+  s: { status: 'skip', ask: 'Why you skipped it (optional)', required: false },
+} as const
+
+export function Review({ target, findings, step, positions, visited, status, width, height, active, busy, queue, drawer, readDone, send, sendRows, onPrompt, onStep, onPosition, onPicker, onBack, onHelp, onNote, actions }: {
   target: OpenedTarget
   /** The findings in walk order (model.ts walkOrder), read once by App. */
   findings: MergedLike[]
   step: StepName
-  /** The finding on screen, an index into `findings`. */
-  index: number
+  /** Where you are in Findings, Read and Test: an index into each list. */
+  positions: Positions
   visited: ReadonlySet<StepName>
   /** A run still going on this target, in words, when no report has been read. */
   status?: string
@@ -149,10 +162,16 @@ export function Review({ target, findings, step, index, visited, status, width, 
   queue: readonly QueueEntry[]
   /** Whether the list of findings is open beside the card. */
   drawer: boolean
+  /** The reading-guide files marked read this session (steps.tsx readKey). */
+  readDone: ReadonlySet<string>
+  /** The Send step's body, built by the screen that sends. */
+  send: ReactNode
+  /** How many rows that body takes. */
+  sendRows: number
   /** Tells the screen when a prompt is open, so its hints can say what the keys do now. */
   onPrompt: (open: boolean) => void
   onStep: (step: StepName) => void
-  onIndex: (index: number) => void
+  onPosition: (step: keyof Positions, index: number) => void
   onPicker: () => void
   onBack: () => void
   onHelp: () => void
@@ -164,8 +183,12 @@ export function Review({ target, findings, step, index, visited, status, width, 
     queue: (finding: MergedLike, kind: 'post' | 'issue') => void
     unqueue: (finding: MergedLike) => void
     copy: (finding: MergedLike) => void
-    editor: (finding: MergedLike) => void
+    editor: (at: { path: string; line: number } | undefined) => void
     drawer: () => void
+    /** Mark a reading-guide file read, or unmark it. */
+    read: (key: string) => void
+    /** Record a manual check's result. */
+    check: (check: ManualCheck, status: 'pass' | 'fail' | 'skip', note: string | undefined) => void
   }
 }) {
   const { exit } = useApp()
@@ -177,44 +200,79 @@ export function Review({ target, findings, step, index, visited, status, width, 
   const [mode, setModeState] = useState<Mode>()
   const setMode = (next: Mode | undefined) => { setModeState(next); onPrompt(next !== undefined) }
   const steps: StepState[] = stepsOf(target, step, visited)
-  const at = Math.min(index, Math.max(0, findings.length - 1))
-  const finding = findings[at]
   const review = target.latest?.review
+  const readEntries = review ? guideEntries(review) : []
+  const checks = review?.manualChecks ?? []
+  const cases = review ? handoff(review).cases : []
   const queuedKeys = new Set(queue.map((entry) => entry.key))
-  const mine = finding ? queue.filter((entry) => entry.key === keyOf(finding)) : []
+
+  // The item on screen in the step that shows one at a time.
+  const one = step === 'Findings' || step === 'Read' || step === 'Test' ? step : undefined
+  const count = step === 'Findings' ? findings.length : step === 'Read' ? readEntries.length : step === 'Test' ? checks.length : 0
+  const at = one ? Math.min(positions[one], Math.max(0, count - 1)) : 0
+  const finding = step === 'Findings' ? findings[at] : undefined
+  const entry = step === 'Read' ? readEntries[at] : undefined
+  const check = step === 'Test' ? checks[at] : undefined
+  const mine = finding ? queue.filter((one) => one.key === keyOf(finding)) : []
 
   const lines: Line[] = step === 'Findings'
     ? (finding ? findingCardLines(finding, inner, mine) : [{ key: 'none', node: <Text color={MUTED}>No findings to go through.</Text> }])
-    : step === 'Understand' && review
-      ? understandLines(review, findings, inner)
-      : status && !review
-        ? [{ key: 'running', node: <Text bold>{status}</Text> }, { key: 'gap', node: <Text> </Text> }, { key: 'hint', node: <Text color={MUTED}>The report opens here when the run finishes.</Text> }]
-        : [{ key: 'later', node: <Text color={MUTED}>This step is drawn in a later stage of the redesign. tab goes to the next step.</Text> }]
+    : step === 'Read'
+      ? (entry ? readCardLines(entry, inner, readDone.has(readKey(entry))) : [{ key: 'none', node: <Text color={MUTED}>This review has no reading guide.</Text> }])
+      : step === 'Test'
+        ? (check && review ? checkCardLines(check, review, inner)
+          : review && cases.length ? casesCardLines(review, inner, (item) => cases.find((c) => c.item.id === item.id)?.word ?? '')
+            : [{ key: 'none', node: <Text color={MUTED}>Nothing to test by hand in this review.</Text> }])
+        : step === 'Understand' && review
+          ? understandLines(review, findings, inner)
+          : status && !review
+            ? [{ key: 'running', node: <Text bold>{status}</Text> }, { key: 'gap', node: <Text> </Text> }, { key: 'hint', node: <Text color={MUTED}>The report opens here when the run finishes.</Text> }]
+            : step === 'Send' ? [] : [{ key: 'later', node: <Text color={MUTED}>Nothing here yet. tab goes to the next step.</Text> }]
 
   // Rows: the stepper, a blank, the counter, the card, the buttons and what is next; the card takes what is left.
-  const withCounter = step === 'Findings' && findings.length > 0
-  const withButtons = (step === 'Findings' && findings.length > 0) || (step === 'Understand' && Boolean(review))
+  const withCounter = count > 0 && one !== undefined
+  const withButtons = (one !== undefined && (count > 0 || mode !== undefined)) || (step === 'Understand' && Boolean(review))
   const available = Math.max(3, height - 2 - (withCounter ? 3 : 1) - (withButtons ? 1 : 0))
-  // As tall as the finding needs, but never under 12 rows, so the card does not jump from one finding to the next.
-  const cardRows = Math.min(available, Math.max(lines.length + 2, 12))
+  // As tall as the item needs, but never under 12 rows, so the card does not jump from one item to the next.
+  const needed = step === 'Send' ? sendRows + 2 : lines.length + 2
+  const cardRows = Math.min(available, Math.max(needed, step === 'Send' ? 8 : 12))
   const room = cardRows - 2
   const last = Math.max(0, lines.length - room)
   const top = Math.min(scroll, last)
   const more = lines.length > room
   const shown = lines.slice(top, top + (more && top < last ? room - 1 : room))
 
-  const move = (to: number) => { setScroll(0); setMode(undefined); onIndex(Math.max(0, Math.min(findings.length - 1, to))) }
+  const move = (to: number) => { if (!one) return; setScroll(0); setMode(undefined); onPosition(one as keyof Positions, Math.max(0, Math.min(count - 1, to))) }
   const go = (name: StepName | undefined) => { if (name) { setScroll(0); setMode(undefined); onStep(name) } }
   const decidable = finding && finding.decideOn
   const undoable = finding && (mine.length > 0 || Boolean(finding.decision))
+  const hasStep = (name: StepName) => steps.some((one) => one.name === name)
 
   useInput((input, key) => {
     if (busy) return input === 'q' ? exit() : undefined
     if (mode) {
-      // The prompt acts on the finding it was opened on; if a refresh took it away, drop the prompt.
-      const on = findings.find((one) => keyOf(one) === mode.on)
       if (key.escape) return setMode(undefined)
-      if (!on) { setMode(undefined); return onNote('That finding changed under you, so nothing was recorded.') }
+      if (mode.name === 'end') {
+        setMode(undefined)
+        if (input === 'w') return go('Send')
+        if (input === 't' && hasStep('Test')) return go('Test')
+        return
+      }
+      // The prompt acts on what it was opened on; if a refresh took that away, drop the prompt.
+      const onFinding = findings.find((one) => keyOf(one) === mode.on)
+      const onCheck = checks.find((one) => one.id === mode.on)
+      if (mode.name === 'result') {
+        if (!onCheck) { setMode(undefined); return onNote('That check changed under you, so nothing was recorded.') }
+        if (key.return) {
+          const note = mode.text.trim()
+          if (mode.status === 'fail' && !note) return onNote('Say what you saw: a fail needs it.')
+          setMode(undefined)
+          return actions.check(onCheck, mode.status, note || undefined)
+        }
+        const next = edited(mode.text, input, key)
+        return next === undefined ? undefined : setMode({ ...mode, text: next })
+      }
+      if (!onFinding) { setMode(undefined); return onNote('That finding changed under you, so nothing was recorded.') }
       if (mode.name === 'kind') {
         const kind = DISMISS_KINDS.find((one) => one.key === input)
         return kind ? setMode({ name: 'reason', on: mode.on, kind, text: '' }) : undefined
@@ -224,31 +282,48 @@ export function Review({ target, findings, step, index, visited, status, width, 
           const reason = mode.text.trim()
           if (mode.kind.required && !reason) return onNote(`Say it first: ${mode.kind.ask.toLowerCase()}.`)
           setMode(undefined)
-          return actions.dismiss(on, mode.kind.kind, reason || undefined)
+          return actions.dismiss(onFinding, mode.kind.kind, reason || undefined)
         }
         const next = edited(mode.text, input, key)
         return next === undefined ? undefined : setMode({ ...mode, text: next })
       }
       setMode(undefined)
-      return input === 'y' ? actions.reopen(on) : onNote('Kept the decision.')
+      return input === 'y' ? actions.reopen(onFinding) : onNote('Kept the decision.')
     }
     if (key.escape) return onBack()
     if (input === 'q') return exit()
     if (input === '?') return onHelp()
+    if (input === 'w') return go('Send')
     if (input === '/') return findings.length ? onPicker() : onNote('This review has no findings.')
     if (key.tab) return go(stepBy(steps, step, key.shift ? -1 : 1))
     if (/^[1-9]$/.test(input) && steps[Number(input) - 1]) return go(steps[Number(input) - 1].name)
+    if (step === 'Send') return
     if (input === 'j' || key.downArrow) return setScroll(Math.min(top + 1, last))
     if (input === 'k' || key.upArrow) return setScroll(Math.max(0, top - 1))
     if (step === 'Understand' && key.return) return go(stepBy(steps, step, 1))
-    if (step !== 'Findings') return
-    if (key.return && at >= findings.length - 1) return onNote('That was the last finding. tab goes to the next step.')
+    if (!one) return
+    if (key.return && at >= count - 1) {
+      if (step === 'Findings' && count) return setMode({ name: 'end' })
+      return onNote(step === 'Read' ? 'That was the last file. tab goes to the next step.' : 'That was the last check. tab goes to the next step.')
+    }
     if (input === 'l' || key.rightArrow || key.return) return move(at + 1)
     if (input === 'h' || key.leftArrow) return move(at - 1)
+    if (step === 'Read') {
+      if (input === ' ' && entry) { actions.read(readKey(entry)); return }
+      if (input === 'e') return actions.editor(entry ? { path: entry.path, line: lineOf(entry.line) } : undefined)
+      return
+    }
+    if (step === 'Test') {
+      const result = RESULTS[input as keyof typeof RESULTS]
+      if (!result) return
+      if (!check) return onNote('There is no check here to record.')
+      if (!target.latest?.review) return onNote('No finished run with a report to record on.')
+      return setMode({ name: 'result', on: check.id, status: result.status, text: '' })
+    }
     if (input === 'b') return actions.drawer()
     if (!finding) return
     if (input === 'c') return actions.copy(finding)
-    if (input === 'e') return actions.editor(finding)
+    if (input === 'e') return actions.editor(finding.detail ? locationOf(finding.detail) : undefined)
     if (input === 'p' || input === 'f') {
       const kind = input === 'p' ? 'post' : 'issue'
       // A queued one can always be taken out; a new one only for a finding still in play.
@@ -262,8 +337,16 @@ export function Review({ target, findings, step, index, visited, status, width, 
     }
   }, { isActive: active })
 
-  const next = findings[at + 1]
-  const row = dots(findings, at, column.width - 18, queuedKeys)
+  const next = step === 'Findings' ? findings[at + 1] : undefined
+  const row = (() => {
+    const room = column.width - 22
+    if (count * 2 > room) return ''
+    if (step === 'Findings') return dots(findings, at, room, queuedKeys)
+    if (step === 'Read') return readEntries.map((one, i) => (i === at ? '●' : readDone.has(readKey(one)) ? '✓' : '○')).join(' ')
+    if (step === 'Test') return checks.map((one, i) => (i === at ? '●' : one.result?.status === 'pass' ? '✓' : one.result?.status === 'fail' ? '✗' : one.result?.status === 'skip' ? '-' : '○')).join(' ')
+    return ''
+  })()
+  const noun = step === 'Read' ? 'File' : step === 'Test' ? 'Check' : 'Finding'
   const buttons: ReactNode = (() => {
     if (mode?.name === 'kind') {
       return <Text wrap="truncate-end"><Text bold>Why dismiss it?</Text>{DISMISS_KINDS.map((one) => <Text key={one.key}>{'  '}<Text color={C.accent}>{one.key}</Text><Text color={MUTED}>{` ${one.short}`}</Text></Text>)}<Text color={MUTED}>{'  esc'}</Text></Text>
@@ -271,7 +354,13 @@ export function Review({ target, findings, step, index, visited, status, width, 
     if (mode?.name === 'reason') {
       return <Text wrap="truncate-start"><Text bold>{mode.kind.ask}</Text><Text color={C.accent}>{'  › '}</Text>{mode.text}<Text color={C.accent}>▏</Text></Text>
     }
+    if (mode?.name === 'result') {
+      return <Text wrap="truncate-start"><Text bold>{RESULTS[mode.status === 'pass' ? 'y' : mode.status === 'fail' ? 'x' : 's'].ask}</Text><Text color={C.accent}>{'  › '}</Text>{mode.text}<Text color={C.accent}>▏</Text></Text>
+    }
     if (mode?.name === 'undo') return <Text><Text bold>Undo your decision on this finding?</Text><Text color={MUTED}>{'  y yes · any other key keeps it'}</Text></Text>
+    if (mode?.name === 'end') {
+      return <Text wrap="truncate-end"><Text bold>That was the last finding.</Text><Text color={C.accent}>{'  w'}</Text><Text color={MUTED}>{' wrap up'}</Text>{hasStep('Test') ? <Text><Text color={C.accent}>{'  t'}</Text><Text color={MUTED}>{' test'}</Text></Text> : null}<Text color={MUTED}>{'  esc stay'}</Text></Text>
+    }
     if (step === 'Understand') {
       return (
         <Box width={column.width} justifyContent="space-between">
@@ -280,9 +369,26 @@ export function Review({ target, findings, step, index, visited, status, width, 
         </Box>
       )
     }
-    const has = (kind: 'post' | 'issue') => mine.some((entry) => entry.kind === kind)
     // Narrow: the keys alone, so a button never breaks over two rows.
     const narrow = column.width < 60
+    const nextButton = <Button keyName="→" label={narrow ? '' : 'next'} primary />
+    if (step === 'Read') {
+      return (
+        <Box width={column.width} justifyContent="space-between" height={1} overflow="hidden">
+          <Box flexShrink={0}><Button keyName="space" label={narrow ? '' : entry && readDone.has(readKey(entry)) ? 'mark unread' : 'mark read'} /><Text> </Text><Button keyName="e" label={narrow ? '' : 'open'} /></Box>
+          {nextButton}
+        </Box>
+      )
+    }
+    if (step === 'Test') {
+      return (
+        <Box width={column.width} justifyContent="space-between" height={1} overflow="hidden">
+          <Box flexShrink={0}><Button keyName="y" label={narrow ? '' : 'pass'} /><Text> </Text><Button keyName="x" label={narrow ? '' : 'fail'} /><Text> </Text><Button keyName="s" label={narrow ? '' : 'skip'} /></Box>
+          {nextButton}
+        </Box>
+      )
+    }
+    const has = (kind: 'post' | 'issue') => mine.some((entry) => entry.kind === kind)
     return (
       <Box width={column.width} justifyContent="space-between" height={1} overflow="hidden">
         <Box flexShrink={0}>
@@ -291,7 +397,7 @@ export function Review({ target, findings, step, index, visited, status, width, 
           <Text> </Text><Button keyName="p" label={narrow ? (has('post') ? '◆' : '') : has('post') ? 'comment queued' : 'post'} />
           {undoable ? <><Text> </Text><Button keyName="u" label={narrow ? '' : 'undo'} /></> : null}
         </Box>
-        <Button keyName="→" label={narrow ? '' : 'next'} primary />
+        {nextButton}
       </Box>
     )
   })()
@@ -300,12 +406,12 @@ export function Review({ target, findings, step, index, visited, status, width, 
     <Box flexDirection="column" width={column.width} flexShrink={0}>
       {withCounter ? (
         <Box width={column.width} justifyContent="space-between">
-          <Text bold>{`Finding ${at + 1} of ${findings.length}`}</Text>
+          <Text bold>{`${noun} ${at + 1} of ${count}`}</Text>
           <Text color={C.accent}>{row}</Text>
         </Box>
       ) : null}
       <Box borderStyle="round" borderColor={C.borderFocus} width={column.width} height={cardRows} paddingX={1} flexDirection="column" overflow="hidden">
-        {shown.map((line) => <Box key={line.key} flexShrink={0}>{line.node}</Box>)}
+        {step === 'Send' ? send : shown.map((line) => <Box key={line.key} flexShrink={0}>{line.node}</Box>)}
         {more && top < last ? <Text color={MUTED}>↓ more · ↑/↓ scroll</Text> : null}
       </Box>
       {withButtons ? <Box width={column.width}>{buttons}</Box> : null}

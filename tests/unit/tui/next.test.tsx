@@ -333,6 +333,129 @@ describe('the new TUI: Understand and acting on findings', () => {
   })
 })
 
+describe('the new TUI: Read, Test and Send', () => {
+  const qaRuns = () => ({ runs: [{ id: '7-1', review: qaReview() }] as Parameters<typeof fixtureSource>[0], initial: 7 })
+  const toStep = async (opened: ReturnType<typeof open>, name: string) => {
+    for (let i = 0; i < 6 && !new RegExp(`● ${name}`).test(opened.frame()); i++) await opened.press(KEY.tab)
+    expect(opened.frame()).toMatch(new RegExp(`● ${name}`))
+  }
+
+  it('Read goes through the reading guide one file at a time and marks files read with space', async () => {
+    const opened = open({ columns: 100, rows: 30 }, { initial: 7 })
+    await settle()
+    await toStep(opened, 'Read')
+    const first = opened.frame()
+    expect(first).toMatch(/File 1 of \d+/)
+    expect(first).toContain('not read yet')
+    expect(await opened.press(' ')).toContain('✓ read')
+    expect(await opened.press(KEY.right)).toMatch(/File 2 of \d+/)
+    expect(await opened.press(KEY.left)).toContain('✓ read')
+    opened.app.unmount()
+  })
+
+  it('Test shows a check in full, and records pass, fail (a note is required) and skip through recordCheck', async () => {
+    const opened = open({ columns: 100, rows: 34 }, qaRuns())
+    await settle()
+    await toStep(opened, 'Test')
+    expect(opened.frame()).toMatch(/Check \d of \d/)
+    expect(opened.frame()).toContain('Expect')
+    await opened.press('s')
+    expect(opened.frame()).toContain('Why you skipped it (optional)')
+    await opened.press('n', 'o', KEY.enter)
+    await settle()
+    expect(opened.checked.at(-1)).toMatchObject({ id: '7-1', status: 'skip', note: 'no' })
+    await opened.press('x', KEY.enter)
+    expect(opened.frame()).toContain('a fail needs it')
+    expect(opened.checked.filter((one) => one.status === 'fail')).toEqual([])
+    await opened.press('b', 'a', 'd', KEY.enter)
+    await settle()
+    expect(opened.checked.at(-1)).toMatchObject({ status: 'fail', note: 'bad' })
+    opened.app.unmount()
+  })
+
+  it('Send lists the queue, resolves it against the review as it is now, and sends only after y on the exact text', async () => {
+    const opened = open({ columns: 100, rows: 34 }, { initial: 7 })
+    await settle()
+    await toStep(opened, 'Findings')
+    await opened.press('p', KEY.right, 'p')
+    expect(opened.queue.list('pr-7')).toHaveLength(2)
+    await opened.press('w')
+    const sendStep = opened.frame()
+    expect(sendStep).toMatch(/● Send/)
+    expect(sendStep).toContain('2 items ready to send')
+    expect(sendStep).toContain('PR comment · Tenant check is skipped on the retry path')
+    expect(opened.sent).toEqual([])
+    // Enter previews the first one: the exact text and a token, still nothing sent.
+    const preview = await opened.press(KEY.enter)
+    expect(preview).toContain('Post exactly this?')
+    expect(preview).toContain('begin tok-1')
+    expect(opened.sent).toEqual([])
+    // y sends it, and the next preview comes up.
+    await opened.press('y')
+    await settle()
+    expect(opened.frame()).toContain('2 of 2')
+    expect(opened.sent.map((one) => one.token)).toEqual(['tok-1'])
+    expect(opened.queue.list('pr-7')).toHaveLength(1)
+    // n skips the second and keeps it queued.
+    await opened.press('n')
+    await settle()
+    expect(opened.sent).toHaveLength(1)
+    expect(opened.queue.list('pr-7')).toHaveLength(1)
+    expect(opened.frame()).toContain('Sent 1, kept 1 queued')
+    opened.app.unmount()
+  })
+
+  it('Send skips a queued finding that was dismissed since, and says why', async () => {
+    const queue = memoryQueue()
+    const review = codeReview()
+    const first = review.findings[0]
+    queue.add('pr-7', { kind: 'post', key: first.findingId, run: '7-1', findingId: first.findingId, title: 'Gone', at: 'now' })
+    queue.add('pr-7', { kind: 'post', key: 'nothing-raises-this', run: '7-1', findingId: 'x', title: 'Ghost', at: 'now' })
+    const opened = open({ columns: 100, rows: 34 }, { runs: [{ id: '7-1', review }], initial: 7, queue })
+    await settle()
+    await opened.press('w')
+    expect(opened.frame()).toContain('no run raises it any more')
+    expect(opened.frame()).toContain('Ghost')
+    opened.app.unmount()
+  })
+
+  it('queues the whole review with r on Send, and w opens Send from anywhere', async () => {
+    const opened = open({ columns: 100, rows: 34 }, { initial: 7 })
+    await settle()
+    await opened.press('w')
+    expect(opened.frame()).toContain('Nothing is queued')
+    await opened.press('r')
+    expect(opened.queue.list('pr-7').map((entry) => entry.kind)).toEqual(['review'])
+    expect(opened.frame()).toContain('the whole review')
+    expect(await opened.press(KEY.enter)).toContain('Post exactly this?')
+    expect((opened.previewed.at(-1) as { findingIds: string[] }).findingIds).toEqual([])
+    opened.app.unmount()
+  })
+
+  it('fits every step at 40x14 and 60x20', async () => {
+    for (const size of [{ columns: 40, rows: 14 }, { columns: 60, rows: 20 }]) {
+      for (const options of [{ initial: 7 }, qaRuns()]) {
+        const opened = open(size, options)
+        await settle()
+        for (let i = 0; i < 5; i++) { fits(opened.frame(), size); await opened.press(KEY.tab) }
+        await opened.press('x')
+        fits(opened.frame(), size)
+        opened.app.unmount()
+      }
+    }
+  })
+
+  it('offers wrap up after the last finding', async () => {
+    const opened = open({ columns: 100, rows: 30 }, { initial: 7 })
+    await settle()
+    await toStep(opened, 'Findings')
+    await opened.press(KEY.right, KEY.right, KEY.right, KEY.right)
+    expect(await opened.press(KEY.enter)).toContain('That was the last finding.')
+    expect(await opened.press('w')).toMatch(/● Send/)
+    opened.app.unmount()
+  })
+})
+
 describe('the queue file', () => {
   it('keeps entries per repository and target across instances, and the drawer choice', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rk-queue-'))

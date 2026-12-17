@@ -8,9 +8,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Box, Text, useApp, useInput, useWindowSize } from 'ink'
 import { copiedMessage, copyText, type Copied } from '../clipboard'
 import { checkoutFile, openInEditor } from '../editor'
-import { locationOf } from '../../review/finding-text'
 import { mergedMark } from '../components/tabs'
-import { findingFate, mergedFindingMarkdown, mergedTitle, type MergedLike } from '../model'
+import { findingFate, guideEntries, mergedFindingMarkdown, mergedTitle, type MergedLike } from '../model'
+import type { SendPreview } from '../source'
+import type { ManualCheck } from '../../review/manual-checklist'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary } from '../source'
 import { C, MUTED } from '../theme'
 import { POLL_MS } from '../screens/RunProgress'
@@ -19,7 +20,9 @@ import { Inbox } from './inbox'
 import { cardOf, keyOf, sortCards, stageLine, walkOrder, type Card, type StepName } from './model'
 import { memoryQueue, type Queue } from './queue'
 import { Picker } from './picker'
-import { DRAWER_MIN, Review } from './review'
+import { DRAWER_MIN, Review, type Positions } from './review'
+import { PreviewView, planOf, SendStep, summaryOf, type Planned } from './send'
+import { readKey } from './steps'
 
 export interface Size { columns: number; rows: number }
 
@@ -28,20 +31,22 @@ export const MIN_SIZE: Size = { columns: 40, rows: 10 }
 
 type Screen =
   | { name: 'inbox' }
-  | { name: 'review'; pr: number; step: StepName; index: number; visited: StepName[] }
+  | { name: 'review'; pr: number; step: StepName; positions: Positions; visited: StepName[] }
 
 /** A run still going, as the inbox reads it (not finished, not stopped). */
 const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'abandoned'
 
 const HELP = [
   ['Inbox', '↑/↓ choose · enter opens the next step · / browses the findings · q quits'],
-  ['Review', 'tab or 1 2 3… change step · / go to a finding · esc inbox · enter continues'],
+  ['Review', 'tab or 1 2 3… change step · / go to a finding · w wrap up · esc inbox · enter continues'],
   ['Findings', '←/→ previous or next · d dismiss · f queue its issue · p queue a PR comment · u undo'],
   ['', 'c copy · e open in the editor · b keep the list open beside the card · ↑/↓ scroll'],
-  ['', 'Queued comments and issues are only sent from the Send step.'],
+  ['Read', '←/→ previous or next file · space marks it read · e opens it in the editor'],
+  ['Test', '←/→ previous or next check · y pass · x fail · s skip (each asks for a note)'],
+  ['Send', 'the queue of comments and issues: x removes one · r queues the whole review · enter shows each exact text and asks y or n'],
+  ['', 'Nothing is posted or filed before you press y on its exact text.'],
   ['', ''],
-  ['Built so far', 'inbox, stepper, finding picker and list, Understand, Findings with its actions.'],
-  ['Coming', 'Read, Test and Send · new review · the mouse.'],
+  ['Coming', 'new review · the running screen · the mouse.'],
   ['', 'Unset REVIEWKIT_TUI to go back to the current TUI.'],
 ] as const
 
@@ -70,6 +75,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [toast, setToast] = useState<Toast>()
   const [busy, setBusy] = useState(false)
   const [prompting, setPrompting] = useState(false)
+  const [readDone, setReadDone] = useState<Record<string, string[]>>({})
+  const [flow, setFlow] = useState<{ items: Planned[]; at: number; preview?: SendPreview; sent: number; skipped: number }>()
   const queue = useMemo(() => givenQueue ?? memoryQueue(), [givenQueue])
   const [queued, setQueued] = useState(0)
   const [drawer, setDrawer] = useState(() => queue.drawer())
@@ -97,7 +104,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }, [source, listings])
 
   /** Read a review and show it on `step` (Findings starts at the first finding still open). */
-  const open = (pr: number, step: StepName = 'Understand', keep?: { index: number; visited: StepName[] }) => {
+  const open = (pr: number, step: StepName = 'Understand') => {
     let target: OpenedTarget
     try { target = source.openTarget(pr) } catch (failed) { return say((failed as Error).message, 'bad') }
     setOpened(target)
@@ -105,7 +112,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     const first = Math.max(0, walk.findIndex((finding) => findingFate(finding) === 'open'))
     const name = step === 'Findings' && !target.codeReview ? 'Understand' : step
     setPicker(false)
-    setScreen({ name: 'review', pr, step: name, index: keep?.index ?? first, visited: keep?.visited ?? [] })
+    // Test opens on the first check still waiting for a result.
+    const checks = target.latest?.review?.manualChecks ?? []
+    const firstCheck = Math.max(0, checks.findIndex((check) => !check.result || check.result.status === 'pending'))
+    setScreen({ name: 'review', pr, step: name, positions: { Findings: first, Read: 0, Test: firstCheck }, visited: [] })
   }
 
   /** Read the review again after something changed it. */
@@ -167,15 +177,40 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       const name = `reviewkit-${opened?.target ?? 'finding'}-${finding.findingId}.md`
       say(copiedMessage(mergedTitle(finding), (copy ?? copyText)(mergedFindingMarkdown(finding, mergedMark(finding)), name), ' as Markdown'), 'good')
     },
-    editor: (finding: MergedLike) => {
-      const at = finding.detail ? locationOf(finding.detail) : undefined
-      if (!at) return say('This finding has no path:line to open.')
+    editor: (at: { path: string; line: number } | undefined) => {
+      if (!at) return say('There is no path:line to open here.')
       const found = checkoutFile(source.root, at.path)
       if ('problem' in found) return say(found.problem, 'warn')
       let problem: string | undefined
       void Promise.resolve(suspendTerminal(() => { problem = openInEditor(found.file, at.line) }))
         .then(() => say(problem ?? `Opened ${at.path}:${at.line}`, problem ? 'bad' : undefined))
         .catch((error: unknown) => say(`Could not open the editor: ${(error as Error).message}`, 'bad'))
+    },
+    read: (key: string) => {
+      if (!opened) return
+      setReadDone((all) => {
+        const mine = new Set(all[opened.target] ?? [])
+        if (!mine.delete(key)) mine.add(key)
+        return { ...all, [opened.target]: [...mine] }
+      })
+    },
+    check: (check: ManualCheck, status: 'pass' | 'fail' | 'skip', note: string | undefined) => {
+      const run = opened?.latest?.review ? opened.latest.run.id : undefined
+      if (!opened || !run) return say('No finished run with a report to record on.', 'warn')
+      const pr = opened.pr
+      setBusy(true)
+      source.recordCheck(run, check.id, status, note)
+        .then((lines) => {
+          say(lines.join(' · '), 'good')
+          reload(pr)
+          // On to the next check still waiting.
+          const list = opened.latest?.review?.manualChecks ?? []
+          const from = list.findIndex((one) => one.id === check.id)
+          const later = list.findIndex((one, i) => i > from && (!one.result || one.result.status === 'pending'))
+          if (later >= 0) setScreen((now) => (now.name === 'review' && now.pr === pr ? { ...now, positions: { ...now.positions, Test: later } } : now))
+        })
+        .catch((error: unknown) => say(`refused: ${(error as Error).message}`, 'bad'))
+        .finally(() => setBusy(false))
     },
     drawer: () => {
       const open = !drawer
@@ -213,12 +248,69 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }, [source, pollMs, screen.name === 'review' ? screen.pr : undefined])
 
   const findings = useMemo(() => (opened ? walkOrder(opened) : []), [opened])
-  // Entries for findings no run raises any more are not shown (and the Send step skips them).
+  const entries = useMemo(() => (opened ? queue.list(opened.target) : []), [queue, opened, queued])
+  // The cards show only entries of findings a run still raises; the Send step lists them all and says why one can't go.
   const reviewQueue = useMemo(() => {
-    if (!opened) return []
-    const live = new Set(opened.findings.map(keyOf))
-    return queue.list(opened.target).filter((entry) => live.has(entry.key))
-  }, [queue, opened, queued])
+    const live = new Set((opened?.findings ?? []).map(keyOf))
+    return entries.filter((entry) => entry.kind === 'review' || live.has(entry.key))
+  }, [opened, entries])
+  const planned = useMemo(() => (opened ? planOf(opened, entries) : []), [opened, entries])
+
+  const toggleReview = () => {
+    if (!opened) return
+    if (entries.some((entry) => entry.kind === 'review')) {
+      queue.remove(opened.target, 'review', 'review')
+      setQueued((n) => n + 1)
+      return say('The whole review is out of the queue.')
+    }
+    if (!opened.latest) return say('No finished run to post yet.', 'warn')
+    if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to post on.`, 'warn')
+    const kept = queue.add(opened.target, { kind: 'review', key: 'review', run: opened.latest.run.id, title: 'the whole review', at: new Date().toISOString() })
+    setQueued((n) => n + 1)
+    say('The whole review is queued as a PR comment.', kept ? 'good' : 'warn')
+  }
+
+  /** Preview item `at` of the flow: the exact text, then wait for y, n or esc. */
+  const showPreview = (items: Planned[], at: number, sent: number, skipped: number) => {
+    const item = items[at]
+    if (!item?.request || !source.preview) {
+      setFlow(undefined)
+      return say(`Sent ${sent}, kept ${skipped} queued.`, sent ? 'good' : undefined)
+    }
+    setBusy(true)
+    source.preview(item.request)
+      .then((preview) => setFlow({ items, at, preview, sent, skipped }))
+      .catch((error: unknown) => { setFlow(undefined); say(`refused: ${(error as Error).message}`, 'bad') })
+      .finally(() => setBusy(false))
+  }
+  const advance = (f: NonNullable<typeof flow>, sent: number, skipped: number) => {
+    let next = f.at + 1
+    while (next < f.items.length && !f.items[next].request) next++
+    next < f.items.length ? showPreview(f.items, next, sent, skipped) : (setFlow(undefined), say(`Sent ${sent}, kept ${skipped} queued.`, sent ? 'good' : undefined))
+  }
+  const startSend = () => {
+    const items = planned.filter((item) => item.request)
+    if (!items.length) return say('Nothing here can be sent.', 'warn')
+    if (!source.preview || !source.send) return say('Nothing can be sent from here.', 'warn')
+    showPreview(items, 0, 0, 0)
+  }
+  const sendNow = () => {
+    if (!flow?.preview || !opened || !source.send) return
+    const item = flow.items[flow.at]
+    const request = item.request!
+    const pr = opened.pr
+    setBusy(true)
+    source.send(request, flow.preview.token)
+      .then((lines) => {
+        queue.remove(opened.target, item.entry.kind, item.entry.key)
+        setQueued((n) => n + 1)
+        say(lines.join(' · '), 'good')
+        reload(pr)
+        advance(flow, flow.sent + 1, flow.skipped)
+      })
+      .catch((error: unknown) => { setFlow(undefined); say(`not sent: ${(error as Error).message}`, 'bad') })
+      .finally(() => setBusy(false))
+  }
 
   useInput((input, key) => {
     if (key.escape || input === '?' || input === 'q' || key.return) setHelp(false)
@@ -251,8 +343,22 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
             onClose={() => setPicker(false)}
             onPick={(index) => {
               setPicker(false)
-              setScreen({ ...screen, step: 'Findings', index, visited: [...new Set([...screen.visited, 'Findings' as StepName])] })
+              setScreen({ ...screen, step: 'Findings', positions: { ...screen.positions, Findings: index }, visited: [...new Set([...screen.visited, 'Findings' as StepName])] })
             }}
+          />
+        )
+      }
+      if (flow?.preview) {
+        return (
+          <PreviewView
+            preview={flow.preview}
+            position={flow.at + 1}
+            total={flow.items.length}
+            width={width}
+            height={height - 2}
+            onSend={sendNow}
+            onSkip={() => advance(flow, flow.sent, flow.skipped + 1)}
+            onCancel={() => { setFlow(undefined); say(`Stopped. Sent ${flow.sent}, the rest is still queued.`) }}
           />
         )
       }
@@ -264,7 +370,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           target={opened}
           findings={findings}
           step={screen.step}
-          index={screen.index}
+          positions={screen.positions}
+          readDone={new Set(readDone[opened.target] ?? [])}
+          send={<SendStep planned={planned} summary={summaryOf(opened, findings)} width={columnOf(width).width - 4} active={screen.step === 'Send' && !prompting && !busy} onStart={startSend} onRemove={(item) => { queue.remove(opened.target, item.entry.kind, item.entry.key); setQueued((n) => n + 1) }} onReview={toggleReview} reviewQueued={entries.some((entry) => entry.kind === 'review')} />}
+          sendRows={4 + (planned.length ? 1 + Math.min(planned.length, 12) : 0)}
           visited={new Set(screen.visited)}
           {...(status ? { status: `Running: ${status}` } : {})}
           width={width}
@@ -276,7 +385,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           drawer={drawer}
           actions={actions}
           onStep={(step) => setScreen({ ...screen, step, visited: [...new Set([...screen.visited, screen.step])] })}
-          onIndex={(index) => setScreen({ ...screen, index })}
+          onPosition={(which, index) => setScreen({ ...screen, positions: { ...screen.positions, [which]: index } })}
           onPicker={() => setPicker(true)}
           onBack={() => { setScreen({ name: 'inbox' }); setListings((n) => n + 1) }}
           onHelp={() => setHelp(true)}
@@ -302,13 +411,21 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const review = screen.name === 'review' && opened?.pr === screen.pr ? opened : undefined
   const reviewTitle = review?.latest?.review?.title
   const hints = help ? ['esc close']
+    : review && flow?.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop']
     : review && prompting ? ['⏎ save', 'esc cancel']
     : review ? (picker ? ['↑↓ choose', '⏎ open', 'esc close']
       : screen.name === 'review' && screen.step === 'Findings' ? ['←→ prev / next', 'd dismiss', 'f issue', 'p post', 'u undo', '/ all findings', 'tab step', 'esc inbox', '? keys']
+        : screen.name === 'review' && screen.step === 'Read' ? ['←→ prev / next', 'space mark read', 'e open', 'w wrap up', 'tab step', 'esc inbox', '? keys']
+        : screen.name === 'review' && screen.step === 'Test' ? ['←→ prev / next', 'y pass', 'x fail', 's skip', 'w wrap up', 'tab step', 'esc inbox']
+        : screen.name === 'review' && screen.step === 'Send' ? ['↑↓ choose', '⏎ review and send', 'x remove', 'r whole review', 'tab step', 'esc inbox']
         : screen.name === 'review' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'tab step', 'esc inbox', '? keys', 'q quit']
           : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
       : ['↑↓ choose', '⏎ open', '/ browse findings', '? keys', 'q quit']
-  const chips = review && !help && !picker && findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []
+  const waiting = reviewQueue.length
+  const chips = review && !help && !picker && !flow?.preview ? [
+    ...(findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []),
+    { keyName: 'w', label: waiting ? `Wrap up · ${waiting} queued` : 'Wrap up' },
+  ] : []
   return (
     <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : repo ? { crumb: repo } : {})} chips={chips} hints={hints} toast={toast}>
       {body}

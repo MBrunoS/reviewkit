@@ -15,7 +15,8 @@ import { join } from 'node:path'
 import { repoKey } from '../../review/repo'
 import { configDir } from '../../review/settings'
 
-export type QueueKind = 'post' | 'issue'
+/** `post`: one finding as a PR comment; `issue`: one finding's issue draft; `review`: the whole review as a PR comment. */
+export type QueueKind = 'post' | 'issue' | 'review'
 
 export interface QueueEntry {
   kind: QueueKind
@@ -106,7 +107,7 @@ export function validEntry(entry: unknown): entry is QueueEntry {
   if (!text(e.key) || !text(e.run, RUN_ID) || typeof e.title !== 'string' || typeof e.at !== 'string') return false
   if (e.kind === 'issue') return text(e.draft, DRAFT_NAME)
   if (e.kind === 'post') return text(e.findingId)
-  return false
+  return e.kind === 'review' && e.key === 'review'
 }
 
 const own = (object: unknown, key: string): unknown =>
