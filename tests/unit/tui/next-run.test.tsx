@@ -1,0 +1,513 @@
+// The new TUI's fourth stage (REVIEWKIT_TUI=next): the New review popup, the running screen with its run commands,
+// and `h` on Test (prepare to test by hand).
+import { stripVTControlCharacters } from 'node:util'
+import { render } from 'ink-testing-library'
+import { NextApp, type Size } from '../../../scripts/tui/next/app'
+import { typedTarget } from '../../../scripts/tui/next/start'
+import { lowerKeys } from '../../../scripts/tui/next/run'
+import { cardOf } from '../../../scripts/tui/next/model'
+import { memoryQueue } from '../../../scripts/tui/next/queue'
+import type { RunProgress } from '../../../scripts/tui/progress'
+import type { Stage } from '../../../scripts/review/runs'
+import type { StartPreview, Starter } from '../../../scripts/tui/start-preview'
+import type { PlanLoad, ReviewSource, RunSummary } from '../../../scripts/tui/source'
+import type { Targets } from '../../../scripts/tui/targets'
+import { codeReview, fixtureSource, qaReview } from './fixtures'
+
+const KEY = { enter: '\r', escape: '\u001B', tab: '\t', down: '\u001B[B', up: '\u001B[A', left: '\u001B[D', right: '\u001B[C' }
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
+const STAGES: Stage[] = ['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish']
+
+/** A run still going, as the source summarises it. */
+const going = (over: Partial<RunSummary> = {}): RunSummary => ({
+  id: '9-1', state: 'active', subject: 'PR #9', pr: 9, target: 'pr-9', level: 'standard', codeFindings: true,
+  createdAt: '2026-11-20T09:40:00.000Z', finishedAt: null, findings: 0, head: 'abc1234', ...over,
+})
+
+/** A progress read: `done` stages finished, the next one running (unless `idle`). */
+function progressOf(run: RunSummary, done: number, over: Partial<RunProgress> = {}): RunProgress {
+  return {
+    run, state: run.state, mode: 'interactive', activity: 'analyzing', createdAt: run.createdAt, finishedAt: run.finishedAt,
+    stages: STAGES.map((stage, i) => ({ stage, state: i < done ? 'done' : i === done ? 'running' : 'pending', waitingOn: [], ready: false, startedAt: '2026-11-20T09:41:00.000Z', ...(i < done ? { endedAt: '2026-11-20T09:42:00.000Z' } : {}) })),
+    budget: { tokens: 400_000, used: 120_000, measured: false, recorded: 120_000, state: 'within', decision: null, checkpoint: false, optionalPending: [] },
+    revert: { state: 'waiting', text: 'starts after the audit' },
+    ...over,
+  }
+}
+
+const PR_21 = { number: 21, title: 'Add the export button', author: 'ana', age: '1d', additions: 30, deletions: 4, draft: false, here: false }
+const TARGETS: Targets = { branch: 'feature', base: 'origin/main', prs: [PR_21], commits: [], uncommitted: 0, staged: 0 }
+/** What `run start` with no target picks: this branch's range; a chosen target gets its own preview. */
+const FOUND: StartPreview = { target: { kind: 'range', range: 'origin/main..HEAD' }, label: 'origin/main..HEAD', notes: [], change: { files: 2, lines: 10, excluded: 0 }, route: { level: 'standard', reason: 'a small change', risk: false }, estimates: [] }
+const PREVIEW = (label = 'PR #21'): StartPreview => ({
+  target: { kind: 'pr', pr: 21 }, label, notes: [], change: { files: 3, lines: 34, excluded: 0 },
+  route: { level: 'standard', reason: 'a medium change', risk: false }, estimates: [],
+})
+
+interface Opened { app: ReturnType<typeof render>; frame: () => string; press: (...keys: string[]) => Promise<string>; source: ReviewSource; calls: { start: string[][]; drive: { id: string; options?: unknown }[]; acted: { id: string; command: string }[]; handoffs: { id: string; options?: unknown }[]; allowed: number; notified: string[] }; state: { run: RunSummary; progress: RunProgress } }
+
+function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review: codeReview(), state: 'active' }], run = going(), done = 2, progressOver, drive, initial, noActive }: {
+  starter?: Starter | null
+  question?: string | (() => string)
+  load?: PlanLoad
+  runs?: Parameters<typeof fixtureSource>[0]
+  run?: RunSummary
+  done?: number
+  progressOver?: Partial<RunProgress>
+  drive?: RunSummary['drive']
+  initial?: number
+  noActive?: boolean
+} = {}): Opened {
+  const fixture = fixtureSource(runs)
+  const calls: Opened['calls'] = { start: [], drive: [], acted: [], handoffs: [], allowed: 0, notified: [] }
+  const state = { run: { ...run, ...(drive ? { drive } : {}) }, progress: undefined as unknown as RunProgress }
+  state.progress = progressOf(state.run, done, progressOver)
+  const source = fixture.source
+  source.active = () => (noActive || state.run.state === 'finished' ? [] : [state.run])
+  source.progress = (id) => {
+    if (id === state.run.id) return { ...state.progress, run: state.run }
+    throw new Error(`no run ${id}`)
+  }
+  source.drive = async (id, options) => { calls.drive.push({ id, options }); return 'running' }
+  source.act = async (id, command) => { calls.acted.push({ id, command }); return [`run ${id}: ${command === 'cancel' ? 'cancelled' : 'finished'}`] }
+  const handoff = source.handoff!.bind(source)
+  source.handoff = async (id, options) => { calls.handoffs.push({ id, options }); return handoff(id, options) }
+  if (question) source.prCodeQuestion = typeof question === 'function' ? question : () => question
+  source.allowPrCode = () => { calls.allowed++ }
+  if (load) source.planLoad = () => load
+  const given: Starter | undefined = starter === null ? undefined : starter ?? {
+    runsApp: () => false,
+    preview: async (input) => (input.target ? PREVIEW() : FOUND),
+    targets: async () => TARGETS,
+    hosts: () => ['claude'],
+    start: async (argv) => { calls.start.push(argv); return { run: '9-1', lines: [] } },
+  }
+  const tree = <NextApp source={source} repo="my-app · main" size={size} queue={memoryQueue()} pollMs={20} {...(initial ? { initial } : {})} notify={(text) => { calls.notified.push(text) }} {...(given ? { starter: given } : {})} />
+  const app = render(tree)
+  Object.defineProperty(Object.getPrototypeOf(app.stdout), 'columns', { get: () => size.columns, configurable: true })
+  app.rerender(tree)
+  const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
+  const press = async (...keys: string[]) => {
+    for (const key of keys) { app.stdin.write(key); await settle() }
+    return frame()
+  }
+  return { app, frame, press, source, calls, state }
+}
+
+function fits(frame: string, { columns, rows }: Size) {
+  const lines = frame.split('\n')
+  expect(lines.length).toBeLessThanOrEqual(rows)
+  for (const line of lines) expect(line.length, line).toBeLessThanOrEqual(columns)
+}
+
+const BIG = { columns: 100, rows: 30 }
+
+describe('typedTarget', () => {
+  it('reads a PR number, a range and a commit, and nothing else', () => {
+    expect(typedTarget('12')).toEqual({ kind: 'pr', pr: 12 })
+    expect(typedTarget('#12')).toEqual({ kind: 'pr', pr: 12 })
+    expect(typedTarget('origin/main..feature')).toEqual({ kind: 'range', range: 'origin/main..feature' })
+    expect(typedTarget('0123abc')).toEqual({ kind: 'commit', rev: '0123abc' })
+    expect(typedTarget('HEAD~2')).toEqual({ kind: 'commit', rev: 'HEAD~2' })
+    expect(typedTarget('hello world')).toBeUndefined()
+    expect(typedTarget('')).toBeUndefined()
+    expect(typedTarget('--upload-pack=x')).toBeUndefined()
+    expect(typedTarget('-x..HEAD')).toBeUndefined()
+    // Seven digits are an abbreviated commit, not a PR.
+    expect(typedTarget('1234567')).toEqual({ kind: 'commit', rev: '1234567' })
+  })
+})
+
+describe('lowerKeys', () => {
+  it('turns the CLI\'s capital keys into this screen\'s lowercase ones, and leaves other words', () => {
+    expect(lowerKeys('R runs it again · x cancels it')).toBe('r runs it again · x cancels it')
+    expect(lowerKeys('Only closeout is left: F finishes it.')).toBe('Only closeout is left: f finishes it.')
+    expect(lowerKeys('Running audit · 3m')).toBe('Running audit · 3m')
+  })
+})
+
+describe('the new TUI: New review', () => {
+  it('opens with n, lists the open PRs, and filters and types a target', async () => {
+    const { app, frame, press } = open(BIG)
+    await settle()
+    const text = await press('n')
+    expect(text).toContain('New review')
+    expect(text).toContain('#21')
+    expect(text).toContain('Add the export button')
+    expect(text).toContain('ana')
+    // What `run start` would pick comes first.
+    expect(text).toContain('origin/main..HEAD (this branch)')
+    await press('4', '2')
+    expect(frame()).toContain('PR #42')
+    expect(frame()).toContain('what you typed')
+    fits(frame(), BIG)
+    // esc closes the popup, back to the inbox.
+    await press(KEY.escape, KEY.escape)
+    expect(frame()).not.toContain('New review ›')
+    app.unmount()
+  })
+
+  it('chooses a PR, shows how it will run, goes back with esc, and starts it with enter', async () => {
+    const { app, frame, press, calls } = open(BIG)
+    await settle()
+    await press('n', KEY.down)
+    await press(KEY.enter)
+    await settle()
+    let text = frame()
+    expect(text).toContain('Kind')
+    expect(text).toContain('Depth')
+    expect(text).toContain('Start →')
+    expect(text).toContain('34 lines')
+    // l changes the depth; esc goes back to the list.
+    await press('l')
+    expect(frame()).not.toContain('Automatic')
+    await press(KEY.escape)
+    expect(frame()).toContain('New review')
+    expect(frame()).not.toContain('Kind')
+    await press(KEY.enter)
+    await settle()
+    await press(KEY.enter)
+    await settle()
+    expect(calls.start).toHaveLength(1)
+    expect(calls.start[0]).toContain('21')
+    expect(calls.start[0]).toContain('--host')
+    expect(calls.drive.map((d) => d.id)).toEqual(['9-1'])
+    // The run's own screen opens.
+    text = frame()
+    expect(text).toContain('PR #9')
+    expect(text).toContain('Plan')
+    expect(text).toContain('Audit')
+    app.unmount()
+  })
+
+  it('asks before a repository\'s PR code runs here for the first time: y allows and starts, another key does not', async () => {
+    const { app, frame, press, calls } = open(BIG, { question: 'Run PR code from this repository here?' })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    expect(await press(KEY.enter)).toContain('Run PR code from this repository here?')
+    expect(calls.start).toHaveLength(0)
+    await press('z')
+    expect(frame()).toContain('Not started.')
+    expect(calls.start).toHaveLength(0)
+    await press(KEY.enter)
+    await press('y')
+    await settle()
+    expect(calls.allowed).toBe(1)
+    expect(calls.start).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('asks again when the plan already runs its limit of reviews, and starts only after y', async () => {
+    const { app, frame, press, calls } = open(BIG, { load: { limit: 1, running: [{ id: '3-1', where: 'other-repo' }] } })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    await press(KEY.enter)
+    expect(frame()).toContain('your limit')
+    expect(calls.start).toHaveLength(0)
+    await press('y')
+    await settle()
+    expect(calls.start).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('says why it cannot start when no agent is installed, and where nothing can start a review', async () => {
+    const none = open(BIG, { starter: { runsApp: () => false, preview: async (input) => (input.target ? PREVIEW() : FOUND), targets: async () => TARGETS, hosts: () => [], start: async () => ({ run: '9-1', lines: [] }) } })
+    await settle()
+    await none.press('n', KEY.down, KEY.enter)
+    await settle()
+    expect(none.frame()).toContain('neither Claude Code nor Codex is on PATH')
+    expect(none.frame()).not.toContain('Start →')
+    none.app.unmount()
+    const without = open(BIG, { starter: null })
+    await settle()
+    expect(await without.press('n')).toContain('Nothing can start a review from here')
+    without.app.unmount()
+  })
+
+  it('shows a refused start as a message and stays in the popup', async () => {
+    const calls: string[][] = []
+    const { app, frame, press } = open(BIG, { starter: { runsApp: () => false, preview: async (input) => (input.target ? PREVIEW() : FOUND), targets: async () => TARGETS, hosts: () => ['claude'], start: async (argv) => { calls.push(argv); throw new Error('PR #21 is closed') } } })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    await press(KEY.enter)
+    await settle()
+    expect(calls).toHaveLength(1)
+    expect(frame()).toContain('run start refused: PR #21 is closed')
+    expect(frame()).toContain('Start →')
+    app.unmount()
+  })
+
+  it('shows the whole PR-code question, wrapped, at 40×14 and starts only on y', async () => {
+    const size = { columns: 40, rows: 14 }
+    const long = 'Reviews in my-app will install the PR\'s dependencies, run its tests and, where the project says how, start its app on your machine, outside any sandbox. Allow for this repository?'
+    const { app, frame, press, calls } = open(size, { question: long })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    await press(KEY.enter)
+    const text = frame()
+    expect(text.replace(/[│\s]+/g, ' ')).toContain('outside any sandbox. Allow for this repository?')
+    expect(text).toContain('y allow and start')
+    fits(text, size)
+    expect(calls.start).toHaveLength(0)
+    app.unmount()
+  })
+
+  it('starts one run, whatever is pressed twice in one tick', async () => {
+    const { app, press, calls } = open(BIG)
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    app.stdin.write(KEY.enter)
+    app.stdin.write(KEY.enter)
+    await settle()
+    await settle()
+    expect(calls.start).toHaveLength(1)
+    expect(calls.drive).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('does not throw when the settings can not be read: it says so and does not start', async () => {
+    const { app, frame, press, calls } = open(BIG, { question: () => { throw new Error('settings.json is not valid JSON') } })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    await press(KEY.enter)
+    expect(frame()).toContain('Not started: settings.json is not valid JSON')
+    expect(calls.start).toHaveLength(0)
+    app.unmount()
+  })
+
+  it('fits at 40×14 in both moves', async () => {
+    const size = { columns: 40, rows: 14 }
+    const { app, frame, press } = open(size)
+    await settle()
+    fits(await press('n'), size)
+    await press(KEY.down, KEY.enter)
+    await settle()
+    expect(frame()).toContain('Start')
+    fits(frame(), size)
+    app.unmount()
+  })
+})
+
+describe('the new TUI: the running screen', () => {
+  it('opens from a running card, lists the stages with where the run is, and goes back with esc', async () => {
+    const { app, frame, press } = open(BIG)
+    await settle()
+    const card = frame()
+    expect(card).toContain('Watch →')
+    const text = await press(KEY.enter)
+    expect(text).toContain('PR #9')
+    expect(text).toMatch(/Running audit/)
+    expect(text).toContain('2/8 stages')
+    expect(text).toMatch(/✓ Plan/)
+    expect(text).toMatch(/▶ Audit/)
+    expect(text).toContain('Tokens')
+    expect(text).toContain('Revert')
+    expect(text).toContain('x cancel')
+    fits(text, BIG)
+    await press(KEY.escape)
+    expect(frame()).toContain('Watch →')
+    app.unmount()
+  })
+
+  it('cancels only after y, and says what the CLI said', async () => {
+    const { app, frame, press, calls } = open(BIG)
+    await settle()
+    await press(KEY.enter)
+    expect(await press('x')).toContain('Cancel run 9-1?')
+    await press('n')
+    expect(calls.acted).toHaveLength(0)
+    await press('x', 'y')
+    await settle()
+    expect(calls.acted).toEqual([{ id: '9-1', command: 'cancel' }])
+    expect(frame()).toContain('run 9-1: cancelled')
+    app.unmount()
+  })
+
+  it('runs a run nothing runs yet with r, after y, and says the confirmation first', async () => {
+    const { app, frame, press, calls } = open(BIG, { drive: 'start', progressOver: { unclaimed: true, activity: 'ready' }, done: 0 })
+    await settle()
+    await press(KEY.enter)
+    const text = frame()
+    expect(text).toContain('nothing runs this review')
+    expect(text).toContain('r runs it with your own')
+    expect(text).not.toMatch(/\bR runs/)
+    expect(await press('r')).toContain('Run 9-1 with your agent?')
+    await press('y')
+    await settle()
+    expect(calls.drive).toEqual([{ id: '9-1', options: {} }])
+    app.unmount()
+  })
+
+  it('asks the PR-code question before running it and records y', async () => {
+    const { app, frame, press, calls } = open(BIG, { drive: 'start', question: 'Run PR code here?' })
+    await settle()
+    await press(KEY.enter, 'r', 'y')
+    expect(frame()).toContain('allow')
+    expect(frame()).toContain('run without')
+    expect(calls.drive).toHaveLength(0)
+    await press('y')
+    await settle()
+    expect(calls.allowed).toBe(1)
+    expect(calls.drive).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('answers a budget checkpoint with the lowercase keys', async () => {
+    const run = going({ drive: 'budget', budget: { tokens: 400_000, used: 420_000, left: ['nearby'] } as never })
+    const { app, frame, press, calls } = open(BIG, { run, progressOver: { budget: { tokens: 400_000, used: 420_000, measured: false, recorded: 420_000, state: 'spent', decision: null, checkpoint: true, optionalPending: ['nearby'] } } })
+    await settle()
+    await press(KEY.enter)
+    expect(frame()).toContain('Budget checkpoint')
+    expect(frame()).toContain('r raises the budget')
+    expect(await press('r')).toContain('Budget spent')
+    await press('f')
+    await settle()
+    expect(calls.drive).toEqual([{ id: '9-1', options: { budget: 'finish' } }])
+    app.unmount()
+  })
+
+  it('opens the review, rings the bell and notifies when the run you watch finishes', async () => {
+    const runs: Parameters<typeof fixtureSource>[0] = [{ id: '9-1', review: codeReview(), state: 'active' }]
+    const { app, frame, press, calls, state } = open(BIG, { runs })
+    await settle()
+    await press(KEY.enter)
+    expect(frame()).toMatch(/Running audit/)
+    expect(calls.notified).toEqual([])
+    // The run finishes between two polls: its report can be read, and the progress says so.
+    runs[0].state = 'finished'
+    state.run = { ...state.run, state: 'finished', finishedAt: '2026-11-20T10:00:00.000Z' }
+    state.progress = { ...progressOf(state.run, 8, { state: 'finished' }), stages: STAGES.map((stage) => ({ stage, state: 'done' as const, waitingOn: [], ready: false })) }
+    for (let i = 0; i < 10 && !calls.notified.length; i++) await settle()
+    await settle()
+    expect(calls.notified).toEqual(['ReviewKit: review of PR #9 finished'])
+    expect(frame()).toContain('● Understand')
+    expect(frame()).toContain('PR #9 finished: here is its review.')
+    app.unmount()
+  })
+
+  it('opening a run that was already finished does not ring the bell', async () => {
+    const runs: Parameters<typeof fixtureSource>[0] = [{ id: '9-1', review: codeReview(), state: 'active' }]
+    const { app, frame, press, calls, state } = open(BIG, { runs })
+    await settle()
+    // Finished before the screen's first read.
+    runs[0].state = 'finished'
+    state.run = { ...state.run, state: 'finished', finishedAt: '2026-11-20T10:00:00.000Z' }
+    state.progress = { ...progressOf(state.run, 8, { state: 'finished' }), stages: STAGES.map((stage) => ({ stage, state: 'done' as const, waitingOn: [], ready: false })) }
+    await press(KEY.enter)
+    await settle()
+    expect(calls.notified).toEqual([])
+    expect(frame()).toContain('● Understand')
+    app.unmount()
+  })
+
+  it('shows a run that stopped, with how, and stays on it until esc', async () => {
+    const { app, frame, press, state } = open(BIG)
+    await settle()
+    await press(KEY.enter)
+    state.run = { ...state.run, state: 'abandoned', disposition: 'cancelled' }
+    state.progress = progressOf(state.run, 2, { state: 'abandoned', disposition: 'cancelled', activity: undefined })
+    for (let i = 0; i < 5 && !/Stopped after/.test(frame()); i++) await settle()
+    expect(frame()).toMatch(/Stopped after .*cancelled/)
+    await press(KEY.escape)
+    expect(frame()).not.toContain('Stopped after')
+    app.unmount()
+  })
+
+  it('fits 40×14 and 60×20, with the confirmation question and the hand-off keys', async () => {
+    for (const size of [{ columns: 40, rows: 14 }, { columns: 60, rows: 20 }]) {
+      const { app, frame, press } = open(size)
+      await settle()
+      await press(KEY.enter)
+      fits(frame(), size)
+      await press('x')
+      fits(frame(), size)
+      app.unmount()
+    }
+  })
+
+  it('keeps its rows apart at 40×14 with a budget checkpoint, and cuts the notes rather than the stages', async () => {
+    const size = { columns: 40, rows: 14 }
+    const run = going({ drive: 'budget', budget: { tokens: 400_000, used: 420_000, left: ['nearby', 'handoff'] } as never })
+    const { app, frame, press } = open(size, { run, progressOver: { budget: { tokens: 400_000, used: 420_000, measured: false, recorded: 420_000, state: 'spent', decision: null, checkpoint: true, optionalPending: ['nearby', 'handoff'] } } })
+    await settle()
+    await press(KEY.enter)
+    const text = frame()
+    fits(text, size)
+    expect(text).toContain('PR #9')
+    expect((text.match(/^ *[✓▶·] [A-Z]/gm) ?? []).length).toBeGreaterThanOrEqual(3)
+    app.unmount()
+  })
+
+  it('cards for a running or waiting run carry the run to watch', () => {
+    const run = going()
+    const card = cardOf({ pr: 9, target: 'pr-9', subject: 'PR #9', runs: [run], lastActive: run.createdAt }, undefined, run, progressOf(run, 2))
+    expect(card.group).toBe('running')
+    expect(card.run).toBe('9-1')
+    const waiting = going({ waitingFor: 'confirmation', waitingReason: 'confirm the estimate' })
+    const wcard = cardOf({ pr: 9, target: 'pr-9', subject: 'PR #9', runs: [waiting], lastActive: run.createdAt }, undefined, waiting)
+    expect(wcard.group).toBe('needs')
+    expect(wcard.run).toBe('9-1')
+  })
+})
+
+describe('the new TUI: prepare to test (h on Test)', () => {
+  it('asks first, prepares the app only after y, and shows its panel', async () => {
+    const { app, frame, press, calls } = open(BIG, { runs: [{ id: '7-1', review: qaReview() }], initial: 7, noActive: true })
+    await settle()
+    for (let i = 0; i < 6 && !/● Test/.test(frame()); i++) await press(KEY.tab)
+    expect(frame()).toMatch(/● Test/)
+    expect(frame()).toContain('h prepare to test')
+    expect(await press('h')).toContain('Prepare run 7-1 to test by hand?')
+    await press('n')
+    expect(calls.handoffs).toHaveLength(0)
+    expect(frame()).toMatch(/● Test/)
+    await press('h', 'y')
+    await settle()
+    expect(calls.handoffs.map((one) => one.id)).toEqual(['7-1'])
+    // The hand-off panel has the screen, with its own keys; esc closes it.
+    expect(frame()).not.toMatch(/Check \d of \d/)
+    await press(KEY.escape)
+    expect(frame()).toMatch(/Check \d of \d/)
+    app.unmount()
+  })
+
+  it('leaves the review you moved on to alone when a hand-off finishes later', async () => {
+    const { app, frame, press, source } = open(BIG, { runs: [{ id: '7-1', review: qaReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], initial: 7, noActive: true })
+    let release: () => void = () => {}
+    source.handoff = () => new Promise((resolve) => { release = () => resolve('running') })
+    await settle()
+    for (let i = 0; i < 6 && !/● Test/.test(frame()); i++) await press(KEY.tab)
+    await press('h', 'y')
+    await settle()
+    // Out of the panel, out of the review, into the other one.
+    await press(KEY.escape, KEY.escape)
+    expect(frame()).not.toMatch(/● Test/)
+    await press(KEY.enter)
+    const other = frame()
+    expect(other).toMatch(/PR #\d/)
+    const crumb = other.split('\n')[0]
+    release()
+    await settle()
+    await settle()
+    expect(frame().split('\n')[0]).toBe(crumb)
+    expect(frame()).toMatch(/[●○] Understand|● Test|● Findings/)
+    app.unmount()
+  })
+
+  it('does not take h for "previous check" any more: the arrows still move', async () => {
+    const { app, frame, press } = open(BIG, { runs: [{ id: '7-1', review: qaReview() }], initial: 7, noActive: true })
+    await settle()
+    for (let i = 0; i < 6 && !/● Test/.test(frame()); i++) await press(KEY.tab)
+    await press(KEY.right)
+    expect(frame()).toMatch(/Check 2 of/)
+    await press(KEY.left)
+    expect(frame()).toMatch(/Check 1 of/)
+    app.unmount()
+  })
+})

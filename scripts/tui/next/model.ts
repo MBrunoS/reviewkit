@@ -127,6 +127,8 @@ export interface Card {
   next: { label: string; step: StepName }
   /** The secondary button, when there are findings to look through. */
   browse?: string
+  /** A run still going that the primary button watches (its running screen), when that is where the next step is. */
+  run?: string
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
@@ -160,13 +162,13 @@ export function cardOf(summary: TargetSummary, opened: OpenedTarget | undefined,
   const waiting = running ? waitsForYou(running) : undefined
 
   if (running && !waiting) {
-    return { ...base, group: 'running', headline: stageLine(progress), next: { label: 'Watch', step: 'Understand' }, ...(browse ? { browse: `Last run: ${plural(live.length, 'finding')}` } : {}) }
+    return { ...base, group: 'running', headline: stageLine(progress), next: { label: 'Watch', step: 'Understand' }, run: running.id, ...(browse ? { browse: `Last run: ${plural(live.length, 'finding')}` } : {}) }
   }
   if (running?.state === 'interrupted') {
-    return { ...base, group: 'needs', headline: 'Interrupted before it finished', next: { label: 'Open', step: 'Understand' }, ...(browse ? { browse } : {}) }
+    return { ...base, group: 'needs', headline: 'Interrupted before it finished', next: { label: 'Open', step: 'Understand' }, run: running.id, ...(browse ? { browse } : {}) }
   }
   if (waiting) {
-    return { ...base, group: 'needs', headline: `Waiting for you: ${waiting}`, next: { label: 'Open', step: 'Understand' }, ...(browse ? { browse } : {}) }
+    return { ...base, group: 'needs', headline: `Waiting for you: ${waiting}`, next: { label: 'Open', step: 'Understand' }, run: running!.id, ...(browse ? { browse } : {}) }
   }
   const open = live.filter((finding) => findingFate(finding) === 'open')
   const checks = unchecked(review)
