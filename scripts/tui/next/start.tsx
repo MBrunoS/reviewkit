@@ -30,8 +30,10 @@ interface Option { id: string; label: string; note?: string; target?: TargetChoi
 /** A typed value as a target: a PR number, a range, or a commit. */
 export function typedTarget(text: string): TargetChoice | undefined {
   const value = text.trim().replace(/^#/, '')
-  if (/^\d{1,7}$/.test(value)) return { kind: 'pr', pr: Number(value) }
-  if (/^[A-Za-z0-9._/~^@{}+:-]+\.\.[A-Za-z0-9._/~^@{}+:-]+$/.test(value)) return { kind: 'range', range: value }
+  // Never an option: a leading dash would be read as one by git. Seven or more digits are an abbreviated commit, not a PR.
+  if (value.startsWith('-')) return undefined
+  if (/^\d{1,6}$/.test(value)) return { kind: 'pr', pr: Number(value) }
+  if (/^[A-Za-z0-9._/~^@{}+:][A-Za-z0-9._/~^@{}+:-]*\.\.[A-Za-z0-9._/~^@{}+:-]+$/.test(value)) return { kind: 'range', range: value }
   if (/^[0-9a-f]{7,40}$/i.test(value) || /^HEAD(~\d+)?$/.test(value)) return { kind: 'commit', rev: value }
   return undefined
 }
@@ -61,6 +63,8 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   const [level, setLevel] = useState<'auto' | ReviewLevel>('auto')
   const [previews, setPreviews] = useState<Record<string, { data?: StartPreview; error?: string }>>({})
   const [starting, setStarting] = useState(false)
+  /** Set at once by begin(): two keys in one tick can't both start a run. */
+  const going = useRef(false)
   const [asking, setAsking] = useState<{ kind: 'crowd' | 'consent'; text: string }>()
   const [runsApp] = useState(() => starter.runsApp())
   const [hosts] = useState(() => starter.hosts?.())
@@ -148,16 +152,23 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   }
 
   const begin = (anyway = false, consented = false) => {
-    if (!argv || starting || !starter.start || !drive || runProblem) return
-    const crowd = anyway ? undefined : planCrowded(host && planLoad?.(host), host)
-    if (crowd) return setAsking({ kind: 'crowd', text: crowd.text })
-    const resolved = level !== 'auto' ? level : (target && fixedLevel(target, purpose))?.level ?? preview?.data?.route?.level
-    const question = consented || (resolved && levelTraits(resolved).noRevertCheck) ? undefined : prCodeQuestion?.()
+    if (!argv || going.current || !starter.start || !drive || runProblem) return
+    let crowd
+    let question: string | undefined
+    try {
+      crowd = anyway ? undefined : planCrowded(host && planLoad?.(host), host)
+      if (crowd) return setAsking({ kind: 'crowd', text: crowd.text })
+      const resolved = level !== 'auto' ? level : (target && fixedLevel(target, purpose))?.level ?? preview?.data?.route?.level
+      question = consented || (resolved && levelTraits(resolved).noRevertCheck) ? undefined : prCodeQuestion?.()
+    } catch (error) {
+      return onNote(`Not started: ${safeText((error as Error).message)}`)
+    }
     if (question) return setAsking({ kind: 'consent', text: question })
+    going.current = true
     setStarting(true)
     onNote(`Setting up ${target ? targetText(target) : 'the review'}: run start fetches and captures the change…`)
+    // What happens after run start does not depend on this popup being open: the run is set up, and it is driven and shown either way.
     starter.start(argv).then(async ({ run }) => {
-      if (abort.current.signal.aborted) return
       const recorded = runOf?.(run)
       if (recorded?.waitingFor === 'confirmation') {
         return onStarted({ run, text: `Run ${run} waits for you: ${recorded.waitingReason ?? 'confirm its estimate'}. r confirms it and runs it.`, tone: 'warn' })
@@ -170,14 +181,14 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
         onStarted({ run, text: `Run ${run} is set up, but run drive stopped: ${(error as Error).message}. r runs it again.`, tone: 'bad' })
       }
     }, (error: unknown) => {
-      if (abort.current.signal.aborted) return
-      setStarting(false)
-      onNote(`run start refused: ${(error as Error).message}`)
+      going.current = false
+      if (!abort.current.signal.aborted) setStarting(false)
+      onNote(`run start refused: ${safeText((error as Error).message)}`)
     })
   }
 
   useInput((char, k) => {
-    if (starting) return
+    if (starting || going.current) return
     if (asking) {
       const answer = k.ctrl || k.meta ? '' : char.toLowerCase()
       const kind = asking.kind
@@ -213,7 +224,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   const problem = argvProblem ?? runProblem ?? preview?.error ?? data?.problem
   return (
     <Box paddingLeft={column.left} width={width}>
-      <Box borderStyle="round" borderColor={C.borderFocus} width={column.width} paddingX={1} flexDirection="column" overflow="hidden">
+      <Box borderStyle="round" borderColor={C.borderFocus} width={column.width} paddingX={1} flexDirection="column" flexShrink={0}>
         {phase === 'pick' ? (
           <>
             <Box justifyContent="space-between" width={inner}>
@@ -235,26 +246,29 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
               )
             })}
           </>
+        ) : asking ? (
+          <>
+            {/* The whole question, whatever the width: a y answers all of it. The title and the gap go first when the screen is short. */}
+            {wrap(asking.text, inner).length + 7 <= height ? <><Text bold wrap="truncate-end">{target ? (data?.label ?? targetText(target)) : ''}</Text><Text> </Text></> : null}
+            {wrap(asking.text, inner).map((line, i) => <Box key={i} flexShrink={0}><Text bold>{line}</Text></Box>)}
+            <Text> </Text>
+            <Text><Text color={C.accent}>y</Text><Text color={MUTED}>{asking.kind === 'consent' ? ' allow and start · ' : ' start anyway · '}</Text>{asking.kind === 'consent' ? <><Text color={C.accent}>n</Text><Text color={MUTED}>{' start without it · '}</Text></> : null}<Text color={MUTED}>any other key: not now</Text></Text>
+          </>
         ) : (
           <>
             <Text bold wrap="truncate-end">{target ? (data?.label ?? targetText(target)) : ''}</Text>
             {data?.change ? <Text color={MUTED}>{`${data.change.files} file${data.change.files === 1 ? '' : 's'} · ${data.change.lines} lines${data.change.excluded ? ` · ${data.change.excluded} excluded` : ''}`}</Text> : <Text color={MUTED}>{preview?.error ? '' : 'Reading the change…'}</Text>}
             <Text> </Text>
-            <Text><Text color={MUTED}>{'Kind      '}</Text>{kinds.map((one) => <Text key={one.id} bold={one.id === purpose} color={one.disabled ? MUTED : undefined}>{`${one.id === purpose ? '● ' : '○ '}${one.label}  `}</Text>)}</Text>
+            <Text wrap="truncate-end"><Text color={MUTED}>{'Kind      '}</Text>{kinds.map((one) => <Text key={one.id} bold={one.id === purpose} color={one.disabled ? MUTED : undefined}>{`${one.id === purpose ? '● ' : '○ '}${one.label}  `}</Text>)}</Text>
             <Text wrap="truncate-end"><Text color={MUTED}>{'Depth     '}</Text><Text bold>{level === 'auto' ? `Automatic${auto ? ` → ${levelName(auto)}` : ''}` : levelName(level)}</Text>{shownLevel && estimateOf(shownLevel) ? <Text color={MUTED}>{`  ${estimateText(estimateOf(shownLevel)!)}`}</Text> : null}</Text>
             {fixed && level === 'auto' ? <Text color={MUTED} wrap="truncate-end">{`Why: ${fixed.why}.`}</Text> : data?.route && level === 'auto' ? <Text color={MUTED} wrap="truncate-end">{`Why: ${data.route.reason}.`}</Text> : null}
             {data?.unchanged ? <Text color={TONE.warn} wrap="truncate-end">{`No commits since run ${data.unchanged}: run start only points at that review.`}</Text> : null}
             {problem ? wrap(problem, inner).slice(0, 3).map((line, i) => <Text key={i} color={TONE.warn}>{line}</Text>) : null}
-            {asking ? wrap(asking.text, inner).slice(0, 4).map((line, i) => <Text key={`a${i}`} bold>{line}</Text>) : null}
             <Text> </Text>
-            {asking
-              ? <Text><Text color={C.accent}>y</Text><Text color={MUTED}>{asking.kind === 'consent' ? ' allow and start · ' : ' start anyway · '}</Text>{asking.kind === 'consent' ? <><Text color={C.accent}>n</Text><Text color={MUTED}>{' start without it · '}</Text></> : null}<Text color={MUTED}>any other key: not now</Text></Text>
-              : (
-                <Box justifyContent="space-between" width={inner}>
-                  <Text color={MUTED} wrap="truncate-end">{'←→ review or QA · l depth · esc back'}</Text>
-                  {starting ? <Text color={MUTED}>starting…</Text> : problem ? <Text> </Text> : <Button keyName="⏎" label="Start →" primary />}
-                </Box>
-              )}
+            <Box justifyContent="space-between" width={inner}>
+              <Text color={MUTED} wrap="truncate-end">{'←→ review or QA · l depth · esc back'}</Text>
+              {starting ? <Text color={MUTED}>starting…</Text> : problem ? <Text> </Text> : <Button keyName="⏎" label="Start →" primary />}
+            </Box>
           </>
         )}
       </Box>

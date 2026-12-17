@@ -49,9 +49,12 @@ export function RunBody({ progress, error, now, width, height }: { progress?: Ru
   const line = runLine(progress, now)
   const glyph = line.tone === 'accent' ? STAGE_GLYPH.running : TONE_GLYPH[line.tone]
   const tokens = tokensLine(progress.budget, [])
-  const notes = runNotes(progress, now).flatMap((text) => wrap(text, inner - 2))
   const head = wrap(lowerKeys(line.text), inner - 2).slice(0, 2)
   const stages = progress.stages
+  // The notes go as far as they can while three stages stay in view; a cut one ends in …
+  const noteRoom = Math.max(0, height - (2 + head.length + 2 + 1) - 3)
+  const all = runNotes(progress, now).flatMap((text) => wrap(text, inner - 2).map((line, j) => ({ line, first: j === 0 })))
+  const notes = all.length > noteRoom ? [...all.slice(0, Math.max(0, noteRoom - 1)), ...(noteRoom ? [{ line: '…', first: false }] : [])] : all
   const done = stages.filter((stage) => stage.state === 'done').length
   // The rows left for the stages once the lines above them are drawn (the title, the status, tokens, revert, notes, a gap).
   const above = 2 + head.length + 2 + notes.length + 1
@@ -61,13 +64,13 @@ export function RunBody({ progress, error, now, width, height }: { progress?: Ru
   const nameWidth = Math.max(0, ...stages.map((stage) => stage.stage.length)) + 1
   const wide = inner >= 56
   return (
-    <Box flexDirection="column" paddingLeft={column.left} width={width}>
+    <Box flexDirection="column" paddingLeft={column.left} width={width} flexShrink={0}>
       <Text wrap="truncate-end"><Text bold>{progress.run.subject}</Text><Text color={MUTED}>{`  ${runLevelText(progress.run)} · ${runState({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor })} · ${done}/${stages.length} stages`}</Text></Text>
       <Text> </Text>
       {head.map((text, i) => <Text key={i} bold color={colour(line.tone)}>{i ? '  ' : `${glyph} `}{text}</Text>)}
       <Text wrap="truncate-end"><Text bold>{'Tokens  '}</Text><Text color={colour(tokens.tone)}>{truncate(tokens.text, inner - 8)}</Text></Text>
       <Text wrap="truncate-end"><Text bold>{'Revert  '}</Text><Text color={colour(REVERT_TONE[progress.revert.state])}>{progress.revert.state}</Text><Text color={MUTED}>{truncate(` · ${progress.revert.text}`, Math.max(0, inner - 8 - progress.revert.state.length))}</Text></Text>
-      {notes.map((text, i) => <Text key={`n${i}`} color={TONE.warn} bold={i === 0}>{`${i === 0 ? TONE_GLYPH.warn : ' '} ${text}`}</Text>)}
+      {notes.map((note, i) => <Text key={`n${i}`} color={TONE.warn} bold={note.first} wrap="truncate-end">{`${note.first ? TONE_GLYPH.warn : ' '} ${note.line}`}</Text>)}
       <Text> </Text>
       {stages.slice(first, first + room).map((stage) => (
         <Text key={stage.stage} wrap="truncate-end">

@@ -48,7 +48,7 @@ interface Opened { app: ReturnType<typeof render>; frame: () => string; press: (
 
 function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review: codeReview(), state: 'active' }], run = going(), done = 2, progressOver, drive, initial, noActive }: {
   starter?: Starter | null
-  question?: string
+  question?: string | (() => string)
   load?: PlanLoad
   runs?: Parameters<typeof fixtureSource>[0]
   run?: RunSummary
@@ -72,7 +72,7 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   source.act = async (id, command) => { calls.acted.push({ id, command }); return [`run ${id}: ${command === 'cancel' ? 'cancelled' : 'finished'}`] }
   const handoff = source.handoff!.bind(source)
   source.handoff = async (id, options) => { calls.handoffs.push({ id, options }); return handoff(id, options) }
-  if (question) source.prCodeQuestion = () => question
+  if (question) source.prCodeQuestion = typeof question === 'function' ? question : () => question
   source.allowPrCode = () => { calls.allowed++ }
   if (load) source.planLoad = () => load
   const given: Starter | undefined = starter === null ? undefined : starter ?? {
@@ -112,6 +112,9 @@ describe('typedTarget', () => {
     expect(typedTarget('hello world')).toBeUndefined()
     expect(typedTarget('')).toBeUndefined()
     expect(typedTarget('--upload-pack=x')).toBeUndefined()
+    expect(typedTarget('-x..HEAD')).toBeUndefined()
+    // Seven digits are an abbreviated commit, not a PR.
+    expect(typedTarget('1234567')).toEqual({ kind: 'commit', rev: '1234567' })
   })
 })
 
@@ -234,6 +237,47 @@ describe('the new TUI: New review', () => {
     expect(calls).toHaveLength(1)
     expect(frame()).toContain('run start refused: PR #21 is closed')
     expect(frame()).toContain('Start →')
+    app.unmount()
+  })
+
+  it('shows the whole PR-code question, wrapped, at 40×14 and starts only on y', async () => {
+    const size = { columns: 40, rows: 14 }
+    const long = 'Reviews in my-app will install the PR\'s dependencies, run its tests and, where the project says how, start its app on your machine, outside any sandbox. Allow for this repository?'
+    const { app, frame, press, calls } = open(size, { question: long })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    await press(KEY.enter)
+    const text = frame()
+    expect(text.replace(/[│\s]+/g, ' ')).toContain('outside any sandbox. Allow for this repository?')
+    expect(text).toContain('y allow and start')
+    fits(text, size)
+    expect(calls.start).toHaveLength(0)
+    app.unmount()
+  })
+
+  it('starts one run, whatever is pressed twice in one tick', async () => {
+    const { app, press, calls } = open(BIG)
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    app.stdin.write(KEY.enter)
+    app.stdin.write(KEY.enter)
+    await settle()
+    await settle()
+    expect(calls.start).toHaveLength(1)
+    expect(calls.drive).toHaveLength(1)
+    app.unmount()
+  })
+
+  it('does not throw when the settings can not be read: it says so and does not start', async () => {
+    const { app, frame, press, calls } = open(BIG, { question: () => { throw new Error('settings.json is not valid JSON') } })
+    await settle()
+    await press('n', KEY.down, KEY.enter)
+    await settle()
+    await press(KEY.enter)
+    expect(frame()).toContain('Not started: settings.json is not valid JSON')
+    expect(calls.start).toHaveLength(0)
     app.unmount()
   })
 
@@ -387,6 +431,19 @@ describe('the new TUI: the running screen', () => {
     }
   })
 
+  it('keeps its rows apart at 40×14 with a budget checkpoint, and cuts the notes rather than the stages', async () => {
+    const size = { columns: 40, rows: 14 }
+    const run = going({ drive: 'budget', budget: { tokens: 400_000, used: 420_000, left: ['nearby', 'handoff'] } as never })
+    const { app, frame, press } = open(size, { run, progressOver: { budget: { tokens: 400_000, used: 420_000, measured: false, recorded: 420_000, state: 'spent', decision: null, checkpoint: true, optionalPending: ['nearby', 'handoff'] } } })
+    await settle()
+    await press(KEY.enter)
+    const text = frame()
+    fits(text, size)
+    expect(text).toContain('PR #9')
+    expect((text.match(/^ *[✓▶·] [A-Z]/gm) ?? []).length).toBeGreaterThanOrEqual(3)
+    app.unmount()
+  })
+
   it('cards for a running or waiting run carry the run to watch', () => {
     const run = going()
     const card = cardOf({ pr: 9, target: 'pr-9', subject: 'PR #9', runs: [run], lastActive: run.createdAt }, undefined, run, progressOf(run, 2))
@@ -417,6 +474,29 @@ describe('the new TUI: prepare to test (h on Test)', () => {
     expect(frame()).not.toMatch(/Check \d of \d/)
     await press(KEY.escape)
     expect(frame()).toMatch(/Check \d of \d/)
+    app.unmount()
+  })
+
+  it('leaves the review you moved on to alone when a hand-off finishes later', async () => {
+    const { app, frame, press, source } = open(BIG, { runs: [{ id: '7-1', review: qaReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], initial: 7, noActive: true })
+    let release: () => void = () => {}
+    source.handoff = () => new Promise((resolve) => { release = () => resolve('running') })
+    await settle()
+    for (let i = 0; i < 6 && !/● Test/.test(frame()); i++) await press(KEY.tab)
+    await press('h', 'y')
+    await settle()
+    // Out of the panel, out of the review, into the other one.
+    await press(KEY.escape, KEY.escape)
+    expect(frame()).not.toMatch(/● Test/)
+    await press(KEY.enter)
+    const other = frame()
+    expect(other).toMatch(/PR #\d/)
+    const crumb = other.split('\n')[0]
+    release()
+    await settle()
+    await settle()
+    expect(frame().split('\n')[0]).toBe(crumb)
+    expect(frame()).toMatch(/[●○] Understand|● Test|● Findings/)
     app.unmount()
   })
 

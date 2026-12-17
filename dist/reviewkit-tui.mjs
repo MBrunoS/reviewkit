@@ -45099,9 +45099,11 @@ function RunBody({ progress, error, now: now2, width, height }) {
   const line = runLine(progress, now2);
   const glyph = line.tone === "accent" ? STAGE_GLYPH.running : TONE_GLYPH[line.tone];
   const tokens3 = tokensLine(progress.budget, []);
-  const notes = runNotes(progress, now2).flatMap((text3) => wrap(text3, inner - 2));
   const head = wrap(lowerKeys(line.text), inner - 2).slice(0, 2);
   const stages = progress.stages;
+  const noteRoom = Math.max(0, height - (2 + head.length + 2 + 1) - 3);
+  const all = runNotes(progress, now2).flatMap((text3) => wrap(text3, inner - 2).map((line2, j) => ({ line: line2, first: j === 0 })));
+  const notes = all.length > noteRoom ? [...all.slice(0, Math.max(0, noteRoom - 1)), ...noteRoom ? [{ line: "\u2026", first: false }] : []] : all;
   const done = stages.filter((stage) => stage.state === "done").length;
   const above = 2 + head.length + 2 + notes.length + 1;
   const room = Math.max(1, height - above);
@@ -45109,7 +45111,7 @@ function RunBody({ progress, error, now: now2, width, height }) {
   const first = Math.max(0, Math.min(running2 - Math.floor(room / 2), stages.length - room));
   const nameWidth = Math.max(0, ...stages.map((stage) => stage.stage.length)) + 1;
   const wide = inner >= 56;
-  return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, flexShrink: 0, children: [
     /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(Text, { wrap: "truncate-end", children: [
       /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { bold: true, children: progress.run.subject }),
       /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: MUTED, children: `  ${runLevelText(progress.run)} \xB7 ${runState({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor })} \xB7 ${done}/${stages.length} stages` })
@@ -45128,7 +45130,7 @@ function RunBody({ progress, error, now: now2, width, height }) {
       /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: colour2(REVERT_TONE[progress.revert.state]), children: progress.revert.state }),
       /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: MUTED, children: truncate(` \xB7 ${progress.revert.text}`, Math.max(0, inner - 8 - progress.revert.state.length)) })
     ] }),
-    notes.map((text3, i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: TONE.warn, bold: i === 0, children: `${i === 0 ? TONE_GLYPH.warn : " "} ${text3}` }, `n${i}`)),
+    notes.map((note, i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: TONE.warn, bold: note.first, wrap: "truncate-end", children: `${note.first ? TONE_GLYPH.warn : " "} ${note.line}` }, `n${i}`)),
     /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { children: " " }),
     stages.slice(first, first + room).map((stage) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(Text, { wrap: "truncate-end", children: [
       /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: colour2(STAGE_TONE[stage.state]), bold: true, children: `${STAGE_GLYPH[stage.state]} ` }),
@@ -45150,8 +45152,9 @@ init_depth();
 var import_jsx_runtime22 = __toESM(require_jsx_runtime(), 1);
 function typedTarget(text3) {
   const value = text3.trim().replace(/^#/, "");
-  if (/^\d{1,7}$/.test(value)) return { kind: "pr", pr: Number(value) };
-  if (/^[A-Za-z0-9._/~^@{}+:-]+\.\.[A-Za-z0-9._/~^@{}+:-]+$/.test(value)) return { kind: "range", range: value };
+  if (value.startsWith("-")) return void 0;
+  if (/^\d{1,6}$/.test(value)) return { kind: "pr", pr: Number(value) };
+  if (/^[A-Za-z0-9._/~^@{}+:][A-Za-z0-9._/~^@{}+:-]*\.\.[A-Za-z0-9._/~^@{}+:-]+$/.test(value)) return { kind: "range", range: value };
   if (/^[0-9a-f]{7,40}$/i.test(value) || /^HEAD(~\d+)?$/.test(value)) return { kind: "commit", rev: value };
   return void 0;
 }
@@ -45167,6 +45170,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const [level, setLevel] = (0, import_react50.useState)("auto");
   const [previews, setPreviews] = (0, import_react50.useState)({});
   const [starting, setStarting] = (0, import_react50.useState)(false);
+  const going2 = (0, import_react50.useRef)(false);
   const [asking, setAsking] = (0, import_react50.useState)();
   const [runsApp] = (0, import_react50.useState)(() => starter.runsApp());
   const [hosts] = (0, import_react50.useState)(() => starter.hosts?.());
@@ -45259,16 +45263,22 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     }
   };
   const begin = (anyway = false, consented = false) => {
-    if (!argv || starting || !starter.start || !drive || runProblem) return;
-    const crowd = anyway ? void 0 : planCrowded(host && planLoad?.(host), host);
-    if (crowd) return setAsking({ kind: "crowd", text: crowd.text });
-    const resolved = level !== "auto" ? level : (target && fixedLevel(target, purpose))?.level ?? preview?.data?.route?.level;
-    const question = consented || resolved && levelTraits(resolved).noRevertCheck ? void 0 : prCodeQuestion2?.();
+    if (!argv || going2.current || !starter.start || !drive || runProblem) return;
+    let crowd;
+    let question;
+    try {
+      crowd = anyway ? void 0 : planCrowded(host && planLoad?.(host), host);
+      if (crowd) return setAsking({ kind: "crowd", text: crowd.text });
+      const resolved = level !== "auto" ? level : (target && fixedLevel(target, purpose))?.level ?? preview?.data?.route?.level;
+      question = consented || resolved && levelTraits(resolved).noRevertCheck ? void 0 : prCodeQuestion2?.();
+    } catch (error) {
+      return onNote(`Not started: ${safeText(error.message)}`);
+    }
     if (question) return setAsking({ kind: "consent", text: question });
+    going2.current = true;
     setStarting(true);
     onNote(`Setting up ${target ? targetText(target) : "the review"}: run start fetches and captures the change\u2026`);
     starter.start(argv).then(async ({ run: run3 }) => {
-      if (abort.current.signal.aborted) return;
       const recorded = runOf?.(run3);
       if (recorded?.waitingFor === "confirmation") {
         return onStarted({ run: run3, text: `Run ${run3} waits for you: ${recorded.waitingReason ?? "confirm its estimate"}. r confirms it and runs it.`, tone: "warn" });
@@ -45281,13 +45291,13 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
         onStarted({ run: run3, text: `Run ${run3} is set up, but run drive stopped: ${error.message}. r runs it again.`, tone: "bad" });
       }
     }, (error) => {
-      if (abort.current.signal.aborted) return;
-      setStarting(false);
-      onNote(`run start refused: ${error.message}`);
+      going2.current = false;
+      if (!abort.current.signal.aborted) setStarting(false);
+      onNote(`run start refused: ${safeText(error.message)}`);
     });
   };
   use_input_default((char, k) => {
-    if (starting) return;
+    if (starting || going2.current) return;
     if (asking) {
       const answer = k.ctrl || k.meta ? "" : char.toLowerCase();
       const kind = asking.kind;
@@ -45330,7 +45340,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const estimateOf = (of) => data?.estimates.find((e) => e.level === of);
   const shownLevel = level === "auto" ? auto : level;
   const problem = argvProblem ?? runProblem ?? preview?.error ?? data?.problem;
-  return /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, paddingX: 1, flexDirection: "column", overflow: "hidden", children: phase === "pick" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, paddingX: 1, flexDirection: "column", flexShrink: 0, children: phase === "pick" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
       /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-end", children: [
         /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: "New review" }),
@@ -45351,11 +45361,27 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
         option.note ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: `  ${option.note}` }) : null
       ] }) }, option.id);
     })
+  ] }) : asking ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+    wrap(asking.text, inner).length + 7 <= height ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, wrap: "truncate-end", children: target ? data?.label ?? targetText(target) : "" }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " })
+    ] }) : null,
+    wrap(asking.text, inner).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Box_default, { flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: line }) }, i)),
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: "y" }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: asking.kind === "consent" ? " allow and start \xB7 " : " start anyway \xB7 " }),
+      asking.kind === "consent" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: "n" }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: " start without it \xB7 " })
+      ] }) : null,
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "any other key: not now" })
+    ] })
   ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, wrap: "truncate-end", children: target ? data?.label ?? targetText(target) : "" }),
     data?.change ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: `${data.change.files} file${data.change.files === 1 ? "" : "s"} \xB7 ${data.change.lines} lines${data.change.excluded ? ` \xB7 ${data.change.excluded} excluded` : ""}` }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: preview?.error ? "" : "Reading the change\u2026" }),
     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-end", children: [
       /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "Kind      " }),
       kinds.map((one) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: one.id === purpose, color: one.disabled ? MUTED : void 0, children: `${one.id === purpose ? "\u25CF " : "\u25CB "}${one.label}  ` }, one.id))
     ] }),
@@ -45367,17 +45393,8 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     fixed && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${fixed.why}.` }) : data?.route && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${data.route.reason}.` }) : null,
     data?.unchanged ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: TONE.warn, wrap: "truncate-end", children: `No commits since run ${data.unchanged}: run start only points at that review.` }) : null,
     problem ? wrap(problem, inner).slice(0, 3).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: TONE.warn, children: line }, i)) : null,
-    asking ? wrap(asking.text, inner).slice(0, 4).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: line }, `a${i}`)) : null,
     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
-    asking ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: "y" }),
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: asking.kind === "consent" ? " allow and start \xB7 " : " start anyway \xB7 " }),
-      asking.kind === "consent" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: C.accent, children: "n" }),
-        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: " start without it \xB7 " })
-      ] }) : null,
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "any other key: not now" })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
       /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: "\u2190\u2192 review or QA \xB7 l depth \xB7 esc back" }),
       starting ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "starting\u2026" }) : problem ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "\u23CE", label: "Start \u2192", primary: true })
     ] })
@@ -45996,12 +46013,15 @@ var HELP2 = [
   ["Coming", "the mouse."],
   ["", "Unset REVIEWKIT_TUI to go back to the current TUI."]
 ];
-function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter, notify: notifyWith }) {
+function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith }) {
   const source = (0, import_react53.useMemo)(() => safeSource(given), [given]);
+  const starter = (0, import_react53.useMemo)(() => givenStarter && safeStarter(givenStarter), [givenStarter]);
   const terminal = use_window_size_default();
   const width = size?.columns ?? terminal.columns ?? 80;
   const height = size?.rows ?? terminal.rows ?? 24;
   const [screen, setScreen] = (0, import_react53.useState)({ name: "inbox" });
+  const screenRef = (0, import_react53.useRef)(screen);
+  screenRef.current = screen;
   const [opened, setOpened] = (0, import_react53.useState)();
   const [listings, setListings] = (0, import_react53.useState)(0);
   const [picker, setPicker] = (0, import_react53.useState)(false);
@@ -46055,7 +46075,8 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     try {
       target = source.openTarget(pr);
     } catch (failed) {
-      return say(failed.message, "bad");
+      say(failed.message, "bad");
+      return false;
     }
     setOpened(target);
     const walk = walkOrder(target);
@@ -46065,11 +46086,15 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     const checks2 = target.latest?.review?.manualChecks ?? [];
     const firstCheck = Math.max(0, checks2.findIndex((check2) => !check2.result || check2.result.status === "pending"));
     setScreen({ name: "review", pr, step: name, positions: { Findings: first, Read: 0, Test: firstCheck }, visited: [] });
+    return true;
   };
   const reload = (pr) => {
-    try {
-      setOpened(source.openTarget(pr));
-    } catch {
+    const now3 = screenRef.current;
+    if (now3.name !== "review" || now3.pr === pr) {
+      try {
+        setOpened(source.openTarget(pr));
+      } catch {
+      }
     }
     setListings((n) => n + 1);
   };
@@ -46088,41 +46113,45 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     setWatch(readRun(watching));
     const timer2 = setInterval(() => {
       setNow(Date.now());
-      setWatch((before) => {
-        const next = readRun(watching);
-        return next.progress ? next : { ...before.progress ? { progress: before.progress } : {}, ...next.error ? { error: next.error } : {} };
-      });
+      const next = readRun(watching);
+      if (next.progress && settled(next.progress)) clearInterval(timer2);
+      setWatch((before) => next.progress ? next : { ...before.progress && before.progress.run.id === watching ? { progress: before.progress } : {}, ...next.error ? { error: next.error } : {} });
     }, pollMs ?? POLL_MS);
     return () => clearInterval(timer2);
   }, [source, watching, pollMs]);
-  const commandRun = screen.name === "run" ? watch.progress?.run.id === screen.id ? watch.progress.run : void 0 : screen.name === "review" && screen.step === "Test" && opened?.pr === screen.pr ? opened.latest?.run : void 0;
+  const shown3 = watch.progress && watch.progress.run.id === watching ? watch.progress : void 0;
+  const commandRun = screen.name === "run" ? shown3?.run : screen.name === "review" && screen.step === "Test" && opened?.pr === screen.pr ? opened.latest?.run : void 0;
   const commands2 = useRunCommands({
     source,
     run: commandRun,
     copy: copy ?? copyText,
-    stamp: watch.progress ?? opened,
+    stamp: shown3 ?? opened,
     setToast: (next) => {
       if (next) say(next.text, next.tone);
     },
+    // Read when a command finishes, which may be long after it was asked: by the screen it is on now, not the one it was asked on.
     onChanged: () => {
-      if (watching) setWatch(readRun(watching));
-      if (screen.name === "review") reload(screen.pr);
+      const now3 = screenRef.current;
+      if (now3.name === "run") setWatch(readRun(now3.id));
+      if (now3.name === "review") reload(now3.pr);
       else setListings((n) => n + 1);
     }
   });
   (0, import_react53.useEffect)(() => {
-    const progress = watch.progress;
-    if (!watching || !progress || progress.run.id !== watching) return;
+    const progress = shown3;
+    if (!watching || !progress) return;
     if (!settled(progress)) {
       sawGoing.current = true;
       return;
     }
     if (progress.state !== "finished") return;
     const watched = sawGoing.current;
-    if (watched) (notifyWith ?? notify)(finishedText(progress.run.subject));
-    open(progress.run.pr);
-    if (watched) say(`${progress.run.subject} finished: here is its review.`, "good");
-  }, [watch.progress?.state, watching]);
+    if (!open(progress.run.pr)) return;
+    if (watched) {
+      (notifyWith ?? notify)(finishedText(progress.run.subject));
+      say(`${progress.run.subject} finished: here is its review.`, "good");
+    }
+  }, [shown3?.state, shown3?.run.id, watching]);
   const decide = (pr, on, decision, finding, reason, kind) => {
     setBusy(true);
     source.decide(on.run, [on.findingId], decision, reason, kind).then((lines) => {
@@ -46205,6 +46234,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       }).catch((error) => say(`refused: ${error.message}`, "bad")).finally(() => setBusy(false));
     },
     handoff: () => {
+      if (!commandRun) return say("There is no finished run here to prepare an app for.", "warn");
       commands2.handle("H", {});
     },
     drawer: () => {
@@ -46377,7 +46407,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       return setScreen({ name: "inbox" });
     }
     if (input === "o" || key.return) {
-      const pr = watch.progress?.run.pr ?? screen.pr;
+      const pr = shown3?.run.pr ?? screen.pr;
       return open(pr);
     }
     const mapped = RUN_KEYS[input];
@@ -46421,7 +46451,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         }
       );
     }
-    if (screen.name === "run") return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(RunBody, { ...watch.progress ? { progress: watch.progress } : {}, ...watch.error ? { error: watch.error } : {}, now: now2, width, height: height - 2 });
+    if (screen.name === "run") return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(RunBody, { ...shown3 ? { progress: shown3 } : {}, ...watch.error && !shown3 ? { error: watch.error } : {}, now: now2, width, height: height - 2 });
     if (screen.name === "review" && opened?.pr === screen.pr) {
       if (picker) {
         return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(
@@ -46523,7 +46553,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     ...findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [],
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${watch.progress?.run.subject ?? "run"} \xB7 running` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, hints, toast, ...commands2.prompt ? { prompt: commands2.prompt } : {}, children: body });
+  return /* @__PURE__ */ (0, import_jsx_runtime27.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, hints, toast, ...commands2.prompt ? { prompt: commands2.prompt } : {}, children: body });
 }
 function safeProgress(source, id) {
   try {
