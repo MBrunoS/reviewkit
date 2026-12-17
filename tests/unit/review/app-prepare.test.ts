@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { prepareApp } from '../../../scripts/review/app-prepare'
 import { processesIn, sweepApp } from '../../../scripts/review/app-sweep'
+import { processesLeftIn } from './processes'
 
 // The launcher's app preparation (#185) on a throwaway repository: npm install needs nothing from the
 // registry when the manifest has no dependencies, so it always runs.
@@ -87,7 +88,8 @@ describe('prepareApp', () => {
     const result = await prepareApp(run, { env: process.env })
     expect(Date.now() - began).toBeLessThan(15_000)
     expect(result.installed).toBe(true)
-    expect(processesIn(result.path)).toEqual([])
+    // The killed daemon can still be listed for a moment: see processesLeftIn.
+    expect(processesLeftIn(result.path)).toEqual([])
   }, 60_000)
 
   it('records an unsupported packageManager as a limitation instead of failing the preparation', async () => {
@@ -137,7 +139,7 @@ describe('sweepApp', () => {
       expect(alive(inApp.pid!)).toBe(false)
       expect(alive(outside.pid!)).toBe(true)
       // The daemon's own pid is a child of setsid, which may have forked; whatever it left in the directory is gone too.
-      expect(processesIn(app).filter((pid) => pid !== inApp.pid)).toEqual([])
+      expect(processesLeftIn(app).filter((pid) => pid !== inApp.pid)).toEqual([])
     } finally {
       for (const child of [inApp, daemon, outside]) { try { process.kill(-child.pid!, 'SIGKILL') } catch { /* gone */ } try { process.kill(child.pid!, 'SIGKILL') } catch { /* gone */ } }
     }
