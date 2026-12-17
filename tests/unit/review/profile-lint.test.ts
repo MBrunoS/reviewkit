@@ -279,6 +279,13 @@ const ALLOWED: { file: string; rule: Rule; code: string; why: string }[] = [
   { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'level handed to run start', code: 'levelText(level)', why: 'start.ts writes the chosen level for people' },
   { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'level compared', code: 'e.level === of', why: 'the estimate for the level shown' },
   { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'level compared', code: 'x.level === effective', why: 'the estimate for the level chosen' },
+  // The walkthrough's New review popup: the same choices as the wizard's, handed to start.ts as they are.
+  { file: 'scripts/tui/next/start.tsx', rule: 'purpose read', code: '[purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)', why: 'the choice, kept as the popup\'s state' },
+  { file: 'scripts/tui/next/start.tsx', rule: 'purpose read', code: 'one.id !== purpose', why: 'which purpose the list marks as the current one' },
+  { file: 'scripts/tui/next/start.tsx', rule: 'purpose read', code: 'one.id === purpose', why: 'which purpose the list marks as the current one' },
+  { file: 'scripts/tui/next/start.tsx', rule: 'level handed to run start', code: 'levelProblem(level, option.target, purpose)', why: 'start.ts says whether the chosen level still applies' },
+  { file: 'scripts/tui/next/start.tsx', rule: 'level handed to run start', code: 'levelProblem(level, target, other.id)', why: 'start.ts says whether the chosen level still applies' },
+  { file: 'scripts/tui/next/start.tsx', rule: 'level compared', code: 'e.level === of', why: 'the estimate for the level shown' },
 ]
 
 const owned = (file: string) => OWNERS.some((owner) => typeof owner === 'string' ? owner === file : owner.test(file))

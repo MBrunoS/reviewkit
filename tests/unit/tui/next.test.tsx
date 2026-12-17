@@ -428,7 +428,7 @@ describe('the new TUI: Read, Test and Send', () => {
     await opened.press('w')
     expect(opened.frame()).toContain('Nothing queued')
     await opened.press('r')
-    expect(opened.queue.list('pr-7').map((entry) => entry.kind)).toEqual(['review'])
+    expect(opened.queue.list('pr-7').map((entry) => entry.kind)).toEqual(['whole'])
     expect(opened.frame()).toContain('the whole review')
     await opened.press(KEY.enter)
     await settle()
