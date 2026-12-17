@@ -257,6 +257,40 @@ describe('the new TUI: clicking', () => {
   })
 })
 
+describe('a wide terminal and the New review button', () => {
+  it('centres the whole screen, header and hints too, in at most 120 columns', async () => {
+    const { app, frame } = open({ columns: 240, rows: 30 })
+    await settle()
+    const lines = frame().split('\n')
+    const start = (text: string) => lines.find((line) => line.includes(text))!.indexOf(text)
+    expect(start('◆ reviewkit')).toBe(60 + 1)
+    expect(lines.find((line) => line.includes('New review'))!.trimEnd().length).toBeLessThanOrEqual(60 + 120)
+    expect(lines.find((line) => line.includes('quit'))!.trimEnd().length).toBeLessThanOrEqual(60 + 120)
+    app.unmount()
+  })
+
+  it('names the gear and the ? when there is room, and starts a new review from the inbox button', async () => {
+    const { app, frame, clickOn } = open({ columns: 100, rows: 30 })
+    await settle()
+    expect(frame()).toContain('⚙ Settings')
+    expect(frame()).toContain('? Keys')
+    expect(frame()).toContain('n New review')
+    await clickOn('n New review')
+    await settle()
+    expect(frame()).toContain('New review')
+    expect(frame()).not.toContain('n New review')
+    app.unmount()
+  })
+
+  it('keeps the bare ⚙ and ? where the names do not fit', async () => {
+    const { app, frame } = open({ columns: 50, rows: 20 })
+    await settle()
+    expect(frame()).toContain('⚙')
+    expect(frame()).not.toContain('⚙ Settings')
+    app.unmount()
+  })
+})
+
 describe('the header\'s ⚙ and ?', () => {
   const SETUP: SetupSource = { settings: () => settingsInForce(process.env, null), doctor: async () => ({ ready: true, checks: [{ name: 'node', status: 'ok', detail: 'Node 22' }] }) }
 
@@ -266,7 +300,7 @@ describe('the header\'s ⚙ and ?', () => {
     expect(frame()).toContain('⚙')
     await clickOn('⚙')
     expect(frame()).toContain('Settings and tools')
-    await clickOn('Settings', 1)
+    await clickOn('› Settings')
     expect(frame()).toContain('1 In force')
     app.unmount()
   })

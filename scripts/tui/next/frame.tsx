@@ -23,23 +23,36 @@ export function columnOf(width: number): { left: number; width: number } {
  * in the accent; the others sit on the soft fill. Without a fill (NO_COLOR, or
  * 16 colours without one) they read as `[key label]`.
  */
-export function Button({ keyName, label, primary, onClick }: { keyName?: string; label: string; primary?: boolean; /** What a click does, in place of pressing the key. */ onClick?: () => void }) {
-  return <Hit keys={onClick ? undefined : keysFor(keyName)} onClick={onClick}><ButtonFace keyName={keyName} label={label} primary={primary} /></Hit>
+export function Button({ keyName, label, primary, roomy, onClick }: { keyName?: string; label: string; primary?: boolean; /** Two spaces of padding each side, for the buttons that stand alone in the header. */ roomy?: boolean; /** What a click does, in place of pressing the key. */ onClick?: () => void }) {
+  return <Hit keys={onClick ? undefined : keysFor(keyName)} onClick={onClick}><ButtonFace keyName={keyName} label={label} primary={primary} roomy={roomy} /></Hit>
 }
 
-function ButtonFace({ keyName, label, primary }: { keyName?: string | undefined; label: string; primary?: boolean | undefined }) {
+function ButtonFace({ keyName, label, primary, roomy }: { keyName?: string | undefined; label: string; primary?: boolean | undefined; roomy?: boolean | undefined }) {
   const text = (keyName ? `${keyName} ${label}` : label).trimEnd()
+  const pad = roomy ? '  ' : ' '
   if (PLAIN || (!primary && !C.pillBg)) return <Text bold={primary}>[{text}]</Text>
-  if (primary) return <Text backgroundColor={C.accent} color={C.onAccent} bold>{` ${text} `}</Text>
+  if (primary) return <Text backgroundColor={C.accent} color={C.onAccent} bold>{`${pad}${text}${pad}`}</Text>
   return (
     <Text backgroundColor={C.pillBg}>
-      {' '}{keyName ? <Text color={C.accent} bold>{keyName} </Text> : null}{label}{' '}
+      {pad}{keyName ? <Text color={C.accent} bold>{keyName} </Text> : null}{label}{pad}
     </Text>
   )
 }
 
 /** The width a Button takes on screen. */
-export const buttonWidth = (label: string, keyName?: string): number => (keyName ? keyName.length + 1 : 0) + label.length + 2
+export const buttonWidth = (label: string, keyName?: string, roomy?: boolean): number => (keyName ? keyName.length + 1 : 0) + label.length + (roomy ? 4 : 2)
+
+/** The widest the whole screen (header, column and hints) grows; a wider terminal gets the rest as margin on both sides. */
+export const MAX_FRAME = 120
+
+/** The frame's width at a terminal width, and the margin to its left that centres it. */
+export function frameOf(terminal: number): { width: number; left: number } {
+  const width = Math.min(terminal, MAX_FRAME)
+  return { width, left: Math.floor((terminal - width) / 2) }
+}
+
+/** The header's two tool buttons: named when there is room, bare glyphs when there is not. */
+export const TOOLS = { named: { gear: '⚙ Settings', help: '? Keys' }, bare: { gear: '⚙', help: '?' } } as const
 
 export interface Toast { text: string; tone?: Tone }
 
@@ -57,7 +70,7 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
   /** Where you are, after the brand: "PR #7 · Save tasks". */
   crumb?: string
   /** The header's buttons, right-aligned. */
-  chips?: { keyName?: string; label: string }[]
+  chips?: { keyName?: string; label: string; primary?: boolean }[]
   /** The gear (settings, doctor, keys) and the ? at the right end; a click runs these. */
   tools?: { onGear: () => void; onHelp: () => void }
   hints: readonly string[]
@@ -68,9 +81,12 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
 }) {
   const brand = `${GLYPH.brand} reviewkit`
   const buttonsWidth = (chips ?? []).reduce((sum, chip) => sum + buttonWidth(chip.label, chip.keyName) + 1, 0)
-  // The gear and the ? come last, and only where the buttons before them leave the room (`,` and `?` work either way).
-  const showTools = tools !== undefined && buttonsWidth + 7 + brand.length + 2 <= width
-  const chipWidth = buttonsWidth + (showTools ? 7 : 0)
+  // The gear and the ? come last, named when the buttons before them leave the room, bare when they leave less, else not at all (`,` and `?` work either way).
+  const namedWidth = buttonWidth(TOOLS.named.gear, undefined, true) + buttonWidth(TOOLS.named.help, undefined, true) + 2
+  const bareWidth = buttonWidth(TOOLS.bare.gear) + buttonWidth(TOOLS.bare.help) + 2
+  const fits = (toolsWidth: number) => buttonsWidth + toolsWidth + brand.length + 8 <= width
+  const toolsMode = tools === undefined ? undefined : fits(namedWidth) ? 'named' : buttonsWidth + bareWidth + brand.length + 2 <= width ? 'bare' : undefined
+  const chipWidth = buttonsWidth + (toolsMode === 'named' ? namedWidth : toolsMode === 'bare' ? bareWidth : 0)
   const room = Math.max(0, width - brand.length - 4 - chipWidth)
   const bodyHeight = Math.max(1, height - 2)
   const fitted = fitHints(hints, width)
@@ -79,8 +95,8 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
       <Box height={1} width={width} flexShrink={0} justifyContent="space-between" paddingX={1}>
         <Text wrap="truncate-end"><Text color={C.brand} bold>{brand}</Text>{crumb && room > 4 ? <Text color={MUTED}>{`  ›  `}<Text bold color={undefined}>{truncate(crumb, room - 5)}</Text></Text> : null}</Text>
         <Box flexShrink={0}>
-          {(chips ?? []).map((chip, i) => <Box key={chip.label} marginLeft={i ? 1 : 0}><Button keyName={chip.keyName} label={chip.label} /></Box>)}
-          {tools && showTools ? <><Box marginLeft={1}><Button label="⚙" onClick={tools.onGear} /></Box><Box marginLeft={1}><Button label="?" onClick={tools.onHelp} /></Box></> : null}
+          {(chips ?? []).map((chip, i) => <Box key={chip.label} marginLeft={i ? 1 : 0}><Button keyName={chip.keyName} label={chip.label} primary={chip.primary} /></Box>)}
+          {tools && toolsMode ? <><Box marginLeft={1}><Button label={TOOLS[toolsMode].gear} roomy={toolsMode === 'named'} onClick={tools.onGear} /></Box><Box marginLeft={1}><Button label={TOOLS[toolsMode].help} roomy={toolsMode === 'named'} onClick={tools.onHelp} /></Box></> : null}
         </Box>
       </Box>
       <Box height={bodyHeight} width={width} flexShrink={0} flexDirection="column" overflow="hidden">{children}</Box>

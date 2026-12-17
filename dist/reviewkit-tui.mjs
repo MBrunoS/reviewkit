@@ -40208,28 +40208,35 @@ function columnOf(width) {
   const wide = Math.max(20, Math.min(COLUMN, width - 4));
   return { left: Math.max(0, Math.floor((width - wide) / 2)), width: wide };
 }
-function Button({ keyName: keyName2, label, primary, onClick }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Hit, { keys: onClick ? void 0 : keysFor(keyName2), onClick, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(ButtonFace, { keyName: keyName2, label, primary }) });
+function Button({ keyName: keyName2, label, primary, roomy, onClick }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Hit, { keys: onClick ? void 0 : keysFor(keyName2), onClick, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(ButtonFace, { keyName: keyName2, label, primary, roomy }) });
 }
-function ButtonFace({ keyName: keyName2, label, primary }) {
+function ButtonFace({ keyName: keyName2, label, primary, roomy }) {
   const text3 = (keyName2 ? `${keyName2} ${label}` : label).trimEnd();
+  const pad = roomy ? "  " : " ";
   if (PLAIN || !primary && !C.pillBg) return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { bold: primary, children: [
     "[",
     text3,
     "]"
   ] });
-  if (primary) return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { backgroundColor: C.accent, color: C.onAccent, bold: true, children: ` ${text3} ` });
+  if (primary) return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { backgroundColor: C.accent, color: C.onAccent, bold: true, children: `${pad}${text3}${pad}` });
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { backgroundColor: C.pillBg, children: [
-    " ",
+    pad,
     keyName2 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { color: C.accent, bold: true, children: [
       keyName2,
       " "
     ] }) : null,
     label,
-    " "
+    pad
   ] });
 }
-var buttonWidth = (label, keyName2) => (keyName2 ? keyName2.length + 1 : 0) + label.length + 2;
+var buttonWidth = (label, keyName2, roomy) => (keyName2 ? keyName2.length + 1 : 0) + label.length + (roomy ? 4 : 2);
+var MAX_FRAME = 120;
+function frameOf(terminal) {
+  const width = Math.min(terminal, MAX_FRAME);
+  return { width, left: Math.floor((terminal - width) / 2) };
+}
+var TOOLS = { named: { gear: "\u2699 Settings", help: "? Keys" }, bare: { gear: "\u2699", help: "?" } };
 function fitHints(hints, width) {
   const shown3 = [...hints];
   const line = () => shown3.join("   ").length;
@@ -40239,8 +40246,11 @@ function fitHints(hints, width) {
 function Frame({ width, height, crumb, chips, tools, hints, toast, prompt, children }) {
   const brand = `${GLYPH.brand} reviewkit`;
   const buttonsWidth = (chips ?? []).reduce((sum2, chip) => sum2 + buttonWidth(chip.label, chip.keyName) + 1, 0);
-  const showTools = tools !== void 0 && buttonsWidth + 7 + brand.length + 2 <= width;
-  const chipWidth = buttonsWidth + (showTools ? 7 : 0);
+  const namedWidth = buttonWidth(TOOLS.named.gear, void 0, true) + buttonWidth(TOOLS.named.help, void 0, true) + 2;
+  const bareWidth = buttonWidth(TOOLS.bare.gear) + buttonWidth(TOOLS.bare.help) + 2;
+  const fits = (toolsWidth) => buttonsWidth + toolsWidth + brand.length + 8 <= width;
+  const toolsMode = tools === void 0 ? void 0 : fits(namedWidth) ? "named" : buttonsWidth + bareWidth + brand.length + 2 <= width ? "bare" : void 0;
+  const chipWidth = buttonsWidth + (toolsMode === "named" ? namedWidth : toolsMode === "bare" ? bareWidth : 0);
   const room = Math.max(0, width - brand.length - 4 - chipWidth);
   const bodyHeight = Math.max(1, height - 2);
   const fitted = fitHints(hints, width);
@@ -40254,10 +40264,10 @@ function Frame({ width, height, crumb, chips, tools, hints, toast, prompt, child
         ] }) : null
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Box_default, { flexShrink: 0, children: [
-        (chips ?? []).map((chip, i) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginLeft: i ? 1 : 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { keyName: chip.keyName, label: chip.label }) }, chip.label)),
-        tools && showTools ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginLeft: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { label: "\u2699", onClick: tools.onGear }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginLeft: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { label: "?", onClick: tools.onHelp }) })
+        (chips ?? []).map((chip, i) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginLeft: i ? 1 : 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { keyName: chip.keyName, label: chip.label, primary: chip.primary }) }, chip.label)),
+        tools && toolsMode ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginLeft: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { label: TOOLS[toolsMode].gear, roomy: toolsMode === "named", onClick: tools.onGear }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginLeft: 1, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { label: TOOLS[toolsMode].help, roomy: toolsMode === "named", onClick: tools.onHelp }) })
         ] }) : null
       ] })
     ] }),
@@ -43031,7 +43041,8 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const [gear, setGear] = (0, import_react46.useState)();
   const [usageHints, setUsageHints] = (0, import_react46.useState)([]);
   const terminal = use_window_size_default();
-  const width = size?.columns ?? terminal.columns ?? 80;
+  const screenWidth = size?.columns ?? terminal.columns ?? 80;
+  const { width, left: margin } = frameOf(screenWidth);
   const height = size?.rows ?? terminal.rows ?? 24;
   const [screen, setScreen] = (0, import_react46.useState)({ name: "inbox" });
   const screenRef = (0, import_react46.useRef)(screen);
@@ -43788,16 +43799,16 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : agentAsk ? ["c/x choose", "other key cancels"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", "/ browse findings", "a agent prompt", "s settings", "u usage", "? keys", "q quit"];
   const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk;
   const waiting = reviewQueue.length;
-  const chips = review && !help && !picker && !flow ? [
+  const chips = screen.name === "inbox" && !help && !creating && gear === void 0 ? [{ keyName: "n", label: "New review", primary: true }] : review && !help && !picker && !flow ? [
     ...findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [],
     ...review && review.runs.length > 1 ? [{ keyName: "o", label: `Runs ${review.runs.length}` }] : [],
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { width: screenWidth, paddingLeft: margin, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { bold: true, children: "Open in: " }),
     AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(" \xB7 "),
     /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: " \xB7 other key cancels" })
-  ] }) } : {}, children: body }) });
+  ] }) } : {}, children: body }) }) });
 }
 function safeProgress(source, id) {
   try {

@@ -23,7 +23,7 @@ import { safeSetup, type SetupSource } from '../setup'
 import { safeStarter, type Starter } from '../start-preview'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary } from '../source'
 import { C, MUTED } from '../theme'
-import { Frame, columnOf, type Toast } from './frame'
+import { Frame, columnOf, frameOf, type Toast } from './frame'
 import { GearMenu, type GearItem } from './gear'
 import { Inbox } from './inbox'
 import { cardOf, keyOf, sortCards, stageLine, walkOrder, type Card, type StepName } from './model'
@@ -109,7 +109,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [gear, setGear] = useState<number>()
   const [usageHints, setUsageHints] = useState<string[]>([])
   const terminal = useWindowSize()
-  const width = size?.columns ?? terminal.columns ?? 80
+  const screenWidth = size?.columns ?? terminal.columns ?? 80
+  // On a wide terminal the whole screen (header, column, hints) is one centred block, not pinned to both edges.
+  const { width, left: margin } = frameOf(screenWidth)
   const height = size?.rows ?? terminal.rows ?? 24
   const [screen, setScreen] = useState<Screen>({ name: 'inbox' })
   const screenRef = useRef(screen)
@@ -794,16 +796,19 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   // The header's ⚙ and ? answer a click, and `,` opens the gear, unless something is being typed or asked.
   const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk
   const waiting = reviewQueue.length
-  const chips = review && !help && !picker && !flow ? [
+  const chips = screen.name === 'inbox' && !help && !creating && gear === undefined ? [{ keyName: 'n', label: 'New review', primary: true }]
+    : review && !help && !picker && !flow ? [
     ...(findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []),
     ...(review && review.runs.length > 1 ? [{ keyName: 'o', label: `Runs ${review.runs.length}` }] : []),
     { keyName: 'w', label: waiting ? `Wrap up · ${waiting} queued` : 'Wrap up' },
   ] : []
   return (
     <MouseContext value={mouse}>
+    <Box width={screenWidth} paddingLeft={margin}>
     <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
       {body}
     </Frame>
+    </Box>
     </MouseContext>
   )
 }
