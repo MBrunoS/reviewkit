@@ -10690,7 +10690,7 @@ var require_code = __commonJS({
     };
     exports._CodeOrName = _CodeOrName;
     exports.IDENTIFIER = /^[a-z$_][a-z$_0-9]*$/i;
-    var Name = class extends _CodeOrName {
+    var Name2 = class extends _CodeOrName {
       constructor(s) {
         super();
         if (!exports.IDENTIFIER.test(s))
@@ -10707,7 +10707,7 @@ var require_code = __commonJS({
         return { [this.str]: 1 };
       }
     };
-    exports.Name = Name;
+    exports.Name = Name2;
     var _Code = class extends _CodeOrName {
       constructor(code) {
         super();
@@ -10729,7 +10729,7 @@ var require_code = __commonJS({
       get names() {
         var _a;
         return (_a = this._names) !== null && _a !== void 0 ? _a : this._names = this._items.reduce((names, c) => {
-          if (c instanceof Name)
+          if (c instanceof Name2)
             names[c.str] = (names[c.str] || 0) + 1;
           return names;
         }, {});
@@ -10763,7 +10763,7 @@ var require_code = __commonJS({
     function addCodeArg(code, arg) {
       if (arg instanceof _Code)
         code.push(...arg._items);
-      else if (arg instanceof Name)
+      else if (arg instanceof Name2)
         code.push(arg);
       else
         code.push(interpolate(arg));
@@ -10789,7 +10789,7 @@ var require_code = __commonJS({
       if (a === '""')
         return b;
       if (typeof a == "string") {
-        if (b instanceof Name || a[a.length - 1] !== '"')
+        if (b instanceof Name2 || a[a.length - 1] !== '"')
           return;
         if (typeof b != "string")
           return `${a.slice(0, -1)}${b}"`;
@@ -10797,7 +10797,7 @@ var require_code = __commonJS({
           return a.slice(0, -1) + b.slice(1);
         return;
       }
-      if (typeof b == "string" && b[0] === '"' && !(a instanceof Name))
+      if (typeof b == "string" && b[0] === '"' && !(a instanceof Name2))
         return `"${a}${b.slice(1)}`;
       return;
     }
@@ -38199,6 +38199,11 @@ var screenColors = {
   set: `\x1B]11;${SCREEN.background}\x07\x1B]10;${SCREEN.foreground}\x07`,
   reset: "\x1B]111\x07\x1B]110\x07"
 };
+function mix(from, to, t) {
+  const parse2 = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const [a, b] = [parse2(from), parse2(to)];
+  return `#${a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, "0")).join("")}`;
+}
 var PLAIN = Boolean(process.env.NO_COLOR) || process.env.FORCE_COLOR === "0";
 var MODE = colorMode();
 var C = PALETTES[MODE];
@@ -40456,8 +40461,47 @@ function inboxTitle(cards) {
   return parts.join(" \xB7 ");
 }
 
-// scripts/tui/next/inbox.tsx
+// scripts/tui/next/logo.tsx
 var import_jsx_runtime8 = __toESM(require_jsx_runtime(), 1);
+var LOGO_LINES = [
+  "\u256D\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256E",
+  "\u2502 \u2500\u2500\u2500 \u2500\u2500   \u2502   ReviewKit",
+  "\u2502 \u2501\u2501\u2501\u2501\u2501\u2501 \u25C6 \u2502   Smart code review:",
+  "\u2502 \u2500\u2500  \u2500\u2500\u2500  \u2502   scripts check, AI judges",
+  "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256F"
+];
+var LOGO_ROWS = LOGO_LINES.length;
+var LOGO_WIDTH = Math.max(...LOGO_LINES.map((line) => line.length));
+var PINK = MODE === "truecolor" ? "#ff7ab2" : "magentaBright";
+var MARK = 12;
+function Name({ text: text3 }) {
+  if (MODE !== "truecolor") return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.brand, bold: true, children: text3 });
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, children: [...text3].map((ch, i) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: mix(C.accent, PINK, i / Math.max(1, text3.length - 1)), children: ch }, i)) });
+}
+function Logo() {
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { flexDirection: "column", flexShrink: 0, children: LOGO_LINES.map((line, row) => {
+    const mark = line.slice(0, MARK);
+    const side = line.slice(MARK).trimStart();
+    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { wrap: "truncate-end", children: [
+      row === 0 || row === LOGO_ROWS - 1 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.border, children: mark }) : row === 2 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.border, children: "\u2502 " }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: PINK, children: "\u2501\u2501\u2501\u2501\u2501\u2501 \u25C6" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.border, children: " \u2502" })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.border, children: "\u2502" }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: mark.slice(1, -1) }),
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.border, children: "\u2502" })
+      ] }),
+      side ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { children: [
+        "   ",
+        row === 1 ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Name, { text: side }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: side })
+      ] }) : null
+    ] }, row);
+  }) });
+}
+
+// scripts/tui/next/inbox.tsx
+var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
 var CARD_ROWS = 6;
 function windowOf(heights, cursor, room) {
   let start = Math.min(cursor, Math.max(0, heights.length - 1));
@@ -40483,27 +40527,27 @@ function CardView({ card, selected, width, onSelect, onOpen }) {
   const verdict = card.verdict;
   const verdictText = verdict ? `${TONE_GLYPH[verdict.tone]} ${verdict.text}` : "";
   const right = verdict ? verdictText.length + (card.risk ? 4 : 0) : 0;
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Hit, { fill: true, onClick: onSelect, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", borderStyle: PLAIN && selected ? "bold" : "round", borderColor: selected ? C.borderFocus : C.border, width, paddingX: 1, flexShrink: 0, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { wrap: "truncate-end", children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Hit, { fill: true, onClick: onSelect, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", borderStyle: PLAIN && selected ? "bold" : "round", borderColor: selected ? C.borderFocus : C.border, width, paddingX: 1, flexShrink: 0, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { wrap: "truncate-end", children: [
         PLAIN && selected ? "\u203A " : "",
-        card.group === "running" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.info, children: "\u25B6 " }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, children: card.subject }),
-        card.title ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { children: `  ${truncate(card.title, Math.max(0, inner - right - card.subject.length - 6))}` }) : null,
-        card.qa ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.info, children: "  QA" }) : null
+        card.group === "running" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: C.info, children: "\u25B6 " }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, children: card.subject }),
+        card.title ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: `  ${truncate(card.title, Math.max(0, inner - right - card.subject.length - 6))}` }) : null,
+        card.qa ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: C.info, children: "  QA" }) : null
       ] }),
-      verdict ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: TONE[verdict.tone], bold: true, children: verdictText }),
-        card.risk ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { children: [
+      verdict ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: TONE[verdict.tone], bold: true, children: verdictText }),
+        card.risk ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { children: [
           " ",
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Badge, { tone: riskTone(card.risk), children: card.risk })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Badge, { tone: riskTone(card.risk), children: card.risk })
         ] }) : null
       ] }) : null
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: card.headline }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      card.browse ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { keyName: "/", label: card.browse, onClick: () => onOpen("Findings") }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { children: " " }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { keyName: "\u23CE", label: `${card.next.label} \u2192`, primary: selected, onClick: () => onOpen() })
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: card.headline }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      card.browse ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { keyName: "/", label: card.browse, onClick: () => onOpen("Findings") }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { keyName: "\u23CE", label: `${card.next.label} \u2192`, primary: selected, onClick: () => onOpen() })
     ] })
   ] }) });
 }
@@ -40511,14 +40555,14 @@ function DoneRow({ card, selected, width, onSelect, onOpen }) {
   const room = width - 4;
   const text3 = `${card.subject}${card.title ? `  ${card.title}` : ""}`;
   const note = card.headline;
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Hit, { fill: true, onClick: selected ? onOpen : onSelect, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Text, { color: selected ? C.selectedFg : TONE.good, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Hit, { fill: true, onClick: selected ? onOpen : onSelect, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { color: selected ? C.selectedFg : TONE.good, children: [
       PLAIN && selected ? "\u203A " : "",
       "\u2713 "
     ] }),
     truncate(text3, Math.max(8, room - note.length - 2)).padEnd(Math.max(0, Math.min(text3.length, room - note.length - 2))),
     "  ",
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: truncate(note, Math.max(0, room - 4)) })
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: truncate(note, Math.max(0, room - 4)) })
   ] }) }) });
 }
 function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onSettings, onUsage, onHelp, active, notice }) {
@@ -40548,33 +40592,42 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgen
     if (input === "q") return exit();
   }, { isActive: active });
   if (!cards.length) {
-    return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, children: inboxTitle(cards) }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { marginTop: 1, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: "Press " }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.accent, children: "n" }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: " to start one." })
+    return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+      height >= LOGO_ROWS + 1 + 5 && column.width >= LOGO_WIDTH ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Logo, {}),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " })
+      ] }) : null,
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, children: inboxTitle(cards) }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { marginTop: 1, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: "Press " }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: C.accent, children: "n" }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: " to start one." })
       ] }),
-      notice ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.info, wrap: "truncate-end", children: notice }) }) : null
+      notice ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { marginTop: 1, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: C.info, wrap: "truncate-end", children: notice }) }) : null
     ] });
   }
   const doneStart = cards.findIndex((card) => card.group === "done");
   const heights = cards.map((card, i) => card.group !== "done" ? CARD_ROWS : i === doneStart ? 2 : 1);
   const { start, end } = windowOf(heights, at3, Math.max(CARD_ROWS - 1, height - 2));
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { bold: true, wrap: "truncate-end", children: inboxTitle(cards) }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { children: " " }),
+  const showLogo = column.width >= LOGO_WIDTH && heights.reduce((sum2, h) => sum2 + h, 0) + 2 + LOGO_ROWS + 1 <= height;
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+    showLogo ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Logo, {}),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " })
+    ] }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, wrap: "truncate-end", children: inboxTitle(cards) }),
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " }),
     cards.slice(start, end).map((card, i) => {
       const index = start + i;
-      return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(Box_default, { flexDirection: "column", width: column.width, children: [
-        index === doneStart ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: MUTED, children: `Done ${cards.length - doneStart}` }) : null,
-        card.group === "done" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(DoneRow, { card, selected: index === at3, width: column.width, onSelect: () => onSelect(card.pr), onOpen: () => open(card) }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(CardView, { card, selected: index === at3, width: column.width, onSelect: () => onSelect(card.pr), onOpen: (step) => open(card, step) }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { children: " " })
+      return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", width: column.width, children: [
+        index === doneStart ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: `Done ${cards.length - doneStart}` }) : null,
+        card.group === "done" ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(DoneRow, { card, selected: index === at3, width: column.width, onSelect: () => onSelect(card.pr), onOpen: () => open(card) }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(CardView, { card, selected: index === at3, width: column.width, onSelect: () => onSelect(card.pr), onOpen: (step) => open(card, step) }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " })
         ] })
       ] }, card.pr);
     }),
-    notice ? /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Text, { color: C.info, wrap: "truncate-end", children: notice }) : null
+    notice ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: C.info, wrap: "truncate-end", children: notice }) : null
   ] });
 }
 
@@ -40716,7 +40769,7 @@ function edited(value, input, key) {
 
 // scripts/tui/next/picker.tsx
 init_finding_text();
-var import_jsx_runtime9 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
 function Picker({ findings, width, height, onPick, onClose }) {
   const [text3, setText] = (0, import_react39.useState)("");
   const [cursor, setCursor] = (0, import_react39.useState)(0);
@@ -40741,31 +40794,31 @@ function Picker({ findings, width, height, onPick, onClose }) {
     }
   });
   const where = chosen?.detail ? locationText(locationOf(chosen.detail)) : "";
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, height: Math.min(Math.max(5, height - 1), 2 + 2 + rows + (previewRows && chosen ? previewRows : 0)), paddingX: 1, flexDirection: "column", overflow: "hidden", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { wrap: "truncate-end", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { bold: true, children: "Go to a finding" }),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: C.accent, children: "  \u203A " }),
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, height: Math.min(Math.max(5, height - 1), 2 + 2 + rows + (previewRows && chosen ? previewRows : 0)), paddingX: 1, flexDirection: "column", overflow: "hidden", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { wrap: "truncate-end", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Go to a finding" }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: C.accent, children: "  \u203A " }),
         text3,
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: C.accent, children: "\u258F" })
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: C.accent, children: "\u258F" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: `${hits.length} of ${findings.length}` })
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: `${hits.length} of ${findings.length}` })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " }),
-    hits.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: `Nothing matches "${text3}".` }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " }),
+    hits.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: `Nothing matches "${text3}".` }) : null,
     hits.slice(first, first + listRows).map((finding, i) => {
       const selected = first + i === at3;
       const risk = finding.detail?.risk;
-      return /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Box_default, { width: inner, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Hit, { fill: true, onClick: () => onPick(findings.indexOf(finding)), children: /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected && !PLAIN ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, bold: selected, children: [
+      return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Box_default, { width: inner, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Hit, { fill: true, onClick: () => onPick(findings.indexOf(finding)), children: /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected && !PLAIN ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, bold: selected, children: [
         selected ? "\u203A " : "  ",
-        risk ? /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Badge, { tone: riskTone(risk), children: risk }) : null,
+        risk ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Badge, { tone: riskTone(risk), children: risk }) : null,
         ` ${fateMark(finding) ? `${fateMark(finding)} ` : ""}${truncate(mergedTitle(finding), Math.max(8, inner - 12))}`,
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: `  ${sectionOf2(finding)}` })
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: `  ${sectionOf2(finding)}` })
       ] }) }) }, `${finding.track}:${finding.lastRaised.id}`);
     }),
-    previewRows && chosen ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, flexShrink: 0, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: C.accent, underline: true, wrap: "truncate-end", children: where || sectionOf2(chosen) }),
-      wrap(chosen.detail?.what ?? chosen.rule, inner).slice(0, previewRows - 1).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: MUTED, children: line }, i))
+    previewRows && chosen ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", marginTop: 1, flexShrink: 0, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: C.accent, underline: true, wrap: "truncate-end", children: where || sectionOf2(chosen) }),
+      wrap(chosen.detail?.what ?? chosen.rule, inner).slice(0, previewRows - 1).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: line }, i))
     ] }) : null
   ] }) });
 }
@@ -40775,7 +40828,7 @@ var runLevelText = (run3) => [run3.level, run3.label].filter(Boolean).join(" ");
 var shortRun = (text3) => text3.replace(/^range-([0-9a-f]{7})[0-9a-f]*-([0-9a-f]{7})[0-9a-f]*/, "$1..$2");
 
 // scripts/tui/next/run.tsx
-var import_jsx_runtime10 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
 var POLL_MS = 1e3;
 var STALLED_AFTER_MS = 2 * 60 * 60 * 1e3;
 function stalledFor(progress, now2) {
@@ -40805,7 +40858,7 @@ function RunBody({ progress, error, usage, now: now2, width, height }) {
   const column = columnOf(width);
   const inner = column.width;
   if (!progress) {
-    return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Box_default, { paddingLeft: column.left, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: error ?? "This run can't be read." }) });
+    return /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Box_default, { paddingLeft: column.left, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: error ?? "This run can't be read." }) });
   }
   const line = runLine(progress, now2);
   const glyph = line.tone === "accent" ? STAGE_GLYPH.running : TONE_GLYPH[line.tone];
@@ -40822,36 +40875,36 @@ function RunBody({ progress, error, usage, now: now2, width, height }) {
   const first = Math.max(0, Math.min(running2 - Math.floor(room / 2), stages.length - room));
   const nameWidth = Math.max(0, ...stages.map((stage) => stage.stage.length)) + 1;
   const wide = inner >= 56;
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, flexShrink: 0, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: progress.run.subject }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: `  ${runLevelText(progress.run)} \xB7 ${runState({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor })} \xB7 ${done}/${stages.length} stages` })
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, flexShrink: 0, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: true, children: progress.run.subject }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: `  ${runLevelText(progress.run)} \xB7 ${runState({ ...progress.run, state: progress.state, waitingFor: progress.waitingFor })} \xB7 ${done}/${stages.length} stages` })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " }),
-    head.map((text3, i) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { bold: true, color: colour(line.tone), children: [
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " }),
+    head.map((text3, i) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { bold: true, color: colour(line.tone), children: [
       i ? "  " : `${glyph} `,
       text3
     ] }, i)),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Tokens  " }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: colour(tokens3.tone), children: truncate(tokens3.text, inner - 8) })
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: true, children: "Tokens  " }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(tokens3.tone), children: truncate(tokens3.text, inner - 8) })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: "Revert  " }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: colour(REVERT_TONE[progress.revert.state]), children: progress.revert.state }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: truncate(` \xB7 ${progress.revert.text}`, Math.max(0, inner - 8 - progress.revert.state.length)) })
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: true, children: "Revert  " }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(REVERT_TONE[progress.revert.state]), children: progress.revert.state }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: truncate(` \xB7 ${progress.revert.text}`, Math.max(0, inner - 8 - progress.revert.state.length)) })
     ] }),
-    notes.map((note, i) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: TONE.warn, bold: note.first, wrap: "truncate-end", children: `${note.first ? TONE_GLYPH.warn : " "} ${note.line}` }, `n${i}`)),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " }),
-    stages.slice(first, first + room).map((stage) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: colour(STAGE_TONE[stage.state]), bold: true, children: `${STAGE_GLYPH[stage.state]} ` }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: stage.state === "running", color: stage.state === "pending" || stage.state === "skipped" ? MUTED : void 0, children: title(stage.stage).padEnd(nameWidth) }),
-      wide ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: colour(STAGE_TONE[stage.state]), children: stage.state.padEnd(8) }) : null,
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { color: MUTED, children: [
+    notes.map((note, i) => /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: TONE.warn, bold: note.first, wrap: "truncate-end", children: `${note.first ? TONE_GLYPH.warn : " "} ${note.line}` }, `n${i}`)),
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " }),
+    stages.slice(first, first + room).map((stage) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(STAGE_TONE[stage.state]), bold: true, children: `${STAGE_GLYPH[stage.state]} ` }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: stage.state === "running", color: stage.state === "pending" || stage.state === "skipped" ? MUTED : void 0, children: title(stage.stage).padEnd(nameWidth) }),
+      wide ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: colour(STAGE_TONE[stage.state]), children: stage.state.padEnd(8) }) : null,
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { color: MUTED, children: [
         stageElapsed(stage, now2).padStart(7),
         "  "
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: stage.state === "failed" ? TONE.bad : MUTED, children: safeText(stageDetail(stage)) })
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: stage.state === "failed" ? TONE.bad : MUTED, children: safeText(stageDetail(stage)) })
     ] }, stage.stage))
   ] });
 }
@@ -41091,7 +41144,7 @@ function patchOf(edits) {
 }
 
 // scripts/tui/next/settings-rows.tsx
-var import_jsx_runtime11 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
 var DOCTOR_GLYPH = { ok: TONE_GLYPH.good, warn: TONE_GLYPH.warn, fail: TONE_GLYPH.bad, note: "\xB7" };
 var DOCTOR_COLOUR = { ok: TONE.good, warn: TONE.warn, fail: TONE.bad, note: MUTED };
 var STAGE_KEYS = [
@@ -41105,15 +41158,15 @@ var number = (n) => n.toLocaleString("en-US");
 var pairs = (entries) => entries.map(([key, value]) => `${key} ${typeof value === "number" ? number(value) : value === null ? "cleared" : String(value)}`).join(" \xB7 ");
 function labelled(rows, key, label, text3, width, { labelWidth = 16, color } = {}) {
   for (const [i, line] of wrap(text3, Math.max(10, width - labelWidth - 2)).entries()) {
-    rows.push({ key: `${key}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { children: [
+    rows.push({ key: `${key}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { children: [
       "  ",
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: true, children: (i === 0 ? labelOf(label) : "").padEnd(labelWidth) }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color, children: line })
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: true, children: (i === 0 ? labelOf(label) : "").padEnd(labelWidth) }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color, children: line })
     ] }) });
   }
 }
-var heading = (rows, key, text3) => rows.push({ key: `h:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: true, color: ACCENT, children: text3 }) });
-var gap = (rows, key) => rows.push({ key: `gap:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: " " }) });
+var heading = (rows, key, text3) => rows.push({ key: `h:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: true, color: ACCENT, children: text3 }) });
+var gap = (rows, key) => rows.push({ key: `gap:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }) });
 function settingsRows(settings, width) {
   const rows = [];
   labelled(rows, "file", "File", settings.settingsFile, width, { labelWidth: 10 });
@@ -41125,22 +41178,22 @@ function settingsRows(settings, width) {
     for (const [i, line] of wrap(stage.run ? "runs" : `off: ${stage.reason ?? "off"}`, Math.max(10, width - stageWidth - 6)).entries()) {
       rows.push({
         key: `stage:${name}:${i}`,
-        node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { children: [
+        node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { children: [
           "  ",
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: stage.run ? TONE.good : MUTED, children: i > 0 ? " " : stage.run ? TONE_GLYPH.good : "\xB7" }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: stage.run ? TONE.good : MUTED, children: i > 0 ? " " : stage.run ? TONE_GLYPH.good : "\xB7" }),
           " ",
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { children: (i === 0 ? labelOf(name) : "").padEnd(stageWidth) }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: line })
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: (i === 0 ? labelOf(name) : "").padEnd(stageWidth) }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: line })
         ] })
       });
     }
   }
-  rows.push({ key: "stage:subagents", node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { children: [
+  rows.push({ key: "stage:subagents", node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { children: [
     "  ",
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: settings.subagents ? TONE.good : MUTED, children: settings.subagents ? TONE_GLYPH.good : "\xB7" }),
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: settings.subagents ? TONE.good : MUTED, children: settings.subagents ? TONE_GLYPH.good : "\xB7" }),
     " ",
     "Subagents".padEnd(stageWidth),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: settings.subagents ? "on: model-specific subagents may run" : "off" })
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: settings.subagents ? "on: model-specific subagents may run" : "off" })
   ] }) });
   gap(rows, "stages");
   heading(rows, "models", "Models");
@@ -41164,7 +41217,7 @@ function settingsRows(settings, width) {
   labelled(rows, "rates", "rates", settings.rates ?? "none: estimates show tokens only", width);
   gap(rows, "other");
   for (const [i, line] of wrap("What a review here runs with these settings. Change them in the tabs before this one, or with `reviewkit settings set --json` (docs/configuration.md).", width - 2).entries()) {
-    rows.push({ key: `change:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: MUTED, children: line }) });
+    rows.push({ key: `change:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: line }) });
   }
   return rows;
 }
@@ -41176,17 +41229,17 @@ function doctorRows(result, width) {
     for (const [i, line] of wrap(check2.detail, textWidth).entries()) {
       rows.push({
         key: `c:${n}:${i}`,
-        node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { children: [
+        node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { children: [
           "  ",
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { color: DOCTOR_COLOUR[check2.status], children: i === 0 ? DOCTOR_GLYPH[check2.status] : " " }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: DOCTOR_COLOUR[check2.status], children: i === 0 ? DOCTOR_GLYPH[check2.status] : " " }),
           " ",
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Text, { bold: i === 0, children: (i === 0 ? labelOf(check2.name) : "").padEnd(nameWidth) }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: i === 0, children: (i === 0 ? labelOf(check2.name) : "").padEnd(nameWidth) }),
           line
         ] })
       });
     }
     if (check2.fix && check2.status !== "ok") {
-      for (const [i, line] of wrap(`\u2192 ${check2.fix}`, textWidth).entries()) rows.push({ key: `f:${n}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { color: MUTED, children: [
+      for (const [i, line] of wrap(`\u2192 ${check2.fix}`, textWidth).entries()) rows.push({ key: `f:${n}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { color: MUTED, children: [
         " ".repeat(nameWidth + 4),
         line
       ] }) });
@@ -41197,7 +41250,7 @@ function doctorRows(result, width) {
   const fails = result.checks.some((c) => c.status === "fail");
   const warns = result.checks.some((c) => c.status === "warn");
   for (const [i, line] of wrap(summary, width - 4).entries()) {
-    rows.push({ key: `s:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(Text, { bold: true, color: fails ? TONE.bad : warns ? TONE.warn : TONE.good, children: [
+    rows.push({ key: `s:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { bold: true, color: fails ? TONE.bad : warns ? TONE.warn : TONE.good, children: [
       i === 0 ? `${fails ? TONE_GLYPH.bad : warns ? TONE_GLYPH.warn : TONE_GLYPH.good} ` : "  ",
       line
     ] }) });
@@ -41206,7 +41259,7 @@ function doctorRows(result, width) {
 }
 
 // scripts/tui/next/settings.tsx
-var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime13 = __toESM(require_jsx_runtime(), 1);
 var TABS = [...SECTIONS2, "In force", "Doctor"];
 var READ_ONLY = ["In force", "Doctor"];
 var FIELDS = fields();
@@ -41290,7 +41343,7 @@ function Settings({ setup, width, height, active, tab: firstTab, onBack, onNote,
     return next;
   });
   const labelWidth = Math.min(28, Math.max(...FIELDS.map((f) => f.label.length)) + 3);
-  const errorRows = (text3) => wrap(text3, inner - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: TONE.bad, children: line }) }));
+  const errorRows = (text3) => wrap(text3, inner - 2).map((line, i) => ({ key: `err:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: TONE.bad, children: line }) }));
   const rows = (() => {
     if (isForm) {
       if (user.error) return errorRows(`Can't read the settings: ${user.error}`);
@@ -41299,29 +41352,29 @@ function Settings({ setup, width, height, active, tab: firstTab, onBack, onNote,
         const here = i === cursor;
         const filled = here && active && !typing;
         const editingThis = typing?.field.path === field.path;
-        const text3 = field.kind === "bool" ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : value ? TONE.good : MUTED, children: value ? "\u25CF on " : "\u25CB off" }) : field.kind === "enum" ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { color: filled ? void 0 : C.accent, children: [
+        const text3 = field.kind === "bool" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: filled ? void 0 : value ? TONE.good : MUTED, children: value ? "\u25CF on " : "\u25CB off" }) : field.kind === "enum" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { color: filled ? void 0 : C.accent, children: [
           "\u2039 ",
           shown2(field, value),
           " \u203A"
-        ] }) : editingThis ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { inverse: typing.fresh, children: [
+        ] }) : editingThis ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { inverse: typing.fresh, children: [
           typing.text,
-          typing.fresh ? "" : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { inverse: true, children: " " })
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : value === null || value === void 0 ? MUTED : void 0, underline: here, children: shown2(field, value) });
+          typing.fresh ? "" : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { inverse: true, children: " " })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: filled ? void 0 : value === null || value === void 0 ? MUTED : void 0, underline: here, children: shown2(field, value) });
         return {
           key: field.path,
           bg: filled && !PLAIN ? C.selectedBg : void 0,
           fg: filled ? C.selectedFg : void 0,
-          node: /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: here && !filled ? C.accent : void 0, children: here ? "\u203A " : "  " }),
+          node: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: here && !filled ? C.accent : void 0, children: here ? "\u203A " : "  " }),
             truncate(field.label, labelWidth - 2).padEnd(labelWidth),
             text3,
-            changed(field) ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: filled ? void 0 : TONE.warn, children: " \u2022" }) : null
+            changed(field) ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: filled ? void 0 : TONE.warn, children: " \u2022" }) : null
           ] })
         };
       });
     }
     if (tabName === "In force") return settings.value ? settingsRows(settings.value, inner) : errorRows(`Can't read the settings: ${settings.error}`);
-    return doctor.state === "done" ? doctorRows(doctor.result, inner) : doctor.state === "failed" ? errorRows(doctor.error) : wrap("Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs, your settings and this repository's setup. `gh auth status` asks GitHub, so it can take a few seconds.", inner - 2).map((line, i) => ({ key: `run:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: C.accent, children: line }) }));
+    return doctor.state === "done" ? doctorRows(doctor.result, inner) : doctor.state === "failed" ? errorRows(doctor.error) : wrap("Running reviewkit doctor: Node, git, the GitHub origin, gh and its login, the agent CLIs, your settings and this repository's setup. `gh auth status` asks GitHub, so it can take a few seconds.", inner - 2).map((line, i) => ({ key: `run:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: C.accent, children: line }) }));
   })();
   const last = Math.max(0, rows.length - listHeight);
   const top = Math.min(tops2[tab], last);
@@ -41432,35 +41485,35 @@ function Settings({ setup, width, height, active, tab: firstTab, onBack, onNote,
     ...wrap(selected.help, Math.max(10, inner - 1)),
     ...inForce ? wrap(changed(selected) ? "Changed: ctrl-s saves it, u undoes it." : inForce.run ? "Runs in a review here." : `Off here: ${inForce.reason ?? "off"}.`, Math.max(10, inner - 1)) : []
   ] : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Box_default, { width: inner, justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { bold: true, children: "Settings" }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: edits.size && tabName !== "Doctor" ? TONE.warn : MUTED, children: status })
+  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Box_default, { width: inner, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { bold: true, children: "Settings" }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: edits.size && tabName !== "Doctor" ? TONE.warn : MUTED, children: status })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(TabBar, { labels: tabs, active: tab, width: inner }),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: DESCRIPTION[tabName] }),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Viewport, { rows, focus: isForm ? [cursor, cursor] : [top, Math.min(rows.length - 1, top + listHeight - 1)], height: listHeight, width: inner }),
-    isForm ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Box_default, { flexDirection: "column", marginTop: 1, height: aboutRows, flexShrink: 0, children: typing ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { bold: true, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(TabBar, { labels: tabs, active: tab, width: inner }),
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: DESCRIPTION[tabName] }),
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Viewport, { rows, focus: isForm ? [cursor, cursor] : [top, Math.min(rows.length - 1, top + listHeight - 1)], height: listHeight, width: inner }),
+    isForm ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Box_default, { flexDirection: "column", marginTop: 1, height: aboutRows, flexShrink: 0, children: typing ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { bold: true, children: [
         typing.field.label,
         ":"
       ] }),
       " ",
       typing.text,
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { inverse: true, children: " " }),
-      typing.error ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(Text, { color: TONE.bad, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { inverse: true, children: " " }),
+      typing.error ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { color: TONE.bad, children: [
         "  ",
         typing.error
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, children: "  enter ok \xB7 esc cancel" })
-    ] }) : about.slice(0, aboutRows).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: line }, i)) }) : null
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: "  enter ok \xB7 esc cancel" })
+    ] }) : about.slice(0, aboutRows).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: line }, i)) }) : null
   ] });
 }
 
 // scripts/tui/next/runs.tsx
 var import_react41 = __toESM(require_react(), 1);
-var import_jsx_runtime13 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime14 = __toESM(require_jsx_runtime(), 1);
 var STATE_TONE = { finished: TONE.good, running: C.accent, "waiting for you": TONE.warn, interrupted: TONE.warn, cancelled: MUTED, expired: MUTED };
 function Runs({ target, width, height, active, view, onView, onTyping, onOpen, onBack, onHelp, onQuit }) {
   const all = [...target.runs].reverse();
@@ -41512,27 +41565,27 @@ function Runs({ target, width, height, active, view, onView, onTyping, onOpen, o
     if (input === "G" || key.end) return setCursor(runs.length - 1);
     if (key.return || input === " ") return runs[at3] ? onOpen(runs[at3]) : void 0;
   }, { isActive: active });
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Box_default, { width: inner, justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { bold: true, wrap: "truncate-end", children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { width: inner, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Text, { bold: true, wrap: "truncate-end", children: [
         "Runs",
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: `  \u203A  ${safeText(target.subject)}` })
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, children: `  \u203A  ${safeText(target.subject)}` })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: typing ? `filter: ${filter ?? ""}\u258F` : filter ? `filter: ${filter}  \xB7  ${runs.length} run${runs.length === 1 ? "" : "s"}` : `${runs.length} run${runs.length === 1 ? "" : "s"}` })
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: typing ? `filter: ${filter ?? ""}\u258F` : filter ? `filter: ${filter}  \xB7  ${runs.length} run${runs.length === 1 ? "" : "s"}` : `${runs.length} run${runs.length === 1 ? "" : "s"}` })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { children: " " }),
-    runs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, children: filter ? "No run matches." : "No runs." }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: " " }),
+    runs.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, children: filter ? "No run matches." : "No runs." }) : null,
     runs.slice(first, first + count2).map((run3, i) => {
       const selected = first + i === at3;
       const state = runState(run3);
       const line = `${shortRun(run3.id)}  ${runLevelText(run3)}  ${runDate(run3.finishedAt ?? run3.createdAt)}  ${run3.codeFindings ? `${run3.findings} finding${run3.findings === 1 ? "" : "s"}` : "no code findings"}  ${run3.head.slice(0, 7)}`;
-      return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Box_default, { flexDirection: "column", width: inner, flexShrink: 0, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Hit, { fill: true, onClick: () => onOpen(run3), children: /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected && !PLAIN ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, bold: selected, children: [
+      return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { flexDirection: "column", width: inner, flexShrink: 0, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Hit, { fill: true, onClick: () => onOpen(run3), children: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected && !PLAIN ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, bold: selected, children: [
           selected ? "\u203A " : "  ",
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: selected ? void 0 : STATE_TONE[state], children: state === "finished" ? TONE_GLYPH.good : state === "cancelled" || state === "expired" ? "\xB7" : "\u25CF" }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: selected ? void 0 : STATE_TONE[state], children: state === "finished" ? TONE_GLYPH.good : state === "cancelled" || state === "expired" ? "\xB7" : "\u25CF" }),
           ` ${truncate(safeText(line), Math.max(10, inner - 6))}`
         ] }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `    ${state}${run3.lastAction ? ` \xB7 ${safeText(run3.lastAction.text)} (${run3.lastAction.via})` : ""}` })
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `    ${state}${run3.lastAction ? ` \xB7 ${safeText(run3.lastAction.text)} (${run3.lastAction.via})` : ""}` })
       ] }, run3.id);
     })
   ] });
@@ -41927,7 +41980,7 @@ function readAnalytics(source) {
 }
 
 // scripts/tui/next/usage.tsx
-var import_jsx_runtime14 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime15 = __toESM(require_jsx_runtime(), 1);
 function Usage({ source, width, height, active, onBack, onNote, onClearNote, onHints, onHelp, onQuit, copy }) {
   const [{ overview, error: overviewError }] = (0, import_react42.useState)(() => readOverview(source));
   const [analytics, setAnalytics] = (0, import_react42.useState)();
@@ -41996,11 +42049,11 @@ function Usage({ source, width, height, active, onBack, onNote, onClearNote, onH
   let focusRow = 0;
   for (const [i, entry] of view.entries.entries()) {
     if (entry.kind === "gap") {
-      rows.push({ key: `gap:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: " " }) });
+      rows.push({ key: `gap:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }) });
       continue;
     }
     if (entry.kind === "heading") {
-      rows.push({ key: `h:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Text, { bold: true, color: C.accent, children: [
+      rows.push({ key: `h:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { bold: true, color: C.accent, children: [
         GLYPH.finding,
         " ",
         entry.text
@@ -42017,37 +42070,37 @@ function Usage({ source, width, height, active, onBack, onNote, onClearNote, onH
       key: `r:${i}`,
       bg: filled && !PLAIN ? C.selectedBg : void 0,
       fg: filled ? C.selectedFg : void 0,
-      node: /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Text, { wrap: "truncate-end", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: here && !filled ? C.accent : void 0, bold: here, children: here ? `${GLYPH.cursor} ` : "  " }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { bold: here || !entry.depth, color: filled ? void 0 : entry.color, children: truncate(label, labelWidth - 1).padEnd(labelWidth) }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { bold: !entry.depth, children: entry.value.padStart(valueWidth) }),
-        pctWidth ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: filled ? void 0 : MUTED, children: percent(showsShare(entry) ? entry.share : void 0).padStart(pctWidth) }) : null,
-        barWidth >= 6 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: filled ? void 0 : entry.depth ? MUTED : C.accent, children: ` ${"\u2588".repeat(bar)}${" ".repeat(Math.max(0, barWidth - bar))}` }) : null,
-        extraWidth ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: filled ? void 0 : MUTED, children: `  ${truncate(entry.extra ?? "", extraWidth - 2)}` }) : null
+      node: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { wrap: "truncate-end", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: here && !filled ? C.accent : void 0, bold: here, children: here ? `${GLYPH.cursor} ` : "  " }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: here || !entry.depth, color: filled ? void 0 : entry.color, children: truncate(label, labelWidth - 1).padEnd(labelWidth) }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: !entry.depth, children: entry.value.padStart(valueWidth) }),
+        pctWidth ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: filled ? void 0 : MUTED, children: percent(showsShare(entry) ? entry.share : void 0).padStart(pctWidth) }) : null,
+        barWidth >= 6 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: filled ? void 0 : entry.depth ? MUTED : C.accent, children: ` ${"\u2588".repeat(bar)}${" ".repeat(Math.max(0, barWidth - bar))}` }) : null,
+        extraWidth ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: filled ? void 0 : MUTED, children: `  ${truncate(entry.extra ?? "", extraWidth - 2)}` }) : null
       ] })
     });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { width: inner, justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Text, { bold: true, wrap: "truncate-end", children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { width: inner, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { bold: true, wrap: "truncate-end", children: [
         "Usage",
-        overview ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, children: `  \u203A  ${overview.repository}` }) : null
+        overview ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: `  \u203A  ${overview.repository}` }) : null
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, children: lines.length > 1 ? `${at3 + 1}/${lines.length}` : "" })
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: lines.length > 1 ? `${at3 + 1}/${lines.length}` : "" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(TabBar, { labels: USAGE_TABS, active: tab, width: inner }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: " " }),
-    error ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: safeText(error) }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { flexDirection: "column", width: inner, height: room, children: [
-      notes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: n.color ?? MUTED, wrap: "truncate-end", children: n.text }, `n:${i}`)),
-      notes.length ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: " " }) : null,
-      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Viewport, { rows, focus: [focusRow, focusRow], height: rowsHeight, width: inner }),
-      details ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { flexDirection: "column", flexShrink: 0, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { wrap: "truncate-end", children: !lines[at3] ? " " : lines[at3].detail ? `${lines[at3].label}: ${lines[at3].detail}` : lines[at3].copy })
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(TabBar, { labels: USAGE_TABS, active: tab, width: inner }),
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
+    error ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: TONE.bad, wrap: "wrap", children: safeText(error) }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { flexDirection: "column", width: inner, height: room, children: [
+      notes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: n.color ?? MUTED, wrap: "truncate-end", children: n.text }, `n:${i}`)),
+      notes.length ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }) : null,
+      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Viewport, { rows, focus: [focusRow, focusRow], height: rowsHeight, width: inner }),
+      details ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { flexDirection: "column", flexShrink: 0, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { wrap: "truncate-end", children: !lines[at3] ? " " : lines[at3].detail ? `${lines[at3].label}: ${lines[at3].detail}` : lines[at3].copy })
       ] }) : null,
-      foot ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(Box_default, { flexDirection: "column", flexShrink: 0, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { children: " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Text, { color: MUTED, dimColor: true, wrap: "truncate-end", children: inner >= USAGE_MORE.length ? USAGE_MORE : USAGE_MORE_SHORT })
+      foot ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { flexDirection: "column", flexShrink: 0, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, dimColor: true, wrap: "truncate-end", children: inner >= USAGE_MORE.length ? USAGE_MORE : USAGE_MORE_SHORT })
       ] }) : null
     ] })
   ] });
@@ -42057,7 +42110,7 @@ function Usage({ source, width, height, active, onBack, onNote, onClearNote, onH
 var import_react43 = __toESM(require_react(), 1);
 init_profiles();
 init_depth();
-var import_jsx_runtime15 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime16 = __toESM(require_jsx_runtime(), 1);
 function typedTarget(text3) {
   const value = text3.trim().replace(/^#/, "");
   if (value.startsWith("-")) return void 0;
@@ -42294,88 +42347,88 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const estimateOf = (of) => data?.estimates.find((e) => e.level === of);
   const shownLevel = level === "auto" ? auto : level;
   const problem = argvProblem ?? runProblem ?? preview?.error ?? data?.problem;
-  return /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, paddingX: 1, flexDirection: "column", flexShrink: 0, children: phase === "pick" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { wrap: "truncate-end", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: true, children: "New review" }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: C.accent, children: "  \u203A " }),
+  return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Box_default, { paddingLeft: column.left, width, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, paddingX: 1, flexDirection: "column", flexShrink: 0, children: phase === "pick" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { wrap: "truncate-end", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: true, children: "New review" }),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: C.accent, children: "  \u203A " }),
         text3,
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: C.accent, children: "\u258F" })
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: C.accent, children: "\u258F" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: targets.done ? "" : "listing\u2026" })
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: targets.done ? "" : "listing\u2026" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: "Type a PR number, a range (a..b) or a commit, or choose." }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
-    options.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: targets.error ?? (targets.done ? "Nothing matches. Type a PR number, a range or a commit." : "Listing the open PRs and this branch\u2026") }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: "Type a PR number, a range (a..b) or a commit, or choose." }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { children: " " }),
+    options.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: targets.error ?? (targets.done ? "Nothing matches. Type a PR number, a range or a commit." : "Listing the open PRs and this branch\u2026") }) : null,
     options.slice(first, first + rows).map((option, i) => {
       const selected = first + i === at3;
-      return /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Box_default, { width: inner, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Hit, { fill: true, onClick: () => pick(option), children: /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected && !PLAIN ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, bold: selected, children: [
+      return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Box_default, { width: inner, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Hit, { fill: true, onClick: () => pick(option), children: /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected && !PLAIN ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, bold: selected, children: [
         selected ? "\u203A " : "  ",
         truncate(option.label, Math.max(10, inner - 4)),
-        option.note ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: `  ${option.note}` }) : null
+        option.note ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: `  ${option.note}` }) : null
       ] }) }) }, option.id);
     })
-  ] }) : phase === "intent" && intentFor ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: true, children: intentFor.staged ? "Only what is staged" : "Uncommitted work" }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: "What it is for, one line (enter alone: Lite only, and no QA)." }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: C.accent, children: "\u203A " }),
+  ] }) : phase === "intent" && intentFor ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: true, children: intentFor.staged ? "Only what is staged" : "Uncommitted work" }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: "What it is for, one line (enter alone: Lite only, and no QA)." }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: C.accent, children: "\u203A " }),
       intentFor.text,
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: C.accent, children: "\u258F" })
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: C.accent, children: "\u258F" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: "\u23CE continue \xB7 esc back" })
-  ] }) : asking ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-    wrap(asking.text, inner).length + 7 <= height ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: true, wrap: "truncate-end", children: target ? data?.label ?? targetText(target) : "" }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " })
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: "\u23CE continue \xB7 esc back" })
+  ] }) : asking ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+    wrap(asking.text, inner).length + 7 <= height ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: true, wrap: "truncate-end", children: target ? data?.label ?? targetText(target) : "" }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { children: " " })
     ] }) : null,
-    wrap(asking.text, inner).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Box_default, { flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: true, children: line }) }, i)),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: C.accent, children: "y" }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: asking.kind === "consent" ? " allow and start \xB7 " : " start anyway \xB7 " }),
-      asking.kind === "consent" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: C.accent, children: "n" }),
-        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: " start without it \xB7 " })
+    wrap(asking.text, inner).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Box_default, { flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: true, children: line }) }, i)),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: C.accent, children: "y" }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: asking.kind === "consent" ? " allow and start \xB7 " : " start anyway \xB7 " }),
+      asking.kind === "consent" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: C.accent, children: "n" }),
+        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: " start without it \xB7 " })
       ] }) : null,
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: "any other key: not now" })
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: "any other key: not now" })
     ] })
-  ] }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: true, wrap: "truncate-end", children: target ? data?.label ?? targetText(target) : "" }),
-    data?.change ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: `${data.change.files} file${data.change.files === 1 ? "" : "s"} \xB7 ${data.change.lines} lines${data.change.excluded ? ` \xB7 ${data.change.excluded} excluded` : ""}` }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: preview?.error ? "" : "Reading the change\u2026" }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: "Kind      " }),
-      kinds.map((one) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: one.id === purpose, color: one.disabled ? MUTED : void 0, children: `${one.id === purpose ? "\u25CF " : "\u25CB "}${one.label}  ` }, one.id))
+  ] }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: true, wrap: "truncate-end", children: target ? data?.label ?? targetText(target) : "" }),
+    data?.change ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: `${data.change.files} file${data.change.files === 1 ? "" : "s"} \xB7 ${data.change.lines} lines${data.change.excluded ? ` \xB7 ${data.change.excluded} excluded` : ""}` }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: preview?.error ? "" : "Reading the change\u2026" }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: "Kind      " }),
+      kinds.map((one) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: one.id === purpose, color: one.disabled ? MUTED : void 0, children: `${one.id === purpose ? "\u25CF " : "\u25CB "}${one.label}  ` }, one.id))
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: "Depth     " }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: true, children: level === "auto" ? `Automatic${auto ? ` \u2192 ${levelName(auto)}` : ""}` : levelName(level) }),
-      shownLevel && estimateOf(shownLevel) ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: `  ${estimateText(estimateOf(shownLevel))}` }) : null
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: "Depth     " }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: true, children: level === "auto" ? `Automatic${auto ? ` \u2192 ${levelName(auto)}` : ""}` : levelName(level) }),
+      shownLevel && estimateOf(shownLevel) ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: `  ${estimateText(estimateOf(shownLevel))}` }) : null
     ] }),
-    hosts && hosts.length > 1 && host ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: "Agent     " }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: true, children: HOST_NAME[host] }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: "  h switches" })
+    hosts && hosts.length > 1 && host ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: "Agent     " }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: true, children: HOST_NAME[host] }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: "  h switches" })
     ] }) : null,
-    bill ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: "Bill      " }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: bill.kind === "signed-out" ? TONE.warn : void 0, children: `${HOST_NAME[bill.host]} \xB7 ${bill.text}` })
+    bill ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: "Bill      " }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: bill.kind === "signed-out" ? TONE.warn : void 0, children: `${HOST_NAME[bill.host]} \xB7 ${bill.text}` })
     ] }) : null,
-    fixed && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${fixed.why}.` }) : data?.route && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${data.route.reason}.` }) : null,
-    target && !fullProblem(target) && (full || data?.incremental || data?.unchanged) ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Text, { wrap: "truncate-end", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: "Scope     " }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { bold: true, children: full ? "All of it again (--full)" : data?.incremental ? `Since run ${data.incremental.run}` : "Since its last review" }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: full ? "  f: only what is new" : "  f: all of it again" })
+    fixed && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${fixed.why}.` }) : data?.route && level === "auto" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Why: ${data.route.reason}.` }) : null,
+    target && !fullProblem(target) && (full || data?.incremental || data?.unchanged) ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Text, { wrap: "truncate-end", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: "Scope     " }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: true, children: full ? "All of it again (--full)" : data?.incremental ? `Since run ${data.incremental.run}` : "Since its last review" }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: full ? "  f: only what is new" : "  f: all of it again" })
     ] }) : null,
-    data?.unchanged && !full ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: TONE.warn, wrap: "truncate-end", children: `No commits since run ${data.unchanged}: run start only points at that review. f reviews it in full.` }) : null,
-    problem ? wrap(problem, inner).slice(0, 3).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: TONE.warn, children: line }, i)) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `\u2190\u2192 kind \xB7 l depth${target && !fullProblem(target) ? " \xB7 f scope" : ""} \xB7 c copy${hosts && hosts.length > 1 ? " \xB7 h agent" : ""} \xB7 esc back` }),
-      starting ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { color: MUTED, children: "starting\u2026" }) : problem ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Text, { children: " " }) : /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Button, { keyName: "\u23CE", label: "Start \u2192", primary: true })
+    data?.unchanged && !full ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: TONE.warn, wrap: "truncate-end", children: `No commits since run ${data.unchanged}: run start only points at that review. f reviews it in full.` }) : null,
+    problem ? wrap(problem, inner).slice(0, 3).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: TONE.warn, children: line }, i)) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `\u2190\u2192 kind \xB7 l depth${target && !fullProblem(target) ? " \xB7 f scope" : ""} \xB7 c copy${hosts && hosts.length > 1 ? " \xB7 h agent" : ""} \xB7 esc back` }),
+      starting ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: MUTED, children: "starting\u2026" }) : problem ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { children: " " }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Button, { keyName: "\u23CE", label: "Start \u2192", primary: true })
     ] })
   ] }) }) });
 }
@@ -42385,7 +42438,7 @@ var import_react44 = __toESM(require_react(), 1);
 init_finding_text();
 
 // scripts/tui/next/stepper.tsx
-var import_jsx_runtime16 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime17 = __toESM(require_jsx_runtime(), 1);
 function stepLabels(steps2, room) {
   const make = (counts) => steps2.map((step) => ({ step, label: ` ${step.mark} ${step.name}${counts && step.count ? ` ${step.count}` : ""} ` }));
   for (const counts of [true, false]) {
@@ -42401,33 +42454,33 @@ function Stepper({ steps: steps2, width }) {
   const labels = stepLabels(steps2, column.width);
   const total = labels.reduce((sum2, one) => sum2 + one.label.length, 0);
   const rule = total + 5 * (labels.length - 1) <= column.width ? " \u2500\u2500\u2500 " : " ";
-  return /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Box_default, { width, paddingLeft: column.left, flexShrink: 0, children: labels.map(({ label, step }, i) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(Box_default, { flexShrink: 0, children: [
-    i ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: C.border, children: rule }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Hit, { keys: String(i + 1), children: step.mark === "\u25CF" ? PLAIN ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { bold: true, children: `[${label.trim()}]` }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { backgroundColor: C.accent, color: C.onAccent, bold: true, children: label }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Text, { color: step.mark === "\u2713" ? TONE.good : MUTED, children: label }) })
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Box_default, { width, paddingLeft: column.left, flexShrink: 0, children: labels.map(({ label, step }, i) => /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Box_default, { flexShrink: 0, children: [
+    i ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: C.border, children: rule }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Hit, { keys: String(i + 1), children: step.mark === "\u25CF" ? PLAIN ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { bold: true, children: `[${label.trim()}]` }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { backgroundColor: C.accent, color: C.onAccent, bold: true, children: label }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: step.mark === "\u2713" ? TONE.good : MUTED, children: label }) })
   ] }, step.name)) });
 }
 
 // scripts/tui/next/steps.tsx
-var import_jsx_runtime17 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime18 = __toESM(require_jsx_runtime(), 1);
 var LABEL = 10;
 var readKey = (entry) => `${entry.group}:${entry.path}`;
 var labelled2 = (label, text3, inner, key, color) => wrap(text3, inner - LABEL).map((part, i) => ({
   key: `${key}:${i}`,
-  node: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: MUTED, children: (i ? "" : label).padEnd(LABEL) }),
-    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color, children: part })
+  node: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: (i ? "" : label).padEnd(LABEL) }),
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color, children: part })
   ] })
 }));
-var gap2 = (key) => ({ key: `gap:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { children: " " }) });
+var gap2 = (key) => ({ key: `gap:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }) });
 function readCardLines(entry, inner, read2) {
   const lines = [{
     key: "head",
-    node: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: entry.group === "Read closely" ? TONE.warn : C.accent, bold: true, wrap: "truncate-end", children: entry.group }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: read2 ? TONE.good : MUTED, children: read2 ? "\u2713 read" : "not read yet" })
+    node: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: entry.group === "Read closely" ? TONE.warn : C.accent, bold: true, wrap: "truncate-end", children: entry.group }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: read2 ? TONE.good : MUTED, children: read2 ? "\u2713 read" : "not read yet" })
     ] })
   }];
-  wrap(`${entry.path}:${lineOf(entry.line)}`, inner).forEach((text3, i) => lines.push({ key: `path:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { bold: true, children: text3 }) }));
+  wrap(`${entry.path}:${lineOf(entry.line)}`, inner).forEach((text3, i) => lines.push({ key: `path:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: text3 }) }));
   lines.push(gap2("c"), ...labelled2("Changed", `${entry.changed} line${entry.changed === 1 ? "" : "s"}${entry.removed ? " removed" : ""} (${entry.kind}${entry.at === "base" ? ", at the base" : ""})`, inner, "changed"));
   if (entry.why) lines.push(gap2("w"), ...labelled2("Why", entry.why, inner, "why"));
   entry.evidence.forEach((text3, i) => lines.push(...i === 0 ? [gap2("e")] : [], ...labelled2(i === 0 ? "Evidence" : "", text3, inner, `ev:${i}`)));
@@ -42442,15 +42495,15 @@ function checkCardLines(check2, review, inner) {
   const tone = status === "pass" ? TONE.good : status === "fail" ? TONE.bad : MUTED;
   const lines = [{
     key: "head",
-    node: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(Text, { wrap: "truncate-end", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Badge, { tone: riskTone(check2.risk), children: check2.risk }),
+    node: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-end", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Badge, { tone: riskTone(check2.risk), children: check2.risk }),
         ` ${check2.id} \xB7 ${check2.kind}`
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { color: tone, children: `${CHECK_GLYPH[status]} ${STATUS_WORD[status]}`.trim() })
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: tone, children: `${CHECK_GLYPH[status]} ${STATUS_WORD[status]}`.trim() })
     ] })
   }];
-  wrap(check2.title, inner).forEach((text3, i) => lines.push({ key: `title:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { bold: true, children: text3 }) }));
+  wrap(check2.title, inner).forEach((text3, i) => lines.push({ key: `title:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: text3 }) }));
   lines.push(gap2("s"), ...labelled2("Start", check2.startingState, inner, "start"));
   lines.push(gap2("t"));
   check2.steps.forEach((step, i) => lines.push(...labelled2(i === 0 ? "Steps" : "", `${i + 1}. ${step}`, inner, `step:${i}`)));
@@ -42463,17 +42516,17 @@ function checkCardLines(check2, review, inner) {
   return lines;
 }
 function casesCardLines(review, inner, outcome) {
-  const lines = [{ key: "head", node: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { bold: true, children: "What was tried" }) }];
+  const lines = [{ key: "head", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: "What was tried" }) }];
   for (const item of review.testing?.cases ?? []) {
     lines.push(gap2(item.id));
-    wrap(`${item.risk}  ${item.title}`, inner).forEach((text3, i) => lines.push({ key: `c:${item.id}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Text, { bold: i === 0, children: text3 }) }));
+    wrap(`${item.risk}  ${item.title}`, inner).forEach((text3, i) => lines.push({ key: `c:${item.id}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: i === 0, children: text3 }) }));
     lines.push(...labelled2("Result", outcome(item), inner, `o:${item.id}`));
   }
   return lines;
 }
 
 // scripts/tui/next/review.tsx
-var import_jsx_runtime18 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime19 = __toESM(require_jsx_runtime(), 1);
 function stateText(finding) {
   if (finding.decision?.status === "filed") return "filed";
   const fate = findingFate(finding);
@@ -42490,27 +42543,27 @@ function findingCardLines(finding, inner, queued = []) {
   const state = stateText(finding);
   const queue = queuedText(queued);
   if (!detail) {
-    lines.push({ key: "rule", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: finding.rule }) });
-    lines.push({ key: "gone", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "This finding's details can't be read: its run kept no review.json." }) });
+    lines.push({ key: "rule", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: finding.rule }) });
+    lines.push({ key: "gone", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "This finding's details can't be read: its run kept no review.json." }) });
     return lines;
   }
   const kind = findingKind(detail);
   const tint = detail.category === "Blocker" ? TONE.bad : detail.category === "Should fix" ? TONE.warn : C.info;
   lines.push({
     key: "kind",
-    node: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: tint, bold: true, wrap: "truncate-end", children: kind }),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: queue ? C.accent : MUTED, wrap: "truncate-end", children: queue || (state === "filed" || state === "dismissed" ? `${fateMark(finding)} ${state}` : state) })
+    node: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: tint, bold: true, wrap: "truncate-end", children: kind }),
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: queue ? C.accent : MUTED, wrap: "truncate-end", children: queue || (state === "filed" || state === "dismissed" ? `${fateMark(finding)} ${state}` : state) })
     ] })
   });
-  wrap(detail.title ?? detail.rule, inner).forEach((text3, i) => lines.push({ key: `title:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: text3 }) }));
+  wrap(detail.title ?? detail.rule, inner).forEach((text3, i) => lines.push({ key: `title:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: text3 }) }));
   for (const { label, text: text3 } of findingLines(detail)) {
-    lines.push({ key: `gap:${label}`, node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }) });
+    lines.push({ key: `gap:${label}`, node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }) });
     wrap(text3, inner - LABEL2).forEach((part, i) => lines.push({
       key: `${label}:${i}`,
-      node: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: (i ? "" : label).padEnd(LABEL2) }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: label === "Fix" ? TONE.good : void 0, children: part })
+      node: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: (i ? "" : label).padEnd(LABEL2) }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: label === "Fix" ? TONE.good : void 0, children: part })
       ] })
     }));
   }
@@ -42526,27 +42579,27 @@ function attention(findings) {
 }
 function understandLines(review, findings, inner) {
   const verdict = verdictOf2(review);
-  const lines = [{ key: "verdict", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: TONE[verdict.tone], bold: true, children: `${TONE_GLYPH[verdict.tone]} ${verdict.text}` }) }];
+  const lines = [{ key: "verdict", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: TONE[verdict.tone], bold: true, children: `${TONE_GLYPH[verdict.tone]} ${verdict.text}` }) }];
   const top = attention(findings);
   if (top.length) {
-    lines.push({ key: "gap-a", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }) }, { key: "attention", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: "Where to spend your attention" }) });
+    lines.push({ key: "gap-a", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }) }, { key: "attention", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: "Where to spend your attention" }) });
     top.forEach((finding, n) => {
       const risk = finding.detail?.risk;
       const where = finding.detail ? locationText(locationOf(finding.detail)) : "";
       lines.push({
         key: `a:${n}`,
-        node: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-end", children: [
+        node: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { wrap: "truncate-end", children: [
           `${n + 1}  `,
-          risk ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Badge, { tone: riskTone(risk), children: risk }) : null,
+          risk ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Badge, { tone: riskTone(risk), children: risk }) : null,
           ` ${truncate(mergedTitle(finding), Math.max(10, inner - 8 - where.length))}`,
-          where ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: `  ${where}` }) : null
+          where ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: `  ${where}` }) : null
         ] })
       });
     });
   }
   if (review.summary?.length) {
-    lines.push({ key: "gap0", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }) }, { key: "does", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: "What this PR does" }) });
-    review.summary.forEach((point, n) => wrap(point, inner - 2).forEach((text3, i) => lines.push({ key: `s:${n}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { children: [
+    lines.push({ key: "gap0", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }) }, { key: "does", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: "What this PR does" }) });
+    review.summary.forEach((point, n) => wrap(point, inner - 2).forEach((text3, i) => lines.push({ key: `s:${n}:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { children: [
       i ? "  " : "\u2022 ",
       text3
     ] }) })));
@@ -42556,9 +42609,9 @@ function understandLines(review, findings, inner) {
 function ListRow({ finding, current, width, queued }) {
   const risk = finding.detail?.risk;
   const mark = fateMark(finding) || (queued ? "\u25C6" : " ");
-  return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-end", backgroundColor: current && !PLAIN ? C.selectedBg : void 0, color: current ? C.selectedFg : fateMark(finding) === "\u25CC" ? MUTED : void 0, bold: current, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Box_default, { width, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { wrap: "truncate-end", backgroundColor: current && !PLAIN ? C.selectedBg : void 0, color: current ? C.selectedFg : fateMark(finding) === "\u25CC" ? MUTED : void 0, bold: current, children: [
     current ? "\u203A " : "  ",
-    risk ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Badge, { tone: riskTone(risk), children: risk }) : " ",
+    risk ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Badge, { tone: riskTone(risk), children: risk }) : " ",
     ` ${mark} ${truncate(mergedTitle(finding), Math.max(4, width - 8))}`
   ] }) });
 }
@@ -42595,7 +42648,7 @@ function Review({ target, findings, step, positions, visited, status, width, hei
   const entry = step === "Read" ? readEntries[at3] : void 0;
   const check2 = step === "Test" ? checks2[at3] : void 0;
   const mine = finding ? queue.filter((one2) => one2.key === keyOf(finding)) : [];
-  const lines = step === "Findings" ? finding ? findingCardLines(finding, inner, mine) : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "No findings to go through." }) }] : step === "Read" ? entry ? readCardLines(entry, inner, readDone.has(readKey(entry))) : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "This review has no reading guide." }) }] : step === "Test" ? check2 && review ? checkCardLines(check2, review, inner) : review && cases2.length ? casesCardLines(review, inner, (item) => cases2.find((c) => c.item.id === item.id)?.word ?? "") : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "Nothing to test by hand in this review." }) }] : step === "Understand" && review ? understandLines(review, findings, inner) : status && !review ? [{ key: "running", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: status }) }, { key: "gap", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }) }, { key: "hint", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "The report opens here when the run finishes." }) }] : step === "Send" ? [] : [{ key: "later", node: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "Nothing here yet. tab goes to the next step." }) }];
+  const lines = step === "Findings" ? finding ? findingCardLines(finding, inner, mine) : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "No findings to go through." }) }] : step === "Read" ? entry ? readCardLines(entry, inner, readDone.has(readKey(entry))) : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "This review has no reading guide." }) }] : step === "Test" ? check2 && review ? checkCardLines(check2, review, inner) : review && cases2.length ? casesCardLines(review, inner, (item) => cases2.find((c) => c.item.id === item.id)?.word ?? "") : [{ key: "none", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "Nothing to test by hand in this review." }) }] : step === "Understand" && review ? understandLines(review, findings, inner) : status && !review ? [{ key: "running", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: status }) }, { key: "gap", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }) }, { key: "hint", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "The report opens here when the run finishes." }) }] : step === "Send" ? [] : [{ key: "later", node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "Nothing here yet. tab goes to the next step." }) }];
   const withCounter = count2 > 0 && one !== void 0;
   const withButtons = one !== void 0 && (count2 > 0 || mode !== void 0) || step === "Understand" && Boolean(review);
   const available = Math.max(3, height - 2 - (withCounter ? 3 : 1) - (withButtons ? 1 : 0));
@@ -42733,122 +42786,122 @@ function Review({ target, findings, step, positions, visited, status, width, hei
   const noun = step === "Read" ? "File" : step === "Test" ? "Check" : "Finding";
   const buttons = (() => {
     if (mode?.name === "kind") {
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-end", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: "Why dismiss it?" }),
-        DISMISS_KINDS.map((one2) => /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { children: [
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { wrap: "truncate-end", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: "Why dismiss it?" }),
+        DISMISS_KINDS.map((one2) => /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { children: [
           "  ",
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.accent, children: one2.key }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: ` ${one2.short}` })
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.accent, children: one2.key }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: ` ${one2.short}` })
         ] }, one2.key)),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "  esc" })
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "  esc" })
       ] });
     }
     if (mode?.name === "reason") {
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-start", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: mode.kind.ask }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.accent, children: "  \u203A " }),
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { wrap: "truncate-start", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: mode.kind.ask }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.accent, children: "  \u203A " }),
         mode.text,
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.accent, children: "\u258F" })
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.accent, children: "\u258F" })
       ] });
     }
     if (mode?.name === "result") {
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-start", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: RESULTS2[mode.status === "pass" ? "y" : mode.status === "fail" ? "x" : "s"].ask }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.accent, children: "  \u203A " }),
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { wrap: "truncate-start", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: RESULTS2[mode.status === "pass" ? "y" : mode.status === "fail" ? "x" : "s"].ask }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.accent, children: "  \u203A " }),
         mode.text,
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.accent, children: "\u258F" })
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.accent, children: "\u258F" })
       ] });
     }
-    if (mode?.name === "undo") return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: "Undo your decision on this finding?" }),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "  y yes \xB7 any other key keeps it" })
+    if (mode?.name === "undo") return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: "Undo your decision on this finding?" }),
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "  y yes \xB7 any other key keeps it" })
     ] });
     if (mode?.name === "end") {
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-end", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: "That was the last finding." }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.accent, children: "  w" }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: " wrap up" }),
-        hasStep("Test") ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.accent, children: "  t" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: " test" })
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { wrap: "truncate-end", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: "That was the last finding." }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.accent, children: "  w" }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: " wrap up" }),
+        hasStep("Test") ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.accent, children: "  t" }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: " test" })
         ] }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "  esc stay" })
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "  esc stay" })
       ] });
     }
     if (step === "Understand") {
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", children: [
-        findings.length ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "/", label: `Browse ${findings.length} finding${findings.length === 1 ? "" : "s"}` }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "\u23CE", label: `${stepBy(steps2, step, 1)} \u2192`, primary: true })
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", children: [
+        findings.length ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "/", label: `Browse ${findings.length} finding${findings.length === 1 ? "" : "s"}` }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "\u23CE", label: `${stepBy(steps2, step, 1)} \u2192`, primary: true })
       ] });
     }
     const narrow = column.width < 60;
-    const nextButton = /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "\u2192", label: narrow ? "" : "next", primary: true });
+    const nextButton = /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "\u2192", label: narrow ? "" : "next", primary: true });
     if (step === "Read") {
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", height: 1, overflow: "hidden", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { flexShrink: 0, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "space", label: narrow ? "" : entry && readDone.has(readKey(entry)) ? "mark unread" : "mark read" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "e", label: narrow ? "" : "open" })
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", height: 1, overflow: "hidden", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexShrink: 0, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "space", label: narrow ? "" : entry && readDone.has(readKey(entry)) ? "mark unread" : "mark read" }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "e", label: narrow ? "" : "open" })
         ] }),
         nextButton
       ] });
     }
     if (step === "Test") {
-      return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", height: 1, overflow: "hidden", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { flexShrink: 0, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "y", label: narrow ? "" : "pass" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "x", label: narrow ? "" : "fail" }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "s", label: narrow ? "" : "skip" })
+      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", height: 1, overflow: "hidden", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexShrink: 0, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "y", label: narrow ? "" : "pass" }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "x", label: narrow ? "" : "fail" }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "s", label: narrow ? "" : "skip" })
         ] }),
         nextButton
       ] });
     }
     const has = (kind) => mine.some((entry2) => entry2.kind === kind);
-    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", height: 1, overflow: "hidden", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { flexShrink: 0, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "d", label: narrow ? "" : "dismiss" }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "f", label: narrow ? has("issue") ? "\u25C6" : "" : has("issue") ? "issue queued" : "file issue" }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "p", label: narrow ? has("post") ? "\u25C6" : "" : has("post") ? "comment queued" : "post" }),
-        undoable ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { keyName: "u", label: narrow ? "" : "undo" })
+    return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", height: 1, overflow: "hidden", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexShrink: 0, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "d", label: narrow ? "" : "dismiss" }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "f", label: narrow ? has("issue") ? "\u25C6" : "" : has("issue") ? "issue queued" : "file issue" }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "p", label: narrow ? has("post") ? "\u25C6" : "" : has("post") ? "comment queued" : "post" }),
+        undoable ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "u", label: narrow ? "" : "undo" })
         ] }) : null
       ] }),
       nextButton
     ] });
   })();
-  const right = /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { flexDirection: "column", width: column.width, flexShrink: 0, children: [
-    withCounter ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { bold: true, children: `${noun} ${at3 + 1} of ${count2}` }),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: C.accent, children: row })
+  const right = /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexDirection: "column", width: column.width, flexShrink: 0, children: [
+    withCounter ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { width: column.width, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: `${noun} ${at3 + 1} of ${count2}` }),
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: C.accent, children: row })
     ] }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, height: cardRows, paddingX: 1, flexDirection: "column", overflow: "hidden", children: [
-      step === "Send" ? send : shown3.map((line) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { flexShrink: 0, children: line.node }, line.key)),
-      more && top < last ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: "\u2193 more \xB7 \u2191/\u2193 scroll" }) : null
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column.width, height: cardRows, paddingX: 1, flexDirection: "column", overflow: "hidden", children: [
+      step === "Send" ? send : shown3.map((line) => /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Box_default, { flexShrink: 0, children: line.node }, line.key)),
+      more && top < last ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: "\u2193 more \xB7 \u2191/\u2193 scroll" }) : null
     ] }),
-    withButtons ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { width: column.width, children: buttons }) : null,
-    withCounter && next ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Up next  ${next.detail?.title ?? next.rule}` }) : null
+    withButtons ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Box_default, { width: column.width, children: buttons }) : null,
+    withCounter && next ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: `Up next  ${next.detail?.title ?? next.rule}` }) : null
   ] });
   const listRows = cardRows + 1 - 2;
   const first = Math.max(0, Math.min(at3 - Math.floor(listRows / 2), Math.max(0, findings.length - listRows)));
-  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { flexDirection: "column", width, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Stepper, { steps: steps2, width }),
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }),
-    wide ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Box_default, { width, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { position: "absolute", marginLeft: lead, borderStyle: "round", borderColor: C.border, width: DRAWER, height: cardRows + 1, flexDirection: "column", overflow: "hidden", children: findings.slice(first, first + listRows).map((one2, i) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(ListRow, { finding: one2, current: first + i === at3, width: DRAWER - 2, queued: queuedKeys.has(keyOf(one2)) }, keyOf(one2))) }),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { paddingLeft: lead + DRAWER + 2, width, children: right })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { paddingLeft: column.left, width, children: right })
+  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexDirection: "column", width, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Stepper, { steps: steps2, width }),
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
+    wide ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { width, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Box_default, { position: "absolute", marginLeft: lead, borderStyle: "round", borderColor: C.border, width: DRAWER, height: cardRows + 1, flexDirection: "column", overflow: "hidden", children: findings.slice(first, first + listRows).map((one2, i) => /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(ListRow, { finding: one2, current: first + i === at3, width: DRAWER - 2, queued: queuedKeys.has(keyOf(one2)) }, keyOf(one2))) }),
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Box_default, { paddingLeft: lead + DRAWER + 2, width, children: right })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Box_default, { paddingLeft: column.left, width, children: right })
   ] });
 }
 
 // scripts/tui/next/send.tsx
 var import_react45 = __toESM(require_react(), 1);
 init_actions();
-var import_jsx_runtime19 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime20 = __toESM(require_jsx_runtime(), 1);
 var graphemes = new Intl.Segmenter(void 0, { granularity: "grapheme" });
 function expandTabs2(line) {
   if (!line.includes("	")) return line;
@@ -42952,27 +43005,27 @@ function SendStep({ planned, summary, width, rows, active, onStart, onRemove, on
   const narrow = width < 52;
   const [lead, next] = summaryLines(summary, planned);
   const ready = planned.filter((item) => item.request).length;
-  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexDirection: "column", width, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, wrap: "truncate-end", children: lead }),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: next }),
-    planned.length ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }) : null,
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { flexDirection: "column", width, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { bold: true, wrap: "truncate-end", children: lead }),
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: next }),
+    planned.length ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { children: " " }) : null,
     planned.slice(first, first + rows).map((item, n) => {
       const i = first + n;
-      return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Text, { wrap: "truncate-end", backgroundColor: i === at3 && !PLAIN ? C.selectedBg : void 0, color: i === at3 ? C.selectedFg : item.request ? void 0 : MUTED, children: [
+      return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { wrap: "truncate-end", backgroundColor: i === at3 && !PLAIN ? C.selectedBg : void 0, color: i === at3 ? C.selectedFg : item.request ? void 0 : MUTED, children: [
         i === at3 ? "\u203A " : "  ",
         item.request ? "\u25C6 " : "\u2717 ",
-        item.why ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: i === at3 ? C.selectedMuted : TONE.warn, children: `${truncate(item.why, Math.max(6, Math.floor(width / 2)))}  ` }) : null,
+        item.why ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: i === at3 ? C.selectedMuted : TONE.warn, children: `${truncate(item.why, Math.max(6, Math.floor(width / 2)))}  ` }) : null,
         truncate(item.label, Math.max(8, width - 6))
       ] }, `${item.entry.kind}:${item.entry.key}`);
     }),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { justifyContent: "space-between", width, height: 1, overflow: "hidden", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexShrink: 0, children: [
-        planned.length ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "x", label: narrow ? "" : "remove" }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "r", label: narrow ? reviewQueued ? "\u25C6" : "" : reviewQueued ? "review queued" : "post the whole review" })
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { justifyContent: "space-between", width, height: 1, overflow: "hidden", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { flexShrink: 0, children: [
+        planned.length ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { keyName: "x", label: narrow ? "" : "remove" }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { keyName: "r", label: narrow ? reviewQueued ? "\u25C6" : "" : reviewQueued ? "review queued" : "post the whole review" })
       ] }),
-      ready ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "\u23CE", label: narrow ? `send ${ready} \u2192` : `Review and send ${plural5(ready, "item")} \u2192`, primary: true }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " })
+      ready ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { keyName: "\u23CE", label: narrow ? `send ${ready} \u2192` : `Review and send ${plural5(ready, "item")} \u2192`, primary: true }) : /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { children: " " })
     ] })
   ] });
 }
@@ -42998,27 +43051,27 @@ function PreviewView({ preview, position, total, width, height, onSend, onSkip, 
     if (input === "n") return onSkip();
   });
   const column = Math.min(COLUMN, width - 4);
-  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexDirection: "column", width, paddingLeft: Math.max(0, Math.floor((width - column) / 2)), children: [
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { width: column, justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: preview.kind === "post" ? "Post exactly this?" : "File exactly this?" }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: MUTED, children: `${position} of ${total}${last ? at3 < last ? " \xB7 \u2193 more" : "" : ""}` })
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { flexDirection: "column", width, paddingLeft: Math.max(0, Math.floor((width - column) / 2)), children: [
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { width: column, justifyContent: "space-between", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { bold: true, children: preview.kind === "post" ? "Post exactly this?" : "File exactly this?" }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: `${position} of ${total}${last ? at3 < last ? " \xB7 \u2193 more" : "" : ""}` })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column, paddingX: 1, flexDirection: "column", height: Math.min(height - 3, head.length + Math.min(body.length, room) + 2), overflow: "hidden", children: [
-      head.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: i === 0, color: i === 0 ? void 0 : MUTED, children: line || " " }, `h:${i}`)),
-      body.slice(at3, at3 + room).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: at3 + i === 0 || at3 + i === body.length - 1 ? MUTED : void 0, children: line || " " }, `b:${at3 + i}`))
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column, paddingX: 1, flexDirection: "column", height: Math.min(height - 3, head.length + Math.min(body.length, room) + 2), overflow: "hidden", children: [
+      head.map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { bold: i === 0, color: i === 0 ? void 0 : MUTED, children: line || " " }, `h:${i}`)),
+      body.slice(at3, at3 + room).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: at3 + i === 0 || at3 + i === body.length - 1 ? MUTED : void 0, children: line || " " }, `b:${at3 + i}`))
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { width: column, flexWrap: "wrap", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "y", label: preview.kind === "post" ? "post it" : "file it", primary: true }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "n", label: "skip, keep queued" }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { keyName: "esc", label: "stop" })
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { width: column, flexWrap: "wrap", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { keyName: "y", label: preview.kind === "post" ? "post it" : "file it", primary: true }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { children: " " }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { keyName: "n", label: "skip, keep queued" }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { children: " " }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { keyName: "esc", label: "stop" })
     ] })
   ] });
 }
 
 // scripts/tui/next/app.tsx
-var import_jsx_runtime20 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime21 = __toESM(require_jsx_runtime(), 1);
 var MIN_SIZE = { columns: 40, rows: 10 };
 var going = (run3) => run3.state !== "finished" && run3.state !== "abandoned";
 var HELP = [
@@ -43614,24 +43667,24 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (input === "q") exit();
   }, { isActive: tooSmall });
   if (tooSmall) {
-    return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { wrap: "wrap", children: `Terminal too small: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least.` });
+    return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { wrap: "wrap", children: `Terminal too small: ${MIN_SIZE.columns}\xD7${MIN_SIZE.rows} at least.` });
   }
   const body = (() => {
     const helpBox = help ? (() => {
       const column = columnOf(width);
-      return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { bold: true, children: "Keys" }),
-        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { children: " " }),
-        HELP.map(([label, text3], i) => /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { wrap: "truncate-end", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: C.accent, bold: true, children: label.padEnd(12) }),
-          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: label ? void 0 : MUTED, children: text3 })
+      return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { bold: true, children: "Keys" }),
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { children: " " }),
+        HELP.map(([label, text3], i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(Text, { wrap: "truncate-end", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: C.accent, bold: true, children: label.padEnd(12) }),
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: label ? void 0 : MUTED, children: text3 })
         ] }, i))
       ] });
     })() : null;
     if (screen.name === "settings" && setup && gear === void 0) {
-      return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+      return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
         helpBox,
-        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { display: help ? "none" : "flex", flexDirection: "column", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Settings, { setup, width, height: height - 2, active: !help, ...screen.tab ? { tab: screen.tab } : {}, onBack: () => {
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Box_default, { display: help ? "none" : "flex", flexDirection: "column", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Settings, { setup, width, height: height - 2, active: !help, ...screen.tab ? { tab: screen.tab } : {}, onBack: () => {
           setToast(void 0);
           setScreen({ name: "inbox" });
           setListings((n) => n + 1);
@@ -43639,9 +43692,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       ] });
     }
     if (screen.name === "usage" && gear === void 0) {
-      return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+      return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
         helpBox,
-        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { display: help ? "none" : "flex", flexDirection: "column", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Usage, { source, width, height: height - 2, active: !help, onBack: () => {
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Box_default, { display: help ? "none" : "flex", flexDirection: "column", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Usage, { source, width, height: height - 2, active: !help, onBack: () => {
           setToast(void 0);
           setScreen({ name: "inbox" });
           setListings((n) => n + 1);
@@ -43651,7 +43704,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (helpBox) return helpBox;
     if (commands.panel && (screen.name === "run" || screen.name === "walk" && opened?.pr === screen.pr)) return commands.panel(width, height - 2);
     if (creating && starter) {
-      return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+      return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
         NewReview,
         {
           starter,
@@ -43669,7 +43722,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         }
       );
     }
-    if (gear !== void 0) return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(GearMenu, { items: gearItems, at: gear, onMove: setGear, onPick: pickGear, onClose: () => setGear(void 0), width });
+    if (gear !== void 0) return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(GearMenu, { items: gearItems, at: gear, onMove: setGear, onPick: pickGear, onClose: () => setGear(void 0), width });
     if (screen.name === "runs") {
       let target = opened?.pr === screen.pr ? opened : void 0;
       if (!target) {
@@ -43678,8 +43731,8 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         } catch {
         }
       }
-      if (!target) return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: "red", children: "That review can't be read." });
-      return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Runs, { target, width, height: height - 2, active: !help, view: runsView.current, onView: (view) => {
+      if (!target) return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: "red", children: "That review can't be read." });
+      return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Runs, { target, width, height: height - 2, active: !help, view: runsView.current, onView: (view) => {
         runsView.current = view;
       }, onTyping: setSettingsTyping, onQuit: exit, onBack: () => {
         setSettingsTyping(false);
@@ -43690,10 +43743,10 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         setScreen({ name: "run", pr: screen.pr, id: run3.id, back: "runs", ...screen.from ? { from: screen.from } : {} });
       } });
     }
-    if (screen.name === "run") return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(RunBody, { ...shown3 ? { progress: shown3 } : {}, ...usage ? { usage } : {}, ...watch.error && !shown3 ? { error: watch.error } : {}, now: now2, width, height: height - 2 });
+    if (screen.name === "run") return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(RunBody, { ...shown3 ? { progress: shown3 } : {}, ...usage ? { usage } : {}, ...watch.error && !shown3 ? { error: watch.error } : {}, now: now2, width, height: height - 2 });
     if (screen.name === "walk" && opened?.pr === screen.pr) {
       if (picker) {
-        return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+        return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
           Picker,
           {
             findings,
@@ -43708,8 +43761,8 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         );
       }
       if (flow) {
-        if (!flow.preview) return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { paddingLeft: columnOf(width).left, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: flow.item.request?.kind === "issue" ? "Preparing the issue, and asking GitHub for its label\u2026" : "Preparing the exact text\u2026" }) });
-        return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+        if (!flow.preview) return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Box_default, { paddingLeft: columnOf(width).left, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: MUTED, children: flow.item.request?.kind === "issue" ? "Preparing the issue, and asking GitHub for its label\u2026" : "Preparing the exact text\u2026" }) });
+        return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
           PreviewView,
           {
             preview: flow.preview,
@@ -43726,7 +43779,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       }
       const latestRun = opened.runs.at(-1);
       const status = latestRun && going(latestRun) ? stageLine(safeProgress(source, latestRun.id)) : void 0;
-      return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+      return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
         Review,
         {
           target: opened,
@@ -43734,7 +43787,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
           step: screen.step,
           positions: screen.positions,
           readDone: new Set(readDone[opened.target] ?? []),
-          send: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(SendStep, { planned, summary: summaryOf2(opened, findings), width: columnOf(width).width - 4, rows: sendListRows, active: screen.step === "Send" && !prompting && !busy && !flow && !agentAsk, onStart: startSend, onRemove: (item) => {
+          send: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SendStep, { planned, summary: summaryOf2(opened, findings), width: columnOf(width).width - 4, rows: sendListRows, active: screen.step === "Send" && !prompting && !busy && !flow && !agentAsk, onStart: startSend, onRemove: (item) => {
             queue.remove(opened.target, item.entry.kind, item.entry.key);
             setQueued((n) => n + 1);
           }, onReview: toggleReview, reviewQueued: entries.some((entry) => entry.kind === "whole") }),
@@ -43762,7 +43815,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         `${screen.pr}`
       );
     }
-    return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+    return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
       Inbox,
       {
         cards,
@@ -43813,10 +43866,10 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     ...review && review.runs.length > 1 ? [{ keyName: "o", label: `Runs ${review.runs.length}` }] : [],
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Frame, { width, height: screenHeight, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { bold: true, children: "Open in: " }),
+  return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Frame, { width, height: screenHeight, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { bold: true, children: "Open in: " }),
     AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(" \xB7 "),
-    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: " \xB7 other key cancels" })
+    /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Text, { color: MUTED, children: " \xB7 other key cancels" })
   ] }) } : {}, children: body }) });
 }
 function safeProgress(source, id) {
@@ -43829,7 +43882,7 @@ function safeProgress(source, id) {
 
 // scripts/tui/index.tsx
 init_process_group();
-var import_jsx_runtime21 = __toESM(require_jsx_runtime(), 1);
+var import_jsx_runtime22 = __toESM(require_jsx_runtime(), 1);
 var releaseLine = () => checkForUpdate().then(({ info }) => info ? updateNotice(info).replace(/`/g, "") : void 0);
 function repoName(root) {
   const name = basename5(root);
@@ -43885,7 +43938,7 @@ async function main3({ positionals }) {
         process.kill(process.pid, signal);
       });
     }
-    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime21.jsx)(NextApp, { source, queue: fileQueue(source.root), starter: openStarter(source.root), setup: openSetup(source.root), ...mouse ? { mouse } : {}, ...initial ? { initial: initial.pr } : {}, repo: repoName(source.root), release: releaseLine }), {
+    const app = render_default(/* @__PURE__ */ (0, import_jsx_runtime22.jsx)(NextApp, { source, queue: fileQueue(source.root), starter: openStarter(source.root), setup: openSetup(source.root), ...mouse ? { mouse } : {}, ...initial ? { initial: initial.pr } : {}, repo: repoName(source.root), release: releaseLine }), {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

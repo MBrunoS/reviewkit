@@ -6,6 +6,7 @@ import { planOf } from '../../../scripts/tui/next/send'
 import { cardOf, inboxTitle, matching, sortCards, stepsOf, walkOrder } from '../../../scripts/tui/next/model'
 import type { RunSummary } from '../../../scripts/tui/source'
 import { hostileReview, INJECTED, codeReview, fixtureSource, qaReview } from './fixtures'
+import { LOGO_LINES } from '../../../scripts/tui/next/logo'
 import { fileQueue, memoryQueue, type Queue } from '../../../scripts/tui/next/queue'
 import type { Copied } from '../../../scripts/tui/clipboard'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -68,6 +69,26 @@ describe('the new TUI: inbox', () => {
     expect(text).toMatch(/1 manual check failed/)
     expect(text).toContain('See the failed check →')
     app.unmount()
+  })
+
+  it('shows the logo above the cards when there is room, and keeps the room for the cards when there is not', async () => {
+    const roomy = open({ columns: 100, rows: 30 })
+    await settle()
+    const text = roomy.frame()
+    for (const line of LOGO_LINES) expect(text).toContain(line.trimEnd())
+    expect(text.indexOf('ReviewKit')).toBeLessThan(text.indexOf('2 reviews need you'))
+    roomy.app.unmount()
+    // At 80×24 the two cards and the logo take 20 of the 22 rows, so the logo stays. At 80×16 the cards keep the room.
+    const tight = open({ columns: 80, rows: 16 })
+    await settle()
+    expect(tight.frame()).not.toContain('Smart code review:')
+    expect(tight.frame()).toContain('PR #8')
+    tight.app.unmount()
+  })
+
+  it('draws the same logo in the README', () => {
+    const readme = readFileSync(join(__dirname, '../../../README.md'), 'utf8')
+    expect(readme).toContain('```text\n' + LOGO_LINES.map((line) => line.trimEnd()).join('\n') + '\n```')
   })
 
   it('fits 60×20 and the smallest size', async () => {

@@ -52,7 +52,7 @@ It runs on the reviewer's own agent and plan, and it is advisory: it never appro
 - Name: ReviewKit.
 - Voice: plain words, short sentences, no jargon or hype; say what it does and what it doesn't. The README and `docs/` are the reference.
 - Keyboard-first and terminal-native: everything in the product is reachable by keys, works in plain terminals, and produces copy-pasteable output.
-- No logo or visual assets exist yet.
+- Logo (Dec 17 2026): ASCII art, a small page of code with one line lit and the name beside it; in the README and the TUI inbox. Source: `scripts/tui/next/logo.tsx`. No other visual assets exist yet.
 
 ## Evidence on Hand
 - Product copy: `README.md`, `docs/` (start with `docs/how-it-works.md`, `docs/the-report.md`, `docs/tui.md`).

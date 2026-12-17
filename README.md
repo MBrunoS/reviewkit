@@ -1,6 +1,12 @@
-# ReviewKit
+```text
+╭──────────╮
+│ ─── ──   │   ReviewKit
+│ ━━━━━━ ◆ │   Smart code review:
+│ ──  ───  │   scripts check, AI judges
+╰──────────╯
+```
 
-**Smart code review: scripts check, AI judges.** Your tokens and attention go where they matter.
+**Your tokens and attention go where they matter.**
 
 ReviewKit runs the PR's tests, picks the review depth and checks the evidence with plain code, and keeps your own Claude Code or Codex for the questions that need judgment. You start a review in its terminal UI and get a short report: where to look closely, what is wrong or unproven, what it did not check, and what you still need to test by hand. It is advisory: it never approves, merges, comments or files anything without your yes.
 
