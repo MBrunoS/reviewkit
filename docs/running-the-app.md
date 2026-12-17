@@ -43,7 +43,7 @@ After a review ReviewKit runs, the hand-off is recorded without an agent and the
 2. A session with no sandbox and no Bash guard follows your notes: starts the app detached on free ports with a throwaway database, creates a test login per role, seeds each check's starting state (`probes/handoff-<slug>.sh`, rerunnable) and checks each deep link. Mobile checks get a bundler command pointed at the app's LAN address.
 3. It appends **Prepared environment** to `checklist.md`: directory, start command, ports, logins, and each check's deep link and seed script. It never puts a password or temporary URL in the report or `review.json`. Checks that need a real third-party call are listed as "check on staging after deploy".
 
-Record results with `m` in the TUI or `reviewkit manual <run> <check> --result pass|fail|skip`. The app **stays up until you stop it**: press `H` again, or `reviewkit run handoff <run> --stop`, which ends every process of yours in the app worktree that started after the preparation began. `reviewkit cleanup` stops it too. Nothing stops it when you quit the TUI or finish the review.
+Record results with `m` in the TUI or `reviewkit manual <run> <check> --result pass|fail|skip`. The app **stays up until you stop it**: press `H` to open the Hand-off panel and `H` there, or `reviewkit run handoff <run> --stop`, which ends every process of yours in the app worktree that started after the preparation began. `reviewkit cleanup` stops it too. Nothing stops it when you quit the TUI or finish the review.
 
 ## Safety
 

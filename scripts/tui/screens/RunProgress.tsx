@@ -326,7 +326,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
       crumb={crumb ?? `review  ›  run ${progress.run.id} · ${progress.run.subject} · ${runLevelText(progress.run)}`}
       headerRight={headerRight}
       headerRightWidth={headerRightWidth}
-      mode={runCommands.asking ? 'CONFIRM' : done ? 'DONE' : 'LIVE'}
+      mode={runCommands.mode ?? (runCommands.asking ? 'CONFIRM' : done ? 'DONE' : 'LIVE')}
       keys={progress.state === 'finished' ? HELP.progressDone : HELP.progress}
       hide={hide}
       statusLeft={runCommands.prompt ?? (state.error ? <Text color={TONE.bad}>{state.error}</Text> : undefined)}
@@ -339,7 +339,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
         ...(strip ?? []).slice(0, -1).map((tab, i) => ({ id: `tab:${i}`, label: `Open ${tab.label.toLowerCase()}`, key: String(i + 1), run: () => onTab?.(i) })),
       ]}
     >
-      <Box flexDirection="column" width={body.width} height={body.height}>
+      {runCommands.panel ? runCommands.panel(body.width, body.height) : <Box flexDirection="column" width={body.width} height={body.height}>
         <Pane
           {...(strip && strip.length > 1
             ? { tabs: strip.map((tab, i) => (i === strip.length - 1 ? { label: tab.label, count: tab.count !== undefined ? `${tab.count} · ${doneOf}` : doneOf } : tab)), active: strip.length - 1 }
@@ -368,7 +368,7 @@ export function RunProgress({ source, id, width, height, pollMs = POLL_MS, measu
             <Viewport rows={about} focus={[0, 0]} height={stageHeight - PANE_Y} width={stagesInner} />
           </Pane>
         ) : null}
-      </Box>
+      </Box>}
     </Shell>
   )
 }
