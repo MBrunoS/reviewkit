@@ -1,4 +1,4 @@
-// What the start wizard lists to review, and picking from those lists: a PR, one commit, or a range marked with space.
+// What the New review popup lists to review, and picking from those lists: a PR, one commit, or a range marked with space.
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import type { Starter } from '../../../scripts/tui/start-preview'

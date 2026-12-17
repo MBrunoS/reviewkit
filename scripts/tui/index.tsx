@@ -15,7 +15,6 @@ import { git } from '../review/proc'
 import { NextApp } from './next/app'
 import { fileQueue } from './next/queue'
 import { InputFilter, MouseHub, MOUSE_OFF, MOUSE_ON } from './next/mouse'
-import { parseRunId } from '../review/runs'
 import { initialRun, openSource, safeSource } from './source'
 import { keptCommands, keptGroups, waitingMessage } from '../review/process-group'
 import { openStarter } from './start-preview'
@@ -42,16 +41,16 @@ export async function main({ positionals }: Args): Promise<void> {
   if (positionals.length > 1) usageError('usage: reviewkit ui [<run|pr>]')
   const source = openSource()
   try {
-    // With nothing named it opens on the inbox; a PR or target opens its review, and a run its target's review with that run selected.
+    // With nothing named it opens on the inbox; a PR, target or run opens its review.
     const named = positionals[0]
     const id = named === undefined ? undefined : initialRun(source.recent(), named, source.active())
     // Read it before taking over the screen, so a bad run or target is a plain error.
-    let initial: { pr: number; run?: string } | undefined
+    let initial: { pr: number } | undefined
     if (id !== undefined) {
       const safe = safeSource(source)
       const { run } = safe.progress(id)
       safe.openTarget(run.pr)
-      initial = { pr: run.pr, ...(named !== undefined && parseRunId(named) ? { run: id } : {}) }
+      initial = { pr: run.pr }
     }
     // Truecolor: the terminal's own background and text colour become the theme's while the TUI runs, and go back on exit, however it exits.
     const recolor = MODE === 'truecolor' && !PLAIN && process.stdout.isTTY

@@ -2,6 +2,8 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import stringWidth from 'string-width'
+import { hardWrap } from '../../../scripts/tui/next/send'
 import { copyText, osc52, saveCopy, type ClipboardDeps } from '../../../scripts/tui/clipboard'
 import { finishedText, notificationText, notify, notifySequence } from '../../../scripts/tui/notify'
 import { colorMode } from '../../../scripts/tui/theme'
@@ -102,5 +104,22 @@ describe('the clipboard file', () => {
     } finally {
       rmSync(planted, { force: true })
     }
+  })
+})
+
+describe('the send preview wraps by what the terminal draws (#158 review)', () => {
+  it('keeps every character and never makes a row wider than the pane: wide characters, emoji and tabs', () => {
+    const width = 10
+    const text = '日本語のテキストです\n👩‍👩‍👧 family 🎉🎉🎉\n\tindented\tcell\n\nend'
+    const rows = hardWrap(text, width)
+    for (const row of rows) expect(stringWidth(row)).toBeLessThanOrEqual(width)
+    // Every character is kept, in order, a tab as the spaces to its next stop of 8.
+    const expanded = text.replace('\tindented\tcell', `${' '.repeat(8)}indented${' '.repeat(8)}cell`)
+    expect(rows.join('')).toBe(expanded.split('\n').join(''))
+    expect(rows.slice(0, 2)).toEqual(['日本語のテ', 'キストです'])
+    expect(rows).toContain('')
+    expect(rows.some((row) => row.includes('👩‍👩‍👧'))).toBe(true)
+    // An odd width never splits a wide character: the row stops short.
+    expect(hardWrap('日本語', 5)).toEqual(['日本', '語'])
   })
 })

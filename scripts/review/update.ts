@@ -5,7 +5,7 @@
  * An installation from the install line is a git checkout of a release tag
  * (`v1.2.3`) in ~/.reviewkit (install.sh). A newer release is a newer tag on
  * that checkout's origin, read with `git ls-remote`: no API, no token. The
- * answer is kept in the data folder for a day, so the TUI's Home and the
+ * answer is kept in the data folder for a day, so the TUI's inbox and the
  * doctor ask the network at most once a day; `reviewkit update --check` and
  * the doctor ask again when the answer is older than that.
  *

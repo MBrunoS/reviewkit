@@ -42,9 +42,9 @@ const WORD: Record<HandoffPhase, string> = { starting: 'starting', preparing: 'p
 /** The keys the panel takes in each phase, for the status bar. */
 export function handoffHint(phase: HandoffPhase): string {
   if (phase === 'starting' || phase === 'preparing') return 'esc close: it goes on · ↑/↓ scroll'
-  if (phase === 'ready') return 'H stop the app · c copy · ↑/↓ scroll · esc close'
-  if (phase === 'failed') return 'H try again · c copy · ↑/↓ scroll · esc close'
-  return 'H prepare it · esc close'
+  if (phase === 'ready') return 'h stop the app · c copy · ↑/↓ scroll · esc close'
+  if (phase === 'failed') return 'h try again · c copy · ↑/↓ scroll · esc close'
+  return 'h prepare it · esc close'
 }
 
 interface Line { text: string; tone?: Tone | 'info' | 'muted'; bold?: boolean }
@@ -78,7 +78,7 @@ export function handoffLines(view: HandoffView, width: number, now = Date.now())
     output()
   } else if (phase === 'ready') {
     say(`${TONE_GLYPH.good} The app is ready${took === undefined ? '' : ` · prepared in ${duration(took)}`}`, 'good', true)
-    say('It stays up until you stop it with H.', 'muted')
+    say('It stays up until you stop it with h.', 'muted')
     if (status.reason) say(`${TONE_GLYPH.warn} The session said: ${status.reason}`, 'warn')
     gap()
     const environment = status.environment?.split('\n').filter((line, i) => i > 0 || !/^## /.test(line)).join('\n').trim()
@@ -90,7 +90,7 @@ export function handoffLines(view: HandoffView, width: number, now = Date.now())
     output()
   } else {
     say(`No app is running for run ${view.id}.`, undefined, true)
-    say('H prepares it: an agent session starts the app with test data for the manual checks, and it stays up until you stop it.', 'muted')
+    say('h prepares it: an agent session starts the app with test data for the manual checks, and it stays up until you stop it.', 'muted')
   }
   return lines
 }

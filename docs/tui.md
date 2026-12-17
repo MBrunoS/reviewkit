@@ -67,7 +67,7 @@ With the mouse on, the terminal hands clicks to ReviewKit, so select text with S
 
 ## What the CLI covers
 
-The TUI shows a review's findings that are still open and its latest run's report; older runs open as stages (`o`). The rest is on the command line: `reviewkit status` (every run), `reviewkit finding status` (resolved findings, decisions), `reviewkit finding file|dismiss|reopen` (including marking a finding as filed elsewhere), `reviewkit settings` and `reviewkit doctor`.
+The TUI shows a review's findings that are still open and its latest run's report; older runs open as stages (`o`). The run keys (`x`, `r`, `f`, `h`) act on the run you are watching or the review's latest, not on any run in the list. There is no copy-everything key: `c` copies one thing. The rest is on the command line: `reviewkit status` (every run), `reviewkit finding status` (resolved findings, decisions), `reviewkit finding file|dismiss|reopen` (including marking a finding as filed elsewhere), `reviewkit settings` and `reviewkit doctor`.
 
 ## Terminals
 

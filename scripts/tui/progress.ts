@@ -225,22 +225,22 @@ function stateLine(progress: RunProgress, now: number): { text: string; tone: To
       if (progress.disposition === 'stale') return { text: `Expired: ${progress.dispositionDetail ?? 'left waiting or idle too long'}`, tone: 'warn' }
       return { text: `Stopped after ${elapsed}: ${progress.disposition ?? 'abandoned'}${progress.dispositionDetail ? ` (${progress.dispositionDetail})` : ''}`, tone: 'bad' }
     case 'interrupted':
-      return { text: `Interrupted after ${elapsed}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ''}${progress.run.drive === 'resume' ? ' · R runs it again' : ''}`, tone: 'warn' }
+      return { text: `Interrupted after ${elapsed}${progress.dispositionDetail ? `: ${progress.dispositionDetail}` : ''}${progress.run.drive === 'resume' ? ' · r runs it again' : ''}`, tone: 'warn' }
     case 'preparing':
       return { text: `Preparing the workspace · ${elapsed}`, tone: 'accent' }
     case 'active':
       // Its estimate's confirmation first: such a run is also one nothing runs yet, and R confirms it (#161).
-      if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}; ${progress.run.drive === 'confirm' ? 'R confirms and runs it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
+      if (progress.activity === 'waiting' && progress.waitingFor === 'confirmation') return { text: `Waiting for you: ${progress.waitingReason ?? 'confirm the estimate'}; ${progress.run.drive === 'confirm' ? 'r confirms and runs it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
       // Stopped at its budget checkpoint (#161): its launcher left it for you, and R answers it.
-      if (progress.waitingFor === 'budget') return { text: `Waiting for you: budget spent, optional work left; ${progress.run.drive === 'budget' ? 'R answers it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
+      if (progress.waitingFor === 'budget') return { text: `Waiting for you: budget spent, optional work left; ${progress.run.drive === 'budget' ? 'r answers it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
       if (progress.unclaimed) return { text: `Not started: nothing runs this review · ${elapsed}`, tone: 'warn' }
-      if (progress.activity === 'draft') return { text: `Headless draft ready: F finishes it · ${elapsed}`, tone: 'accent' }
+      if (progress.activity === 'draft') return { text: `Headless draft ready: f finishes it · ${elapsed}`, tone: 'accent' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}`, tone: 'warn' }
       if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}; x cancels it · ${elapsed}`, tone: 'warn' }
       if (running.length) return { text: `Running ${running.join(', ')} · ${elapsed}`, tone: 'accent' }
       // A run a launcher ran before, between stages with none now: its checkpoint was answered in a terminal.
-      if (progress.run.drive === 'resume') return { text: `Stopped between stages: nothing runs it now; R runs it on · ${elapsed}`, tone: 'warn' }
+      if (progress.run.drive === 'resume') return { text: `Stopped between stages: nothing runs it now; r runs it on · ${elapsed}`, tone: 'warn' }
       if (progress.budget.checkpoint) return { text: `Budget checkpoint: optional work waits for your answer · ${elapsed}`, tone: 'warn' }
       return { text: `${ready.length ? `Next: ${ready.join(', ')}` : 'Between stages'} · ${elapsed}`, tone: 'accent' }
   }
@@ -284,8 +284,8 @@ export const REVERT_TONE: Record<RevertState, Tone | 'muted' | 'accent'> = {
 export function deliveredLines(progress: RunProgress): string[] {
   if (progress.state !== 'active' || !progress.run.deliveredAt) return []
   return [progress.waitingReason
-    ? `Closeout couldn't finish it: ${progress.waitingReason}. F tries again; x cancels it, keeping its work.`
-    : 'Only closeout is left: F finishes it.']
+    ? `Closeout couldn't finish it: ${progress.waitingReason}. f tries again; x cancels it, keeping its work.`
+    : 'Only closeout is left: f finishes it.']
 }
 
 

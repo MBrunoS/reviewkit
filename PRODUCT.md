@@ -32,7 +32,7 @@ The method behind it: A PR's own tests were written by its author, so they test 
 It runs on the reviewer's own agent and plan, and it is advisory: it never approves, merges, comments or files anything without the person's yes.
 
 ## Operating Context
-- Started from the terminal UI (`reviewkit`, then `n`); followed, read and finished there (`F`).
+- Started from the terminal UI (`reviewkit`, then `n`); followed, read and finished there (`f`).
 - Discussed afterwards in Claude Code or Codex through the `reviewkit` skill (`a` in the TUI hands the review over).
 - Lives alongside `git`, the `gh` CLI, GitHub PRs, and the repository's test runner.
 - Review depth is picked from size and risk: Lite, Standard, Deep.

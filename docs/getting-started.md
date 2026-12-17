@@ -42,7 +42,7 @@ From inside the repository, run `reviewkit` and press `n`. Type a PR number, a r
 | **Depth** | Picked from the change's size and risk ([How it works](how-it-works.md#review-depth)) | Lite, Standard, Deep (`l`) |
 | **Kind** | Code review | [QA](running-the-app.md#qa-mode): what to test, not what's wrong (`←`/`→`) |
 
-With Claude Code and Codex both installed, `h` switches which one runs it; the popup shows who pays. `--full`, `--join`, `--replace` and excluded paths are `reviewkit run start` flags.
+With Claude Code and Codex both installed, `h` switches which one runs it; the popup shows who pays. `f` asks for `--full` on a PR that was reviewed before; `--join`, `--replace` and excluded paths are `reviewkit run start` flags.
 
 The same from a terminal:
 

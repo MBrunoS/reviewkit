@@ -551,7 +551,7 @@ function commandHelp(command: Command | CommandGroup | Form): string {
  * so it is outside COMMANDS, and no help or COMMAND_REGISTRY lists it.
  */
 const INTERNAL: Record<string, (json: string) => void | Promise<void>> = {
-  /** The start wizard's preview (start-preview.ts), from the TUI bundle, which exports it. */
+  /** The New review popup's preview (start-preview.ts), from the TUI bundle, which exports it. */
   'preview-start': async (json) => (await loadTui()).previewChild(json),
 }
 

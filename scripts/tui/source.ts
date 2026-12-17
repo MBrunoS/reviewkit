@@ -620,7 +620,7 @@ function linesSince(log: string, since: number | undefined): string[] {
 /**
  * Where run's hand-off preparation stands, from its record and its checklist,
  * and with `logs`, the last lines of its logs (HandoffStatus). Reading the
- * logs is the costly part: H and the palette go without. Never throws.
+ * logs is the costly part: h go without. Never throws.
  */
 export function handoffStatusOf(run: Pick<Run, 'root' | 'workspace'>, { logs = true }: { logs?: boolean } = {}): HandoffStatus {
   const ws = join(run.root, run.workspace)

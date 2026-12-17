@@ -4,7 +4,7 @@
  */
 import { Text } from 'ink'
 import { render as doctorText, type CheckStatus } from '../../review/doctor'
-import { labelOf, safeText, truncate, wrap } from '../model'
+import { labelOf, wrap } from '../model'
 import type { DoctorResult, SettingsInForce } from '../setup'
 import { ACCENT, MUTED, TONE, TONE_GLYPH } from '../theme'
 import type { Row } from '../components/Viewport'

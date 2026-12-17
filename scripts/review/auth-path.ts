@@ -9,7 +9,7 @@
  * any of the status output beyond the fields below.
  *
  * The parsers and `authPath` are pure; `detectAuthPath` runs the command,
- * and `readAuthPath` runs it without blocking (the TUI's wizard).
+ * and `readAuthPath` runs it without blocking (the TUI's New review).
  */
 import { execFile } from 'node:child_process'
 
@@ -126,7 +126,7 @@ const PLAN_NAME: Record<AuthHost, string> = { claude: 'Claude', codex: 'ChatGPT'
 /** Plans whose linked Console organization gets monthly API credits. */
 const CREDIT_PLANS = new Set(['max', 'ultra', 'team'])
 
-/** One line saying which bill a review would use, for doctor and the wizard. */
+/** One line saying which bill a review would use, for doctor and New review. */
 export function describeAuthPath(path: AuthPath): string {
   switch (path.kind) {
     case 'plan':

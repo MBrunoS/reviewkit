@@ -1,4 +1,4 @@
-// What R and the start wizard drive with (#161): which runs `run drive` has something to do
+// What R and the New review popup drive with (#161): which runs `run drive` has something to do
 // for, as the TUI reads it (RunSummary.drive), and `run drive` detached from the TUI. The
 // detached process is a stand-in script in place of the CLI bundle (selfArgs' `bundle`), so
 // no agent starts: it says what it was given, refuses, or keeps running.

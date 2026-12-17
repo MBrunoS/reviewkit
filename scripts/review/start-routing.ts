@@ -67,7 +67,7 @@ export const UNSTATED_LEVEL: ReviewLevel = 'lite'
  * The run's level and how it was chosen. Uncommitted work without a stated
  * intent runs at Lite only; a purpose with a level of its own (QA's Standard)
  * starts there; otherwise the reviewer's override, else routing. `automatic`
- * is what routing would pick (the start wizard's preview shows it), and
+ * is what routing would pick (the New review popup's preview shows it), and
  * `routing` records it with the run.
  */
 export function routeRun(input: {
