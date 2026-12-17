@@ -26,6 +26,8 @@ function open(size: Size, { runs = [{ id: '7-1', review: codeReview() }, { id: '
   app.rerender(tree)
   const frame = () => stripVTControlCharacters(app.lastFrame() ?? '')
   const press = async (...keys: string[]) => {
+    // A review named at the start opens in an effect: under load the first key can come before it, so wait for the stepper.
+    for (let tries = 0; initial && !frame().includes('Understand') && tries < 300; tries++) await new Promise((resolve) => setTimeout(resolve, 10))
     for (const key of keys) { app.stdin.write(key); await settle() }
     return frame()
   }
