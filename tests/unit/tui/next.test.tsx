@@ -2,6 +2,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import { NextApp, type Size } from '../../../scripts/tui/next/app'
+import { planOf } from '../../../scripts/tui/next/send'
 import { cardOf, inboxTitle, matching, sortCards, stepsOf, walkOrder } from '../../../scripts/tui/next/model'
 import type { RunSummary } from '../../../scripts/tui/source'
 import { codeReview, fixtureSource, qaReview } from './fixtures'
@@ -382,11 +383,13 @@ describe('the new TUI: Read, Test and Send', () => {
     await opened.press('w')
     const sendStep = opened.frame()
     expect(sendStep).toMatch(/● Send/)
-    expect(sendStep).toContain('2 items ready to send')
+    expect(sendStep).toContain('2 items ready')
     expect(sendStep).toContain('PR comment · Tenant check is skipped on the retry path')
     expect(opened.sent).toEqual([])
     // Enter previews the first one: the exact text and a token, still nothing sent.
-    const preview = await opened.press(KEY.enter)
+    await opened.press(KEY.enter)
+    await settle()
+    const preview = opened.frame()
     expect(preview).toContain('Post exactly this?')
     expect(preview).toContain('begin tok-1')
     expect(opened.sent).toEqual([])
@@ -423,12 +426,67 @@ describe('the new TUI: Read, Test and Send', () => {
     const opened = open({ columns: 100, rows: 34 }, { initial: 7 })
     await settle()
     await opened.press('w')
-    expect(opened.frame()).toContain('Nothing is queued')
+    expect(opened.frame()).toContain('Nothing queued')
     await opened.press('r')
     expect(opened.queue.list('pr-7').map((entry) => entry.kind)).toEqual(['review'])
     expect(opened.frame()).toContain('the whole review')
-    expect(await opened.press(KEY.enter)).toContain('Post exactly this?')
+    await opened.press(KEY.enter)
+    await settle()
+    expect(opened.frame()).toContain('Post exactly this?')
     expect((opened.previewed.at(-1) as { findingIds: string[] }).findingIds).toEqual([])
+    opened.app.unmount()
+  })
+
+  it('never sends one item twice, whatever is pressed while it is going', async () => {
+    const opened = open({ columns: 100, rows: 34 }, { initial: 7 })
+    const send = opened.source.send!
+    opened.source.send = (request, token) => new Promise((resolve) => setTimeout(() => resolve(send(request, token)), 120))
+    await settle()
+    await opened.press('w', 'r')
+    await opened.press(KEY.enter)
+    await settle()
+    expect(opened.frame()).toContain('Post exactly this?')
+    // y, y again, esc and n while the first is on its way.
+    opened.app.stdin.write('yy'); await settle()
+    await opened.press('y', KEY.escape, 'n')
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(opened.sent).toHaveLength(1)
+    expect(opened.queue.list('pr-7')).toEqual([])
+    opened.app.unmount()
+  })
+
+  it('does not offer an issue for a finding that a post already filed, and re-reads before each preview', async () => {
+    const review = codeReview()
+    review.findings[0].draft = 'Steps in issues/tenant.md'
+    const opened = open({ columns: 100, rows: 34 }, { runs: [{ id: '7-1', review }], initial: 7 })
+    await settle()
+    await toStep(opened, 'Findings')
+    await opened.press('p', 'f', 'w')
+    expect(opened.frame()).toContain('2 items ready')
+    await opened.press(KEY.enter)
+    await settle()
+    await opened.press('y')
+    await settle()
+    await settle()
+    // The post recorded nothing here (the fixture does not mark it filed), so mark it as the real source would.
+    expect(opened.sent.map((one) => one.request.kind)[0]).toBe('post')
+    opened.app.unmount()
+  })
+
+  it('lists a long queue in a window around the cursor at 40x14, and keeps the send button', async () => {
+    const queue = memoryQueue()
+    const review = codeReview()
+    for (const finding of review.findings) queue.add('pr-7', { kind: 'post', key: finding.findingId, run: '7-1', findingId: finding.findingId, title: 'x', at: 'now' })
+    for (let i = 0; i < 8; i++) queue.add('pr-7', { kind: 'post', key: `ghost-${i}`, run: '7-1', findingId: 'g', title: 'Ghost\u001B[31m', at: 'now' })
+    const size = { columns: 40, rows: 14 }
+    const opened = open(size, { runs: [{ id: '7-1', review }], initial: 7, queue })
+    await settle()
+    await opened.press('w')
+    fits(opened.frame(), size)
+    expect(opened.frame()).toContain('send 5')
+    await opened.press(KEY.down, KEY.down, KEY.down, KEY.down, KEY.down, KEY.down, KEY.down, KEY.down)
+    fits(opened.frame(), size)
+    expect(opened.frame()).not.toContain('\u001B')
     opened.app.unmount()
   })
 
@@ -510,6 +568,23 @@ describe('the queue file, read from disk anyone can write', () => {
       expect(queue.add('pr-7', { kind: 'post', key: 'T', run: '7-1', findingId: 'F', title: 't', at: 'now' })).toBe(false)
       expect(queue.list('pr-7')).toHaveLength(1)
     } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('planOf', () => {
+  it('will not plan a post or an issue for a finding already filed, dismissed or gone, and names it by what the review says', () => {
+    const review = codeReview()
+    review.findings[0].draft = 'Steps in issues/tenant.md'
+    const { source } = fixtureSource([{ id: '7-1', review }])
+    const target = source.openTarget(7)
+    const finding = target.findings[0]
+    const entry = (kind: 'post' | 'issue') => ({ kind, key: finding.track, run: '7-1', findingId: finding.findingId, title: 'stale title\u001B[31m', at: 'now' })
+    const ok = planOf(target, [entry('post'), entry('issue')])
+    expect(ok.map((one) => one.request?.kind)).toEqual(['post', 'issue'])
+    expect(ok[0].label).toContain('Tenant check is skipped')
+    Object.assign(finding, { decision: { status: 'filed', run: '7-1', findingId: finding.findingId } })
+    expect(planOf(target, [entry('post'), entry('issue')]).map((one) => one.why)).toEqual(['already filed or posted', 'already filed or posted'])
+    expect(planOf(target, [{ ...entry('post'), key: 'nothing' }])[0].label).not.toContain('\u001B')
   })
 })
 

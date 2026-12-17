@@ -18,7 +18,7 @@ import { POLL_MS } from '../screens/RunProgress'
 import { Frame, columnOf, type Toast } from './frame'
 import { Inbox } from './inbox'
 import { cardOf, keyOf, sortCards, stageLine, walkOrder, type Card, type StepName } from './model'
-import { memoryQueue, type Queue } from './queue'
+import { memoryQueue, type Queue, type QueueEntry } from './queue'
 import { Picker } from './picker'
 import { DRAWER_MIN, Review, type Positions } from './review'
 import { PreviewView, planOf, SendStep, summaryOf, type Planned } from './send'
@@ -76,7 +76,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [busy, setBusy] = useState(false)
   const [prompting, setPrompting] = useState(false)
   const [readDone, setReadDone] = useState<Record<string, string[]>>({})
-  const [flow, setFlow] = useState<{ items: Planned[]; at: number; preview?: SendPreview; sent: number; skipped: number }>()
+  const [flow, setFlow] = useState<{ entries: QueueEntry[]; at: number; item: Planned; preview?: SendPreview; sent: number; skipped: number }>()
   const queue = useMemo(() => givenQueue ?? memoryQueue(), [givenQueue])
   const [queued, setQueued] = useState(0)
   const [drawer, setDrawer] = useState(() => queue.drawer())
@@ -254,6 +254,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     const live = new Set((opened?.findings ?? []).map(keyOf))
     return entries.filter((entry) => entry.kind === 'review' || live.has(entry.key))
   }, [opened, entries])
+  /** How many queued items the Send step has room to list: what is left under the stepper, the card's border and its own lines. */
+  const sendListRows = Math.max(1, height - 12)
   const planned = useMemo(() => (opened ? planOf(opened, entries) : []), [opened, entries])
 
   const toggleReview = () => {
@@ -270,46 +272,75 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     say('The whole review is queued as a PR comment.', kept ? 'good' : 'warn')
   }
 
-  /** Preview item `at` of the flow: the exact text, then wait for y, n or esc. */
-  const showPreview = (items: Planned[], at: number, sent: number, skipped: number) => {
-    const item = items[at]
-    if (!item?.request || !source.preview) {
-      setFlow(undefined)
-      return say(`Sent ${sent}, kept ${skipped} queued.`, sent ? 'good' : undefined)
-    }
-    setBusy(true)
-    source.preview(item.request)
-      .then((preview) => setFlow({ items, at, preview, sent, skipped }))
-      .catch((error: unknown) => { setFlow(undefined); say(`refused: ${(error as Error).message}`, 'bad') })
-      .finally(() => setBusy(false))
+  // The send flow. One step of it at a time may be in flight (`lock`), and a step that finishes after the flow was
+  // stopped or replaced (`gen` moved on) does nothing: so a second key, or esc, can't send or advance twice.
+  const lock = useRef(false)
+  const gen = useRef(0)
+  const stopFlow = (message: string, tone?: Toast['tone']) => {
+    gen.current++
+    lock.current = false
+    setFlow(undefined)
+    setBusy(false)
+    say(message, tone)
   }
-  const advance = (f: NonNullable<typeof flow>, sent: number, skipped: number) => {
-    let next = f.at + 1
-    while (next < f.items.length && !f.items[next].request) next++
-    next < f.items.length ? showPreview(f.items, next, sent, skipped) : (setFlow(undefined), say(`Sent ${sent}, kept ${skipped} queued.`, sent ? 'good' : undefined))
+  const outcome = (sent: number, skipped: number) => `Sent ${sent}, kept ${skipped} queued.`
+  /** Preview the next sendable entry from `at`: resolved against the review as it is now, then the exact text, then wait for y, n or esc. */
+  const showPreview = (pr: number, entries: QueueEntry[], at: number, sent: number, skipped: number) => {
+    const mine = gen.current
+    let fresh: OpenedTarget
+    try { fresh = source.openTarget(pr) } catch (error) { return stopFlow(`refused: ${(error as Error).message}`, 'bad') }
+    let index = at
+    let item: Planned | undefined
+    while (index < entries.length) {
+      item = planOf(fresh, [entries[index]])[0]
+      if (item?.request) break
+      index++
+    }
+    if (!item?.request || !source.preview) return stopFlow(outcome(sent, skipped), sent ? 'good' : undefined)
+    lock.current = true
+    setBusy(true)
+    setFlow({ entries, at: index, sent, skipped, item })
+    source.preview(item.request)
+      .then((preview) => { if (gen.current === mine) setFlow({ entries, at: index, sent, skipped, item, preview }) })
+      .catch((error: unknown) => { if (gen.current === mine) stopFlow(`refused: ${(error as Error).message}${sent ? ` ${outcome(sent, skipped)}` : ''}`, 'bad') })
+      .finally(() => { if (gen.current === mine) { lock.current = false; setBusy(false) } })
   }
   const startSend = () => {
-    const items = planned.filter((item) => item.request)
+    if (lock.current || !opened) return
+    const items = planned.filter((item) => item.request).map((item) => item.entry)
     if (!items.length) return say('Nothing here can be sent.', 'warn')
     if (!source.preview || !source.send) return say('Nothing can be sent from here.', 'warn')
-    showPreview(items, 0, 0, 0)
+    gen.current++
+    showPreview(opened.pr, items, 0, 0, 0)
   }
   const sendNow = () => {
-    if (!flow?.preview || !opened || !source.send) return
-    const item = flow.items[flow.at]
-    const request = item.request!
+    if (lock.current || !flow?.preview || !opened || !source.send || !flow.item.request) return
+    const mine = gen.current
+    const { entries, at, sent, skipped, item } = flow
     const pr = opened.pr
+    lock.current = true
     setBusy(true)
-    source.send(request, flow.preview.token)
+    source.send(flow.item.request, flow.preview.token)
       .then((lines) => {
         queue.remove(opened.target, item.entry.kind, item.entry.key)
         setQueued((n) => n + 1)
         say(lines.join(' · '), 'good')
         reload(pr)
-        advance(flow, flow.sent + 1, flow.skipped)
+        if (gen.current !== mine) return
+        lock.current = false
+        showPreview(pr, entries, at + 1, sent + 1, skipped)
       })
-      .catch((error: unknown) => { setFlow(undefined); say(`not sent: ${(error as Error).message}`, 'bad') })
-      .finally(() => setBusy(false))
+      .catch((error: unknown) => { if (gen.current === mine) stopFlow(`not sent: ${(error as Error).message}${sent ? ` ${outcome(sent, skipped)}` : ''}`, 'bad') })
+  }
+  const skipNow = () => {
+    if (lock.current || !flow?.preview || !opened) return
+    const { entries, at, sent, skipped } = flow
+    showPreview(opened.pr, entries, at + 1, sent, skipped + 1)
+  }
+  const cancelNow = () => {
+    if (!flow) return
+    if (lock.current && flow.preview) return say('It is being sent: wait a moment.', 'warn')
+    stopFlow(`Stopped. Sent ${flow.sent}, the rest is still queued.`)
   }
 
   useInput((input, key) => {
@@ -348,17 +379,19 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           />
         )
       }
-      if (flow?.preview) {
+      if (flow) {
+        if (!flow.preview) return <Box paddingLeft={columnOf(width).left}><Text color={MUTED}>{flow.item.request?.kind === 'issue' ? 'Preparing the issue, and asking GitHub for its label…' : 'Preparing the exact text…'}</Text></Box>
         return (
           <PreviewView
+            key={flow.preview.token}
             preview={flow.preview}
             position={flow.at + 1}
-            total={flow.items.length}
+            total={flow.entries.length}
             width={width}
             height={height - 2}
             onSend={sendNow}
-            onSkip={() => advance(flow, flow.sent, flow.skipped + 1)}
-            onCancel={() => { setFlow(undefined); say(`Stopped. Sent ${flow.sent}, the rest is still queued.`) }}
+            onSkip={skipNow}
+            onCancel={cancelNow}
           />
         )
       }
@@ -372,8 +405,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           step={screen.step}
           positions={screen.positions}
           readDone={new Set(readDone[opened.target] ?? [])}
-          send={<SendStep planned={planned} summary={summaryOf(opened, findings)} width={columnOf(width).width - 4} active={screen.step === 'Send' && !prompting && !busy} onStart={startSend} onRemove={(item) => { queue.remove(opened.target, item.entry.kind, item.entry.key); setQueued((n) => n + 1) }} onReview={toggleReview} reviewQueued={entries.some((entry) => entry.kind === 'review')} />}
-          sendRows={4 + (planned.length ? 1 + Math.min(planned.length, 12) : 0)}
+          send={<SendStep planned={planned} summary={summaryOf(opened, findings)} width={columnOf(width).width - 4} rows={sendListRows} active={screen.step === 'Send' && !prompting && !busy && !flow} onStart={startSend} onRemove={(item) => { queue.remove(opened.target, item.entry.kind, item.entry.key); setQueued((n) => n + 1) }} onReview={toggleReview} reviewQueued={entries.some((entry) => entry.kind === 'review')} />}
+          sendRows={3 + (planned.length ? 1 + Math.min(planned.length, sendListRows) : 0)}
           visited={new Set(screen.visited)}
           {...(status ? { status: `Running: ${status}` } : {})}
           width={width}
@@ -411,7 +444,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const review = screen.name === 'review' && opened?.pr === screen.pr ? opened : undefined
   const reviewTitle = review?.latest?.review?.title
   const hints = help ? ['esc close']
-    : review && flow?.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop']
+    : review && flow ? (flow.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop'] : ['esc stop'])
     : review && prompting ? ['⏎ save', 'esc cancel']
     : review ? (picker ? ['↑↓ choose', '⏎ open', 'esc close']
       : screen.name === 'review' && screen.step === 'Findings' ? ['←→ prev / next', 'd dismiss', 'f issue', 'p post', 'u undo', '/ all findings', 'tab step', 'esc inbox', '? keys']
@@ -422,7 +455,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
       : ['↑↓ choose', '⏎ open', '/ browse findings', '? keys', 'q quit']
   const waiting = reviewQueue.length
-  const chips = review && !help && !picker && !flow?.preview ? [
+  const chips = review && !help && !picker && !flow ? [
     ...(findings.length ? [{ keyName: '/', label: `Findings ${findings.length}` }] : []),
     { keyName: 'w', label: waiting ? `Wrap up · ${waiting} queued` : 'Wrap up' },
   ] : []

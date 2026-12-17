@@ -9,7 +9,7 @@
 import { useState } from 'react'
 import { Box, Text, useInput } from 'ink'
 import { beginMarker, endMarker } from '../../review/actions'
-import { findingFate, truncate, type MergedLike } from '../model'
+import { findingFate, mergedTitle, runSeq, safeText, truncate, type MergedLike } from '../model'
 import type { OpenedTarget, SendPreview, SendRequest } from '../source'
 import { hardWrap, previewTitle } from '../screens/ReportBrowser'
 import { C, MUTED, PLAIN, TONE } from '../theme'
@@ -35,15 +35,19 @@ const KIND_TEXT = { post: 'PR comment', issue: 'issue', review: 'the whole revie
 /** The queue for a target, resolved against what its findings are now. */
 export function planOf(target: OpenedTarget, entries: readonly QueueEntry[]): Planned[] {
   return entries.map((entry): Planned => {
-    const label = entry.kind === 'review' ? `${KIND_TEXT.review} · ${target.subject}` : `${KIND_TEXT[entry.kind]} · ${entry.title}`
+    // The list names a finding by what the review says now; the file's own title only when nothing raises it.
+    const live: MergedLike | undefined = entry.kind === 'review' ? undefined : target.findings.find((one) => keyOf(one) === entry.key)
+    const title = live ? mergedTitle(live) : safeText(entry.title).slice(0, 80)
+    const label = entry.kind === 'review' ? `${KIND_TEXT.review} · ${target.subject} · run ${runSeq(target.latest?.run.id ?? entry.run)}` : `${KIND_TEXT[entry.kind]} · ${title}`
     if (entry.kind === 'review') {
       if (target.pr <= 0) return { entry, label, why: `${target.subject} isn't a PR: there is nothing to post on` }
       return target.latest ? { entry, label, request: { kind: 'post', run: target.latest.run.id, findingIds: [] } } : { entry, label, why: 'no finished run to post' }
     }
-    const finding: MergedLike | undefined = target.findings.find((one) => keyOf(one) === entry.key)
+    const finding = live
     if (!finding) return { entry, label, why: 'no run raises it any more' }
     const fate = findingFate(finding)
     if (fate !== 'open') return { entry, label, why: fate === 'resolved' ? 'a newer run resolved it' : 'you dismissed it since' }
+    if (finding.decision?.status === 'filed') return { entry, label, why: 'already filed or posted' }
     if (entry.kind === 'post') {
       if (target.pr <= 0) return { entry, label, why: `${target.subject} isn't a PR: there is nothing to post on` }
       return finding.decideOn
@@ -82,15 +86,17 @@ export function summaryLines(summary: Summary, planned: readonly Planned[]): str
   const ready = planned.filter((item) => item.request).length
   return [
     done.length ? `Decided: ${done.join(' · ')}` : 'Nothing decided yet.',
-    ready ? `${plural(ready, 'item')} ready to send. Nothing leaves your machine until you confirm each one.` : planned.length ? 'Nothing here can be sent any more.' : 'Nothing is queued: press p or f on a finding to queue a comment or an issue.',
+    ready ? `${plural(ready, 'item')} ready. Each one asks first.` : planned.length ? 'Nothing here can be sent any more.' : 'Nothing queued: p or f on a finding queues one.',
   ]
 }
 
 /** The Send step's body: the queue as a list you can edit, and the one button that starts sending. */
-export function SendStep({ planned, summary, width, active, onStart, onRemove, onReview, reviewQueued }: {
+export function SendStep({ planned, summary, width, rows, active, onStart, onRemove, onReview, reviewQueued }: {
   planned: Planned[]
   summary: Summary
   width: number
+  /** How many queue rows fit. */
+  rows: number
   active: boolean
   onStart: () => void
   onRemove: (item: Planned) => void
@@ -106,26 +112,30 @@ export function SendStep({ planned, summary, width, active, onStart, onRemove, o
     if (input === 'x' && planned[at]) return onRemove(planned[at])
     if (input === 'r') return onReview()
   }, { isActive: active })
+  const first = Math.max(0, Math.min(at - Math.floor(rows / 2), Math.max(0, planned.length - rows)))
+  const narrow = width < 52
   const [lead, next] = summaryLines(summary, planned)
   const ready = planned.filter((item) => item.request).length
   return (
     <Box flexDirection="column" width={width}>
-      <Text bold>{lead}</Text>
-      <Text color={MUTED} wrap="wrap">{next}</Text>
+      <Text bold wrap="truncate-end">{lead}</Text>
+      <Text color={MUTED} wrap="truncate-end">{next}</Text>
       {planned.length ? <Text> </Text> : null}
-      {planned.slice(0, Math.max(1, 12)).map((item, i) => (
-        <Text key={`${item.entry.kind}:${item.entry.key}`} wrap="truncate-end" backgroundColor={i === at && !PLAIN ? C.selectedBg : undefined} color={i === at ? C.selectedFg : item.request ? undefined : MUTED}>
-          {i === at ? '› ' : '  '}{item.request ? '◆ ' : '✗ '}{truncate(item.label, Math.max(8, width - 6))}
-          {item.why ? <Text color={i === at ? C.selectedMuted : TONE.warn}>{`  ${item.why}`}</Text> : null}
-        </Text>
-      ))}
+      {planned.slice(first, first + rows).map((item, n) => {
+        const i = first + n
+        return (
+          <Text key={`${item.entry.kind}:${item.entry.key}`} wrap="truncate-end" backgroundColor={i === at && !PLAIN ? C.selectedBg : undefined} color={i === at ? C.selectedFg : item.request ? undefined : MUTED}>
+            {i === at ? '› ' : '  '}{item.request ? '◆ ' : '✗ '}{item.why ? <Text color={i === at ? C.selectedMuted : TONE.warn}>{`${truncate(item.why, Math.max(6, Math.floor(width / 2)))}  `}</Text> : null}{truncate(item.label, Math.max(8, width - 6))}
+          </Text>
+        )
+      })}
       <Text> </Text>
-      <Box justifyContent="space-between" width={width}>
-        <Box>
-          {planned.length ? <Button keyName="x" label="remove" /> : null}
-          <Text> </Text><Button keyName="r" label={reviewQueued ? 'review queued' : 'post the whole review'} />
+      <Box justifyContent="space-between" width={width} height={1} overflow="hidden">
+        <Box flexShrink={0}>
+          {planned.length ? <Button keyName="x" label={narrow ? '' : 'remove'} /> : null}
+          <Text> </Text><Button keyName="r" label={narrow ? (reviewQueued ? '◆' : '') : reviewQueued ? 'review queued' : 'post the whole review'} />
         </Box>
-        {ready ? <Button keyName="⏎" label={`Review and send ${plural(ready, 'item')} →`} primary /> : <Text> </Text>}
+        {ready ? <Button keyName="⏎" label={narrow ? `send ${ready} →` : `Review and send ${plural(ready, 'item')} →`} primary /> : <Text> </Text>}
       </Box>
     </Box>
   )
