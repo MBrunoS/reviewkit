@@ -13,7 +13,7 @@ import { beginMarker, endMarker } from '../../review/actions'
 import { findingFate, mergedTitle, runSeq, safeText, truncate, type MergedLike } from '../model'
 import type { OpenedTarget, SendPreview, SendRequest } from '../source'
 import { C, MUTED, PLAIN, TONE } from '../theme'
-import { Button } from './frame'
+import { Button, COLUMN } from './frame'
 import { keyOf } from './model'
 import type { QueueEntry } from './queue'
 
@@ -206,7 +206,7 @@ export function PreviewView({ preview, position, total, width, height, onSend, o
   onCancel: () => void
 }) {
   const [top, setTop] = useState(0)
-  const inner = Math.max(10, Math.min(76, width - 4) - 4)
+  const inner = Math.max(10, Math.min(COLUMN, width - 4) - 4)
   const head = [
     previewTitle(preview),
     ...(preview.kind === 'issue' ? [`Title: ${preview.title}`, preview.label ? `Label: ${preview.label}` : 'No label: the repository has no found-in-review label, and none is created'] : []),
@@ -225,7 +225,7 @@ export function PreviewView({ preview, position, total, width, height, onSend, o
     if (input === 'y') return onSend()
     if (input === 'n') return onSkip()
   })
-  const column = Math.min(76, width - 4)
+  const column = Math.min(COLUMN, width - 4)
   return (
     <Box flexDirection="column" width={width} paddingLeft={Math.max(0, Math.floor((width - column) / 2))}>
       <Box width={column} justifyContent="space-between">

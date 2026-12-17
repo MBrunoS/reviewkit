@@ -13,7 +13,7 @@ import type { OpenedTarget } from '../source'
 import { Badge } from '../components/Pane'
 import { edited } from '../components/input'
 import { C, MUTED, PLAIN, riskTone, TONE, TONE_GLYPH } from '../theme'
-import { Button, columnOf } from './frame'
+import { Button, COLUMN, columnOf } from './frame'
 import { DISMISS_KINDS, fateMark, keyOf, stepBy, stepsOf, type StepName, type StepState } from './model'
 import type { QueueEntry } from './queue'
 import { Stepper } from './stepper'
@@ -124,7 +124,7 @@ function ListRow({ finding, current, width, queued }: { finding: MergedLike; cur
 
 /** The width of the list beside the card, and the least terminal width that has room for both. */
 export const DRAWER = 34
-export const DRAWER_MIN = DRAWER + 2 + 76 + 2
+export const DRAWER_MIN = DRAWER + 2 + COLUMN + 2
 
 /** A prompt: it names the finding or check it was opened on, so a refresh that reorders the list can't change what it acts on. */
 type Mode =
@@ -200,8 +200,8 @@ export function Review({ target, findings, step, positions, visited, status, wid
 }) {
   const { exit } = useApp()
   const wide = step === 'Findings' && drawer && width >= DRAWER_MIN
-  const lead = Math.max(0, Math.floor((width - (DRAWER + 2 + 76)) / 2))
-  const column = wide ? { left: 0, width: 76 } : columnOf(width)
+  const lead = Math.max(0, Math.floor((width - (DRAWER + 2 + COLUMN)) / 2))
+  const column = wide ? { left: 0, width: COLUMN } : columnOf(width)
   const inner = column.width - 4
   const [scroll, setScroll] = useState(0)
   const [mode, setModeState] = useState<Mode>()

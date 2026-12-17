@@ -40203,7 +40203,7 @@ var InputFilter = class extends PassThrough2 {
 
 // scripts/tui/next/frame.tsx
 var import_jsx_runtime6 = __toESM(require_jsx_runtime(), 1);
-var COLUMN = 76;
+var COLUMN = 80;
 function columnOf(width) {
   const wide = Math.max(20, Math.min(COLUMN, width - 4));
   return { left: Math.max(0, Math.floor((width - wide) / 2)), width: wide };
@@ -40231,13 +40231,8 @@ function ButtonFace({ keyName: keyName2, label, primary, roomy }) {
   ] });
 }
 var buttonWidth = (label, keyName2, roomy) => (keyName2 ? keyName2.length + 1 : 0) + label.length + (roomy ? 4 : 2);
-var MAX_FRAME = 120;
-var MAX_FRAME_ROWS = 40;
-function frameOf(columns, rows) {
-  const width = Math.min(columns, MAX_FRAME);
-  const height = Math.min(rows, MAX_FRAME_ROWS);
-  return { width, height, left: Math.floor((columns - width) / 2), top: Math.floor((rows - height) / 2) };
-}
+var CONTENT_ROWS = 34;
+var ABOVE = 38;
 var TOOLS = { named: { gear: "\u2699 Settings", help: "? Keys" }, bare: { gear: "\u2699", help: "?" } };
 function fitHints(hints, width) {
   const shown3 = [...hints];
@@ -40273,7 +40268,11 @@ function Frame({ width, height, crumb, chips, tools, hints, toast, prompt, child
         ] }) : null
       ] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { height: bodyHeight, width, flexShrink: 0, flexDirection: "column", overflow: "hidden", children }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Box_default, { height: bodyHeight, width, flexShrink: 0, flexDirection: "column", overflow: "hidden", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { flexGrow: ABOVE, flexShrink: 1 }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { flexDirection: "column", flexShrink: 0, width, children }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { flexGrow: 100 - ABOVE, flexShrink: 1 })
+    ] }),
     /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { height: 1, width, flexShrink: 0, paddingX: 1, children: prompt ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { wrap: "truncate-end", children: prompt }) : toast ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(Text, { wrap: "truncate-end", color: toast.tone ? TONE[toast.tone] : void 0, bold: true, children: [
       toast.tone === "bad" ? "\u2717 " : toast.tone === "good" ? "\u2713 " : "",
       toast.text
@@ -42563,7 +42562,7 @@ function ListRow({ finding, current, width, queued }) {
   ] }) });
 }
 var DRAWER = 34;
-var DRAWER_MIN = DRAWER + 2 + 76 + 2;
+var DRAWER_MIN = DRAWER + 2 + COLUMN + 2;
 var RESULTS2 = {
   y: { status: "pass", ask: "What you saw (optional)", required: false },
   x: { status: "fail", ask: "What you saw (required)", required: true },
@@ -42572,8 +42571,8 @@ var RESULTS2 = {
 function Review({ target, findings, step, positions, visited, status, width, height, active, busy, queue, drawer, readDone, send, sendRows, onPrompt, onStep, onPosition, onPicker, onBack, onHelp, onNote, actions }) {
   const { exit } = useApp();
   const wide = step === "Findings" && drawer && width >= DRAWER_MIN;
-  const lead = Math.max(0, Math.floor((width - (DRAWER + 2 + 76)) / 2));
-  const column = wide ? { left: 0, width: 76 } : columnOf(width);
+  const lead = Math.max(0, Math.floor((width - (DRAWER + 2 + COLUMN)) / 2));
+  const column = wide ? { left: 0, width: COLUMN } : columnOf(width);
   const inner = column.width - 4;
   const [scroll, setScroll] = (0, import_react44.useState)(0);
   const [mode, setModeState] = (0, import_react44.useState)();
@@ -42978,7 +42977,7 @@ function SendStep({ planned, summary, width, rows, active, onStart, onRemove, on
 }
 function PreviewView({ preview, position, total, width, height, onSend, onSkip, onCancel }) {
   const [top, setTop] = (0, import_react45.useState)(0);
-  const inner = Math.max(10, Math.min(76, width - 4) - 4);
+  const inner = Math.max(10, Math.min(COLUMN, width - 4) - 4);
   const head = [
     previewTitle(preview),
     ...preview.kind === "issue" ? [`Title: ${preview.title}`, preview.label ? `Label: ${preview.label}` : "No label: the repository has no found-in-review label, and none is created"] : [],
@@ -42997,7 +42996,7 @@ function PreviewView({ preview, position, total, width, height, onSend, onSkip, 
     if (input === "y") return onSend();
     if (input === "n") return onSkip();
   });
-  const column = Math.min(76, width - 4);
+  const column = Math.min(COLUMN, width - 4);
   return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { flexDirection: "column", width, paddingLeft: Math.max(0, Math.floor((width - column) / 2)), children: [
     /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { width: column, justifyContent: "space-between", children: [
       /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: preview.kind === "post" ? "Post exactly this?" : "File exactly this?" }),
@@ -43050,9 +43049,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const [gear, setGear] = (0, import_react46.useState)();
   const [usageHints, setUsageHints] = (0, import_react46.useState)([]);
   const terminal = use_window_size_default();
-  const screenWidth = size?.columns ?? terminal.columns ?? 80;
+  const width = size?.columns ?? terminal.columns ?? 80;
   const screenHeight = size?.rows ?? terminal.rows ?? 24;
-  const { width, height, left: margin, top } = frameOf(screenWidth, screenHeight);
+  const height = Math.min(screenHeight, CONTENT_ROWS + 2);
   const [screen, setScreen] = (0, import_react46.useState)({ name: "inbox" });
   const screenRef = (0, import_react46.useRef)(screen);
   screenRef.current = screen;
@@ -43609,7 +43608,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping || agentAsk !== void 0;
   }, [mouse, prompting, commands.asking, creating, settingsTyping, agentAsk]);
   (0, import_react46.useEffect)(() => () => mouse?.pause(), [mouse]);
-  const tooSmall = width < MIN_SIZE.columns || height < MIN_SIZE.rows;
+  const tooSmall = width < MIN_SIZE.columns || screenHeight < MIN_SIZE.rows;
   use_input_default((input) => {
     if (input === "q") exit();
   }, { isActive: tooSmall });
@@ -43813,11 +43812,11 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     ...review && review.runs.length > 1 ? [{ keyName: "o", label: `Runs ${review.runs.length}` }] : [],
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Box_default, { width: screenWidth, height: screenHeight, paddingLeft: margin, paddingTop: top, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Frame, { width, height, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Frame, { width, height: screenHeight, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { bold: true, children: "Open in: " }),
     AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(" \xB7 "),
     /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Text, { color: MUTED, children: " \xB7 other key cancels" })
-  ] }) } : {}, children: body }) }) });
+  ] }) } : {}, children: body }) });
 }
 function safeProgress(source, id) {
   try {

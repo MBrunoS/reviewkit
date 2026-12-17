@@ -257,28 +257,42 @@ describe('the new TUI: clicking', () => {
   })
 })
 
-describe('a wide terminal and the New review button', () => {
-  it('centres the whole screen, header and hints too, in at most 120 columns', async () => {
-    const { app, frame } = open({ columns: 240, rows: 30 })
+describe('a wide terminal, the header buttons and the New review button', () => {
+  it('pins the header and the hints to the edges and centres only the content: across, and a little above the middle', async () => {
+    const { app, frame } = open({ columns: 240, rows: 58 })
     await settle()
     const lines = frame().split('\n')
-    expect(lines.findIndex((line) => line.includes('◆ reviewkit'))).toBe(0)
-    const start = (text: string) => lines.find((line) => line.includes(text))!.indexOf(text)
-    expect(start('◆ reviewkit')).toBe(60 + 1)
-    expect(lines.find((line) => line.includes('New review'))!.trimEnd().length).toBeLessThanOrEqual(60 + 120)
-    expect(lines.find((line) => line.includes('quit'))!.trimEnd().length).toBeLessThanOrEqual(60 + 120)
+    expect(lines).toHaveLength(58)
+    // The bars: the brand at the left edge, the buttons at the right, the hints in the last row, from the left.
+    expect(lines[0].indexOf('◆ reviewkit')).toBe(1)
+    expect(lines[0].trimEnd().length).toBeGreaterThanOrEqual(230)
+    expect(lines[57].indexOf('choose')).toBeLessThan(12)
+    // The content: an 80-column block, centred across ((240 − 80) / 2 = 80) ...
+    const title = lines.findIndex((line) => line.includes('needs you'))
+    expect(lines[title].indexOf('1 review')).toBe(80)
+    const card = lines.find((line) => line.includes('╭'))!
+    expect(card.indexOf('╭')).toBe(80)
+    expect(card.trimEnd().length).toBe(160)
+    // ... and above the middle of the rows between the bars, not at the top.
+    const rows = lines.slice(1, 57)
+    const used = rows.map((line, i) => (line.trim() ? i : -1)).filter((i) => i >= 0)
+    const free = 56 - (used.at(-1)! - used[0]! + 1)
+    expect(used[0]).toBeGreaterThan(5)
+    expect(used[0]).toBe(Math.floor(free * 0.38))
     app.unmount()
   })
 
-  it('centres it from the top too: a tall terminal gets margin above and below, and clicks still land', async () => {
-    const { app, frame, clickOn } = open({ columns: 160, rows: 60 })
+  it('keeps the content block at most 36 rows tall on a tall terminal, and clicks still land', async () => {
+    const { app, frame, clickOn } = open({ columns: 160, rows: 60 }, { initial: 7 })
     await settle()
     const lines = frame().split('\n')
-    expect(lines.findIndex((line) => line.includes('◆ reviewkit'))).toBe(10)
-    expect(lines.findIndex((line) => line.includes('quit'))).toBe(10 + 39)
-    await clickOn('n New review')
-    await settle()
-    expect(frame()).not.toContain('n New review')
+    expect(lines).toHaveLength(60)
+    const rows = lines.slice(1, 59)
+    const used = rows.map((line, i) => (line.trim() ? i : -1)).filter((i) => i >= 0)
+    expect(used.at(-1)! - used[0]! + 1).toBeLessThanOrEqual(36)
+    expect(used[0]).toBeGreaterThan(3)
+    await clickOn('/ Findings')
+    expect(frame()).toContain('Go to a finding')
     app.unmount()
   })
 

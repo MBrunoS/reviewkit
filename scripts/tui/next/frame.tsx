@@ -10,7 +10,7 @@ import { C, GLYPH, MUTED, PLAIN, TONE } from '../theme'
 import { Hit, keysFor } from './mouse'
 
 /** The widest the centred column grows, in columns. */
-export const COLUMN = 76
+export const COLUMN = 80
 
 /** The centred column at a terminal width: where it starts and how wide it is. */
 export function columnOf(width: number): { left: number; width: number } {
@@ -42,16 +42,16 @@ function ButtonFace({ keyName, label, primary, roomy }: { keyName?: string | und
 /** The width a Button takes on screen. */
 export const buttonWidth = (label: string, keyName?: string, roomy?: boolean): number => (keyName ? keyName.length + 1 : 0) + label.length + (roomy ? 4 : 2)
 
-/** The widest and tallest the whole screen (header, column and hints) grows; a bigger terminal gets the rest as margin all round. */
-export const MAX_FRAME = 120
-export const MAX_FRAME_ROWS = 40
+/**
+ * The most rows the content takes. The header and the hints stay at the top and
+ * bottom edges of any terminal; between them the content is one block, centred
+ * left to right by its column, and a little above the middle up and down. A
+ * taller terminal gets the rest as space around the block, not a taller block.
+ */
+export const CONTENT_ROWS = 34
 
-/** The frame's size at a terminal's, and the margins to its left and top that centre it on both axes. */
-export function frameOf(columns: number, rows: number): { width: number; height: number; left: number; top: number } {
-  const width = Math.min(columns, MAX_FRAME)
-  const height = Math.min(rows, MAX_FRAME_ROWS)
-  return { width, height, left: Math.floor((columns - width) / 2), top: Math.floor((rows - height) / 2) }
-}
+/** Share of the free rows that go above the block: slightly above the middle, as a dialog sits. */
+const ABOVE = 38
 
 /** The header's two tool buttons: named when there is room, bare glyphs when there is not. */
 export const TOOLS = { named: { gear: '⚙ Settings', help: '? Keys' }, bare: { gear: '⚙', help: '?' } } as const
@@ -101,7 +101,11 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
           {tools && toolsMode ? <><Box marginLeft={1}><Button label={TOOLS[toolsMode].gear} roomy={toolsMode === 'named'} onClick={tools.onGear} /></Box><Box marginLeft={1}><Button label={TOOLS[toolsMode].help} roomy={toolsMode === 'named'} onClick={tools.onHelp} /></Box></> : null}
         </Box>
       </Box>
-      <Box height={bodyHeight} width={width} flexShrink={0} flexDirection="column" overflow="hidden">{children}</Box>
+      <Box height={bodyHeight} width={width} flexShrink={0} flexDirection="column" overflow="hidden">
+        <Box flexGrow={ABOVE} flexShrink={1} />
+        <Box flexDirection="column" flexShrink={0} width={width}>{children}</Box>
+        <Box flexGrow={100 - ABOVE} flexShrink={1} />
+      </Box>
       <Box height={1} width={width} flexShrink={0} paddingX={1}>
         {prompt ? <Text wrap="truncate-end">{prompt}</Text> : toast ? (
           <Text wrap="truncate-end" color={toast.tone ? TONE[toast.tone] : undefined} bold>{toast.tone === 'bad' ? '✗ ' : toast.tone === 'good' ? '✓ ' : ''}{toast.text}</Text>

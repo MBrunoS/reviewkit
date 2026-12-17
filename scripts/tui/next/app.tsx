@@ -23,7 +23,7 @@ import { safeSetup, type SetupSource } from '../setup'
 import { safeStarter, type Starter } from '../start-preview'
 import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary } from '../source'
 import { C, MUTED } from '../theme'
-import { Frame, columnOf, frameOf, type Toast } from './frame'
+import { CONTENT_ROWS, Frame, columnOf, type Toast } from './frame'
 import { GearMenu, type GearItem } from './gear'
 import { Inbox } from './inbox'
 import { cardOf, keyOf, sortCards, stageLine, walkOrder, type Card, type StepName } from './model'
@@ -109,10 +109,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [gear, setGear] = useState<number>()
   const [usageHints, setUsageHints] = useState<string[]>([])
   const terminal = useWindowSize()
-  const screenWidth = size?.columns ?? terminal.columns ?? 80
-  // On a big terminal the whole screen (header, column, hints) is one block centred on both axes, not pinned to the edges.
+  const width = size?.columns ?? terminal.columns ?? 80
   const screenHeight = size?.rows ?? terminal.rows ?? 24
-  const { width, height, left: margin, top } = frameOf(screenWidth, screenHeight)
+  // The bars sit at the edges of the whole terminal; what the screens draw between them is at most CONTENT_ROWS tall, centred by the frame.
+  const height = Math.min(screenHeight, CONTENT_ROWS + 2)
   const [screen, setScreen] = useState<Screen>({ name: 'inbox' })
   const screenRef = useRef(screen)
   screenRef.current = screen
@@ -619,7 +619,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping || agentAsk !== undefined }, [mouse, prompting, commands.asking, creating, settingsTyping, agentAsk])
   // The terminal is given back its mouse when the screen goes, however it goes.
   useEffect(() => () => mouse?.pause(), [mouse])
-  const tooSmall = width < MIN_SIZE.columns || height < MIN_SIZE.rows
+  const tooSmall = width < MIN_SIZE.columns || screenHeight < MIN_SIZE.rows
   useInput((input) => { if (input === 'q') exit() }, { isActive: tooSmall })
 
   if (tooSmall) {
@@ -804,11 +804,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   ] : []
   return (
     <MouseContext value={mouse}>
-    <Box width={screenWidth} height={screenHeight} paddingLeft={margin} paddingTop={top}>
-    <Frame width={width} height={height} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
+    <Frame width={width} height={screenHeight} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
       {body}
     </Frame>
-    </Box>
     </MouseContext>
   )
 }
