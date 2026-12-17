@@ -278,11 +278,8 @@ kbd {
 .terminal pre .sel { background: #5b3fa8; color: #fff; }
 .terminal pre .selmut { color: #d6c9ff; }
 .terminal pre .badge { background: #b18cff; color: #15121f; font-weight: 600; }
-.terminal pre .badge-bad { background: #ff6b8b; color: #15121f; font-weight: 600; }
-.terminal pre .info { color: #82aaff; }
 .terminal pre .grad, .terminal pre .grad1 { color: #b18cff; font-weight: 600; }
 .terminal pre .grad2 { color: #ff7ab2; font-weight: 600; }
-.terminal + .terminal { margin-top: clamp(1.25rem, 3vw, 2rem); }
 .tui-foot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1.25rem, 3vw, 2.5rem); margin-top: 2rem; }
 .tui-foot p { color: var(--text-2); font-size: 0.95rem; }
 .tui-foot p kbd { margin-right: 0.35rem; }
