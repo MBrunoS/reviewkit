@@ -269,7 +269,7 @@ const ALLOWED: { file: string; rule: Rule; code: string; why: string }[] = [
   // Counting by level in stats: one bucket per level, not a decision.
   { file: 'scripts/review/lite-misses.ts', rule: 'indexed by level', code: 'counts[run.level as ReviewLevel]', why: 'stats count runs per level' },
   { file: 'scripts/review/stats-export.ts', rule: 'indexed by level', code: 'counts[level]', why: 'stats show each level\'s share' },
-  { file: 'scripts/tui/screens/Usage.tsx', rule: 'indexed by level', code: 'counts[level]', why: 'the Lite tab shows each level\'s share, as the stats do' },
+  { file: 'scripts/tui/usage-views.tsx', rule: 'indexed by level', code: 'counts[level]', why: 'the Lite tab shows each level\'s share, as the stats do' },
   // The start wizard's screen: the person's choice of purpose, handed to start.ts (run start's front end) as it is, and
   // estimates matched to the level chosen, both levels.
   { file: 'scripts/tui/screens/StartWizard.tsx', rule: 'purpose read', code: 'purpose: choice.purpose', why: 'the choice, handed to the preview as it is' },

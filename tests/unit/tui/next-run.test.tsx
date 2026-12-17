@@ -69,6 +69,8 @@ function open(size: Size, { starter, question, load, runs = [{ id: '9-1', review
   source.active = () => (noActive || state.run.state === 'finished' ? [] : [state.run])
   source.progress = (id) => {
     if (id === state.run.id) return { ...state.progress, run: state.run }
+    const other = runs.find((r) => r.id === id)
+    if (other) return { ...state.progress, run: fixture.source.targets().flatMap((t) => t.runs).find((r) => r.id === id) ?? state.run }
     throw new Error(`no run ${id}`)
   }
   source.drive = async (id, options) => { calls.drive.push({ id, options }); return 'running' }
@@ -656,5 +658,39 @@ describe('the new TUI: the update notice', () => {
     await settle()
     expect(failed.frame()).toContain('PR #7')
     failed.app.unmount()
+  })
+})
+
+describe('the new TUI: a review\'s runs (o)', () => {
+  it('lists the runs newest first, opens one\'s stages, and esc goes back through the list to the review', async () => {
+    const { app, frame, press } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], initial: 7, noActive: true })
+    await settle()
+    expect(frame()).toContain('Runs 2')
+    const list = await press('o')
+    expect(list).toContain('Runs')
+    expect(list.indexOf('7-2')).toBeLessThan(list.indexOf('7-1'))
+    expect(list).toContain('finished')
+    await press('j', '\r')
+    await settle()
+    expect(frame()).toContain('PR #7')
+    expect(frame()).toContain('x cancel')
+    await press(KEY.escape)
+    await settle()
+    expect(frame()).toContain('7-1')
+    await press(KEY.escape)
+    await settle()
+    expect(frame()).toContain('● Understand')
+    app.unmount()
+  })
+
+  it('filters the list with / and says when nothing matches', async () => {
+    const { app, frame, press } = open(BIG, { runs: [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), finishedAt: '2026-11-21T09:00:00.000Z' }], initial: 7, noActive: true })
+    await settle()
+    await press('o', '/', '7', '-', '2', '\r')
+    expect(frame()).toContain('1 run')
+    expect(frame()).not.toContain('7-1')
+    await press('/', 'z', 'z', '\r')
+    expect(frame()).toContain('No run matches.')
+    app.unmount()
   })
 })

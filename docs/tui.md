@@ -16,7 +16,11 @@ One card per review: the verdict, what is left of it, and one button, the next s
 
 ## Settings and doctor
 
-The **⚙** at the right end of the header (or `,` from anywhere you are not typing) opens a small menu: Settings, Doctor and Keys. `s` in the inbox goes straight to Settings; `?` (or the **?** button) lists the keys of the screen you are on. Tabs for **Stages**, **Budget**, **Models** and **General** edit your settings in place (`space` or `enter` changes the selected one, `u` undoes it, changed rows are marked); `ctrl-s` (or `w`) saves them through the code `reviewkit settings set --json` uses, so it refuses what the CLI refuses. **In force** shows what a review here runs with them, each optional stage with why it is off. **Doctor** runs `reviewkit doctor` the first time its tab opens (`r` again); `c` copies the selected setting, or what `settings` and `doctor` print. `1`–`6`, `tab` and `←`/`→` change tab. `esc` goes back and `q` quits; with changes unsaved each warns once first.
+The **⚙** at the right end of the header (or `,` from anywhere you are not typing) opens a small menu: Settings, Usage, Doctor and Keys. `s` in the inbox goes straight to Settings; `?` (or the **?** button) lists the keys of the screen you are on. Tabs for **Stages**, **Budget**, **Models** and **General** edit your settings in place (`space` or `enter` changes the selected one, `u` undoes it, changed rows are marked); `ctrl-s` (or `w`) saves them through the code `reviewkit settings set --json` uses, so it refuses what the CLI refuses. **In force** shows what a review here runs with them, each optional stage with why it is off. **Doctor** runs `reviewkit doctor` the first time its tab opens (`r` again); `c` copies the selected setting, or what `settings` and `doctor` print. `1`–`6`, `tab` and `←`/`→` change tab. `esc` goes back and `q` quits; with changes unsaved each warns once first.
+
+## Usage
+
+`u` in the inbox (or **Usage** in the ⚙ menu) shows what your reviews spent: tabs for the overview and the analytics views (`←`/`→`, `[`/`]` or `1`–`7`), `j`/`k` to move, `c` copies the selected row and `t` the whole tab. `esc` goes back.
 
 ## A review
 
@@ -30,7 +34,7 @@ A stepper at the top: **Understand · Read · Findings · Test · Send**. Test a
 | Test | Manual checks one at a time (start, steps, expected, how to break it) | `y` pass, `x` fail, `s` skip, each asks for a note (required for fail); `h` gets the app running with test data |
 | Send | What you queued, the whole review as one comment (`r`), and a summary | `x` removes an item; `enter` shows each exact text; `y` sends it, `n` skips it, `esc` stops |
 
-`a`, on a card or inside its review, copies the prompt that hands it to your agent (Claude Code or Codex); see [Getting started](getting-started.md#talk-it-through-with-your-agent). `?` lists the keys of the screen you are on. `q` or Ctrl-C quits; a running review goes on.
+`o` lists the review's runs, newest first (level, when, findings, what was done after its report); `/` filters them, `enter` opens a run's stages (the running screen) and `esc` goes back. A **Runs N** button in the header says when there is more than one. `a`, on a card or inside its review, copies the prompt that hands it to your agent (Claude Code or Codex); see [Getting started](getting-started.md#talk-it-through-with-your-agent). `?` lists the keys of the screen you are on. `q` or Ctrl-C quits; a running review goes on.
 
 **Nothing is posted or filed before you say so.** `p` and `f` only queue; the queue is kept in ReviewKit's config folder (`tui-queue.json`) and survives quitting. At Send, every item is checked against the review as it is now (one a newer run resolved, you dismissed, or someone filed is listed with why and not sent), its exact text is shown, and only `y` on that text sends it. Dismissing is recorded at once, as `reviewkit finding dismiss` does.
 
@@ -65,8 +69,8 @@ With the mouse on, the terminal hands clicks to ReviewKit, so select text with S
 
 `REVIEWKIT_TUI=classic reviewkit ui` starts the previous TUI. It still has what the walkthrough does not:
 
-- **Usage** screen, and the start wizard's **Advanced** step (`--full`, `--join`, `--replace`, excluded paths).
-- **History** of every run, the per-run timeline with stages and older runs, resolved findings, the command palette and the inbox filter.
+- The start wizard's **Advanced** step (`--full`, `--join`, `--replace`, excluded paths).
+- The History screen, the command palette and the inbox filter. The walkthrough shows only findings that are still open (resolved ones: `reviewkit finding status`), and opens older runs' stages, not their reports.
 - `A` (open `claude` or `codex` with the review), `P`/`U`, "Mark as filed elsewhere", and the report's Findings tab for QA reviews.
 
 The walkthrough shows a review's findings that are still open and its latest run. The CLI covers the rest: `reviewkit status`, `reviewkit settings`, `reviewkit doctor`, `reviewkit finding status`.

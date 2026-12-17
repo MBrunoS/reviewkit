@@ -193,6 +193,8 @@ export function Review({ target, findings, step, positions, visited, status, wid
     handoff: () => void
     /** Copy the prompt that hands this review to your own agent (`a`). */
     agent: () => void
+    /** This review's runs, newest first (`o`). */
+    runs: () => void
   }
 }) {
   const { exit } = useApp()
@@ -301,6 +303,7 @@ export function Review({ target, findings, step, positions, visited, status, wid
     if (input === '?') return onHelp()
     if (input === 'w') return go('Send')
     if (input === 'a') return actions.agent()
+    if (input === 'o') return actions.runs()
     if (input === '/') return findings.length ? onPicker() : onNote('This review has no findings.')
     if (key.tab) return go(stepBy(steps, step, key.shift ? -1 : 1))
     if (/^[1-9]$/.test(input) && steps[Number(input) - 1]) return go(steps[Number(input) - 1].name)
