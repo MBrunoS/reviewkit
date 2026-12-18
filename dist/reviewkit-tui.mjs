@@ -37566,6 +37566,9 @@ var activeAt = (run3) => run3.finishedAt && run3.finishedAt > run3.createdAt ? r
 function cancelRefusal(run3) {
   return ["active", "preparing", "interrupted"].includes(run3.state) ? void 0 : `run ${run3.id} is ${run3.state}: only an active, preparing or interrupted run can be cancelled`;
 }
+function removalBlock(run3) {
+  return run3.state === "finished" || run3.state === "abandoned" ? void 0 : `run ${run3.id} is still going: open it and stop it (x) first`;
+}
 function profileNote(profile, stage) {
   if (profile.singlePass === stage) return "the whole review, in one pass";
   if (profile.executeOnDemand && stage === "execute") return "only for an untested high-risk case";
@@ -38003,6 +38006,14 @@ function openSource(root = repoRoot()) {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
+    remove: async (pr) => {
+      const runs = runsOf(db, repo, pr);
+      if (!runs.length) throw new Error("that review is already gone");
+      const going2 = runs.find((run3) => removalBlock(run3));
+      if (going2) throw new Error(removalBlock(going2));
+      await cliInChild(root, ["cleanup", pr > 0 ? String(pr) : runs[0].target, "--history"]);
+      if (runsOf(db, repo, pr).length) throw new Error("its runs are recorded for another checkout of this repository: run `reviewkit cleanup` there");
+    },
     drive: async (id, { budget, ...options } = {}) => {
       const run3 = known(id);
       if (budget) await cliInChild(root, budgetArgs(run3.id, budget));
@@ -38108,6 +38119,17 @@ function safeSource(source) {
         }
       );
     },
+    ...source.remove ? {
+      remove: (pr) => {
+        try {
+          return source.remove(pr).catch((error) => {
+            throw new Error(safeText(error instanceof Error ? error.message : String(error)));
+          });
+        } catch (error) {
+          return Promise.reject(new Error(safeText(error instanceof Error ? error.message : String(error))));
+        }
+      }
+    } : {},
     ...source.handoff ? {
       handoff: (id, options) => {
         try {
@@ -40590,7 +40612,7 @@ function DoneRow({ card, selected, width, onSelect, onOpen }) {
     /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { color: selected ? C.selectedMuted : MUTED, children: truncate(note, Math.max(0, room - 4)) })
   ] }) }) });
 }
-function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onSettings, onUsage, onHelp, onSetup, onHide, offer, active, notice }) {
+function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onDelete, onSettings, onUsage, onHelp, onSetup, onHide, offer, active, notice }) {
   const { exit } = useApp();
   const showOffer = offer && height >= (cards.length ? OFFER_ROWS + 2 + CARD_ROWS : OFFER_ROWS + 4);
   const at3 = Math.max(0, cards.findIndex((card) => card.pr === selected));
@@ -40616,6 +40638,7 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgen
     if (input === "u") return onUsage();
     if (input === "a" && cards[at3]) return onAgent(cards[at3]);
     if (input === "A" && cards[at3]) return onOpenAgent(cards[at3]);
+    if ((input === "d" || key.delete || key.backspace) && cards[at3]) return onDelete(cards[at3]);
     if (input === "?") return onHelp();
     if (input === "q") return exit();
   }, { isActive: active });
@@ -43204,6 +43227,7 @@ var going = (run3) => run3.state !== "finished" && run3.state !== "abandoned";
 var HELP = [
   ["Inbox", "\u2191/\u2193 choose \xB7 enter next step \xB7 / findings \xB7 a agent prompt"],
   ["", "n new review \xB7 s settings \xB7 u usage \xB7 , the \u2699 menu \xB7 q quit"],
+  ["", "d delete the selected review for good (asks first)"],
   ["", "i set up the repository (x hides the offer for this repository)"],
   ["Review", "tab or 1\u20135 step \xB7 / find a finding \xB7 w wrap up \xB7 o its runs \xB7 esc inbox"],
   ["Findings", "\u2190/\u2192 prev/next \xB7 d dismiss \xB7 f issue \xB7 p comment \xB7 u undo"],
@@ -43248,6 +43272,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const [busy, setBusy] = (0, import_react46.useState)(false);
   const [prompting, setPrompting] = (0, import_react46.useState)(false);
   const [agentAsk, setAgentAsk] = (0, import_react46.useState)();
+  const [removeAsk, setRemoveAsk] = (0, import_react46.useState)();
   const [creating, setCreating] = (0, import_react46.useState)(false);
   const [watch, setWatch] = (0, import_react46.useState)({});
   const [now2, setNow] = (0, import_react46.useState)(() => Date.now());
@@ -43326,6 +43351,20 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (!installed.length) return say("Neither claude nor codex is on PATH: a copies the prompt to paste.", "warn");
     if (installed.length === 1) return void startAgent(installed[0], run3.id, run3.pr);
     setAgentAsk({ run: run3.id, pr: run3.pr, hosts: installed });
+  };
+  const askRemove = (card) => {
+    if (!source.remove) return say("Reviews can't be deleted from here.", "warn");
+    let runs = 1;
+    try {
+      const target = source.targets().find((one) => one.pr === card.pr);
+      if (!target) return say("That review is already gone.", "warn");
+      if (target.runs.some((run3) => removalBlock(run3))) return say(`${card.subject} has a run going: open it and stop it (x) first.`, "warn");
+      runs = target.runs.length;
+    } catch {
+    }
+    const at3 = cards.findIndex((one) => one.pr === card.pr);
+    const next = (cards[at3 + 1] ?? cards[at3 - 1])?.pr;
+    setRemoveAsk({ pr: card.pr, subject: card.subject, runs, ...next !== void 0 ? { next } : {} });
   };
   const startAgent = async (host, run3, pr) => {
     let prompt;
@@ -43831,11 +43870,34 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (picked) void startAgent(picked.host, ask.run, ask.pr);
   }, { isActive: agentAsk !== void 0 && !help });
   use_input_default((input, key) => {
+    const ask = removeAsk;
+    if (!ask) return;
+    setRemoveAsk(void 0);
+    if (input !== "y" || key.ctrl || key.meta) return say("Kept.");
+    void (async () => {
+      try {
+        await source.remove(ask.pr);
+        const left = (() => {
+          try {
+            return source.targets().filter((one) => one.pr !== ask.pr);
+          } catch {
+            return [];
+          }
+        })();
+        setSelected((now3) => now3 === ask.pr ? ask.next : now3);
+        setListings((n) => n + 1);
+        say(`Deleted ${ask.subject}${left.length ? "" : ". No reviews left."}`, "good");
+      } catch (failed) {
+        say(`Not deleted: ${failed.message}`, "bad");
+      }
+    })();
+  }, { isActive: removeAsk !== void 0 && !help });
+  use_input_default((input, key) => {
     commands.handle(commands.mode === "HAND-OFF" && input === "h" ? "H" : input, key);
   }, { isActive: commands.asking && !help });
   use_input_default((input, key) => {
     if (input === "," && !key.ctrl && !key.meta && screen.name !== "settings" && screen.name !== "usage" && screen.name !== "init") openGear();
-  }, { isActive: !help && gear === void 0 && !creating && !prompting && !commands.asking && !flow && !picker && !settingsTyping && !agentAsk });
+  }, { isActive: !help && gear === void 0 && !creating && !prompting && !commands.asking && !flow && !picker && !settingsTyping && !agentAsk && !removeAsk });
   const RUN_KEYS = { x: "x", r: "R", f: "F", h: "H" };
   use_input_default((input, key) => {
     if (screen.name !== "run") return;
@@ -43854,8 +43916,8 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (mapped && !key.ctrl && !key.meta) commands.handle(mapped, key);
   }, { isActive: screen.name === "run" && !help && !commands.asking });
   (0, import_react46.useEffect)(() => {
-    if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping || agentAsk !== void 0;
-  }, [mouse, prompting, commands.asking, creating, settingsTyping, agentAsk]);
+    if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping || agentAsk !== void 0 || removeAsk !== void 0;
+  }, [mouse, prompting, commands.asking, creating, settingsTyping, agentAsk, removeAsk]);
   (0, import_react46.useEffect)(() => () => mouse?.pause(), [mouse]);
   const tooSmall = width < MIN_SIZE.columns || screenHeight < MIN_SIZE.rows;
   use_input_default((input) => {
@@ -44023,7 +44085,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         width,
         height: height - 2 - (releaseLine2 ? 1 : 0),
         notice: releaseLine2,
-        active: !help && !creating && !agentAsk,
+        active: !help && !creating && !agentAsk && !removeAsk,
         onOpen: (card, step) => {
           setSelected(card.pr);
           if (card.run && step === card.next.step) {
@@ -44032,6 +44094,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
           }
           open(card.pr, step);
         },
+        onDelete: askRemove,
         onOpenAgent: (card) => {
           let target;
           try {
@@ -44060,15 +44123,19 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   })();
   const review = screen.name === "walk" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "init" ? ["\u2191\u2193 choose", "\u23CE pick", "esc back"] : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : agentAsk ? ["c/x choose", "other key cancels"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", ...initState === "offer" ? ["i set up"] : [], "/ browse findings", "a agent prompt", "s settings", "u usage", "? keys", "q quit"];
-  const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk;
+  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "init" ? ["\u2191\u2193 choose", "\u23CE pick", "esc back"] : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : agentAsk ? ["c/x choose", "other key cancels"] : removeAsk ? ["y delete", "other key keeps it"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", ...initState === "offer" ? ["i set up"] : [], "/ browse findings", "a agent prompt", "d delete", "s settings", "u usage", "? keys", "q quit"];
+  const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk && !removeAsk;
   const waiting = reviewQueue.length;
   const chips = screen.name === "inbox" && !help && !creating && gear === void 0 ? [{ keyName: "n", label: "New review", primary: true }] : review && !help && !picker && !flow ? [
     ...findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [],
     ...review && review.runs.length > 1 ? [{ keyName: "o", label: `Runs ${review.runs.length}` }] : [],
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Frame, { width, height: screenHeight, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : screen.name === "init" && repo ? { crumb: `${repo} \u203A ${screen.update ? "Update the setup" : "Set up"}` } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" || screen.name === "init" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Frame, { width, height: screenHeight, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : screen.name === "init" && repo ? { crumb: `${repo} \u203A ${screen.update ? "Update the setup" : "Set up"}` } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" || screen.name === "init" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : removeAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: `Delete ${removeAsk.subject}` }),
+    ` and its ${removeAsk.runs === 1 ? "run" : `${removeAsk.runs} runs`}? Findings, reports and decisions go too. `,
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: "y delete \xB7 other key keeps it" })
+  ] }) } : agentAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: "Open in: " }),
     AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(" \xB7 "),
     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: " \xB7 other key cancels" })

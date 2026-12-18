@@ -21,7 +21,7 @@ import { settled, type RunProgress } from '../progress'
 import { useRunCommands } from '../run-commands'
 import { safeSetup, type SetupSource } from '../setup'
 import { safeStarter, type Starter } from '../start-preview'
-import { safeSource, type OpenedTarget, type ReviewSource, type RunSummary } from '../source'
+import { removalBlock, safeSource, type OpenedTarget, type ReviewSource, type RunSummary } from '../source'
 import { C, MUTED } from '../theme'
 import { CONTENT_ROWS, Frame, columnOf, type Toast } from './frame'
 import { GearMenu, type GearItem } from './gear'
@@ -63,6 +63,7 @@ const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'ab
 const HELP = [
   ['Inbox', '↑/↓ choose · enter next step · / findings · a agent prompt'],
   ['', 'n new review · s settings · u usage · , the ⚙ menu · q quit'],
+  ['', 'd delete the selected review for good (asks first)'],
   ['', 'i set up the repository (x hides the offer for this repository)'],
   ['Review', 'tab or 1–5 step · / find a finding · w wrap up · o its runs · esc inbox'],
   ['Findings', '←/→ prev/next · d dismiss · f issue · p comment · u undo'],
@@ -136,6 +137,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [prompting, setPrompting] = useState(false)
   /** `A` with two agents installed asks which: the run it opens, and the choices. */
   const [agentAsk, setAgentAsk] = useState<{ run: string; pr: number; hosts: Host[] }>()
+  /** `d` on an inbox card asks before deleting its review: which one, and what goes with it. */
+  const [removeAsk, setRemoveAsk] = useState<{ pr: number; subject: string; runs: number; next?: number }>()
   const [creating, setCreating] = useState(false)
   const [watch, setWatch] = useState<{ progress?: RunProgress; error?: string }>({})
   const [now, setNow] = useState(() => Date.now())
@@ -201,6 +204,20 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (!installed.length) return say('Neither claude nor codex is on PATH: a copies the prompt to paste.', 'warn')
     if (installed.length === 1) return void startAgent(installed[0]!, run.id, run.pr)
     setAgentAsk({ run: run.id, pr: run.pr, hosts: installed })
+  }
+  /** `d`: ask whether to delete a review, unless something is still running for it. */
+  const askRemove = (card: Card) => {
+    if (!source.remove) return say('Reviews can\'t be deleted from here.', 'warn')
+    let runs = 1
+    try {
+      const target = source.targets().find((one) => one.pr === card.pr)
+      if (!target) return say('That review is already gone.', 'warn')
+      if (target.runs.some((run) => removalBlock(run))) return say(`${card.subject} has a run going: open it and stop it (x) first.`, 'warn')
+      runs = target.runs.length
+    } catch { /* ask anyway: the source refuses what it can't delete */ }
+    const at = cards.findIndex((one) => one.pr === card.pr)
+    const next = (cards[at + 1] ?? cards[at - 1])?.pr
+    setRemoveAsk({ pr: card.pr, subject: card.subject, runs, ...(next !== undefined ? { next } : {}) })
   }
   const startAgent = async (host: Host, run: string, pr: number) => {
     let prompt: string
@@ -654,10 +671,29 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1))
     if (picked) void startAgent(picked.host, ask.run, ask.pr)
   }, { isActive: agentAsk !== undefined && !help })
+  // `d` on an inbox card: y deletes the review, any other key keeps it.
+  useInput((input, key) => {
+    const ask = removeAsk
+    if (!ask) return
+    setRemoveAsk(undefined)
+    if (input !== 'y' || key.ctrl || key.meta) return say('Kept.')
+    void (async () => {
+      try {
+        await source.remove!(ask.pr)
+        const left = (() => { try { return source.targets().filter((one) => one.pr !== ask.pr) } catch { return [] } })()
+        // The cursor goes to the card that took its place, not back to the top.
+        setSelected((now) => (now === ask.pr ? ask.next : now))
+        setListings((n) => n + 1)
+        say(`Deleted ${ask.subject}${left.length ? '' : '. No reviews left.'}`, 'good')
+      } catch (failed) {
+        say(`Not deleted: ${(failed as Error).message}`, 'bad')
+      }
+    })()
+  }, { isActive: removeAsk !== undefined && !help })
   useInput((input, key) => { commands.handle(commands.mode === 'HAND-OFF' && input === 'h' ? 'H' : input, key) }, { isActive: commands.asking && !help })
   useInput((input, key) => {
     if (input === ',' && !key.ctrl && !key.meta && screen.name !== 'settings' && screen.name !== 'usage' && screen.name !== 'init') openGear()
-  }, { isActive: !help && gear === undefined && !creating && !prompting && !commands.asking && !flow && !picker && !settingsTyping && !agentAsk })
+  }, { isActive: !help && gear === undefined && !creating && !prompting && !commands.asking && !flow && !picker && !settingsTyping && !agentAsk && !removeAsk })
   // The running screen's keys. The commands are lowercase here; the hook's own are the old capitals.
   const RUN_KEYS: Record<string, string> = { x: 'x', r: 'R', f: 'F', h: 'H' }
   useInput((input, key) => {
@@ -678,7 +714,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }, { isActive: screen.name === 'run' && !help && !commands.asking })
   // While a note or a name is being typed, a click on a button must not type its key.
   // Also while a y/n question or the hand-off panel has the keys, and in the New review popup, which types.
-  useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping || agentAsk !== undefined }, [mouse, prompting, commands.asking, creating, settingsTyping, agentAsk])
+  useEffect(() => { if (mouse) mouse.locked = prompting || commands.asking || creating || settingsTyping || agentAsk !== undefined || removeAsk !== undefined }, [mouse, prompting, commands.asking, creating, settingsTyping, agentAsk, removeAsk])
   // The terminal is given back its mouse when the screen goes, however it goes.
   useEffect(() => () => mouse?.pause(), [mouse])
   const tooSmall = width < MIN_SIZE.columns || screenHeight < MIN_SIZE.rows
@@ -822,13 +858,14 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         width={width}
         height={height - 2 - (releaseLine ? 1 : 0)}
         notice={releaseLine}
-        active={!help && !creating && !agentAsk}
+        active={!help && !creating && !agentAsk && !removeAsk}
         onOpen={(card: Card, step) => {
           setSelected(card.pr)
           // A run going, or waiting for you, is watched; its old report is one `o` away, and Browse still opens its findings.
           if (card.run && step === card.next.step) { setListings((n) => n + 1); return setScreen({ name: 'run', pr: card.pr, id: card.run }) }
           open(card.pr, step)
         }}
+        onDelete={askRemove}
         onOpenAgent={(card: Card) => { let target: OpenedTarget | undefined; try { target = source.openTarget(card.pr) } catch { /* nothing to open */ } openAgent(target) }}
         onAgent={(card: Card) => { let target: OpenedTarget | undefined; try { target = source.openTarget(card.pr) } catch { /* nothing to hand over */ } handToAgent(target) }}
         onUsage={() => (source.overview ? setScreen({ name: 'usage' }) : say('Usage can\'t be read here.', 'warn'))}
@@ -854,6 +891,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     : screen.name === 'run' ? ['⏎ open the report', 'x cancel', 'r run it', 'f finish', 'h prepare to test', 'esc inbox', '? keys']
     : review && flow ? (flow.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop'] : ['esc stop'])
     : agentAsk ? ['c/x choose', 'other key cancels']
+    : removeAsk ? ['y delete', 'other key keeps it']
     : review && prompting ? ['⏎ save', 'esc cancel']
     : review ? (picker ? ['↑↓ choose', '⏎ open', 'esc close']
       : screen.name === 'walk' && screen.step === 'Findings' ? ['←→ prev / next', 'd dismiss', 'f issue', 'p post', 'u undo', '/ all findings', 'tab step', 'esc inbox', '? keys']
@@ -862,9 +900,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         : screen.name === 'walk' && screen.step === 'Send' ? ['↑↓ choose', '⏎ review and send', 'x remove', 'r whole review', 'a agent prompt', 'tab step', 'esc inbox']
         : screen.name === 'walk' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'o runs', 'a agent prompt', 'tab step', 'esc inbox', '? keys', 'q quit']
           : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
-      : ['↑↓ choose', '⏎ open', 'n new review', ...(initState === 'offer' ? ['i set up'] : []), '/ browse findings', 'a agent prompt', 's settings', 'u usage', '? keys', 'q quit']
+      : ['↑↓ choose', '⏎ open', 'n new review', ...(initState === 'offer' ? ['i set up'] : []), '/ browse findings', 'a agent prompt', 'd delete', 's settings', 'u usage', '? keys', 'q quit']
   // The header's ⚙ and ? answer a click, and `,` opens the gear, unless something is being typed or asked.
-  const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk
+  const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk && !removeAsk
   const waiting = reviewQueue.length
   const chips = screen.name === 'inbox' && !help && !creating && gear === undefined ? [{ keyName: 'n', label: 'New review', primary: true }]
     : review && !help && !picker && !flow ? [
@@ -874,7 +912,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   ] : []
   return (
     <MouseContext value={mouse}>
-    <Frame width={width} height={screenHeight} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : screen.name === 'init' && repo ? { crumb: `${repo} › ${screen.update ? 'Update the setup' : 'Set up'}` } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' || screen.name === 'init' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
+    <Frame width={width} height={screenHeight} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : screen.name === 'init' && repo ? { crumb: `${repo} › ${screen.update ? 'Update the setup' : 'Set up'}` } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' || screen.name === 'init' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : removeAsk ? { prompt: <Text><Text bold>{`Delete ${removeAsk.subject}`}</Text>{` and its ${removeAsk.runs === 1 ? 'run' : `${removeAsk.runs} runs`}? Findings, reports and decisions go too. `}<Text color={MUTED}>{'y delete · other key keeps it'}</Text></Text> } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
       {body}
     </Frame>
     </MouseContext>

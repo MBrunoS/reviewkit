@@ -144,6 +144,86 @@ describe('the new TUI: inbox', () => {
   })
 })
 
+describe('the new TUI: deleting a review from the inbox', () => {
+  const size = { columns: 100, rows: 30 }
+
+  it('asks first, keeps the review on any key but y, and says so', async () => {
+    const { app, frame, press, removed } = open(size)
+    await settle()
+    const asked = await press('d')
+    expect(asked).toMatch(/Delete PR #\d+ and its run\? Findings, reports and decisions go too/)
+    expect(asked).toContain('y delete')
+    const kept = await press('n')
+    expect(kept).toContain('Kept.')
+    expect(kept).not.toMatch(/Delete PR #\d+ and its/)
+    expect(removed).toEqual([])
+    expect(frame()).toContain('PR #7')
+    app.unmount()
+  })
+
+  it('deletes with y, drops the card, moves the cursor to its neighbour and counts what is left', async () => {
+    const { app, press, removed } = open(size)
+    await settle()
+    const before = await press()
+    expect(before).toContain('2 reviews need you')
+    await press('d', 'y')
+    await settle()
+    const after = await press()
+    expect(removed).toHaveLength(1)
+    expect(after).toContain('Deleted PR #')
+    expect(after).toContain('1 review needs you')
+    // The one left is the selected card: enter opens it, not something else.
+    const left = ['PR #7', 'PR #8'].find((name) => !after.includes(`Deleted ${name}`))!
+    expect(after).toContain(left)
+    app.unmount()
+  })
+
+  it('also answers the Delete key, and a click-free quit of the question with escape', async () => {
+    const { app, press, removed } = open(size)
+    await settle()
+    expect(await press('\u001B[3~')).toMatch(/Delete PR #\d+ and its run\?/)
+    expect(await press('\u001B')).toContain('Kept.')
+    expect(removed).toEqual([])
+    app.unmount()
+  })
+
+  it('names how many runs go with it', async () => {
+    const { app, press } = open(size, { runs: [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview() }], initial: undefined })
+    await settle()
+    expect(await press('d')).toContain('and its 2 runs?')
+    app.unmount()
+  })
+
+  it('refuses a review that is still running, and says how to stop it', async () => {
+    const { app, press, removed } = open(size, { runs: [{ id: '7-1', review: codeReview() }, { id: '7-2', review: codeReview(), state: 'active' }] })
+    await settle()
+    const text = await press('d')
+    expect(text).toMatch(/has a run going: open it and stop it \(x\) first/)
+    expect(text).not.toContain('y delete')
+    expect(removed).toEqual([])
+    app.unmount()
+  })
+
+  it('shows a refusal from the source, and keeps the card', async () => {
+    const { app, press, source } = open(size)
+    source.remove = async () => { throw new Error('its runs are recorded for another checkout') }
+    await settle()
+    await press('d')
+    const text = await press('y')
+    expect(text).toContain('Not deleted: its runs are recorded for another checkout')
+    expect(text).toContain('PR #7')
+    app.unmount()
+  })
+
+  it('has d in the hints and in the keys help', async () => {
+    const { app, press } = open({ columns: 140, rows: 30 })
+    await settle()
+    expect(await press()).toContain('d delete')
+    expect(await press('?')).toContain('d delete the selected review for good')
+    app.unmount()
+  })
+})
+
 describe('the new TUI: a review', () => {
   it('shows one finding in full, in the report order, with the stepper above it', async () => {
     const size = { columns: 100, rows: 30 }

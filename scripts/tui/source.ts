@@ -264,6 +264,11 @@ export interface ReviewSource {
   /** `reviewkit run cancel|finish <id>` in a child process; resolves to what it printed, rejects with its refusal. */
   act(id: string, command: RunCommand): Promise<string[]>
   /**
+   * Delete a target's reviews for good, as `reviewkit cleanup <pr> --history` does, in a child process:
+   * its runs, findings and workspace. Rejects with why not when a run of it is still going. Absent where nothing can delete (a fixture may stub it).
+   */
+  remove?(pr: number): Promise<void>
+  /**
    * `reviewkit run drive <id>` (#161), detached: it goes on when the TUI
    * quits, and its output goes to the run's workspace. Resolves once it is
    * under way (or done); rejects with its refusal when it stops at once.
@@ -410,6 +415,11 @@ const activeAt = (run: RunSummary): string => run.finishedAt && run.finishedAt >
 /** Why `reviewkit run cancel` would refuse a run, as cancelRun does, or undefined. */
 export function cancelRefusal(run: Pick<RunSummary, 'id' | 'state'>): string | undefined {
   return ['active', 'preparing', 'interrupted'].includes(run.state) ? undefined : `run ${run.id} is ${run.state}: only an active, preparing or interrupted run can be cancelled`
+}
+
+/** Why a target can't be deleted while this run of it exists, or undefined: only a run that has ended can go. */
+export function removalBlock(run: Pick<RunSummary, 'id' | 'state'>): string | undefined {
+  return run.state === 'finished' || run.state === 'abandoned' ? undefined : `run ${run.id} is still going: open it and stop it (x) first`
 }
 
 /** What the run's profile says about a stage, so the screen doesn't decide from the purpose or level itself. */
@@ -901,6 +911,14 @@ export function openSource(root = repoRoot()): ReviewSource {
     },
     finishRefusal: (id) => finishRefusal(db, known(id)),
     act: async (id, command) => actInChild(root, known(id).id, command),
+    remove: async (pr) => {
+      const runs = runsOf(db, repo, pr)
+      if (!runs.length) throw new Error('that review is already gone')
+      const going = runs.find((run) => removalBlock(run))
+      if (going) throw new Error(removalBlock(going)!)
+      await cliInChild(root, ['cleanup', pr > 0 ? String(pr) : runs[0].target, '--history'])
+      if (runsOf(db, repo, pr).length) throw new Error('its runs are recorded for another checkout of this repository: run `reviewkit cleanup` there')
+    },
     drive: async (id, { budget, ...options } = {}) => {
       const run = known(id)
       // The checkpoint's answer first, as a person would type it: its refusal (a budget below what was used) stops here.
@@ -1013,6 +1031,15 @@ export function safeSource(source: ReviewSource): ReviewSource {
         (error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) },
       )
     },
+    ...(source.remove ? {
+      remove: (pr: number) => {
+        try {
+          return source.remove!(pr).catch((error: unknown) => { throw new Error(safeText(error instanceof Error ? error.message : String(error))) })
+        } catch (error) {
+          return Promise.reject(new Error(safeText(error instanceof Error ? error.message : String(error))))
+        }
+      },
+    } : {}),
     ...(source.handoff ? {
       handoff: (id: string, options?: HandoffOptions) => {
         try {

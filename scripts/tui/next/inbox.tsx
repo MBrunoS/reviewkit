@@ -96,7 +96,7 @@ function DoneRow({ card, selected, width, onSelect, onOpen }: { card: Card; sele
   )
 }
 
-export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onSettings, onUsage, onHelp, onSetup, onHide, offer, active, notice }: {
+export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onDelete, onSettings, onUsage, onHelp, onSetup, onHide, offer, active, notice }: {
   cards: Card[]
   /** The selected review's PR; kept by the caller so it survives leaving the inbox and re-sorting. */
   selected: number | undefined
@@ -111,6 +111,8 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   /** Copy the prompt that hands the selected review to your agent. */
   onAgent: (card: Card) => void
   onOpenAgent: (card: Card) => void
+  /** `d` or Delete: ask to delete the selected review for good. */
+  onDelete: (card: Card) => void
   onHelp: () => void
   /** `i`: the set-up screen. */
   onSetup: () => void
@@ -144,6 +146,7 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
     if (input === 'u') return onUsage()
     if (input === 'a' && cards[at]) return onAgent(cards[at]!)
     if (input === 'A' && cards[at]) return onOpenAgent(cards[at]!)
+    if ((input === 'd' || key.delete || key.backspace) && cards[at]) return onDelete(cards[at]!)
     if (input === '?') return onHelp()
     if (input === 'q') return exit()
   }, { isActive: active })
