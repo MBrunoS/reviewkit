@@ -138,7 +138,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   /** `A` with two agents installed asks which: the run it opens, and the choices. */
   const [agentAsk, setAgentAsk] = useState<{ run: string; pr: number; hosts: Host[] }>()
   /** `d` on an inbox card asks before deleting its review: which one, and what goes with it. */
-  const [removeAsk, setRemoveAsk] = useState<{ pr: number; subject: string; runs: number; next?: number }>()
+  const [removeAsk, setRemoveAsk] = useState<{ pr: number; subject: string; target: string; runs: number; next?: number }>()
+  /** The PR whose deletion is under way: nothing else is done to it meanwhile. */
+  const removing = useRef<number | undefined>(undefined)
   const [creating, setCreating] = useState(false)
   const [watch, setWatch] = useState<{ progress?: RunProgress; error?: string }>({})
   const [now, setNow] = useState(() => Date.now())
@@ -208,16 +210,21 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   /** `d`: ask whether to delete a review, unless something is still running for it. */
   const askRemove = (card: Card) => {
     if (!source.remove) return say('Reviews can\'t be deleted from here.', 'warn')
+    if (removing.current !== undefined) return say('A review is being deleted: wait a moment.', 'warn')
     let runs = 1
+    let name = `pr-${card.pr}`
     try {
       const target = source.targets().find((one) => one.pr === card.pr)
       if (!target) return say('That review is already gone.', 'warn')
       if (target.runs.some((run) => removalBlock(run))) return say(`${card.subject} has a run going: open it and stop it (x) first.`, 'warn')
       runs = target.runs.length
+      name = target.target
     } catch { /* ask anyway: the source refuses what it can't delete */ }
     const at = cards.findIndex((one) => one.pr === card.pr)
     const next = (cards[at + 1] ?? cards[at - 1])?.pr
-    setRemoveAsk({ pr: card.pr, subject: card.subject, runs, ...(next !== undefined ? { next } : {}) })
+    // The question belongs to this card: moving to another one, or leaving the inbox, withdraws it (see the effect below).
+    setSelected(card.pr)
+    setRemoveAsk({ pr: card.pr, subject: card.subject, target: name, runs, ...(next !== undefined ? { next } : {}) })
   }
   const startAgent = async (host: Host, run: string, pr: number) => {
     let prompt: string
@@ -671,22 +678,29 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1))
     if (picked) void startAgent(picked.host, ask.run, ask.pr)
   }, { isActive: agentAsk !== undefined && !help })
+  // A click that opens another card or review while the question is up withdraws it: `y` must never delete what is not on screen.
+  useEffect(() => { if (removeAsk && (screen.name !== 'inbox' || selected !== removeAsk.pr)) setRemoveAsk(undefined) }, [removeAsk, screen.name, selected])
   // `d` on an inbox card: y deletes the review, any other key keeps it.
   useInput((input, key) => {
     const ask = removeAsk
     if (!ask) return
     setRemoveAsk(undefined)
     if (input !== 'y' || key.ctrl || key.meta) return say('Kept.')
+    removing.current = ask.pr
     void (async () => {
       try {
         await source.remove!(ask.pr)
-        const left = (() => { try { return source.targets().filter((one) => one.pr !== ask.pr) } catch { return [] } })()
+        // What was queued to send for it goes with it: a later review of the same PR starts with an empty queue.
+        queue.clear(ask.target)
         // The cursor goes to the card that took its place, not back to the top.
         setSelected((now) => (now === ask.pr ? ask.next : now))
-        setListings((n) => n + 1)
-        say(`Deleted ${ask.subject}${left.length ? '' : '. No reviews left.'}`, 'good')
+        say(`Deleted ${ask.subject}${ask.next === undefined ? '. No reviews left.' : ''}`, 'good')
       } catch (failed) {
         say(`Not deleted: ${(failed as Error).message}`, 'bad')
+      } finally {
+        removing.current = undefined
+        // Whatever happened, the list is read again: a partial delete leaves less than it had.
+        setListings((n) => n + 1)
       }
     })()
   }, { isActive: removeAsk !== undefined && !help })

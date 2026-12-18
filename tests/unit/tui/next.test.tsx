@@ -162,23 +162,49 @@ describe('the new TUI: deleting a review from the inbox', () => {
   })
 
   it('deletes with y, drops the card, moves the cursor to its neighbour and counts what is left', async () => {
-    const { app, press, removed } = open(size)
+    const three = [{ id: '7-1', review: codeReview() }, { id: '8-1', review: qaReview(), finishedAt: '2026-11-21T09:00:00.000Z' }, { id: '9-1', review: codeReview(), finishedAt: '2026-11-22T09:00:00.000Z' }]
+    const { app, press, removed, frame } = open(size, { runs: three })
     await settle()
     const before = await press()
-    expect(before).toContain('2 reviews need you')
-    await press('d', 'y')
+    expect(before).toContain('3 reviews need you')
+    // Cards run newest first: 9, 8, 7. Delete the middle one.
+    const asked = await press('j', 'd')
+    expect(asked).toContain('Delete PR #8')
+    const after = await press('y')
     await settle()
-    const after = await press()
-    expect(removed).toHaveLength(1)
-    expect(after).toContain('Deleted PR #')
-    expect(after).toContain('1 review needs you')
-    // The one left is the selected card: enter opens it, not something else.
-    const left = ['PR #7', 'PR #8'].find((name) => !after.includes(`Deleted ${name}`))!
-    expect(after).toContain(left)
+    expect(removed).toEqual([8])
+    expect(frame()).toContain('Deleted PR #8')
+    expect(frame()).toContain('2 reviews need you')
+    expect(frame()).not.toContain('See the failed check')
+    // The cursor sits on the card that took its place: enter opens PR #7, the next one down.
+    await press(KEY.enter)
+    expect(frame()).toContain('PR #7')
+    expect(after).toContain('Deleted PR #8')
     app.unmount()
   })
 
-  it('also answers the Delete key, and a click-free quit of the question with escape', async () => {
+  it('says so when the last review goes, and takes what was queued for it along', async () => {
+    const queue = memoryQueue()
+    queue.add('pr-7', { kind: 'whole', key: 'whole', run: '7-1', title: 'the whole review', at: '2026-11-20T10:00:00.000Z' })
+    const { app, press, removed } = open(size, { runs: [{ id: '7-1', review: codeReview() }], queue })
+    await settle()
+    await press('d', 'y')
+    await settle()
+    expect(removed).toEqual([7])
+    expect(queue.list('pr-7')).toEqual([])
+    expect((await press())).toContain('Deleted PR #7. No reviews left.')
+    app.unmount()
+  })
+
+  it('also answers Backspace, which some terminals send for the Delete key', async () => {
+    const { app, press, removed } = open(size)
+    await settle()
+    expect(await press('\u007F')).toMatch(/Delete PR #\d+ and its run\?/)
+    expect(removed).toEqual([])
+    app.unmount()
+  })
+
+  it('also answers the Delete key, and escape keeps the review', async () => {
     const { app, press, removed } = open(size)
     await settle()
     expect(await press('\u001B[3~')).toMatch(/Delete PR #\d+ and its run\?/)

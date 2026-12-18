@@ -20950,6 +20950,7 @@ var init_check_report = __esm({
 });
 
 // scripts/review/repo.ts
+import { existsSync as existsSync5, readFileSync as readFileSync5, realpathSync as realpathSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { join as join6, resolve as resolve2 } from "node:path";
 function dataDir(env3 = process.env) {
@@ -20958,6 +20959,21 @@ function dataDir(env3 = process.env) {
 }
 function dbPath(env3 = process.env) {
   return env3.REVIEWKIT_STATE_DB || join6(dataDir(env3), "state.db");
+}
+function ownerPath(env3) {
+  const path = resolve2(dbPath(env3));
+  try {
+    return realpathSync2(path);
+  } catch {
+    return path;
+  }
+}
+function workspaceOwner(prDir, env3 = process.env) {
+  const marker = join6(prDir, WORKSPACE_OWNER_FILE);
+  if (!existsSync5(marker)) return { owner: "unknown" };
+  const path = readFileSync5(marker, "utf8").trim();
+  if (!path) return { owner: "unknown" };
+  return path === ownerPath(env3) ? { owner: "ours" } : { owner: "foreign", path };
 }
 function normaliseRemote(url) {
   let rest = url.trim();
@@ -20993,16 +21009,18 @@ function repoKey(root) {
   const rootCommit = git2(["rev-list", "--max-parents=0", "HEAD"]).split("\n").filter(Boolean).sort()[0];
   return rootCommit ?? `gitdir:${git2(["rev-parse", "--path-format=absolute", "--git-common-dir"])}`;
 }
+var WORKSPACE_OWNER_FILE;
 var init_repo = __esm({
   "scripts/review/repo.ts"() {
     "use strict";
     init_proc();
+    WORKSPACE_OWNER_FILE = ".state-db";
   }
 });
 
 // scripts/review/verification.ts
 import { createHash as createHash3 } from "node:crypto";
-import { existsSync as existsSync5, readFileSync as readFileSync5 } from "node:fs";
+import { existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
 import { join as join7 } from "node:path";
 function modelName(model) {
   const name = model.trim().toLowerCase().replace(/\[[^\]]*\]$/, "");
@@ -21042,10 +21060,10 @@ function readVerification(ws, candidates) {
   const file = join7(ws, "verification.json");
   const decisions = /* @__PURE__ */ new Map();
   let stale = 0;
-  if (!existsSync5(file)) return { model: void 0, decisions, stale };
+  if (!existsSync6(file)) return { model: void 0, decisions, stale };
   let input;
   try {
-    input = JSON.parse(readFileSync5(file, "utf8"));
+    input = JSON.parse(readFileSync6(file, "utf8"));
   } catch (error) {
     throw new Error(`verification.json: ${error.message}`);
   }
@@ -21087,7 +21105,7 @@ var init_verification = __esm({
 });
 
 // scripts/review/settings.ts
-import { chmodSync, existsSync as existsSync6, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync6, realpathSync as realpathSync2, renameSync, rmSync, statSync, writeFileSync as writeFileSync2 } from "node:fs";
+import { chmodSync, existsSync as existsSync7, linkSync, mkdirSync as mkdirSync2, mkdtempSync as mkdtempSync2, readFileSync as readFileSync7, realpathSync as realpathSync3, renameSync, rmSync, statSync, writeFileSync as writeFileSync3 } from "node:fs";
 import { homedir as homedir2 } from "node:os";
 import { dirname, isAbsolute as isAbsolute3, join as join8 } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -21208,8 +21226,8 @@ function mergeBudget(budget, partial, strict) {
 }
 function loadSettings(env3 = process.env) {
   const file = settingsPath(env3);
-  if (!existsSync6(file)) return DEFAULT_SETTINGS;
-  const contents = readFileSync6(file, "utf8");
+  if (!existsSync7(file)) return DEFAULT_SETTINGS;
+  const contents = readFileSync7(file, "utf8");
   let parsed;
   try {
     parsed = JSON.parse(contents);
@@ -21220,19 +21238,19 @@ function loadSettings(env3 = process.env) {
   return mergeSettings(parsed, false);
 }
 function saveSettings(file, settings, replace) {
-  const target = replace ? realpathSync2(file) : file;
+  const target = replace ? realpathSync3(file) : file;
   const mode = replace ? statSync(target).mode & 511 : 384;
   mkdirSync2(dirname(target), { recursive: true });
   const temp = mkdtempSync2(join8(dirname(target), ".settings-"));
   const draft = join8(temp, "settings.json");
   try {
-    writeFileSync2(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
+    writeFileSync3(draft, JSON.stringify(settings, null, 2) + "\n", { mode: 384 });
     chmodSync(draft, mode);
     if (replace) renameSync(draft, target);
     else linkSync(draft, target);
     return true;
   } catch (error) {
-    if (!replace && error.code === "EEXIST" && existsSync6(file)) return false;
+    if (!replace && error.code === "EEXIST" && existsSync7(file)) return false;
     throw error;
   } finally {
     rmSync(temp, { recursive: true, force: true });
@@ -21240,7 +21258,7 @@ function saveSettings(file, settings, replace) {
 }
 function setupSettings(env3 = process.env, { settings, dryRun = false } = {}) {
   const file = settingsPath(env3);
-  if (!existsSync6(file)) {
+  if (!existsSync7(file)) {
     if (dryRun || saveSettings(file, settings ?? DEFAULT_SETTINGS, false)) return "created";
   }
   const current = loadSettings(env3);
@@ -21380,7 +21398,7 @@ __export(settled_exports, {
   renderComments: () => renderComments,
   settledProblems: () => settledProblems
 });
-import { existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
+import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
 import { join as join9 } from "node:path";
 function nonFindingEntries(text3) {
   const lines = text3.split(/\r?\n/);
@@ -21399,7 +21417,7 @@ function nonFindingEntries(text3) {
 }
 function nonFindingHeadings(root) {
   const file = join9(root, ORG_NON_FINDINGS_PATH);
-  return existsSync7(file) ? nonFindingEntries(readFileSync7(file, "utf8")).entries.map(({ heading: heading2 }) => heading2) : [];
+  return existsSync8(file) ? nonFindingEntries(readFileSync8(file, "utf8")).entries.map(({ heading: heading2 }) => heading2) : [];
 }
 function commentsQueryArgs(prUrl) {
   const url = new URL(prUrl);
@@ -21617,9 +21635,9 @@ var init_fingerprint = __esm({
 });
 
 // scripts/review/rates.ts
-import { readFileSync as readFileSync8 } from "node:fs";
+import { readFileSync as readFileSync9 } from "node:fs";
 function ratesFrom(path) {
-  const data = JSON.parse(readFileSync8(path, "utf8"));
+  const data = JSON.parse(readFileSync9(path, "utf8"));
   const date = data?.asOf && Date.parse(data.asOf);
   if (!data || typeof data.currency !== "string" || !/^[A-Z]{3}$/.test(data.currency) || typeof data.source !== "string" || !data.source.trim() || typeof data.asOf !== "string" || typeof date !== "number" || !Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== data.asOf || !data.models || typeof data.models !== "object" || Array.isArray(data.models) || !Object.entries(data.models).length || Object.values(data.models).some((rates) => !rates || tokenKinds.some((kind) => !Number.isFinite(rates[kind]) || rates[kind] < 0))) {
     throw new Error("rates need a currency code, source, asOf date (YYYY-MM-DD), and nonnegative per-million token rates for each model and token category");
@@ -23170,7 +23188,7 @@ __export(lifecycle_exports, {
   targetFindings: () => targetFindings,
   withdrawnFindings: () => withdrawnFindings
 });
-import { readFileSync as readFileSync9 } from "node:fs";
+import { readFileSync as readFileSync10 } from "node:fs";
 import { join as join10 } from "node:path";
 function citesLocation(reason) {
   for (const [, path, line] of reason.matchAll(CITATION)) {
@@ -23420,7 +23438,7 @@ function findingTitles(db, run3) {
   let findings = reviewRecordOf(db, run3.key)?.review?.findings;
   if (!findings) {
     try {
-      const read3 = JSON.parse(readFileSync9(join10(run3.root, run3.workspace, "review.json"), "utf8"));
+      const read3 = JSON.parse(readFileSync10(join10(run3.root, run3.workspace, "review.json"), "utf8"));
       findings = Array.isArray(read3.findings) ? read3.findings : void 0;
     } catch {
       findings = void 0;
@@ -24101,11 +24119,11 @@ var init_stats = __esm({
 });
 
 // scripts/review/self.ts
-import { existsSync as existsSync8 } from "node:fs";
+import { existsSync as existsSync9 } from "node:fs";
 import { dirname as dirname2, join as join11 } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 function cliBundle(from = dirname2(fileURLToPath2(import.meta.url))) {
-  const file = [join11(from, "reviewkit.mjs"), join11(from, "..", "..", "dist", "reviewkit.mjs")].find((path) => existsSync8(path));
+  const file = [join11(from, "reviewkit.mjs"), join11(from, "..", "..", "dist", "reviewkit.mjs")].find((path) => existsSync9(path));
   if (!file) throw new Error("reviewkit: dist/reviewkit.mjs not found; run pnpm build");
   return file;
 }
@@ -24122,12 +24140,12 @@ var init_self = __esm({
 });
 
 // scripts/review/tool-root.ts
-import { existsSync as existsSync9 } from "node:fs";
+import { existsSync as existsSync10 } from "node:fs";
 import { dirname as dirname3, join as join12 } from "node:path";
 import { fileURLToPath as fileURLToPath3 } from "node:url";
 function toolRoot(from = compiled2 ? dirname3(process.execPath) : dirname3(fileURLToPath3(import.meta.url))) {
   for (let dir = from; ; dir = dirname3(dir)) {
-    if (existsSync9(join12(dir, "skills"))) return dir;
+    if (existsSync10(join12(dir, "skills"))) return dir;
     if (dirname3(dir) === dir) return from;
   }
 }
@@ -24195,7 +24213,7 @@ var init_budget = __esm({
 });
 
 // scripts/review/revert-job.ts
-import { existsSync as existsSync10, linkSync as linkSync2, mkdirSync as mkdirSync3, readdirSync, readFileSync as readFileSync10, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
+import { existsSync as existsSync11, linkSync as linkSync2, mkdirSync as mkdirSync3, readdirSync, readFileSync as readFileSync11, rmSync as rmSync2, writeFileSync as writeFileSync4 } from "node:fs";
 import { join as join13 } from "node:path";
 function revertOff(run3, settingOn) {
   const off = profileOf(run3).noRevertCheck;
@@ -24213,7 +24231,7 @@ function pidAlive(pid) {
     return error.code === "EPERM";
   }
   try {
-    const stat = readFileSync10(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync11(`/proc/${pid}/stat`, "utf8");
     return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z";
   } catch {
     return true;
@@ -24231,7 +24249,7 @@ function newestOwner(dir) {
   let pid = 0;
   let startedAt;
   try {
-    ({ pid, startedAt } = JSON.parse(readFileSync10(join13(dir, String(generation)), "utf8")));
+    ({ pid, startedAt } = JSON.parse(readFileSync11(join13(dir, String(generation)), "utf8")));
   } catch {
   }
   return { generation, pid, released: names.includes(`${generation}.released`), ...typeof startedAt === "string" ? { startedAt } : {} };
@@ -24509,7 +24527,7 @@ var init_cleanup = __esm({
 });
 
 // scripts/review/finish-refusal.ts
-import { existsSync as existsSync11, readdirSync as readdirSync2, readFileSync as readFileSync11 } from "node:fs";
+import { existsSync as existsSync12, readdirSync as readdirSync2, readFileSync as readFileSync12 } from "node:fs";
 import { join as join14 } from "node:path";
 function finishRefusal(db, run3) {
   return deliveryBlocker(db, run3);
@@ -24548,8 +24566,8 @@ function openTasks(db, run3) {
   const sent = (action) => action.detail.status === "sent";
   try {
     const issues = join14(run3.root, run3.workspace, "issues");
-    if (existsSync11(issues)) {
-      const drafts = Object.fromEntries(readdirSync2(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync11(join14(issues, name), "utf8")]));
+    if (existsSync12(issues)) {
+      const drafts = Object.fromEntries(readdirSync2(issues).filter((name) => name.endsWith(".md")).map((name) => [name, readFileSync12(join14(issues, name), "utf8")]));
       const filed = new Set(actionsOf(db, run3, ["issue"]).filter((action) => sent(action) || action.detail.status === "declined").map((action) => action.subject));
       tasks.drafts = unfiledDrafts(drafts).filter((name) => !filed.has(name));
     }
@@ -24586,15 +24604,15 @@ var init_finish_refusal = __esm({
 });
 
 // scripts/review/delivery.ts
-import { existsSync as existsSync12, readFileSync as readFileSync12, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync13, readFileSync as readFileSync13, writeFileSync as writeFileSync5 } from "node:fs";
 import { dirname as dirname4, join as join15, resolve as resolve3 } from "node:path";
 function reviewOfRun(db, run3) {
   const file = join15(run3.root, run3.workspace, "review.json");
-  if (existsSync12(file)) {
+  if (existsSync13(file)) {
     const problems2 = checkRunReview(db, run3);
     if (problems2.length) throw new Error(problems2.join("\n"));
   }
-  const review = existsSync12(file) ? JSON.parse(readFileSync12(file, "utf8")) : reviewRecordOf(db, run3.key)?.review;
+  const review = existsSync13(file) ? JSON.parse(readFileSync13(file, "utf8")) : reviewRecordOf(db, run3.key)?.review;
   const problems = reviewProblems(review);
   if (problems.length) throw new Error(problems.join("\n"));
   if (!completeSpec(review.specVersion)) throw new Error(`delivery needs a v0.7 or later review; older exports need their saved report (reviewkit report ${run3.id} --show)`);
@@ -24846,7 +24864,7 @@ var init_unchecked_note = __esm({
 
 // scripts/review/report.ts
 import { randomUUID } from "node:crypto";
-import { existsSync as existsSync13, readFileSync as readFileSync13, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync5 } from "node:fs";
+import { existsSync as existsSync14, readFileSync as readFileSync14, renameSync as renameSync2, rmSync as rmSync3, writeFileSync as writeFileSync6 } from "node:fs";
 import { join as join16 } from "node:path";
 function focusReasonsFor(value, guide) {
   const fix = "focusReasons must map Read closely paths to non-empty, standalone reasons (at most 500 characters)";
@@ -25050,7 +25068,7 @@ ${lines.join("\n")}`;
 }
 function readMeta(ws) {
   try {
-    return JSON.parse(readFileSync13(join16(ws, "meta.json"), "utf8"));
+    return JSON.parse(readFileSync14(join16(ws, "meta.json"), "utf8"));
   } catch {
     return void 0;
   }
@@ -25099,7 +25117,7 @@ function publish(ws, report, review, checklist) {
   const files = [...checklist === void 0 ? [] : [["checklist.md", checklist]], ["report.md", report], ["review.json", JSON.stringify(review, null, 2) + "\n"]];
   const suffix = `.${randomUUID()}.tmp`;
   try {
-    for (const [file, contents] of files) writeFileSync5(join16(ws, file + suffix), contents, { flag: "wx" });
+    for (const [file, contents] of files) writeFileSync6(join16(ws, file + suffix), contents, { flag: "wx" });
     for (const [file] of files) renameSync2(join16(ws, file + suffix), join16(ws, file));
   } finally {
     for (const [file] of files) rmSync3(join16(ws, file + suffix), { force: true });
@@ -25111,7 +25129,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title2, prose, fina
   const { origin, repository } = subject;
   const findings = findingsOf(db, run3.key);
   const explainFile = join16(ws, "explain.md");
-  const explain = existsSync13(explainFile) ? readFileSync13(explainFile, "utf8") : void 0;
+  const explain = existsSync14(explainFile) ? readFileSync14(explainFile, "utf8") : void 0;
   const removals = removedBehaviourVerdicts(explain ?? "");
   const gaps = removals.filter((r) => isGap(r.verdict));
   for (const finding of findings) {
@@ -25143,7 +25161,7 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title2, prose, fina
     if (!verifyStage?.run) return JSON.stringify({ model: null, candidates: [] });
     const batch = selectVerificationBatch(runVerificationModels(run3, host), candidates);
     const citations2 = checkCitations(run3.root, run3.head, batch.candidates);
-    const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join16(ws, file)).filter((file) => existsSync13(file));
+    const context = [COMMENTS_FILE, NON_FINDINGS_FILE].map((file) => join16(ws, file)).filter((file) => existsSync14(file));
     return JSON.stringify({
       model: batch.model,
       candidates: batch.candidates.map((candidate) => ({ ...candidate, code: citations2.get(candidate.findingId) })),
@@ -25345,7 +25363,7 @@ var init_report = __esm({
     init_run_records();
     init_settled();
     init_verification();
-    readIfThere = (path) => existsSync13(path) ? readFileSync13(path, "utf8") : void 0;
+    readIfThere = (path) => existsSync14(path) ? readFileSync14(path, "utf8") : void 0;
     NEEDS_DEEP_BY = [
       { stage: "plan", who: "the planner" },
       { stage: "explain", who: "the explainer" },
@@ -26053,7 +26071,7 @@ var init_findings = __esm({
 });
 
 // scripts/review/check-review.ts
-import { existsSync as existsSync14, lstatSync, readFileSync as readFileSync14 } from "node:fs";
+import { existsSync as existsSync15, lstatSync, readFileSync as readFileSync15 } from "node:fs";
 import { join as join17 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function subjectLabel({ kind, pullRequest, base, head }) {
@@ -26235,10 +26253,10 @@ function runReviewProblems(db, run3, review, final = false) {
       problems.push("verdict.fastApproval differs from the recorded Lite checks, findings or signals");
     }
     const path = join17(ws, "report.md");
-    if (existsSync14(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync14(path, "utf8"), expectedApproval));
+    if (existsSync15(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync15(path, "utf8"), expectedApproval));
   }
   const savedFindings = review.findings.filter((f) => "path" in f);
-  if (completeSpec(review.specVersion) && existsSync14(join17(ws, "report.md")) && readFileSync14(join17(ws, "report.md"), "utf8") !== renderReview(review)) {
+  if (completeSpec(review.specVersion) && existsSync15(join17(ws, "report.md")) && readFileSync15(join17(ws, "report.md"), "utf8") !== renderReview(review)) {
     problems.push("report.md is not the rendered view of review.json");
   }
   const current = findingsOf(db, run3.key);
@@ -26249,7 +26267,7 @@ function runReviewProblems(db, run3, review, final = false) {
   return problems;
 }
 function checkRunReview(db, run3, final = false) {
-  const review = JSON.parse(readFileSync14(join17(run3.root, run3.workspace, "review.json"), "utf8"));
+  const review = JSON.parse(readFileSync15(join17(run3.root, run3.workspace, "review.json"), "utf8"));
   const problems = reviewProblems(review);
   return problems.length ? problems : runReviewProblems(db, run3, review, final);
 }
@@ -26280,7 +26298,7 @@ var init_check_review = __esm({
 });
 
 // scripts/review/db.ts
-import { mkdirSync as mkdirSync4, readFileSync as readFileSync15 } from "node:fs";
+import { mkdirSync as mkdirSync4, readFileSync as readFileSync16 } from "node:fs";
 import { dirname as dirname5, join as join18 } from "node:path";
 function reviewRecords(db) {
   db.exec(`
@@ -26301,7 +26319,7 @@ function readLegacyReview(run3) {
   let review;
   let markdown;
   try {
-    const parsed = JSON.parse(readFileSync15(join18(ws, "review.json"), "utf8"));
+    const parsed = JSON.parse(readFileSync16(join18(ws, "review.json"), "utf8"));
     if (!reviewProblems(parsed).length && (parsed.subject.kind ?? "pullRequest") === "pullRequest" && parsed.subject.pullRequest === run3.pr && parsed.subject.head === run3.head && parsed.subject.base === run3.base) review = parsed;
   } catch (error) {
     if (!(error instanceof SyntaxError) && error.code !== "ENOENT") {
@@ -26309,7 +26327,7 @@ function readLegacyReview(run3) {
     }
   }
   try {
-    markdown = readFileSync15(join18(ws, "report.md"), "utf8");
+    markdown = readFileSync16(join18(ws, "report.md"), "utf8");
   } catch (error) {
     if (error.code !== "ENOENT") {
       console.warn(`reviewkit: could not import report.md for run ${run3.id}: ${error.message}`);
@@ -26717,7 +26735,7 @@ var init_actions = __esm({
 });
 
 // scripts/review/manual.ts
-import { existsSync as existsSync15, readFileSync as readFileSync16 } from "node:fs";
+import { existsSync as existsSync16, readFileSync as readFileSync17 } from "node:fs";
 import { join as join19 } from "node:path";
 import { toUSVString } from "node:util";
 function noteProblem(note) {
@@ -26731,7 +26749,7 @@ function readChecks(db, run3) {
   const ws = join19(run3.root, run3.workspace);
   const read3 = (file) => {
     try {
-      return JSON.parse(readFileSync16(join19(ws, file), "utf8")).manualChecks;
+      return JSON.parse(readFileSync17(join19(ws, file), "utf8")).manualChecks;
     } catch {
       return void 0;
     }
@@ -26742,7 +26760,7 @@ function readChecks(db, run3) {
   const report = checks2;
   const checklist = join19(ws, "checklist.md");
   try {
-    return { report, withChecklist: existsSync15(checklist) ? checklistResults(report, readFileSync16(checklist, "utf8")) : report };
+    return { report, withChecklist: existsSync16(checklist) ? checklistResults(report, readFileSync17(checklist, "utf8")) : report };
   } catch {
     return { report, withChecklist: report };
   }
@@ -36779,17 +36797,17 @@ function openInEditor(file, line, env3 = process.env) {
 }
 
 // scripts/tui/next/app.tsx
-import { existsSync as existsSync24 } from "node:fs";
+import { existsSync as existsSync25 } from "node:fs";
 
 // scripts/review/agent-guide.ts
 init_args();
 init_manual();
 import { spawnSync as spawnSync5 } from "node:child_process";
-import { existsSync as existsSync17, readFileSync as readFileSync18, realpathSync as realpathSync3 } from "node:fs";
+import { existsSync as existsSync18, readFileSync as readFileSync19, realpathSync as realpathSync4 } from "node:fs";
 import { join as join21, relative as relative3 } from "node:path";
 
 // scripts/review/post.ts
-import { appendFileSync as appendFileSync2, existsSync as existsSync16, readdirSync as readdirSync3, readFileSync as readFileSync17 } from "node:fs";
+import { appendFileSync as appendFileSync2, existsSync as existsSync17, readdirSync as readdirSync3, readFileSync as readFileSync18 } from "node:fs";
 import { join as join20 } from "node:path";
 init_args();
 init_actions();
@@ -36827,7 +36845,7 @@ function reportOf(db, run3, state) {
   }
   const ws = join20(run3.root, run3.workspace);
   const legacy = join20(ws, "report.md");
-  if (existsSync16(join20(ws, "review.json")) && !(olderExport(join20(ws, "review.json")) && existsSync16(legacy))) {
+  if (existsSync17(join20(ws, "review.json")) && !(olderExport(join20(ws, "review.json")) && existsSync17(legacy))) {
     let review;
     try {
       review = reviewOfRun(db, { ...run3, state });
@@ -36837,7 +36855,7 @@ function reportOf(db, run3, state) {
     const merged = recordedInto(db, { ...run3, state }, review);
     return { text: renderReview(merged), review: merged, recordedIn: true };
   }
-  if (existsSync16(legacy)) return { text: readFileSync17(legacy, "utf8") };
+  if (existsSync17(legacy)) return { text: readFileSync18(legacy, "utf8") };
   throw new Refused(`run ${run3.id} has no report to send`);
 }
 function runReportText(db, run3) {
@@ -36848,7 +36866,7 @@ function recordedInto(db, run3, review) {
 }
 function olderExport(file) {
   try {
-    const version = JSON.parse(readFileSync17(file, "utf8")).specVersion;
+    const version = JSON.parse(readFileSync18(file, "utf8")).specVersion;
     return version === void 0 || typeof version === "string" && !completeSpec(version);
   } catch {
     return false;
@@ -36882,7 +36900,7 @@ function agentPrompt(db, run3, { root = toolRoot(), withReport = false } = {}) {
   const ws = join21(run3.root, run3.workspace);
   const file = (label, name, gone) => {
     const path = join21(ws, name);
-    return existsSync17(path) ? `${label}: ${shown(path)} (${shown(relative3(run3.root, path))})` : `${label}: no longer in the workspace; ${gone}`;
+    return existsSync18(path) ? `${label}: ${shown(path)} (${shown(relative3(run3.root, path))})` : `${label}: no longer in the workspace; ${gone}`;
   };
   let checks2 = false;
   try {
@@ -36894,7 +36912,7 @@ function agentPrompt(db, run3, { root = toolRoot(), withReport = false } = {}) {
     `ReviewKit run ${run3.id}: ${describeTarget(run3.target)} in ${repositoryOf(db, run3)}, checked out at ${shown(run3.root)}.`,
     file("Report", "report.md", `\`reviewkit report ${run3.id} --show\` prints it`),
     file("Review data", "review.json", `\`reviewkit report ${run3.id} --show\` and \`reviewkit finding status ${run3.id}\` show it`),
-    ...existsSync17(join21(ws, "checklist.md")) ? [file("Manual checklist", "checklist.md", "")] : checks2 ? [`Manual checks: \`reviewkit manual ${run3.id}\` lists them`] : [],
+    ...existsSync18(join21(ws, "checklist.md")) ? [file("Manual checklist", "checklist.md", "")] : checks2 ? [`Manual checks: \`reviewkit manual ${run3.id}\` lists them`] : [],
     `ReviewKit CLI: ${shown(join21(root, "bin", "reviewkit"))}`,
     SKILL_LINE
   ];
@@ -37232,7 +37250,7 @@ init_check_review();
 init_findings();
 init_lifecycle();
 import { spawn as spawn2 } from "node:child_process";
-import { closeSync as closeSync2, existsSync as existsSync19, openSync as openSync2, readFileSync as readFileSync22, statSync as statSync2 } from "node:fs";
+import { closeSync as closeSync2, existsSync as existsSync20, openSync as openSync2, readFileSync as readFileSync23, statSync as statSync2 } from "node:fs";
 import { basename as basename4, join as join24 } from "node:path";
 
 // scripts/review/overview.ts
@@ -37363,12 +37381,13 @@ function repoAnalytics(db, repo) {
 init_profiles();
 init_revert_job();
 init_run_context();
+init_repo();
 init_runs();
 init_settings();
 init_finish_refusal();
 
 // scripts/review/handoff-state.ts
-import { existsSync as existsSync18, readFileSync as readFileSync19, rmSync as rmSync4, writeFileSync as writeFileSync6 } from "node:fs";
+import { existsSync as existsSync19, readFileSync as readFileSync20, rmSync as rmSync4, writeFileSync as writeFileSync7 } from "node:fs";
 init_app_sweep();
 init_cleanup();
 init_finish_refusal();
@@ -37383,7 +37402,7 @@ var HANDOFF_FILE = "handoff.json";
 var fileOf = (run3) => join22(run3.root, run3.workspace, HANDOFF_FILE);
 function readHandoff(run3) {
   try {
-    const value = JSON.parse(readFileSync19(fileOf(run3), "utf8"));
+    const value = JSON.parse(readFileSync20(fileOf(run3), "utf8"));
     return value.state === "preparing" || value.state === "ready" || value.state === "failed" ? { state: value.state, pid: Number(value.pid), startedAt: String(value.startedAt), ...value.endedAt ? { endedAt: value.endedAt } : {}, ...value.reason ? { reason: value.reason } : {} } : void 0;
   } catch {
     return void 0;
@@ -37412,7 +37431,7 @@ ${body}` : void 0;
 }
 function environmentOf(run3) {
   try {
-    return preparedEnvironment(readFileSync19(join22(run3.root, run3.workspace, "checklist.md"), "utf8"));
+    return preparedEnvironment(readFileSync20(join22(run3.root, run3.workspace, "checklist.md"), "utf8"));
   } catch {
     return void 0;
   }
@@ -37430,12 +37449,12 @@ init_db();
 // scripts/review/pr-code-consent.ts
 init_repo();
 init_settings();
-import { mkdirSync as mkdirSync5, readFileSync as readFileSync20, renameSync as renameSync3, writeFileSync as writeFileSync7 } from "node:fs";
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync21, renameSync as renameSync3, writeFileSync as writeFileSync8 } from "node:fs";
 import { join as join23 } from "node:path";
 var prCodeConsentPath = (env3 = process.env) => join23(configDir(env3), "pr-code.json");
 function allowed(env3) {
   try {
-    const parsed = JSON.parse(readFileSync20(prCodeConsentPath(env3), "utf8"));
+    const parsed = JSON.parse(readFileSync21(prCodeConsentPath(env3), "utf8"));
     return parsed.allowed && typeof parsed.allowed === "object" ? parsed.allowed : {};
   } catch {
     return {};
@@ -37451,7 +37470,7 @@ function acknowledgePrCode(root, env3 = process.env) {
   const path = prCodeConsentPath(env3);
   mkdirSync5(configDir(env3), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync7(temporary, JSON.stringify({ allowed: { ...current, [key]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n");
+  writeFileSync8(temporary, JSON.stringify({ allowed: { ...current, [key]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n");
   renameSync3(temporary, path);
 }
 
@@ -37469,12 +37488,12 @@ init_skip_reasons();
 
 // scripts/review/log-tail.ts
 init_safe_text();
-import { closeSync, fstatSync, openSync, readFileSync as readFileSync21, readSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync as readFileSync22, readSync } from "node:fs";
 var SIGN_IN_WARNING = /^Warning: this sign-in can end at any time/;
 function logTail(log, from = 0, max = 400) {
   let text3;
   try {
-    text3 = readFileSync21(log).subarray(from).toString("utf8");
+    text3 = readFileSync22(log).subarray(from).toString("utf8");
   } catch {
     return void 0;
   }
@@ -37581,8 +37600,8 @@ function revertOf(run3, stages, settingOn) {
   try {
     if (liveJob(ws)) return { state: "running", text: "the PR's tests, with its source reverted" };
     const file = join24(ws, "revert-check.json");
-    if (existsSync19(file)) {
-      const saved = JSON.parse(readFileSync22(file, "utf8"));
+    if (existsSync20(file)) {
+      const saved = JSON.parse(readFileSync23(file, "utf8"));
       if (saved.skipped === true) return { state: "off", text: saved.reason ?? "not run" };
       if (saved.applicable === false) return { state: "done", text: `not applicable: ${saved.reason ?? "no reason given"}` };
       const counts = Object.entries(saved.summary ?? {}).filter(([, n]) => typeof n === "number" && n > 0).map(([verdict, n]) => `${n} ${verdict}`);
@@ -37689,10 +37708,10 @@ function reviewOfRun2(db, run3) {
   const stored = reviewRecordOf(db, run3.key)?.review;
   if (stored?.findings) return stored;
   const file = join24(run3.root, run3.workspace, "review.json");
-  if (!existsSync19(file)) return void 0;
+  if (!existsSync20(file)) return void 0;
   let review;
   try {
-    review = JSON.parse(readFileSync22(file, "utf8"));
+    review = JSON.parse(readFileSync23(file, "utf8"));
   } catch (error) {
     throw new Error(`reviewkit ui: run ${run3.id}'s review.json isn't JSON (${error.message}); \`reviewkit report ${run3.id} --show\` prints its report`);
   }
@@ -38011,8 +38030,12 @@ function openSource(root = repoRoot()) {
       if (!runs.length) throw new Error("that review is already gone");
       const going2 = runs.find((run3) => removalBlock(run3));
       if (going2) throw new Error(removalBlock(going2));
-      await cliInChild(root, ["cleanup", pr > 0 ? String(pr) : runs[0].target, "--history"]);
-      if (runsOf(db, repo, pr).length) throw new Error("its runs are recorded for another checkout of this repository: run `reviewkit cleanup` there");
+      const elsewhere = runs.find((run3) => run3.root !== root);
+      if (elsewhere) throw new Error(`it also has runs in another checkout (${elsewhere.root}): delete it from there`);
+      const owner = workspaceOwner(join24(root, ".review", runs[0].target));
+      if (owner.owner === "foreign") throw new Error(`its workspace belongs to another state database (${owner.path})`);
+      const said2 = await cliInChild(root, ["cleanup", pr > 0 ? String(pr) : runs[0].target, "--history"]);
+      if (runsOf(db, repo, pr).length) throw new Error(`not everything was removed: ${said2.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) ?? "cleanup said nothing"}`);
     },
     drive: async (id, { budget, ...options } = {}) => {
       const run3 = known(id);
@@ -38849,7 +38872,7 @@ init_depth();
 init_paths();
 init_proc();
 init_self();
-import { existsSync as existsSync22, mkdtempSync as mkdtempSync4, rmSync as rmSync6 } from "node:fs";
+import { existsSync as existsSync23, mkdtempSync as mkdtempSync4, rmSync as rmSync6 } from "node:fs";
 import { tmpdir as tmpdir3 } from "node:os";
 import { join as join28 } from "node:path";
 
@@ -38979,7 +39002,7 @@ function chooseBaseline(input) {
 // scripts/review/start-plan.ts
 init_config();
 init_depth();
-import { existsSync as existsSync21, readFileSync as readFileSync24 } from "node:fs";
+import { existsSync as existsSync22, readFileSync as readFileSync25 } from "node:fs";
 import { join as join27 } from "node:path";
 
 // scripts/review/estimate.ts
@@ -39089,7 +39112,7 @@ init_path_rules();
 // scripts/review/workspaces.ts
 init_proc();
 init_scope();
-import { lstatSync as lstatSync2, readFileSync as readFileSync23 } from "node:fs";
+import { lstatSync as lstatSync2, readFileSync as readFileSync24 } from "node:fs";
 import { join as join25, posix as posix2 } from "node:path";
 var ROOT_UNIT = ".";
 var MANIFEST = "package.json";
@@ -39102,7 +39125,7 @@ function readManifest(root, file, revision) {
   try {
     if (revision) return git(["show", `${revision}:${file}`], { cwd: root, trim: false, maxBuffer: 1024 * 1024 });
     const path = join25(root, file);
-    if (lstatSync2(path).isFile()) return readFileSync23(path, "utf8");
+    if (lstatSync2(path).isFile()) return readFileSync24(path, "utf8");
   } catch {
   }
 }
@@ -39289,7 +39312,7 @@ init_proc();
 init_repo();
 init_settled();
 init_target();
-import { copyFileSync, existsSync as existsSync20, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync3, utimesSync } from "node:fs";
+import { copyFileSync, existsSync as existsSync21, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync3, utimesSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join26 } from "node:path";
 var TargetUnresolved = class extends Error {
@@ -39429,7 +39452,7 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
     try {
       const index = run3(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
       const copy = join26(dir, "index");
-      if (existsSync20(index)) {
+      if (existsSync21(index)) {
         const stat = statSync3(index);
         copyFileSync(index, copy);
         utimesSync(copy, stat.atime, stat.mtime);
@@ -39506,7 +39529,7 @@ function planReview(request, sides) {
   const readPrevious = (file) => {
     if (!previousDir) return void 0;
     try {
-      return readFileSync24(join27(previousDir, file), "utf8");
+      return readFileSync25(join27(previousDir, file), "utf8");
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -39568,7 +39591,7 @@ function planReview(request, sides) {
   const changes = changeSignals(mechanical);
   const localFile = (file) => {
     const path = join27(root, file);
-    return existsSync21(path) ? readFileSync24(path, "utf8") : "";
+    return existsSync22(path) ? readFileSync25(path, "utf8") : "";
   };
   const notes = localFile(PROJECT_NOTES_PATH);
   const risk = riskPathRules(notes);
@@ -39852,7 +39875,7 @@ function estimateText(estimate) {
 init_process_group();
 function readOnlyDb(root) {
   const path = dbPath();
-  if (!existsSync22(path)) return void 0;
+  if (!existsSync23(path)) return void 0;
   const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   const db = new DatabaseSync(path);
   try {
@@ -40781,7 +40804,7 @@ function InitScreen({ choices, update, at: at3, onMove, onPick, onClose, width, 
 init_repo();
 init_settings();
 import { randomBytes } from "node:crypto";
-import { mkdirSync as mkdirSync6, readFileSync as readFileSync25, renameSync as renameSync4, unlinkSync, writeFileSync as writeFileSync8 } from "node:fs";
+import { mkdirSync as mkdirSync6, readFileSync as readFileSync26, renameSync as renameSync4, unlinkSync, writeFileSync as writeFileSync9 } from "node:fs";
 import { join as join30 } from "node:path";
 function memoryQueue(seed = {}, drawerOpen = false) {
   const entries = new Map(Object.entries(seed));
@@ -40813,7 +40836,7 @@ var RUN_ID2 = /^[\w.-]+$/;
 function read(env3) {
   let text3;
   try {
-    text3 = readFileSync25(queuePath(env3), "utf8");
+    text3 = readFileSync26(queuePath(env3), "utf8");
   } catch (error) {
     return { saved: {}, damaged: error.code !== "ENOENT" };
   }
@@ -40835,7 +40858,7 @@ function write(saved, damaged, env3) {
   }
   const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    writeFileSync8(temporary, JSON.stringify(saved, null, 2) + "\n", { flag: "wx", mode: 384 });
+    writeFileSync9(temporary, JSON.stringify(saved, null, 2) + "\n", { flag: "wx", mode: 384 });
     renameSync4(temporary, path);
   } catch (error) {
     try {
@@ -41088,7 +41111,7 @@ init_repo();
 init_proc();
 init_run_records();
 init_self();
-import { existsSync as existsSync23, mkdirSync as mkdirSync7, readFileSync as readFileSync26, writeFileSync as writeFileSync9 } from "node:fs";
+import { existsSync as existsSync24, mkdirSync as mkdirSync7, readFileSync as readFileSync27, writeFileSync as writeFileSync10 } from "node:fs";
 import { dirname as dirname6, join as join31 } from "node:path";
 var CHECK_TTL_MS = 24 * 60 * 60 * 1e3;
 var CHECK_TIMEOUT_MS = 8e3;
@@ -41125,19 +41148,19 @@ function installRoot() {
 function installedVersion(root = installRoot()) {
   if (!root) return void 0;
   try {
-    return JSON.parse(readFileSync26(join31(root, "package.json"), "utf8")).version;
+    return JSON.parse(readFileSync27(join31(root, "package.json"), "utf8")).version;
   } catch {
     return void 0;
   }
 }
 function installKind(root = installRoot()) {
-  if (!root || !existsSync23(join31(root, ".git"))) return "other";
+  if (!root || !existsSync24(join31(root, ".git"))) return "other";
   return gitOk(["symbolic-ref", "--quiet", "HEAD"], { cwd: root, timeout: CHECK_TIMEOUT_MS }) ? "clone" : "managed";
 }
 var checkPath = (env3 = process.env) => join31(dataDir(env3), "release-check.json");
 function readCheck(path = checkPath()) {
   try {
-    const record3 = JSON.parse(readFileSync26(path, "utf8"));
+    const record3 = JSON.parse(readFileSync27(path, "utf8"));
     return typeof record3.checkedAt === "string" ? record3 : void 0;
   } catch {
     return void 0;
@@ -41146,7 +41169,7 @@ function readCheck(path = checkPath()) {
 function writeCheck(record3, path = checkPath()) {
   try {
     mkdirSync7(dirname6(path), { recursive: true });
-    writeFileSync9(path, JSON.stringify(record3) + "\n");
+    writeFileSync10(path, JSON.stringify(record3) + "\n");
   } catch {
   }
 }
@@ -43273,6 +43296,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const [prompting, setPrompting] = (0, import_react46.useState)(false);
   const [agentAsk, setAgentAsk] = (0, import_react46.useState)();
   const [removeAsk, setRemoveAsk] = (0, import_react46.useState)();
+  const removing = (0, import_react46.useRef)(void 0);
   const [creating, setCreating] = (0, import_react46.useState)(false);
   const [watch, setWatch] = (0, import_react46.useState)({});
   const [now2, setNow] = (0, import_react46.useState)(() => Date.now());
@@ -43354,17 +43378,21 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   };
   const askRemove = (card) => {
     if (!source.remove) return say("Reviews can't be deleted from here.", "warn");
+    if (removing.current !== void 0) return say("A review is being deleted: wait a moment.", "warn");
     let runs = 1;
+    let name = `pr-${card.pr}`;
     try {
       const target = source.targets().find((one) => one.pr === card.pr);
       if (!target) return say("That review is already gone.", "warn");
       if (target.runs.some((run3) => removalBlock(run3))) return say(`${card.subject} has a run going: open it and stop it (x) first.`, "warn");
       runs = target.runs.length;
+      name = target.target;
     } catch {
     }
     const at3 = cards.findIndex((one) => one.pr === card.pr);
     const next = (cards[at3 + 1] ?? cards[at3 - 1])?.pr;
-    setRemoveAsk({ pr: card.pr, subject: card.subject, runs, ...next !== void 0 ? { next } : {} });
+    setSelected(card.pr);
+    setRemoveAsk({ pr: card.pr, subject: card.subject, target: name, runs, ...next !== void 0 ? { next } : {} });
   };
   const startAgent = async (host, run3, pr) => {
     let prompt;
@@ -43381,7 +43409,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     } catch {
       cwd2 = source.root;
     }
-    if (!existsSync24(cwd2) && existsSync24(source.root)) cwd2 = source.root;
+    if (!existsSync25(cwd2) && existsSync25(source.root)) cwd2 = source.root;
     let problem;
     try {
       await suspendTerminal(() => {
@@ -43869,26 +43897,26 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1));
     if (picked) void startAgent(picked.host, ask.run, ask.pr);
   }, { isActive: agentAsk !== void 0 && !help });
+  (0, import_react46.useEffect)(() => {
+    if (removeAsk && (screen.name !== "inbox" || selected !== removeAsk.pr)) setRemoveAsk(void 0);
+  }, [removeAsk, screen.name, selected]);
   use_input_default((input, key) => {
     const ask = removeAsk;
     if (!ask) return;
     setRemoveAsk(void 0);
     if (input !== "y" || key.ctrl || key.meta) return say("Kept.");
+    removing.current = ask.pr;
     void (async () => {
       try {
         await source.remove(ask.pr);
-        const left = (() => {
-          try {
-            return source.targets().filter((one) => one.pr !== ask.pr);
-          } catch {
-            return [];
-          }
-        })();
+        queue.clear(ask.target);
         setSelected((now3) => now3 === ask.pr ? ask.next : now3);
-        setListings((n) => n + 1);
-        say(`Deleted ${ask.subject}${left.length ? "" : ". No reviews left."}`, "good");
+        say(`Deleted ${ask.subject}${ask.next === void 0 ? ". No reviews left." : ""}`, "good");
       } catch (failed) {
         say(`Not deleted: ${failed.message}`, "bad");
+      } finally {
+        removing.current = void 0;
+        setListings((n) => n + 1);
       }
     })();
   }, { isActive: removeAsk !== void 0 && !help });
@@ -44151,7 +44179,7 @@ function safeProgress(source, id) {
 
 // scripts/tui/next/init-source.ts
 init_config();
-import { existsSync as existsSync25, mkdirSync as mkdirSync8, readFileSync as readFileSync27, realpathSync as realpathSync4, renameSync as renameSync5, rmSync as rmSync7, writeFileSync as writeFileSync10 } from "node:fs";
+import { existsSync as existsSync26, mkdirSync as mkdirSync8, readFileSync as readFileSync28, realpathSync as realpathSync5, renameSync as renameSync5, rmSync as rmSync7, writeFileSync as writeFileSync11 } from "node:fs";
 import { join as join32 } from "node:path";
 init_repo();
 init_settings();
@@ -44159,7 +44187,7 @@ var initOfferPath = (env3 = process.env) => join32(configDir(env3), "init-offer.
 function read2(env3) {
   let text3;
   try {
-    text3 = readFileSync27(initOfferPath(env3), "utf8");
+    text3 = readFileSync28(initOfferPath(env3), "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return { hidden: {}, damaged: false };
     throw error;
@@ -44184,13 +44212,13 @@ function openInit(root, env3 = process.env) {
   let key;
   const repo = () => key ??= ((name) => name && name !== "gitdir:" ? name : (() => {
     try {
-      return realpathSync4(root);
+      return realpathSync5(root);
     } catch {
       return root;
     }
   })())(repoKey(root));
   let sessionHidden = false;
-  const files = () => [CONFIG_PATH, PROJECT_NOTES_PATH].filter((path) => existsSync25(join32(root, path)));
+  const files = () => [CONFIG_PATH, PROJECT_NOTES_PATH].filter((path) => existsSync26(join32(root, path)));
   return {
     files,
     state: () => files().length ? "ready" : sessionHidden || Object.hasOwn(hiddenIn(env3), repo()) ? "hidden" : "offer",
@@ -44202,7 +44230,7 @@ function openInit(root, env3 = process.env) {
         const { hidden, damaged } = read2(env3);
         mkdirSync8(configDir(env3), { recursive: true });
         if (damaged) renameSync5(path, `${path}.damaged`);
-        writeFileSync10(temporary, JSON.stringify({ hidden: { ...hidden, [repo()]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n", { mode: 384 });
+        writeFileSync11(temporary, JSON.stringify({ hidden: { ...hidden, [repo()]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n", { mode: 384 });
         renameSync5(temporary, path);
         return true;
       } catch {

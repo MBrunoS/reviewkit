@@ -15,6 +15,7 @@ import { repoAnalytics, repoOverview, type RepoAnalytics, type RepoOverview } fr
 import { levelTraits, profileOf, type RunProfile } from '../review/profiles'
 import { liveJob, pidAlive, prCodeQuestion, revertOff, runsPrCode } from '../review/revert-job'
 import { repoRoot } from '../review/run-context'
+import { workspaceOwner } from '../review/repo'
 import { nextStages, parseRunId, PREREQUISITES, type RunState, type Stage } from '../review/runs'
 import { DEFAULT_SETTINGS, loadSettings, planReviews } from '../review/settings'
 import { closeoutLeft, finishRefusal, openTasks, tasksText } from '../review/finish-refusal'
@@ -916,8 +917,13 @@ export function openSource(root = repoRoot()): ReviewSource {
       if (!runs.length) throw new Error('that review is already gone')
       const going = runs.find((run) => removalBlock(run))
       if (going) throw new Error(removalBlock(going)!)
-      await cliInChild(root, ['cleanup', pr > 0 ? String(pr) : runs[0].target, '--history'])
-      if (runsOf(db, repo, pr).length) throw new Error('its runs are recorded for another checkout of this repository: run `reviewkit cleanup` there')
+      // `cleanup <pr>` named outright removes a workspace another state database owns, and only this checkout's runs: the TUI asks for neither.
+      const elsewhere = runs.find((run) => run.root !== root)
+      if (elsewhere) throw new Error(`it also has runs in another checkout (${elsewhere.root}): delete it from there`)
+      const owner = workspaceOwner(join(root, '.review', runs[0].target))
+      if (owner.owner === 'foreign') throw new Error(`its workspace belongs to another state database (${owner.path})`)
+      const said = await cliInChild(root, ['cleanup', pr > 0 ? String(pr) : runs[0].target, '--history'])
+      if (runsOf(db, repo, pr).length) throw new Error(`not everything was removed: ${said.split('\n').map((line) => line.trim()).filter(Boolean).at(-1) ?? 'cleanup said nothing'}`)
     },
     drive: async (id, { budget, ...options } = {}) => {
       const run = known(id)
