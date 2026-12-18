@@ -251,6 +251,54 @@ describe('the TUI data source', () => {
     }
   })
 
+  it('deletes a target for good as `reviewkit cleanup <pr> --history` does, in a child process, and never while a run of it is going', async () => {
+    const done = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h1' })
+    seedRun(process.env.REVIEWKIT_STATE_DB!, root, qaReview(), { head: 'h2' })
+    const going = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h3', finish: false })
+    const source = openSource(root)
+    try {
+      expect(source.targets().map((one) => one.pr)).toEqual([7])
+      // Refused before any child starts: a run of the target is still going.
+      await expect(source.remove!(7)).rejects.toThrow(`run ${going.id} is still going`)
+      expect(source.targets()).toHaveLength(1)
+      await source.act(going.id, 'cancel')
+      await source.remove!(7)
+      expect(source.targets()).toEqual([])
+      expect(() => source.openTarget(7)).toThrow(/no review of PR #7/)
+      expect(source.recent().map((run) => run.id)).not.toContain(done.id)
+      await expect(source.remove!(7)).rejects.toThrow(/already gone/)
+    } finally {
+      source.close()
+    }
+  })
+
+  it('will not delete what `cleanup <pr>` would take along from elsewhere: another checkout\'s runs, or a workspace another state database owns', async () => {
+    seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h1' })
+    const other = makeRepo(join(dir, 'other'))
+    seedRun(process.env.REVIEWKIT_STATE_DB!, other, codeReview(), { head: 'h2' })
+    const source = openSource(root)
+    try {
+      // Same repository, a second worktree: its run is not this checkout's to remove.
+      await expect(source.remove!(7)).rejects.toThrow(/also has runs in another checkout/)
+      expect(source.targets()).toHaveLength(1)
+    } finally {
+      source.close()
+    }
+  })
+
+  it('will not delete a review whose workspace another state database owns', async () => {
+    seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview(), { head: 'h1' })
+    mkdirSync(join(root, '.review', 'pr-7'), { recursive: true })
+    writeFileSync(join(root, '.review', 'pr-7', '.state-db'), join(dir, 'someone-elses.db') + '\n')
+    const source = openSource(root)
+    try {
+      await expect(source.remove!(7)).rejects.toThrow(/workspace belongs to another state database/)
+      expect(source.targets()).toHaveLength(1)
+    } finally {
+      source.close()
+    }
+  })
+
   it('previews a post as `post --json` does, sends it only with that token, and passes on the refusal, as the TUI (#158)', async () => {
     const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
     const db = openDb(process.env.REVIEWKIT_STATE_DB!)

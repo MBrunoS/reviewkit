@@ -77,6 +77,7 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
   const acted: { id: string; command: RunCommand }[] = []
   const checked: { id: string; checkId: string; status: string; note?: string }[] = []
   const handoffs: { id: string; options?: HandoffOptions }[] = []
+  const removed: number[] = []
   const previewed: SendRequest[] = []
   const sent: { request: SendRequest; token: string }[] = []
   const marks = new Map<string, Map<string, Mark>>()
@@ -184,6 +185,14 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
       acted.push({ id, command })
       return [`run ${id}: ${command === 'cancel' ? 'cancelled' : 'finished'}`]
     },
+    async remove(pr) {
+      const mine = ofTarget(pr)
+      if (!mine.length) throw new Error('that review is already gone')
+      const going = mine.find((run) => (run.state ?? 'finished') !== 'finished' && run.state !== 'abandoned')
+      if (going) throw new Error(`run ${going.id} is still going: open it and stop it (x) first`)
+      for (const run of mine) runs.splice(runs.indexOf(run), 1)
+      removed.push(pr)
+    },
     async handoff(id, options) {
       handoffs.push({ id, ...(options ? { options } : {}) })
       return 'running'
@@ -212,7 +221,7 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
     },
     close() {},
   }
-  return { source, decisions, acted, checked, previewed, sent, handoffs }
+  return { source, decisions, acted, checked, previewed, sent, handoffs, removed }
 }
 
 /**
