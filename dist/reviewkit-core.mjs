@@ -30863,7 +30863,7 @@ function repoChecks(p3, root, add) {
     }
     add(errors.length ? { name: "project", status: "fail", detail: `${CONFIG_PATH}: ${errors[0]}${errors.length > 1 ? ` (+${errors.length - 1} more)` : ""}`, fix: "run `reviewkit check config` for every problem" } : { name: "project", status: "ok", detail: `${CONFIG_PATH}${hasNotes ? ` and ${PROJECT_NOTES_PATH}` : ""}` });
   } else {
-    add(hasNotes ? { name: "project", status: "ok", detail: PROJECT_NOTES_PATH } : { name: "project", status: "note", detail: "no .reviewkit/ files; reviews use the defaults", fix: "optional: `reviewkit init` drafts notes and config so reviews know this project" });
+    add(hasNotes ? { name: "project", status: "ok", detail: PROJECT_NOTES_PATH } : { name: "project", status: "note", detail: "no .reviewkit/ files; reviews use the defaults", fix: "optional: press i in the terminal UI (or run `reviewkit init`) to draft notes and config so reviews know this project" });
   }
   const pkgFile = join52(root, "package.json");
   if (!p3.exists(pkgFile)) {

@@ -6,7 +6,7 @@ When checks need a person, every review writes `checklist.md` (starting state, a
 
 ## The project's notes
 
-Add this section to `.reviewkit/project.md`. `reviewkit init` drafts it when the repository shows every step, and lists gaps under Open questions otherwise.
+Add this section to `.reviewkit/project.md`. Set-up (`i` in the terminal UI) drafts it when the repository shows every step, and lists gaps under Open questions otherwise.
 
 ```markdown
 ## Running the app (for execute and the hand-off)
@@ -31,7 +31,7 @@ At Standard (and in QA) a review **executes**: it probes untested high-risk case
 
 ## QA mode
 
-For testers: no code reading, no code review. QA plans cases from what the change says (without reading its own tests), probes the riskiest against the app, and leaves a checklist of what only a person can see. Pick **QA** in the New review popup (`n`, then `←`/`→`), or `reviewkit run start 42 --qa` then `reviewkit run drive <run>`. It works on a PR, commit, range or uncommitted work with `--intent`; it always tests the whole change at Standard. It needs the notes above; without them it stops before doing any work (`reviewkit init` drafts them).
+For testers: no code reading, no code review. QA plans cases from what the change says (without reading its own tests), probes the riskiest against the app, and leaves a checklist of what only a person can see. Pick **QA** in the New review popup (`n`, then `←`/`→`), or `reviewkit run start 42 --qa` then `reviewkit run drive <run>`. It works on a PR, commit, range or uncommitted work with `--intent`; it always tests the whole change at Standard. It needs the notes above; without them it stops before doing any work (set-up drafts them).
 
 The QA report reads: an outcome line (`6 cases · 1 failed · 2 worked · 1 couldn't tell · 1 left for a person · 1 not tested`), then **Failed**, **Needs you** (open checks, riskiest first; steps are in `checklist.md`), **What was tried** (one line per probe), **Checked by hand**, **Not tested** (with the reason), **What it should do** and **Coverage**. "Couldn't tell" and "not tested" never mean it works, and a QA report never says "nothing blocks": it looked for no code problems. `reviewkit post <run>` posts it on your yes; `export --github-check` makes a neutral check named "ReviewKit QA" (SARIF and inline review are refused). Its `review.json` is version 0.9 ([review spec](review-spec.md#testing-reviews-v08-v09)).
 

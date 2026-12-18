@@ -23,14 +23,9 @@ The Claude Code and Codex plugins ship the same skill, for discussing reviews on
 
 ## Set up the repository
 
-In the repository you want to review, once:
+Run `reviewkit` in the repository you want to review. When it isn't set up yet, the inbox offers to: press `i`, then choose Claude Code or Codex. The agent drafts `.reviewkit/project.md` (conventions, risk paths, how to run the app) and `.reviewkit/config.json`. You see them before anything is written. Commit them so the team shares them. See [Configuration](configuration.md).
 
-```bash
-cd your-repository
-reviewkit init
-```
-
-`reviewkit init` starts your Claude Code or Codex to draft `.reviewkit/project.md` (conventions, risk paths, how to run the app) and `.reviewkit/config.json`. You see them before anything is written. Commit them so the team shares them. See [Configuration](configuration.md).
+The same from a shell, with no terminal UI: `reviewkit init`.
 
 ## Review a PR
 
@@ -75,7 +70,7 @@ Press `a` in the TUI (or run `reviewkit guide run <run>`) to copy a prompt that 
 
 ## Setup is recommended, not required
 
-Any GitHub repository works with no setup, but a review then doesn't know your conventions, risk paths or how to run your app. Run `reviewkit init` again with `--update` after those change. It also offers [the PR template](pr-template.md).
+Any GitHub repository works with no setup, but a review then doesn't know your conventions, risk paths or how to run your app. Choose **Update the setup** in the ⚙ menu (or run `reviewkit init --update`) after those change. It also offers [the PR template](pr-template.md).
 
 ## Update and uninstall
 

@@ -26,6 +26,8 @@ import { C, MUTED } from '../theme'
 import { CONTENT_ROWS, Frame, columnOf, type Toast } from './frame'
 import { GearMenu, type GearItem } from './gear'
 import { Inbox } from './inbox'
+import { choicesFor, InitScreen, type Choice } from './init'
+import type { InitSource } from './init-source'
 import { cardOf, keyOf, sortCards, stageLine, walkOrder, type Card, type StepName } from './model'
 import { memoryQueue, type Queue, type QueueEntry } from './queue'
 import { Picker } from './picker'
@@ -52,6 +54,8 @@ type Screen =
   | { name: 'runs'; pr: number; from?: Walk }
   | { name: 'settings'; tab?: 'Doctor' }
   | { name: 'usage' }
+  /** The set-up screen: `hosts` are the agents it can start; `at` the choice. */
+  | { name: 'init'; update: boolean; choices: Choice[]; at: number }
 
 /** A run still going, as the inbox reads it (not finished, not stopped). */
 const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'abandoned'
@@ -59,6 +63,7 @@ const going = (run: RunSummary) => run.state !== 'finished' && run.state !== 'ab
 const HELP = [
   ['Inbox', '↑/↓ choose · enter next step · / findings · a agent prompt'],
   ['', 'n new review · s settings · u usage · , the ⚙ menu · q quit'],
+  ['', 'i set up the repository (x hides the offer for this repository)'],
   ['Review', 'tab or 1–5 step · / find a finding · w wrap up · o its runs · esc inbox'],
   ['Findings', '←/→ prev/next · d dismiss · f issue · p comment · u undo'],
   ['', 'c copy · e editor · b keep the list open · ↑/↓ scroll'],
@@ -77,10 +82,12 @@ const HELP = [
   ['Usage', 'u in the inbox: ←/→, [ ], tab or 1–7 tabs · ↑/↓ rows · c row · t tab'],
 ] as const
 
-export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup, agents }: {
+export function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue, copy, starter: givenStarter, notify: notifyWith, mouse, release, setup: givenSetup, agents, init }: {
   source: ReviewSource
   /** What settings and doctor read and write (setup.ts); without one `s` says it can't. */
   setup?: SetupSource
+  /** Whether the repository is set up, and the prompt that sets it up (init-source.ts); without one the set-up offer and `i` are off. */
+  init?: InitSource
   /** A newer release, in one line when there is one (update.ts): shown under the inbox. */
   release?: () => Promise<string | undefined>
   /** Open this target's review first (`reviewkit ui 42`). */
@@ -118,6 +125,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   screenRef.current = screen
   const [opened, setOpened] = useState<OpenedTarget>()
   const [listings, setListings] = useState(0)
+  /** Read the set-up state again (after the agent, or after hiding the offer). */
+  const [initTick, setInitTick] = useState(0)
+  const initState = useMemo(() => init?.state() ?? 'ready', [init, initTick, listings])
   const [picker, setPicker] = useState(false)
   const [selected, setSelected] = useState<number>()
   const [help, setHelp] = useState(false)
@@ -431,13 +441,65 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     { id: 'settings', label: 'Settings', key: 's', ...(setup ? { note: 'stages, budget, models' } : { disabled: 'can\'t be read here' }) },
     { id: 'usage', label: 'Usage', key: 'u', ...(source.overview ? { note: 'tokens, runs, findings, yield' } : { disabled: 'can\'t be read here' }) },
     { id: 'doctor', label: 'Doctor', ...(setup ? { note: 'is this machine ready' } : { disabled: 'can\'t be read here' }) },
+    { id: 'init', label: init && initState === 'ready' ? 'Update the setup' : 'Set up this repository', key: 'i', ...(init ? { note: 'notes and config' } : { disabled: 'can\'t be read here' }) },
     { id: 'keys', label: 'Keys', key: '?', note: 'what each key does' },
   ]
   const openGear = () => setGear(0)
+
+  /** `i`: the set-up screen, with the agents on PATH to choose from. */
+  const openInit = () => {
+    if (!init) return say('Setting up can\'t be done from here.', 'warn')
+    const hosts = (agents?.hosts ?? (() => AGENT_KEYS.map((one) => one.host).filter((host) => onPath(host))))()
+    const update = init.state() === 'ready'
+    setScreen({ name: 'init', update, choices: choicesFor(hosts, update), at: 0 })
+  }
+  const hideOffer = () => {
+    if (!init) return
+    const kept = init.hide()
+    setInitTick((n) => n + 1)
+    say(kept ? 'Hidden for this repository. ⚙ › Set up this repository still works.' : 'Hidden until you quit: the config folder can\'t be written.', kept ? undefined : 'warn')
+  }
+  /** Back on the inbox after the agent: what the setup left behind. */
+  const afterInit = (update: boolean, host: string, problem: string | undefined) => {
+    setInitTick((n) => n + 1)
+    setScreen({ name: 'inbox' })
+    if (problem) return say(problem, 'bad')
+    const found = init?.files() ?? []
+    if (update) return say(`Back from ${host}. Commit what changed so your team shares it.`)
+    if (found.length) return say(`Set up: ${found.join(' and ').replace(/\.reviewkit\//g, '')} found in .reviewkit/. Commit them so your team shares them.`, 'good')
+    say('Nothing was written. i tries again.', 'warn')
+  }
+  const initing = useRef(false)
+  const pickInit = async (choice: Choice, update: boolean) => {
+    if (!init || initing.current) return
+    initing.current = true
+    try { await runInit(choice, update) } finally { initing.current = false }
+  }
+  const runInit = async (choice: Choice, update: boolean) => {
+    if (!init) return
+    if (choice.kind === 'cancel') return setScreen({ name: 'inbox' })
+    const prompt = init.prompt(update)
+    if (choice.kind === 'copy') {
+      const result = (copy ?? copyText)(prompt, 'reviewkit-init.txt')
+      setScreen({ name: 'inbox' })
+      return say(result.program ? 'Copied. Paste it into Claude or Codex in this repository.' : `Copied via OSC 52. Paste it into Claude or Codex in this repository · also in ${result.file}`, 'good')
+    }
+    try { init.prepare() } catch (error) { return say(`could not create your settings: ${(error as Error).message}`, 'bad') }
+    // The agent is yours, in your own session: not this TUI's child (as with `A`).
+    const env = withoutSession(process.env)
+    delete env.REVIEWKIT_ORIGIN
+    const name = AGENT_KEYS.find((one) => one.host === choice.host)?.name ?? choice.host
+    let problem: string | undefined
+    try {
+      await suspendTerminal(() => { mouse?.pause(); try { problem = agents ? agents.launch(choice.host, prompt, source.root) : launchAgent(choice.host, prompt, source.root, env) } finally { mouse?.resume() } })
+    } catch (error) { problem = (error as Error).message }
+    afterInit(update, name, problem)
+  }
   const pickGear = (item: GearItem) => {
     setGear(undefined)
     if (item.disabled) return say(`${item.label} ${item.disabled}.`, 'warn')
     if (item.id === 'keys') return setHelp(true)
+    if (item.id === 'init') return openInit()
     if (item.id === 'usage') return setScreen({ name: 'usage' })
     setScreen({ name: 'settings', ...(item.id === 'doctor' ? { tab: 'Doctor' as const } : {}) })
   }
@@ -594,7 +656,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   }, { isActive: agentAsk !== undefined && !help })
   useInput((input, key) => { commands.handle(commands.mode === 'HAND-OFF' && input === 'h' ? 'H' : input, key) }, { isActive: commands.asking && !help })
   useInput((input, key) => {
-    if (input === ',' && !key.ctrl && !key.meta && screen.name !== 'settings' && screen.name !== 'usage') openGear()
+    if (input === ',' && !key.ctrl && !key.meta && screen.name !== 'settings' && screen.name !== 'usage' && screen.name !== 'init') openGear()
   }, { isActive: !help && gear === undefined && !creating && !prompting && !commands.asking && !flow && !picker && !settingsTyping && !agentAsk })
   // The running screen's keys. The commands are lowercase here; the hook's own are the old capitals.
   const RUN_KEYS: Record<string, string> = { x: 'x', r: 'R', f: 'F', h: 'H' }
@@ -679,6 +741,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       )
     }
     if (gear !== undefined) return <GearMenu items={gearItems} at={gear} onMove={setGear} onPick={pickGear} onClose={() => setGear(undefined)} width={width} />
+    if (screen.name === 'init') {
+      const here = screen
+      return <InitScreen choices={here.choices} update={here.update} at={here.at} onMove={(to) => setScreen({ ...here, at: to })} onPick={(choice) => void pickInit(choice, here.update)} onClose={() => setScreen({ name: 'inbox' })} width={width} height={height - 2} active={!help && gear === undefined} />
+    }
     if (screen.name === 'runs') {
       let target = opened?.pr === screen.pr ? opened : undefined
       if (!target) { try { target = source.openTarget(screen.pr) } catch { /* shown below */ } }
@@ -768,6 +834,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         onUsage={() => (source.overview ? setScreen({ name: 'usage' }) : say('Usage can\'t be read here.', 'warn'))}
         onSettings={() => (setup ? setScreen({ name: 'settings' }) : say('Settings can\'t be read here.', 'warn'))}
         onNew={() => (starter ? setCreating(true) : say('Nothing can start a review from here.', 'warn'))}
+        onSetup={openInit}
+        onHide={hideOffer}
+        offer={initState === 'offer'}
         onHelp={() => setHelp(true)}
       />
     )
@@ -780,6 +849,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     : gear !== undefined ? ['↑↓ choose', '⏎ open', 'esc close']
     : screen.name === 'settings' ? settingsHints
     : screen.name === 'usage' ? usageHints
+    : screen.name === 'init' ? ['↑↓ choose', '⏎ pick', 'esc back']
     : screen.name === 'runs' ? (settingsTyping ? ['⏎ keep it', 'esc clear'] : ['↑↓ choose', '⏎ stages', '/ filter', 'esc back', '? keys', 'q quit'])
     : screen.name === 'run' ? ['⏎ open the report', 'x cancel', 'r run it', 'f finish', 'h prepare to test', 'esc inbox', '? keys']
     : review && flow ? (flow.preview ? ['y send', 'n skip, keep queued', '↑↓ scroll', 'esc stop'] : ['esc stop'])
@@ -792,7 +862,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
         : screen.name === 'walk' && screen.step === 'Send' ? ['↑↓ choose', '⏎ review and send', 'x remove', 'r whole review', 'a agent prompt', 'tab step', 'esc inbox']
         : screen.name === 'walk' && screen.step === 'Understand' ? ['⏎ continue', '/ findings', 'o runs', 'a agent prompt', 'tab step', 'esc inbox', '? keys', 'q quit']
           : ['tab step', '/ findings', 'esc inbox', '? keys', 'q quit'])
-      : ['↑↓ choose', '⏎ open', 'n new review', '/ browse findings', 'a agent prompt', 's settings', 'u usage', '? keys', 'q quit']
+      : ['↑↓ choose', '⏎ open', 'n new review', ...(initState === 'offer' ? ['i set up'] : []), '/ browse findings', 'a agent prompt', 's settings', 'u usage', '? keys', 'q quit']
   // The header's ⚙ and ? answer a click, and `,` opens the gear, unless something is being typed or asked.
   const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk
   const waiting = reviewQueue.length
@@ -804,7 +874,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   ] : []
   return (
     <MouseContext value={mouse}>
-    <Frame width={width} height={screenHeight} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
+    <Frame width={width} height={screenHeight} {...(review ? { crumb: `${review.subject}${reviewTitle ? ` · ${reviewTitle}` : ''}` } : screen.name === 'run' ? { crumb: `${shown?.run.subject ?? 'run'} · ${shown && settled(shown) ? 'run' : 'running'}` } : creating ? { crumb: 'New review' } : screen.name === 'init' && repo ? { crumb: `${repo} › ${screen.update ? 'Update the setup' : 'Set up'}` } : repo ? { crumb: repo } : {})} chips={chips} {...(tooling ? { tools: { onGear: () => (screen.name === 'settings' || screen.name === 'usage' || screen.name === 'init' ? say('esc goes back first.') : gear === undefined ? openGear() : setGear(undefined)), onHelp: () => setHelp(!help) } } : {})} hints={hints} toast={toast} {...(commands.prompt ? { prompt: commands.prompt } : agentAsk ? { prompt: <Text><Text bold>{'Open in: '}</Text>{AGENT_KEYS.filter(({ host }) => agentAsk.hosts.includes(host)).map(({ key: k, name }) => `${k} ${name}`).join(' · ')}<Text color={MUTED}>{' · other key cancels'}</Text></Text> } : {})}>
       {body}
     </Frame>
     </MouseContext>

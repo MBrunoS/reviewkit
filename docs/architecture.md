@@ -81,4 +81,4 @@ pnpm test       # vitest; about a minute. The cli-*.test.ts files run the built 
 
 **House style for docs.** Short sentences, concrete words, tables for reference. One topic per file under `docs/`, linked once from `docs/README.md`. Say each fact once and link it. Describe what is, not how it got here. Fix docs in the same change as the code they describe.
 
-**Not covered yet.** JavaScript and TypeScript only; execute and the adapters have no live measurements ([#79](https://github.com/MBrunoS/reviewkit/issues/79#issuecomment-6981882094)); `post` and `issue` are tested only against a stand-in `gh`; the installer's prompts only through `--yes` and `--dry-run`; `reviewkit init` hasn't been run in a real agent session.
+**Not covered yet.** JavaScript and TypeScript only; execute and the adapters have no live measurements ([#79](https://github.com/MBrunoS/reviewkit/issues/79#issuecomment-6981882094)); `post` and `issue` are tested only against a stand-in `gh`; the installer's prompts only through `--yes` and `--dry-run`; setting up (`reviewkit init`, or the terminal UI's offer) hasn't been run in a real agent session.

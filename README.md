@@ -32,15 +32,14 @@ You need git, Node 22.13+, the [`gh` CLI](https://cli.github.com/) logged in, an
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MBrunoS/reviewkit/main/install.sh | bash
 cd your-repository
-reviewkit init
 reviewkit
 ```
 
-Install once. In each repository, `reviewkit init` sets it up once, and `reviewkit` opens the terminal UI.
+Install once, then run `reviewkit` in any repository: it opens the terminal UI.
 
-`reviewkit init` starts your Claude Code or Codex to draft `.reviewkit/` notes (your conventions, risk paths, how to run the app), and shows them to you before anything is written. Reviews work without it, but with it they know your repository. Commit the notes so your team shares them.
+The first time in a repository, the UI offers to set it up: press `i` and it starts your Claude Code or Codex to draft `.reviewkit/` notes (your conventions, risk paths, how to run the app), and shows them to you before anything is written. Reviews work without it, but with it they know your repository. Commit the notes so your team shares them.
 
-`reviewkit` opens the terminal UI: press `n` to start a review, follow it and read the report. Press `a` on a review to hand it to your agent and talk it through. `reviewkit update` updates; `reviewkit doctor` checks your setup. See [Getting started](docs/getting-started.md).
+Press `n` to start a review, follow it and read the report. Press `a` on a review to hand it to your agent and talk it through. `reviewkit update` updates; `reviewkit doctor` checks your setup. See [Getting started](docs/getting-started.md).
 
 ## What a review gives you
 
@@ -66,7 +65,7 @@ To tell whether a test proves anything, a review installs the PR's dependencies 
 ## Good to know
 
 - **Who pays.** A review starts your installed `claude` or `codex` CLI, which bills your signed-in plan or, if one is set, your API key (`ANTHROPIC_API_KEY`, `CODEX_API_KEY` or `OPENAI_API_KEY`); `reviewkit doctor` says which. Check your provider's terms before using a plan with third-party tools. On a plan, the TUI asks before starting a fourth review at once on the same host (`planReviews`).
-- **Setup is recommended, not required.** Without `reviewkit init` a review still runs, but it doesn't know your conventions, risk paths or how to run your app ([Configuration](docs/configuration.md)).
+- **Setup is recommended, not required.** Without set-up a review still runs, but it doesn't know your conventions, risk paths or how to run your app ([Configuration](docs/configuration.md)).
 - **Limits.** The revert check runs vitest, jest, node:test, mocha, bun test, or any runner that writes JUnit XML. In other languages a review still plans, explains and audits, but no test is proven by revert.
 
 ## Documentation

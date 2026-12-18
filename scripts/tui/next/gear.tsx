@@ -26,7 +26,7 @@ export function GearMenu({ items, at, onMove, onPick, onClose, width }: {
     if (direct) return onPick(direct)
   })
   const column = columnOf(width)
-  const inner = Math.min(column.width, 44)
+  const inner = Math.min(column.width, 54)
   return (
     <Box flexDirection="column" paddingLeft={column.left} width={width}>
       <Text bold>⚙  Settings and tools</Text>

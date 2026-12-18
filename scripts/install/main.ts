@@ -229,12 +229,11 @@ async function main() {
     p.outro('Run it again without --dry-run to install.')
     return
   }
-  const pad = (command: string) => command.padEnd('reviewkit init'.length + 4)
+  const pad = (command: string) => command.padEnd('reviewkit'.length + 4)
   p.note([
     ...(ghReady ? [] : ['gh auth login', '']),
     'In a JavaScript or TypeScript repository on GitHub:',
-    `  ${pad('reviewkit init')}set ReviewKit up for the repository (optional, once)`,
-    `  ${pad('reviewkit')}start, follow and finish reviews in the terminal UI`,
+    `  ${pad('reviewkit')}the terminal UI: set the repository up (it offers), start and follow reviews`,
     '',
     'Then press a on a finished review to discuss it with your agent. Also: reviewkit help.',
   ].join('\n'), 'Next')
