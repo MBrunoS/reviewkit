@@ -19680,7 +19680,7 @@ var init_package = __esm({
   "package.json"() {
     package_default = {
       name: "reviewkit",
-      version: "0.5.0",
+      version: "0.5.1",
       private: true,
       license: "Apache-2.0",
       type: "module",
