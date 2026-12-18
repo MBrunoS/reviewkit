@@ -25,4 +25,4 @@ There's no "what changed" or test-plan section on purpose: the review derives bo
 
 **Rules.** Keep the trivial box's wording (`- [ ] **Trivial change**`), or set the config's `trivialCheckbox` (`""` turns the trivial path off). Delete what doesn't apply: a Blast radius line left in is a claim, and so is "None" under Uncertainty. The author owns it; an agent may fill it in.
 
-`reviewkit init` offers to draft `.github/pull_request_template.md` from `templates/pull_request_template.md` with the sections that fit, and writes it only after your yes. ReviewKit's own copy is kept identical to the shipped one by a test.
+Set-up (`i` in the terminal UI, or `reviewkit init`) offers to draft `.github/pull_request_template.md` from `templates/pull_request_template.md` with the sections that fit, and writes it only after your yes. ReviewKit's own copy is kept identical to the shipped one by a test.

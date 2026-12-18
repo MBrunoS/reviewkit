@@ -200,7 +200,7 @@ function repoChecks(p: Probe, root: string, add: (c: Check) => void): void {
   } else {
     add(hasNotes
       ? { name: 'project', status: 'ok', detail: PROJECT_NOTES_PATH }
-      : { name: 'project', status: 'note', detail: 'no .reviewkit/ files; reviews use the defaults', fix: 'optional: `reviewkit init` drafts notes and config so reviews know this project' })
+      : { name: 'project', status: 'note', detail: 'no .reviewkit/ files; reviews use the defaults', fix: 'optional: press i in the terminal UI (or run `reviewkit init`) to draft notes and config so reviews know this project' })
   }
 
   const pkgFile = join(root, 'package.json')

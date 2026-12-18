@@ -5,8 +5,8 @@ Three optional files in two layers; no setting lives in both.
 | Layer | File | Decides | Written by |
 | --- | --- | --- | --- |
 | Your settings | `~/.config/reviewkit/settings.json` | Optional stages, subagents, models, budgets, retention | You (or `s` in the [TUI](tui.md#settings-and-doctor)) |
-| Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | `reviewkit init`, then the maintainers |
-| Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | `reviewkit init`, then the maintainers |
+| Project notes | `<repo>/.reviewkit/project.md` | What the agents should know about this project | Set-up, then the maintainers |
+| Project config | `<repo>/.reviewkit/config.json` | What the scripts need: path kinds, diff signals, test-runner overrides | Set-up, then the maintainers |
 
 `run start` reads all three from your checkout, not the PR, and saves what it read: edits mid-review don't change a running review.
 
@@ -77,7 +77,7 @@ Prose that every stage reads on every review, so keep it short (about 80 lines).
 | Blockers specific to the project | explain, audit, report | Defects that always warrant requesting changes here |
 | Third-party code | plan, audit | Libraries whose own behaviour is never a test gap |
 | Running the app | execute, hand-off | How to start the app, sign in and flag ([Running the app](running-the-app.md#the-projects-notes)) |
-| Open questions | the maintainer | What `reviewkit init` couldn't tell from the code |
+| Open questions | the maintainer | What set-up couldn't tell from the code |
 
 Path sections start at a `#` or `##` heading with their exact name; a regex that doesn't compile is skipped with a warning.
 
@@ -148,4 +148,4 @@ An entry overrides the runner the [revert check](revert-check.md) detects, for f
 
 ## `reviewkit init` and `reviewkit check config`
 
-`reviewkit init` (in a terminal, in the repository) starts Claude Code or Codex (`--host claude|codex` picks) with the review-init skill, to draft `config.json`, `project.md` and, if missing, a [PR template](pr-template.md). It writes only after your yes and never commits; `--update` proposes changes to existing files. `reviewkit check config [--json] [--config <file>]` validates them: errors (invalid JSON, unknown fields, bad regexes or globs, a broken rule or non-findings entry), how every tracked file is classified, and warnings (patterns that match nothing, likely tests classed as source).
+Set-up is `i` in the terminal UI's inbox (offered while `.reviewkit/` is missing; **Update the setup** in the ⚙ menu afterwards), or `reviewkit init [--update]` from a terminal in the repository. It starts Claude Code or Codex (`--host claude|codex` picks) with the review-init skill, to draft `config.json`, `project.md` and, if missing, a [PR template](pr-template.md). It writes only after your yes and never commits; `--update` proposes changes to existing files. `reviewkit check config [--json] [--config <file>]` validates them: errors (invalid JSON, unknown fields, bad regexes or globs, a broken rule or non-findings entry), how every tracked file is classified, and warnings (patterns that match nothing, likely tests classed as source).
