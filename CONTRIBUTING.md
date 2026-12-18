@@ -44,6 +44,10 @@ Keep a pull request to one change. Say in the description what you ran and what 
 - `skills/`: the prompts and rules each agent stage follows.
 - `docs/`: [the documentation](docs/README.md); start with [How it works](docs/how-it-works.md) and [Architecture](docs/architecture.md).
 
+## Releasing
+
+A release is a tag, and the installer, `reviewkit doctor` and every saved report read the version from `package.json`. Cut one with `pnpm release 0.6.0` on a clean `main`: it bumps `package.json` and both plugin manifests, rebuilds `dist/`, then commits and tags. It pushes nothing; publish with `git push origin HEAD v0.6.0` (via a pull request if `main` is protected). Don't tag by hand: a tag whose `package.json` names an older version ships an installer that says so. `.github/workflows/release-check.yml` fails on such a tag.
+
 ## License
 
 By contributing you agree that your contribution is licensed under the [Apache License 2.0](LICENSE).

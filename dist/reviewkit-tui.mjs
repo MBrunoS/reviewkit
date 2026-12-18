@@ -19680,7 +19680,7 @@ var init_package = __esm({
   "package.json"() {
     package_default = {
       name: "reviewkit",
-      version: "0.3.0",
+      version: "0.5.0",
       private: true,
       license: "Apache-2.0",
       type: "module",
@@ -19692,6 +19692,7 @@ var init_package = __esm({
         build: "node scripts/build.mjs",
         test: "vitest run tests",
         typecheck: "tsc --noEmit",
+        release: "node scripts/release.mjs",
         "review:purge": "tsx scripts/review/entry.ts cleanup --purge"
       },
       devDependencies: {
