@@ -13,6 +13,7 @@ import { render } from 'ink'
 import { usageError, type Args } from '../review/args'
 import { git } from '../review/proc'
 import { NextApp } from './next/app'
+import { openInit as openInitSource } from './next/init-source'
 import { fileQueue } from './next/queue'
 import { InputFilter, MouseHub, MOUSE_OFF, MOUSE_ON } from './next/mouse'
 import { initialRun, openSource, safeSource } from './source'
@@ -73,7 +74,7 @@ export async function main({ positionals }: Args): Promise<void> {
       // A default death by signal runs no exit handler: give the terminal its mouse back, then die as the signal says.
       for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(signal, () => { mouseOff(); process.kill(process.pid, signal) })
     }
-    const app = render(<NextApp source={source} queue={fileQueue(source.root)} starter={openStarter(source.root)} setup={openSetup(source.root)} {...(mouse ? { mouse } : {})} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} release={releaseLine} />, {
+    const app = render(<NextApp source={source} queue={fileQueue(source.root)} starter={openStarter(source.root)} setup={openSetup(source.root)} init={openInitSource(source.root)} {...(mouse ? { mouse } : {})} {...(initial ? { initial: initial.pr } : {})} repo={repoName(source.root)} release={releaseLine} />, {
       // A full-screen app: the reader's scrollback is untouched, and on the
       // alternate screen incremental rendering redraws only what changed.
       alternateScreen: true,

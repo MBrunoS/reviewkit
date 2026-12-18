@@ -6,7 +6,7 @@
  */
 import { Box, Text, useApp, useInput } from 'ink'
 import { truncate } from '../model'
-import { C, MUTED, PLAIN, riskTone, TONE, TONE_GLYPH } from '../theme'
+import { C, GLYPH, MUTED, PLAIN, riskTone, TONE, TONE_GLYPH } from '../theme'
 import { Badge } from '../components/Pane'
 import { Button, columnOf } from './frame'
 import { Hit } from './mouse'
@@ -15,6 +15,29 @@ import { Logo, LOGO_ROWS, LOGO_WIDTH } from './logo'
 
 /** A card's height in rows: its border, three lines, and the blank row after it. */
 export const CARD_ROWS = 6
+
+/** The set-up block's height in rows: its border, three lines, and the blank row after it. */
+export const OFFER_ROWS = 6
+
+/**
+ * The offer to set the repository up (`reviewkit init`): shown above the
+ * reviews while `.reviewkit/` is missing and you haven't said don't ask again.
+ * Blue, so it doesn't read as a review. Its buttons answer `i` and `x`.
+ */
+function OfferBlock({ width }: { width: number }) {
+  const inner = width - 4
+  return (
+    <Box flexDirection="column" borderStyle="round" borderColor={C.info} width={width} paddingX={1} flexShrink={0}>
+      <Text color={C.info} bold wrap="truncate-end">{GLYPH.brand} This repository isn't set up yet</Text>
+      <Text wrap="truncate-end">Reviews work without it, but they won't know your conventions or app.</Text>
+      <Box justifyContent="flex-end" width={inner}>
+        <Button keyName="x" label="Don't ask again" />
+        <Text> </Text>
+        <Button keyName="i" label="Set up →" primary />
+      </Box>
+    </Box>
+  )
+}
 
 /** The items from `start` that fit in `room` rows, each with its height, always including the cursor. */
 export function windowOf(heights: number[], cursor: number, room: number): { start: number; end: number } {
@@ -73,7 +96,7 @@ function DoneRow({ card, selected, width, onSelect, onOpen }: { card: Card; sele
   )
 }
 
-export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onSettings, onUsage, onHelp, active, notice }: {
+export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onSettings, onUsage, onHelp, onSetup, onHide, offer, active, notice }: {
   cards: Card[]
   /** The selected review's PR; kept by the caller so it survives leaving the inbox and re-sorting. */
   selected: number | undefined
@@ -89,6 +112,12 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   onAgent: (card: Card) => void
   onOpenAgent: (card: Card) => void
   onHelp: () => void
+  /** `i`: the set-up screen. */
+  onSetup: () => void
+  /** `x`: don't offer to set up again in this repository. */
+  onHide: () => void
+  /** Show the block that offers it. */
+  offer: boolean
   active: boolean
   /** A line under the cards: a newer release is out. */
   notice?: string
@@ -107,6 +136,8 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
     if (key.return || input === ' ') return open(cards[at])
     if (input === '/' && cards[at]?.browse) return open(cards[at], 'Findings')
     if (input === 'n') return onNew()
+    if (input === 'i') return onSetup()
+    if (input === 'x' && offer) return onHide()
     if (input === 's') return onSettings()
     if (input === 'u') return onUsage()
     if (input === 'a' && cards[at]) return onAgent(cards[at]!)
@@ -118,7 +149,8 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   if (!cards.length) {
     return (
       <Box flexDirection="column" paddingLeft={column.left} width={width}>
-        {height >= LOGO_ROWS + 1 + 5 && column.width >= LOGO_WIDTH ? <><Logo /><Text> </Text></> : null}
+        {height >= LOGO_ROWS + 1 + 5 + (offer ? OFFER_ROWS : 0) && column.width >= LOGO_WIDTH ? <><Logo /><Text> </Text></> : null}
+        {offer ? <><OfferBlock width={column.width} /><Text> </Text></> : null}
         <Text bold>{inboxTitle(cards)}</Text>
         <Box marginTop={1}><Text color={MUTED}>Press </Text><Text color={C.accent}>n</Text><Text color={MUTED}> to start one.</Text></Box>
         {notice ? <Box marginTop={1}><Text color={C.info} wrap="truncate-end">{notice}</Text></Box> : null}
@@ -130,12 +162,14 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   // A card takes its rows and a blank one; the first done row has its heading over it.
   const heights = cards.map((card, i) => (card.group !== 'done' ? CARD_ROWS : i === doneStart ? 2 : 1))
   // Two rows go to the title and the blank under it.
-  const { start, end } = windowOf(heights, at, Math.max(CARD_ROWS - 1, height - 2))
-  // The logo shows only when every card fits under it: a long list keeps the room.
-  const showLogo = column.width >= LOGO_WIDTH && heights.reduce((sum, h) => sum + h, 0) + 2 + LOGO_ROWS + 1 <= height
+  const above = offer ? OFFER_ROWS : 0
+  const { start, end } = windowOf(heights, at, Math.max(CARD_ROWS - 1, height - 2 - above))
+  // The logo shows only when every card fits under it (and the set-up block, which comes first): a long list keeps the room.
+  const showLogo = column.width >= LOGO_WIDTH && heights.reduce((sum, h) => sum + h, 0) + 2 + above + LOGO_ROWS + 1 <= height
   return (
     <Box flexDirection="column" paddingLeft={column.left} width={width}>
       {showLogo ? <><Logo /><Text> </Text></> : null}
+      {offer ? <><OfferBlock width={column.width} /><Text> </Text></> : null}
       <Text bold wrap="truncate-end">{inboxTitle(cards)}</Text>
       <Text> </Text>
       {cards.slice(start, end).map((card, i) => {

@@ -30,7 +30,7 @@ cd your-repository
 reviewkit init
 ```
 
-`reviewkit init` starts your Claude Code or Codex to draft `.reviewkit/project.md` (conventions, risk paths, how to run the app) and `.reviewkit/config.json`. You see them before anything is written. Commit them so the team shares them. See [Configuration](configuration.md).
+`reviewkit init` starts your Claude Code or Codex to draft `.reviewkit/project.md` (conventions, risk paths, how to run the app) and `.reviewkit/config.json`. You see them before anything is written. Commit them so the team shares them. See [Configuration](configuration.md). The terminal UI offers the same on its first screen when a repository isn't set up.
 
 ## Review a PR
 
