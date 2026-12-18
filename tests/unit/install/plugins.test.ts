@@ -13,6 +13,7 @@ it('ships matching plugin versions, a skill entry point and marketplaces rooted 
     expect(plugin.name).toBe('reviewkit')
     expect(plugin.version).toBe(json('package.json').version)
   }
+  expect(json('.claude-plugin/marketplace.json').plugins[0].version).toBe(json('package.json').version)
   expect(json('.codex-plugin/plugin.json').skills).toBe('./skills/')
   expect(json('.agents/plugins/marketplace.json').plugins[0].source).toEqual({ source: 'local', path: './' })
   expect(json('.claude-plugin/marketplace.json').plugins[0].source).toBe('./')

@@ -1,4 +1,5 @@
 // Report profiles (#122, step 2): what a run's purpose and level decide in its report, review.json and checks.
+import versionInfo from '../../../package.json'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -271,7 +272,9 @@ it('renders and checks every purpose and level the same as before report profile
   try {
     const { list, ref } = texts()
     // Temporary paths appear in check output: the fixture says <tmp> instead.
-    const fixed = <T>(value: T): T => JSON.parse(JSON.stringify(value).replaceAll(dir, '<tmp>'))
+    // The installed version appears in each review.json's producedBy; a release must not change the fixture.
+    const releaseVersion = new RegExp(`(version\\\\?": \\\\?")${versionInfo.version.replaceAll('.', '\\.')}`, 'g')
+    const fixed = <T>(value: T): T => JSON.parse(JSON.stringify(value).replaceAll(dir, '<tmp>').replace(releaseVersion, '$1<version>'))
     const saved = fixed(savedView(ref, dir))
     const runs = fixed(runView(ref, dir))
     list.splice(0, list.length, ...fixed(list))

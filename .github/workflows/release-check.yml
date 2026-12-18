@@ -1,0 +1,24 @@
+name: Release check
+
+# A release is a tag, and the tag's package.json is what the installer, the
+# doctor and every report call the version. `pnpm release <version>` keeps
+# them equal; this fails loudly when a tag was pushed another way.
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag matches the version in every manifest
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          want="${TAG#v}"
+          for f in package.json .claude-plugin/plugin.json .codex-plugin/plugin.json .claude-plugin/marketplace.json; do
+            have="$(node -p "const m = require('./$f'); m.version ?? m.plugins[0].version")"
+            [ "$have" = "$want" ] || { echo "::error file=$f::$f says $have but the tag is $TAG. Use 'pnpm release <version>' to cut a release."; bad=1; }
+          done
+          test -z "${bad:-}"

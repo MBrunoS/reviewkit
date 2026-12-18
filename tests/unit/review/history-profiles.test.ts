@@ -11,6 +11,7 @@
 // The expected output is tests/fixtures/profiles/history.json, also written on main. To reseed
 // after a schema change (which changes behaviour, so say so in the PR), run:
 //   REVIEWKIT_SEED_HISTORY=1 pnpm vitest run tests/unit/review/history-profiles.test.ts -u
+import versionInfo from '../../../package.json'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -325,6 +326,7 @@ describe('code-review history (characterization)', () => {
     const read = queries(db)
     const written = writes(db)
     db.close()
-    await expect(JSON.stringify({ read, written }, null, 1) + '\n').toMatchFileSnapshot('../../fixtures/profiles/history.json')
+    // A release changes the installed version the history records; the fixture says <version>.
+    await expect((JSON.stringify({ read, written }, null, 1) + '\n').split(`"${versionInfo.version}"`).join('"<version>"')).toMatchFileSnapshot('../../fixtures/profiles/history.json')
   })
 })
