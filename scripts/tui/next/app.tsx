@@ -127,7 +127,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const [listings, setListings] = useState(0)
   /** Read the set-up state again (after the agent, or after hiding the offer). */
   const [initTick, setInitTick] = useState(0)
-  const initState = useMemo(() => init?.state() ?? 'ready', [init, initTick])
+  const initState = useMemo(() => init?.state() ?? 'ready', [init, initTick, listings])
   const [picker, setPicker] = useState(false)
   const [selected, setSelected] = useState<number>()
   const [help, setHelp] = useState(false)
@@ -457,7 +457,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (!init) return
     const kept = init.hide()
     setInitTick((n) => n + 1)
-    say(kept ? 'Hidden for this repository. ⚙ › Set up this repository brings it back.' : 'Hidden until you quit: the config folder can\'t be written.', kept ? undefined : 'warn')
+    say(kept ? 'Hidden for this repository. ⚙ › Set up this repository still works.' : 'Hidden until you quit: the config folder can\'t be written.', kept ? undefined : 'warn')
   }
   /** Back on the inbox after the agent: what the setup left behind. */
   const afterInit = (update: boolean, host: string, problem: string | undefined) => {
@@ -743,7 +743,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (gear !== undefined) return <GearMenu items={gearItems} at={gear} onMove={setGear} onPick={pickGear} onClose={() => setGear(undefined)} width={width} />
     if (screen.name === 'init') {
       const here = screen
-      return <InitScreen choices={here.choices} update={here.update} at={here.at} onMove={(to) => setScreen({ ...here, at: to })} onPick={(choice) => void pickInit(choice, here.update)} onClose={() => setScreen({ name: 'inbox' })} width={width} active={!help && gear === undefined} />
+      return <InitScreen choices={here.choices} update={here.update} at={here.at} onMove={(to) => setScreen({ ...here, at: to })} onPick={(choice) => void pickInit(choice, here.update)} onClose={() => setScreen({ name: 'inbox' })} width={width} height={height - 2} active={!help && gear === undefined} />
     }
     if (screen.name === 'runs') {
       let target = opened?.pr === screen.pr ? opened : undefined

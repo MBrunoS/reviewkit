@@ -14,7 +14,7 @@
  * ⚙ menu can still set up. If the file can't be written the choice lasts until
  * the TUI quits.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONFIG_PATH, PROJECT_NOTES_PATH } from '../../review/config'
 import { initPrompt } from '../../review/init'
@@ -38,18 +38,31 @@ export interface InitSource {
 
 export const initOfferPath = (env: NodeJS.ProcessEnv = process.env): string => join(configDir(env), 'init-offer.json')
 
-function hiddenIn(env: NodeJS.ProcessEnv): Record<string, string> {
-  try {
-    const parsed = JSON.parse(readFileSync(initOfferPath(env), 'utf8')) as { hidden?: unknown }
-    return parsed.hidden && typeof parsed.hidden === 'object' && !Array.isArray(parsed.hidden) ? parsed.hidden as Record<string, string> : {}
-  } catch {
-    return {}
+/** What the file says, `damaged` when it exists but is not a JSON object. Throws when it exists and can't be read: then nothing may overwrite it. */
+function read(env: NodeJS.ProcessEnv): { hidden: Record<string, string>; damaged: boolean } {
+  let text: string
+  try { text = readFileSync(initOfferPath(env), 'utf8') } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { hidden: {}, damaged: false }
+    throw error
   }
+  try {
+    const parsed = JSON.parse(text) as { hidden?: unknown } | null
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return { hidden: parsed.hidden && typeof parsed.hidden === 'object' && !Array.isArray(parsed.hidden) ? parsed.hidden as Record<string, string> : {}, damaged: false }
+    }
+  } catch { /* damaged */ }
+  return { hidden: {}, damaged: true }
+}
+
+/** The state read for an answer: a file that can't be read is "never said". */
+const hiddenIn = (env: NodeJS.ProcessEnv): Record<string, string> => {
+  try { return read(env).hidden } catch { return {} }
 }
 
 export function openInit(root: string, env: NodeJS.ProcessEnv = process.env): InitSource {
   let key: string | undefined
-  const repo = () => (key ??= repoKey(root))
+  // When git can't name the repository the key is the same for every such folder: the folder itself then.
+  const repo = () => (key ??= ((name) => (name && name !== 'gitdir:' ? name : (() => { try { return realpathSync(root) } catch { return root } })()))(repoKey(root)))
   let sessionHidden = false
   const files = () => [CONFIG_PATH, PROJECT_NOTES_PATH].filter((path) => existsSync(join(root, path)))
   return {
@@ -60,11 +73,15 @@ export function openInit(root: string, env: NodeJS.ProcessEnv = process.env): In
       const path = initOfferPath(env)
       const temporary = `${path}.${process.pid}.tmp`
       try {
+        const { hidden, damaged } = read(env)
         mkdirSync(configDir(env), { recursive: true })
-        writeFileSync(temporary, JSON.stringify({ hidden: { ...hiddenIn(env), [repo()]: new Date().toISOString() } }, null, 2) + '\n', { mode: 0o600 })
+        // A file that is not JSON is kept aside, not overwritten.
+        if (damaged) renameSync(path, `${path}.damaged`)
+        writeFileSync(temporary, JSON.stringify({ hidden: { ...hidden, [repo()]: new Date().toISOString() } }, null, 2) + '\n', { mode: 0o600 })
         renameSync(temporary, path)
         return true
       } catch {
+        try { rmSync(temporary, { force: true }) } catch { /* nothing was written */ }
         return false
       }
     },

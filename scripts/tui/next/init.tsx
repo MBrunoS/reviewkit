@@ -26,7 +26,7 @@ export function choicesFor(hosts: Host[], update: boolean): Choice[] {
   return initChoices(hosts).map((choice) => (choice.kind === 'cancel' ? { ...choice, label: update ? 'Cancel' : 'Not now' } : choice))
 }
 
-export function InitScreen({ choices, update, at, onMove, onPick, onClose, width, active }: {
+export function InitScreen({ choices, update, at, onMove, onPick, onClose, width, height, active }: {
   choices: Choice[]
   /** The files exist already: the agent proposes changes to them. */
   update: boolean
@@ -35,6 +35,8 @@ export function InitScreen({ choices, update, at, onMove, onPick, onClose, width
   onPick: (choice: Choice) => void
   onClose: () => void
   width: number
+  /** The rows the screen has: with fewer than it needs, the list of files goes first, then the explanation, so the choices stay on screen. */
+  height: number
   active: boolean
 }) {
   useInput((input, key) => {
@@ -47,19 +49,27 @@ export function InitScreen({ choices, update, at, onMove, onPick, onClose, width
   }, { isActive: active })
   const column = columnOf(width)
   const inner = column.width - 4
+  // Rows: the title and its blank, the box's border, two lines of text and a blank, the files (heading, three, blank), then the choices.
+  const full = 2 + 2 + 3 + 1 + DRAFTS.length + 1 + choices.length
+  const withFiles = height >= full
+  const withText = height >= full - (1 + DRAFTS.length + 1)
   return (
     <Box flexDirection="column" paddingLeft={column.left} width={width}>
       <Text bold>{update ? 'Update the ReviewKit setup' : 'Set up ReviewKit for this repository'}</Text>
       <Text> </Text>
       <Box flexDirection="column" borderStyle="round" borderColor={C.borderFocus} width={column.width} paddingX={1}>
-        <Text wrap="truncate-end">{update ? 'An agent reads the code again and proposes changes to what is there.' : 'An agent reads the code and drafts what a review should know about it.'}</Text>
-        <Text wrap="truncate-end">You see every file before it is written. Nothing is committed.</Text>
-        <Text> </Text>
-        <Text color={MUTED}>{update ? 'It updates' : 'It drafts'}</Text>
-        {DRAFTS.map(([name, note]) => (
-          <Text key={name} wrap="truncate-end">{'  '}{name.padEnd(24)}<Text color={MUTED}>{note}</Text></Text>
-        ))}
-        <Text> </Text>
+        {withText ? <>
+          <Text wrap="truncate-end">{update ? 'An agent reads the code again and proposes changes to what is there.' : 'An agent reads the code and drafts what a review should know about it.'}</Text>
+          <Text wrap="truncate-end">You see every file before it is written. Nothing is committed.</Text>
+          <Text> </Text>
+        </> : null}
+        {withFiles ? <>
+          <Text color={MUTED}>{update ? 'It updates' : 'It drafts'}</Text>
+          {DRAFTS.map(([name, note]) => (
+            <Text key={name} wrap="truncate-end">{'  '}{name.padEnd(24)}<Text color={MUTED}>{note}</Text></Text>
+          ))}
+          <Text> </Text>
+        </> : null}
         {choices.map((choice, i) => {
           const selected = i === at
           return (

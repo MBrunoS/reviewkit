@@ -1,6 +1,6 @@
 // Setting the repository up from the walkthrough: the offer block on the inbox (while .reviewkit/ is missing), the
 // set-up screen (`i`), the agent it starts, "don't ask again" remembered per repository, and the ⚙ menu's entry.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
@@ -106,11 +106,22 @@ describe('the set-up offer on the inbox', () => {
     const text = await press('x')
     expect(calls.hidden).toBe(1)
     expect(text).not.toContain("isn't set up yet")
-    expect(text).toContain('Hidden for this repository. ⚙ › Set up this repository brings it back.')
+    expect(text).toContain('Hidden for this repository. ⚙ › Set up this repository still works.')
     // x does nothing once it is gone.
     await press('x')
     expect(calls.hidden).toBe(1)
     expect(frame()).toContain('PR #7')
+    app.unmount()
+  })
+
+  it('gives the reviews the room on a short terminal: no block, and x hides nothing', async () => {
+    const { source, calls } = fakeInit('offer')
+    const { app, frame, press } = open({ columns: 40, rows: 10 }, { init: source })
+    await settle()
+    expect(frame()).not.toContain("isn't set up")
+    expect(frame()).toContain('PR #8')
+    await press('x')
+    expect(calls.hidden).toBe(0)
     app.unmount()
   })
 
@@ -142,6 +153,16 @@ describe('the set-up screen', () => {
     const back = await press(KEY.escape)
     expect(back).toContain("isn't set up yet")
     expect(back).toContain('PR #7')
+    app.unmount()
+  })
+
+  it('keeps the choices on screen when the terminal is short', async () => {
+    const { source } = fakeInit('offer')
+    const { app, press } = open({ columns: 40, rows: 10 }, { init: source })
+    await settle()
+    const text = await press('i')
+    expect(text).toContain('Start Claude Code here')
+    expect(text).toContain('Not now')
     app.unmount()
   })
 
@@ -319,6 +340,31 @@ describe('the init source', () => {
     expect(init.hide()).toBe(false)
     expect(init.state()).toBe('hidden')
     expect(openInit(root, { ...process.env, REVIEWKIT_CONFIG_DIR: join(dir, 'blocked', 'config') }).state()).toBe('offer')
+  })
+
+  it('reads the files again, so a setup done in another terminal ends the offer', async () => {
+    const { source, now } = fakeInit('offer')
+    const run = open(BIG, { init: source })
+    await settle()
+    expect(run.frame()).toContain("isn't set up yet")
+    now.state = 'ready'
+    // Opening and leaving a review reads the state again.
+    await run.press('j', KEY.enter, KEY.escape)
+    expect(run.frame()).not.toContain("isn't set up yet")
+    run.app.unmount()
+  })
+
+  it('keeps a damaged file aside when it saves, and never overwrites one it cannot read', () => {
+    mkdirSync(join(dir, 'config'), { recursive: true })
+    writeFileSync(initOfferPath(), '{not json')
+    expect(openInit(root).hide()).toBe(true)
+    expect(readFileSync(`${initOfferPath()}.damaged`, 'utf8')).toBe('{not json')
+    expect(openInit(root).state()).toBe('hidden')
+    // A file that is a folder can't be read: nothing is written over it, and no temporary file is left.
+    rmSync(initOfferPath())
+    mkdirSync(initOfferPath())
+    expect(openInit(root).hide()).toBe(false)
+    expect(readdirSync(join(dir, 'config')).filter((name) => name.endsWith('.tmp'))).toEqual([])
   })
 
   it('reads a damaged file as "never said", and gives the same prompt as reviewkit init', () => {

@@ -123,6 +123,8 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   notice?: string
 }) {
   const { exit } = useApp()
+  // The block needs its rows, the title and one card: on a terminal too short for them the reviews keep the room (`i` still sets up).
+  const showOffer = offer && height >= (cards.length ? OFFER_ROWS + 2 + CARD_ROWS : OFFER_ROWS + 4)
   const at = Math.max(0, cards.findIndex((card) => card.pr === selected))
   const go = (index: number) => { const card = cards[Math.max(0, Math.min(index, cards.length - 1))]; if (card) onSelect(card.pr) }
   const column = columnOf(width)
@@ -137,7 +139,7 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
     if (input === '/' && cards[at]?.browse) return open(cards[at], 'Findings')
     if (input === 'n') return onNew()
     if (input === 'i') return onSetup()
-    if (input === 'x' && offer) return onHide()
+    if (input === 'x' && showOffer) return onHide()
     if (input === 's') return onSettings()
     if (input === 'u') return onUsage()
     if (input === 'a' && cards[at]) return onAgent(cards[at]!)
@@ -149,8 +151,8 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   if (!cards.length) {
     return (
       <Box flexDirection="column" paddingLeft={column.left} width={width}>
-        {height >= LOGO_ROWS + 1 + 5 + (offer ? OFFER_ROWS : 0) && column.width >= LOGO_WIDTH ? <><Logo /><Text> </Text></> : null}
-        {offer ? <><OfferBlock width={column.width} /><Text> </Text></> : null}
+        {height >= LOGO_ROWS + 1 + 5 + (showOffer ? OFFER_ROWS : 0) && column.width >= LOGO_WIDTH ? <><Logo /><Text> </Text></> : null}
+        {showOffer ? <><OfferBlock width={column.width} /><Text> </Text></> : null}
         <Text bold>{inboxTitle(cards)}</Text>
         <Box marginTop={1}><Text color={MUTED}>Press </Text><Text color={C.accent}>n</Text><Text color={MUTED}> to start one.</Text></Box>
         {notice ? <Box marginTop={1}><Text color={C.info} wrap="truncate-end">{notice}</Text></Box> : null}
@@ -162,14 +164,14 @@ export function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew,
   // A card takes its rows and a blank one; the first done row has its heading over it.
   const heights = cards.map((card, i) => (card.group !== 'done' ? CARD_ROWS : i === doneStart ? 2 : 1))
   // Two rows go to the title and the blank under it.
-  const above = offer ? OFFER_ROWS : 0
+  const above = showOffer ? OFFER_ROWS : 0
   const { start, end } = windowOf(heights, at, Math.max(CARD_ROWS - 1, height - 2 - above))
   // The logo shows only when every card fits under it (and the set-up block, which comes first): a long list keeps the room.
   const showLogo = column.width >= LOGO_WIDTH && heights.reduce((sum, h) => sum + h, 0) + 2 + above + LOGO_ROWS + 1 <= height
   return (
     <Box flexDirection="column" paddingLeft={column.left} width={width}>
       {showLogo ? <><Logo /><Text> </Text></> : null}
-      {offer ? <><OfferBlock width={column.width} /><Text> </Text></> : null}
+      {showOffer ? <><OfferBlock width={column.width} /><Text> </Text></> : null}
       <Text bold wrap="truncate-end">{inboxTitle(cards)}</Text>
       <Text> </Text>
       {cards.slice(start, end).map((card, i) => {

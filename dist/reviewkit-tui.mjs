@@ -21938,15 +21938,15 @@ function keptCommand(line, depth = 0) {
   const edits = [];
   for (const cmd of shellCommands(line)) {
     const written = writesOf(cmd);
-    const read2 = written.some(readByRule);
+    const read3 = written.some(readByRule);
     const { program } = programOf(cmd.words);
     for (const [from, to] of cmd.bodies ?? []) {
       const body = line.slice(from, to);
-      const kept2 = read2 ? body : SHELL.test(program) && depth < NESTING ? keptCommand(body, depth + 1) : body.includes("*** Begin Patch") ? keptPatch(body) : markerLines(body);
+      const kept2 = read3 ? body : SHELL.test(program) && depth < NESTING ? keptCommand(body, depth + 1) : body.includes("*** Begin Patch") ? keptPatch(body) : markerLines(body);
       if (kept2 !== body) edits.push({ from, to, text: kept2 });
     }
     const at3 = programAt(cmd.words);
-    if ((program === "printf" || program === "echo") && written.length && !read2 && !MARKER.test(cmd.words.slice(at3 + 1).join(" "))) {
+    if ((program === "printf" || program === "echo") && written.length && !read3 && !MARKER.test(cmd.words.slice(at3 + 1).join(" "))) {
       for (const [from, to] of cmd.spans.slice(at3 + 1)) edits.push({ from, to, text: "" });
     }
   }
@@ -23419,8 +23419,8 @@ function findingTitles(db, run3) {
   let findings = reviewRecordOf(db, run3.key)?.review?.findings;
   if (!findings) {
     try {
-      const read2 = JSON.parse(readFileSync9(join10(run3.root, run3.workspace, "review.json"), "utf8"));
-      findings = Array.isArray(read2.findings) ? read2.findings : void 0;
+      const read3 = JSON.parse(readFileSync9(join10(run3.root, run3.workspace, "review.json"), "utf8"));
+      findings = Array.isArray(read3.findings) ? read3.findings : void 0;
     } catch {
       findings = void 0;
     }
@@ -26728,7 +26728,7 @@ function noteProblem(note) {
 }
 function readChecks(db, run3) {
   const ws = join19(run3.root, run3.workspace);
-  const read2 = (file) => {
+  const read3 = (file) => {
     try {
       return JSON.parse(readFileSync16(join19(ws, file), "utf8")).manualChecks;
     } catch {
@@ -26736,7 +26736,7 @@ function readChecks(db, run3) {
     }
   };
   const stored = run3.state === "finished" ? reviewRecordOf(db, run3.key)?.review?.manualChecks : void 0;
-  const checks2 = stored ?? read2("report-prose.json") ?? read2("review.json");
+  const checks2 = stored ?? read3("report-prose.json") ?? read3("review.json");
   if (checks2 === void 0 || manualCheckProblems(checks2).length) return void 0;
   const report = checks2;
   const checklist = join19(ws, "checklist.md");
@@ -26764,14 +26764,14 @@ function withRecorded(db, run3, checks2) {
   });
 }
 function checkResults(db, run3) {
-  const read2 = readChecks(db, run3);
-  if (!read2) return [];
+  const read3 = readChecks(db, run3);
+  if (!read3) return [];
   const recorded = latestBySubject(db, run3, ["manual"]);
-  return read2.withChecklist.map((check2, i) => {
+  return read3.withChecklist.map((check2, i) => {
     const base = { id: check2.id, title: check2.title, risk: check2.risk };
     const action = recorded.get(check2.id);
     if (action && recordedWins(check2, action)) {
-      const inReport = sameResult(read2.report[i].result, action.detail);
+      const inReport = sameResult(read3.report[i].result, action.detail);
       return {
         ...base,
         status: action.detail.status,
@@ -26782,7 +26782,7 @@ function checkResults(db, run3) {
     }
     const result = check2.result;
     if (!result || result.status === "pending") return { ...base, status: "pending", note: result?.notes ?? "", from: "none" };
-    const own2 = read2.report[i].result;
+    const own2 = read3.report[i].result;
     return { ...base, status: result.status, note: result.notes, from: own2 && own2.status !== "pending" ? "report" : "checklist" };
   });
 }
@@ -38051,9 +38051,9 @@ function initialRun(recent, arg, active = []) {
   throw new Error(`reviewkit ui: not a run, PR or target: ${arg}. usage: reviewkit ui [<run|pr>]`);
 }
 function safeSource(source) {
-  const clean2 = (read2) => {
+  const clean2 = (read3) => {
     try {
-      return sanitize(read2());
+      return sanitize(read3());
     } catch (error) {
       throw new Error(safeText(error instanceof Error ? error.message : String(error)));
     }
@@ -38421,8 +38421,8 @@ function useRunCommands({ source, run: run3, setToast, copy, onChanged }) {
   }, [panel?.id]);
   const statusOf = (id, logs = false) => {
     try {
-      const read2 = source.handoffStatus?.(id, { logs });
-      if (read2) return read2;
+      const read3 = source.handoffStatus?.(id, { logs });
+      if (read3) return read3;
     } catch {
     }
     return { state: run3?.id === id && run3.handoff ? run3.handoff : "none", log: [] };
@@ -40591,6 +40591,7 @@ function DoneRow({ card, selected, width, onSelect, onOpen }) {
 }
 function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgent, onOpenAgent, onSettings, onUsage, onHelp, onSetup, onHide, offer, active, notice }) {
   const { exit } = useApp();
+  const showOffer = offer && height >= (cards.length ? OFFER_ROWS + 2 + CARD_ROWS : OFFER_ROWS + 4);
   const at3 = Math.max(0, cards.findIndex((card) => card.pr === selected));
   const go = (index) => {
     const card = cards[Math.max(0, Math.min(index, cards.length - 1))];
@@ -40609,7 +40610,7 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgen
     if (input === "/" && cards[at3]?.browse) return open(cards[at3], "Findings");
     if (input === "n") return onNew();
     if (input === "i") return onSetup();
-    if (input === "x" && offer) return onHide();
+    if (input === "x" && showOffer) return onHide();
     if (input === "s") return onSettings();
     if (input === "u") return onUsage();
     if (input === "a" && cards[at3]) return onAgent(cards[at3]);
@@ -40619,11 +40620,11 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgen
   }, { isActive: active });
   if (!cards.length) {
     return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
-      height >= LOGO_ROWS + 1 + 5 + (offer ? OFFER_ROWS : 0) && column.width >= LOGO_WIDTH ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+      height >= LOGO_ROWS + 1 + 5 + (showOffer ? OFFER_ROWS : 0) && column.width >= LOGO_WIDTH ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Logo, {}),
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " })
       ] }) : null,
-      offer ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+      showOffer ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(OfferBlock, { width: column.width }),
         /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " })
       ] }) : null,
@@ -40638,7 +40639,7 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgen
   }
   const doneStart = cards.findIndex((card) => card.group === "done");
   const heights = cards.map((card, i) => card.group !== "done" ? CARD_ROWS : i === doneStart ? 2 : 1);
-  const above = offer ? OFFER_ROWS : 0;
+  const above = showOffer ? OFFER_ROWS : 0;
   const { start, end } = windowOf(heights, at3, Math.max(CARD_ROWS - 1, height - 2 - above));
   const showLogo = column.width >= LOGO_WIDTH && heights.reduce((sum2, h) => sum2 + h, 0) + 2 + above + LOGO_ROWS + 1 <= height;
   return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
@@ -40646,7 +40647,7 @@ function Inbox({ cards, selected, onSelect, width, height, onOpen, onNew, onAgen
       /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Logo, {}),
       /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " })
     ] }) : null,
-    offer ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+    showOffer ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(OfferBlock, { width: column.width }),
       /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Text, { children: " " })
     ] }) : null,
@@ -40706,7 +40707,7 @@ var DRAFTS = [
 function choicesFor(hosts, update) {
   return initChoices(hosts).map((choice) => choice.kind === "cancel" ? { ...choice, label: update ? "Cancel" : "Not now" } : choice);
 }
-function InitScreen({ choices, update, at: at3, onMove, onPick, onClose, width, active }) {
+function InitScreen({ choices, update, at: at3, onMove, onPick, onClose, width, height, active }) {
   use_input_default((input, key) => {
     if (key.escape) return onClose();
     if (input === "j" || key.downArrow) return onMove(Math.min(choices.length - 1, at3 + 1));
@@ -40717,20 +40718,27 @@ function InitScreen({ choices, update, at: at3, onMove, onPick, onClose, width, 
   }, { isActive: active });
   const column = columnOf(width);
   const inner = column.width - 4;
+  const full = 2 + 2 + 3 + 1 + DRAFTS.length + 1 + choices.length;
+  const withFiles = height >= full;
+  const withText = height >= full - (1 + DRAFTS.length + 1);
   return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", paddingLeft: column.left, width, children: [
     /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { bold: true, children: update ? "Update the ReviewKit setup" : "Set up ReviewKit for this repository" }),
     /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " }),
     /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Box_default, { flexDirection: "column", borderStyle: "round", borderColor: C.borderFocus, width: column.width, paddingX: 1, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { wrap: "truncate-end", children: update ? "An agent reads the code again and proposes changes to what is there." : "An agent reads the code and drafts what a review should know about it." }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { wrap: "truncate-end", children: "You see every file before it is written. Nothing is committed." }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: update ? "It updates" : "It drafts" }),
-      DRAFTS.map(([name, note]) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { wrap: "truncate-end", children: [
-        "  ",
-        name.padEnd(24),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: note })
-      ] }, name)),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " }),
+      withText ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { wrap: "truncate-end", children: update ? "An agent reads the code again and proposes changes to what is there." : "An agent reads the code and drafts what a review should know about it." }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { wrap: "truncate-end", children: "You see every file before it is written. Nothing is committed." }),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " })
+      ] }) : null,
+      withFiles ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: update ? "It updates" : "It drafts" }),
+        DRAFTS.map(([name, note]) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(Text, { wrap: "truncate-end", children: [
+          "  ",
+          name.padEnd(24),
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { color: MUTED, children: note })
+        ] }, name)),
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Text, { children: " " })
+      ] }) : null,
       choices.map((choice, i) => {
         const selected = i === at3;
         return /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Box_default, { width: inner, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Hit, { fill: true, onClick: () => {
@@ -42261,8 +42269,8 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   (0, import_react43.useEffect)(() => {
     const key2 = host ?? "any";
     if (bills[key2]) return;
-    starter.bill?.(host, abort.current.signal).then((read2) => {
-      if (read2 && !abort.current.signal.aborted) setBills((all) => ({ ...all, [key2]: read2 }));
+    starter.bill?.(host, abort.current.signal).then((read3) => {
+      if (read3 && !abort.current.signal.aborted) setBills((all) => ({ ...all, [key2]: read3 }));
     }, () => {
     });
   }, [host]);
@@ -42590,12 +42598,12 @@ var labelled2 = (label, text3, inner, key, color) => wrap(text3, inner - LABEL).
   ] })
 }));
 var gap2 = (key) => ({ key: `gap:${key}`, node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { children: " " }) });
-function readCardLines(entry, inner, read2) {
+function readCardLines(entry, inner, read3) {
   const lines = [{
     key: "head",
     node: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(Box_default, { justifyContent: "space-between", width: inner, children: [
       /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: entry.group === "Read closely" ? TONE.warn : C.accent, bold: true, wrap: "truncate-end", children: entry.group }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: read2 ? TONE.good : MUTED, children: read2 ? "\u2713 read" : "not read yet" })
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { color: read3 ? TONE.good : MUTED, children: read3 ? "\u2713 read" : "not read yet" })
     ] })
   }];
   wrap(`${entry.path}:${lineOf(entry.line)}`, inner).forEach((text3, i) => lines.push({ key: `path:${i}`, node: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Text, { bold: true, children: text3 }) }));
@@ -43231,7 +43239,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const [opened, setOpened] = (0, import_react46.useState)();
   const [listings, setListings] = (0, import_react46.useState)(0);
   const [initTick, setInitTick] = (0, import_react46.useState)(0);
-  const initState = (0, import_react46.useMemo)(() => init?.state() ?? "ready", [init, initTick]);
+  const initState = (0, import_react46.useMemo)(() => init?.state() ?? "ready", [init, initTick, listings]);
   const [picker, setPicker] = (0, import_react46.useState)(false);
   const [selected, setSelected] = (0, import_react46.useState)();
   const [help, setHelp] = (0, import_react46.useState)(false);
@@ -43592,7 +43600,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (!init) return;
     const kept2 = init.hide();
     setInitTick((n) => n + 1);
-    say(kept2 ? "Hidden for this repository. \u2699 \u203A Set up this repository brings it back." : "Hidden until you quit: the config folder can't be written.", kept2 ? void 0 : "warn");
+    say(kept2 ? "Hidden for this repository. \u2699 \u203A Set up this repository still works." : "Hidden until you quit: the config folder can't be written.", kept2 ? void 0 : "warn");
   };
   const afterInit = (update, host, problem) => {
     setInitTick((n) => n + 1);
@@ -43911,7 +43919,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (gear !== void 0) return /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(GearMenu, { items: gearItems, at: gear, onMove: setGear, onPick: pickGear, onClose: () => setGear(void 0), width });
     if (screen.name === "init") {
       const here = screen;
-      return /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(InitScreen, { choices: here.choices, update: here.update, at: here.at, onMove: (to) => setScreen({ ...here, at: to }), onPick: (choice) => void pickInit(choice, here.update), onClose: () => setScreen({ name: "inbox" }), width, active: !help && gear === void 0 });
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(InitScreen, { choices: here.choices, update: here.update, at: here.at, onMove: (to) => setScreen({ ...here, at: to }), onPick: (choice) => void pickInit(choice, here.update), onClose: () => setScreen({ name: "inbox" }), width, height: height - 2, active: !help && gear === void 0 });
     }
     if (screen.name === "runs") {
       let target = opened?.pr === screen.pr ? opened : void 0;
@@ -44075,22 +44083,44 @@ function safeProgress(source, id) {
 
 // scripts/tui/next/init-source.ts
 init_config();
-import { existsSync as existsSync25, mkdirSync as mkdirSync8, readFileSync as readFileSync27, renameSync as renameSync5, writeFileSync as writeFileSync10 } from "node:fs";
+import { existsSync as existsSync25, mkdirSync as mkdirSync8, readFileSync as readFileSync27, realpathSync as realpathSync4, renameSync as renameSync5, rmSync as rmSync7, writeFileSync as writeFileSync10 } from "node:fs";
 import { join as join32 } from "node:path";
 init_repo();
 init_settings();
 var initOfferPath = (env3 = process.env) => join32(configDir(env3), "init-offer.json");
-function hiddenIn(env3) {
+function read2(env3) {
+  let text3;
   try {
-    const parsed = JSON.parse(readFileSync27(initOfferPath(env3), "utf8"));
-    return parsed.hidden && typeof parsed.hidden === "object" && !Array.isArray(parsed.hidden) ? parsed.hidden : {};
+    text3 = readFileSync27(initOfferPath(env3), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return { hidden: {}, damaged: false };
+    throw error;
+  }
+  try {
+    const parsed = JSON.parse(text3);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return { hidden: parsed.hidden && typeof parsed.hidden === "object" && !Array.isArray(parsed.hidden) ? parsed.hidden : {}, damaged: false };
+    }
+  } catch {
+  }
+  return { hidden: {}, damaged: true };
+}
+var hiddenIn = (env3) => {
+  try {
+    return read2(env3).hidden;
   } catch {
     return {};
   }
-}
+};
 function openInit(root, env3 = process.env) {
   let key;
-  const repo = () => key ??= repoKey(root);
+  const repo = () => key ??= ((name) => name && name !== "gitdir:" ? name : (() => {
+    try {
+      return realpathSync4(root);
+    } catch {
+      return root;
+    }
+  })())(repoKey(root));
   let sessionHidden = false;
   const files = () => [CONFIG_PATH, PROJECT_NOTES_PATH].filter((path) => existsSync25(join32(root, path)));
   return {
@@ -44101,11 +44131,17 @@ function openInit(root, env3 = process.env) {
       const path = initOfferPath(env3);
       const temporary = `${path}.${process.pid}.tmp`;
       try {
+        const { hidden, damaged } = read2(env3);
         mkdirSync8(configDir(env3), { recursive: true });
-        writeFileSync10(temporary, JSON.stringify({ hidden: { ...hiddenIn(env3), [repo()]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n", { mode: 384 });
+        if (damaged) renameSync5(path, `${path}.damaged`);
+        writeFileSync10(temporary, JSON.stringify({ hidden: { ...hidden, [repo()]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n", { mode: 384 });
         renameSync5(temporary, path);
         return true;
       } catch {
+        try {
+          rmSync7(temporary, { force: true });
+        } catch {
+        }
         return false;
       }
     },
