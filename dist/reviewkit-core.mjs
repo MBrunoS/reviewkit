@@ -15223,7 +15223,7 @@ var init_attribution = __esm({
     ].map(([stage, source]) => [stage, perPr((pr) => new RegExp(source(pr)))]);
     NOTHING_NEW = /has no commits since the last completed review/;
     NOT_STARTED = /reviewkit run refused:|joined run /;
-    LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`;
+    LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|stack|uncommitted))\b`;
     contextCall = (pr) => typeof pr === "string" ? new RegExp(LOCAL_START) : new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`);
     otherContext = new RegExp(String.raw`${CLI}\s+(?:context|run\s+start)\s+(\d+)|${LOCAL_START}`);
     ANY_START = new RegExp(String.raw`${CLI}\s+run\s+start\b`);
@@ -15889,31 +15889,17 @@ function mostVotes(votes) {
 }
 function stackPrOf(stack, finding, sh) {
   if (!stack.length) return void 0;
-  const base = stack[0].parent;
   const owner = /* @__PURE__ */ new Map();
-  const ownerOf = (commit) => {
-    let found = owner.get(commit);
-    if (found === void 0) {
-      const index = sh.isAncestor(commit, base) ? -1 : stack.findIndex((pr) => sh.isAncestor(commit, pr.head));
-      found = index < 0 ? null : index;
-      owner.set(commit, found);
-    }
-    return found;
-  };
-  const top = stack[stack.length - 1];
+  stack.forEach((pr, index) => {
+    for (const commit of pr.commits) if (!owner.has(commit)) owner.set(commit, index);
+  });
   try {
-    const votes = sh.blame(top.head, finding.path, finding.startLine, finding.endLine).flatMap((commit) => ownerOf(commit) ?? []);
+    const votes = sh.blame(stack[stack.length - 1].head, finding.path, finding.startLine, finding.endLine).flatMap((commit) => owner.get(commit) ?? []);
     const index = mostVotes(votes);
-    if (index !== void 0) return stack[index].number;
+    return index === void 0 ? void 0 : stack[index].number;
   } catch {
+    return void 0;
   }
-  try {
-    for (let i2 = stack.length - 1; i2 >= 0; i2--) {
-      if (sh.changedFiles(stack[i2].parent, stack[i2].head).includes(finding.path)) return stack[i2].number;
-    }
-  } catch {
-  }
-  return void 0;
 }
 var stackGit;
 var init_stack_findings = __esm({
@@ -15921,9 +15907,7 @@ var init_stack_findings = __esm({
     "use strict";
     init_proc();
     stackGit = (cwd) => ({
-      blame: (head, path2, startLine, endLine) => blamedCommits(git(["blame", "--line-porcelain", "-L", `${startLine},${endLine}`, head, "--", path2], { cwd, trim: false, stderr: "ignore" })),
-      isAncestor: (commit, of) => gitOk(["merge-base", "--is-ancestor", commit, of], { cwd }),
-      changedFiles: (parent, head) => git(["diff", "--name-only", "--no-renames", "-z", parent, head], { cwd, trim: false }).split("\0").filter(Boolean)
+      blame: (head, path2, startLine, endLine) => blamedCommits(git(["blame", "--line-porcelain", "-L", `${startLine},${endLine}`, head, "--", path2], { cwd, trim: false, stderr: "ignore" }))
     });
   }
 });
@@ -22864,7 +22848,7 @@ function main18({ positionals, values: values2 }) {
     outDir = join33(run3.root, run3.workspace);
     const metaPath = join33(outDir, "meta.json");
     if (!existsSync25(metaPath)) {
-      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run3.target) ? run3.pr : kindOf(run3.target) === "commit" ? `--commit ${run3.head}` : kindOf(run3.target) === "range" ? `--range ${run3.base}..${run3.head}` : "--uncommitted"}`);
+      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run3.target) ? run3.pr : kindOf(run3.target) === "commit" ? `--commit ${run3.head}` : kindOf(run3.target) === "range" ? `--range ${run3.base}..${run3.head}` : kindOf(run3.target) === "stack" && run3.config?.stack?.length ? `--stack ${run3.config.stack.at(-1).number}` : "--uncommitted"}`);
       process.exit(2);
     }
     ;
@@ -24219,6 +24203,14 @@ function resolveLocal(request, sh, pinned, take = snapshot3, offline = false) {
   }
   return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {}, ...stack ? { stack } : {} };
 }
+function gitOkIn(sh, args) {
+  try {
+    sh("git", args);
+    return true;
+  } catch {
+    return false;
+  }
+}
 function stackOf(top, open) {
   const found = open.find((pr) => pr.number === top);
   if (!found) throw new TargetUnresolved(`PR #${top} is not an open PR of this repository`);
@@ -24267,7 +24259,7 @@ function resolveStack(top, sh, offline) {
   const baseBranch = prs[0].baseRefName;
   if (!offline) {
     try {
-      sh("git", ["fetch", "--quiet", "origin", baseBranch]);
+      sh("git", ["fetch", "--quiet", "origin", `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`]);
     } catch {
       console.warn(`warning: couldn't fetch origin/${baseBranch}; using this clone's copy of it`);
     }
@@ -24282,6 +24274,9 @@ function resolveStack(top, sh, offline) {
   const log2 = (from, to) => parseCommitLog(sh("git", ["log", "--reverse", "--format=%H%x00%s%x00%b%x1e", `${from}..${to}`]));
   const stack = prs.map((pr, i2) => {
     const parent = i2 === 0 ? base : prs[i2 - 1].headRefOid;
+    if (i2 > 0 && !gitOkIn(sh, ["merge-base", "--is-ancestor", parent, pr.headRefOid])) {
+      console.warn(`warning: PR #${pr.number} isn't built on PR #${prs[i2 - 1].number}'s latest head: restack it, or the commits of both may be credited to #${pr.number}`);
+    }
     return {
       number: pr.number,
       url: pr.url,
@@ -25901,7 +25896,7 @@ function startReview(db, repo, root, subject, options) {
     ...coverage ? { coverage } : {},
     ...escalates ? { escalates } : {},
     ...testing ? { purpose: TESTING_PURPOSE } : {},
-    ...local?.stack ? { stack: local.stack.map(({ number: number2, head: head2, parent }) => ({ number: number2, head: head2, parent })) } : {},
+    ...local?.stack ? { stack: local.stack.map(({ number: number2, head: head2, parent, commits }) => ({ number: number2, head: head2, parent, commits: commits.map(({ sha }) => sha) })) } : {},
     ...options.post && !headless ? { post: true } : {}
   };
   const liteEstimate = depth.level === "lite" ? estimate : planned.estimateFor("lite", { ...plannedSkips(resolveProfile("review", "lite"), effective), ...skip });

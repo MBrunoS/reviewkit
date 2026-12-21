@@ -253,6 +253,16 @@ export function resolveLocal(request: LocalRequest, sh: Sh, pinned?: Pick<Run, '
   return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...(uncommitted ? { uncommitted } : {}), ...(stack ? { stack } : {}) }
 }
 
+/** Whether a git command exits 0 through `sh` (which throws when it doesn't). */
+function gitOkIn(sh: Sh, args: string[]): boolean {
+  try {
+    sh('git', args)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** The fields `gh pr list` is asked for to find a stack. */
 export const STACK_FIELDS = 'number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,isCrossRepository'
 
@@ -314,7 +324,8 @@ function resolveStack(top: number, sh: Sh, offline: boolean): { base: string; he
   const baseBranch = prs[0].baseRefName
   if (!offline) {
     try {
-      sh('git', ['fetch', '--quiet', 'origin', baseBranch])
+      // An explicit refspec: a branch name can't be read as an option.
+      sh('git', ['fetch', '--quiet', 'origin', `+refs/heads/${baseBranch}:refs/remotes/origin/${baseBranch}`])
     } catch {
       console.warn(`warning: couldn't fetch origin/${baseBranch}; using this clone's copy of it`)
     }
@@ -329,6 +340,9 @@ function resolveStack(top: number, sh: Sh, offline: boolean): { base: string; he
   const log = (from: string, to: string) => parseCommitLog(sh('git', ['log', '--reverse', '--format=%H%x00%s%x00%b%x1e', `${from}..${to}`]))
   const stack = prs.map((pr, i): StackPr => {
     const parent = i === 0 ? base : prs[i - 1].headRefOid
+    if (i > 0 && !gitOkIn(sh, ['merge-base', '--is-ancestor', parent, pr.headRefOid])) {
+      console.warn(`warning: PR #${pr.number} isn't built on PR #${prs[i - 1].number}'s latest head: restack it, or the commits of both may be credited to #${pr.number}`)
+    }
     return {
       number: pr.number, url: pr.url, title: pr.title, body: pr.body ?? '', author: pr.author?.login ?? '', draft: pr.isDraft,
       head: pr.headRefOid, parent, commits: log(parent, pr.headRefOid),

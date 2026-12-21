@@ -7,7 +7,9 @@ useCliRepo()
 /** Two PRs stacked on main: #1 adds src/task.ts, #2 builds on it and adds src/other.ts. */
 function stackedRepo() {
   git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
-  const main = taskCommit(1)
+  writeFileSync(join(repo, 'README.md'), 'tasks\n')
+  git('add', 'README.md')
+  const main = commit('Start')
   git('branch', '-M', 'main')
   git('update-ref', 'refs/remotes/origin/main', main)
   git('checkout', '-qb', 'part-1')
@@ -76,6 +78,20 @@ describe('a stack of PRs, through the bundle', () => {
     expect(report).toMatch(/^- \*\*\[M\] Retry safety \(PR #1\)\*\*$/m)
     expect(report).toMatch(/^- \*\*\[L\] Naming \(PR #2\)\*\*: /m)
     expect(report).toMatch(new RegExp(`^# Review: stack ${main.slice(0, 12)}\\.\\.${second.slice(0, 12)}, `))
+  })
+
+  it('warns when a PR is not built on the latest head of the PR below it', () => {
+    const { main, second } = stackedRepo()
+    git('checkout', '-q', 'part-1')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '--amend', '-m', 'Save task, amended')
+    const amended = git('rev-parse', 'HEAD')
+    const prs = JSON.parse(readFileSync(join(repo, 'prs.json'), 'utf8'))
+    prs[0].headRefOid = amended
+    writeFileSync(join(repo, 'prs.json'), JSON.stringify(prs))
+    const started = run('run', 'start', '--stack', '2', '--standard')
+    expect(started.status, started.stderr).toBe(0)
+    expect(started.stderr).toContain("PR #2 isn't built on PR #1's latest head")
+    expect(started.stdout).toContain(`stack ${main.slice(0, 12)}..${second.slice(0, 12)}`)
   })
 
   it('refuses a PR that is not stacked, an unknown PR, and options that are for a PR', () => {

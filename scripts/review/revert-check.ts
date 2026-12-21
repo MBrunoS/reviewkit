@@ -172,7 +172,7 @@ export function main({ positionals, values }: Args): void {
     outDir = join(run.root, run.workspace)
     const metaPath = join(outDir, 'meta.json')
     if (!existsSync(metaPath)) {
-      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run.target) ? run.pr : kindOf(run.target) === 'commit' ? `--commit ${run.head}` : kindOf(run.target) === 'range' ? `--range ${run.base}..${run.head}` : '--uncommitted'}`)
+      console.error(`no ${metaPath}: run ${id} never built its workspace. Start a new run with reviewkit run start ${isPrTarget(run.target) ? run.pr : kindOf(run.target) === 'commit' ? `--commit ${run.head}` : kindOf(run.target) === 'range' ? `--range ${run.base}..${run.head}` : kindOf(run.target) === 'stack' && run.config?.stack?.length ? `--stack ${run.config.stack.at(-1)!.number}` : '--uncommitted'}`)
       process.exit(2)
     }
     ;({ base, head } = JSON.parse(readFileSync(metaPath, 'utf8')))

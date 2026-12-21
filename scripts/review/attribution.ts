@@ -152,7 +152,7 @@ const NOTHING_NEW = /has no commits since the last completed review/
 /** A start that built nothing: refused, because another session's run has this head, or a `--join` of that run. */
 const NOT_STARTED = /reviewkit run refused:|joined run /
 // A commit or range start names a revision, not its key: its printed run id tells which run it started.
-const LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|uncommitted))\b`
+const LOCAL_START = String.raw`${CLI}\s+run\s+start\b[^\n;&|]*?\s(--(?:commit|range|stack|uncommitted))\b`
 const contextCall = (pr: Stem) => typeof pr === 'string'
   ? new RegExp(LOCAL_START)
   : new RegExp(`${CLI}\\s+(?:context|run\\s+start)\\s+${pr}(?!\\d)|review/context\\.ts\\s+${pr}(?!\\d)`)

@@ -6,22 +6,19 @@ import { stackKey, describeTarget, kindOf } from '../../../scripts/review/target
 
 const sha = (n: number) => String(n).padStart(40, '0')
 const [BASE, ONE, TWO, THREE] = [sha(1), sha(2), sha(3), sha(4)]
-/** Three PRs, each adding one commit on the one below. */
+/** Three PRs, each adding one commit on the one below; PR 12 adds two. */
+const FOUR = sha(5)
 const STACK: StackShape = [
-  { number: 10, head: ONE, parent: BASE },
-  { number: 11, head: TWO, parent: ONE },
-  { number: 12, head: THREE, parent: TWO },
+  { number: 10, head: ONE, parent: BASE, commits: [ONE] },
+  { number: 11, head: TWO, parent: ONE, commits: [TWO] },
+  { number: 12, head: FOUR, parent: TWO, commits: [THREE, FOUR] },
 ]
-/** A repository where the commits are a line: each is an ancestor of the ones after it. */
-const line = [BASE, ONE, TWO, THREE]
-const git = (blame: Record<string, string[]>, changed: Record<string, string[]> = {}): StackGit => ({
+const git = (blame: Record<string, string[]>): StackGit => ({
   blame: (_head, path, start, end) => {
     const found = blame[`${path}:${start}-${end}`]
     if (!found) throw new Error('no such lines')
     return found
   },
-  isAncestor: (commit, of) => line.indexOf(commit) <= line.indexOf(of),
-  changedFiles: (_parent, head) => changed[head] ?? [],
 })
 
 describe('which PR of a stack a finding is on', () => {
@@ -41,15 +38,13 @@ describe('which PR of a stack a finding is on', () => {
     const at = { path: 'a.ts', startLine: 1, endLine: 3 }
     expect(stackPrOf(STACK, at, git({ 'a.ts:1-3': [TWO, TWO, THREE] }))).toBe(11)
     expect(stackPrOf(STACK, at, git({ 'a.ts:1-3': [ONE] }))).toBe(10)
-    expect(stackPrOf(STACK, at, git({ 'a.ts:1-3': [THREE, THREE, ONE] }))).toBe(12)
+    expect(stackPrOf(STACK, at, git({ 'a.ts:1-3': [THREE, FOUR, ONE] }))).toBe(12)
   })
 
-  it('falls back to the topmost PR that changed the file when its lines are older than the stack, or cannot be blamed', () => {
+  it('names no PR for lines from before the stack, or lines blame cannot read', () => {
     const at = { path: 'a.ts', startLine: 1, endLine: 3 }
-    const changed = { [ONE]: ['a.ts'], [TWO]: ['a.ts', 'b.ts'], [THREE]: ['c.ts'] }
-    expect(stackPrOf(STACK, at, git({ 'a.ts:1-3': [BASE] }, changed))).toBe(11)
-    expect(stackPrOf(STACK, at, git({}, changed))).toBe(11)
-    expect(stackPrOf(STACK, { ...at, path: 'z.ts' }, git({ 'z.ts:1-3': [BASE] }, changed))).toBeUndefined()
+    expect(stackPrOf(STACK, at, git({ 'a.ts:1-3': [BASE, BASE] }))).toBeUndefined()
+    expect(stackPrOf(STACK, at, git({}))).toBeUndefined()
     expect(stackPrOf([], at, git({}))).toBeUndefined()
   })
 })
@@ -61,15 +56,15 @@ describe('naming a stack', () => {
   })
 
   it('keys a stack like a range, and names it by its ends', () => {
-    expect(stackKey(BASE, THREE)).toBe(`stack-${BASE.slice(0, 12)}-${THREE.slice(0, 12)}`)
-    expect(kindOf(stackKey(BASE, THREE))).toBe('stack')
-    expect(describeTarget(stackKey(BASE, THREE))).toBe(`stack ${BASE.slice(0, 12)}..${THREE.slice(0, 12)}`)
+    expect(stackKey(BASE, FOUR)).toBe(`stack-${BASE.slice(0, 12)}-${THREE.slice(0, 12)}`)
+    expect(kindOf(stackKey(BASE, FOUR))).toBe('stack')
+    expect(describeTarget(stackKey(BASE, FOUR))).toBe(`stack ${BASE.slice(0, 12)}..${THREE.slice(0, 12)}`)
   })
 
   it("shows a stack run by its PRs, bottom to top", () => {
-    const target = stackKey(BASE, THREE)
+    const target = stackKey(BASE, FOUR)
     expect(stackSubject({ target, config: { stack: STACK } as never })).toBe('Stack #10 → #11 → #12')
-    const more = [...STACK, { number: 13, head: sha(5), parent: THREE }]
+    const more = [...STACK, { number: 13, head: sha(6), parent: FOUR, commits: [sha(6)] }]
     expect(stackSubject({ target, config: { stack: more } as never })).toBe('Stack #10 … #13 (4 PRs)')
     expect(stackSubject({ target: 'pr-7', config: { stack: STACK } as never })).toBeUndefined()
     expect(stackSubject({ target, config: undefined })).toBeUndefined()

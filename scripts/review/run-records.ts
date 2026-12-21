@@ -56,11 +56,11 @@ export interface RunConfig {
    */
   driver?: Host
   /**
-   * A stack review's PRs, bottom first: each one's head, and the head of what
-   * it builds on (the stack's base for the bottom PR), so its own change is
-   * `parent..head`. Absent for any other target.
+   * A stack review's PRs, bottom first: each one's head, the head of what it
+   * builds on (the stack's base for the bottom PR), and the commits that are
+   * its own (`parent..head`), which findings are attributed by. Absent for any other target.
    */
-  stack?: { number: number; head: string; parent: string }[]
+  stack?: { number: number; head: string; parent: string; commits: string[] }[]
   /** `run start --post`: the reviewer asked to post the review. It doesn't keep the run open: the post is a task on the run until it is sent (#158). */
   post?: true
 }

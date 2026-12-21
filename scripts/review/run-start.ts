@@ -352,7 +352,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     ...(coverage ? { coverage } : {}),
     ...(escalates ? { escalates } : {}),
     ...(testing ? { purpose: TESTING_PURPOSE } : {}),
-    ...(local?.stack ? { stack: local.stack.map(({ number, head, parent }) => ({ number, head, parent })) } : {}),
+    ...(local?.stack ? { stack: local.stack.map(({ number, head, parent, commits }) => ({ number, head, parent, commits: commits.map(({ sha }) => sha) })) } : {}),
     ...(options.post && !headless ? { post: true as const } : {}),
   }
   const liteEstimate = depth.level === 'lite' ? estimate
