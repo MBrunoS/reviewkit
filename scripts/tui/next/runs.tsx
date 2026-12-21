@@ -9,6 +9,8 @@ import { Box, Text, useInput } from 'ink'
 import { runLevelText, shortRun } from '../history'
 import { matches, runDate, runState, safeText, truncate } from '../model'
 import type { OpenedTarget, RunSummary } from '../source'
+import { editLine } from '../components/input'
+import { Caret } from '../components/Caret'
 import { C, MUTED, PLAIN, TONE, TONE_GLYPH } from '../theme'
 import { columnOf } from './frame'
 import { Hit } from './mouse'
@@ -37,6 +39,7 @@ export function Runs({ target, width, height, active, view, onView, onTyping, on
   const [filter, setFilter] = useState<string | undefined>(view?.filter)
   // Typing the filter; Enter keeps it and goes back to choosing, esc clears it.
   const [typing, setTyping] = useState(false)
+  const [filterAt, setFilterAt] = useState(0)
   useEffect(() => { onTyping(typing) }, [typing])
   useEffect(() => () => onTyping(false), [])
   const [cursor, setCursor] = useState(view?.cursor ?? 0)
@@ -55,14 +58,16 @@ export function Runs({ target, width, height, active, view, onView, onTyping, on
     if (typing) {
       if (key.escape) { setTyping(false); return setFilter(undefined) }
       if (key.return) { setTyping(false); return setFilter((now) => now || undefined) }
-      if (key.backspace || key.delete) return setFilter((now) => ((now ?? '').slice(0, -1) || undefined))
-      if (input && !key.ctrl && !key.meta) { setCursor(0); setFilter((now) => `${now ?? ''}${input}`) }
+      const next = editLine({ text: filter ?? '', at: filterAt }, input, key)
+      if (!next) return
+      setFilterAt(next.at)
+      if (next.text !== (filter ?? '')) { setCursor(0); setFilter(next.text || undefined) }
       return
     }
     if (key.escape) return filter ? setFilter(undefined) : onBack()
     if (input === '?') return onHelp()
     if (input === 'q') return onQuit()
-    if (input === '/') { setTyping(true); return setFilter('') }
+    if (input === '/') { setTyping(true); setFilterAt(Array.from(filter ?? '').length); return setFilter((now) => now ?? '') }
     if (input === 'j' || key.downArrow) return setCursor(Math.min(at + 1, runs.length - 1))
     if (input === 'k' || key.upArrow) return setCursor(Math.max(0, at - 1))
     if (input === 'g' || key.home) return setCursor(0)
@@ -74,7 +79,7 @@ export function Runs({ target, width, height, active, view, onView, onTyping, on
     <Box flexDirection="column" paddingLeft={column.left} width={width}>
       <Box width={inner} justifyContent="space-between">
         <Text bold wrap="truncate-end">Runs<Text color={MUTED}>{`  ›  ${safeText(target.subject)}`}</Text></Text>
-        <Text color={MUTED} wrap="truncate-end">{typing ? `filter: ${filter ?? ''}▏` : filter ? `filter: ${filter}  ·  ${runs.length} run${runs.length === 1 ? '' : 's'}` : `${runs.length} run${runs.length === 1 ? '' : 's'}`}</Text>
+        <Text color={MUTED} wrap="truncate-end">{typing ? <>filter: <Caret line={{ text: filter ?? '', at: filterAt }} width={inner - 20} /></> : filter ? `filter: ${filter}  ·  ${runs.length} run${runs.length === 1 ? '' : 's'}` : `${runs.length} run${runs.length === 1 ? '' : 's'}`}</Text>
       </Box>
       <Text> </Text>
       {runs.length === 0 ? <Text color={MUTED}>{filter ? 'No run matches.' : 'No runs.'}</Text> : null}

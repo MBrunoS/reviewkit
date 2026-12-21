@@ -7,7 +7,8 @@ import { useState } from 'react'
 import { Box, Text, useInput } from 'ink'
 import { mergedTitle, truncate, wrap, type MergedLike } from '../model'
 import { Badge } from '../components/Pane'
-import { edited } from '../components/input'
+import { editLine, lineOf, type Line } from '../components/input'
+import { Caret } from '../components/Caret'
 import { C, MUTED, PLAIN, riskTone } from '../theme'
 import { locationOf, locationText } from '../../review/finding-text'
 import { columnOf } from './frame'
@@ -22,7 +23,8 @@ export function Picker({ findings, width, height, onPick, onClose }: {
   onPick: (index: number) => void
   onClose: () => void
 }) {
-  const [text, setText] = useState('')
+  const [line, setLine] = useState<Line>(lineOf())
+  const text = line.text
   const [cursor, setCursor] = useState(0)
   const hits = matching(findings, text)
   const at = Math.min(cursor, Math.max(0, hits.length - 1))
@@ -40,8 +42,8 @@ export function Picker({ findings, width, height, onPick, onClose }: {
     if (key.return) return chosen ? onPick(findings.indexOf(chosen)) : undefined
     if (key.downArrow || (key.ctrl && input === 'n')) return setCursor(Math.min(at + 1, hits.length - 1))
     if (key.upArrow || (key.ctrl && input === 'p')) return setCursor(Math.max(at - 1, 0))
-    const next = edited(text, input, key)
-    if (next !== undefined) { setText(next); setCursor(0) }
+    const next = editLine(line, input, key)
+    if (next) { setLine(next); if (next.text !== text) setCursor(0) }
   })
 
   const where = chosen?.detail ? locationText(locationOf(chosen.detail)) : ''
@@ -49,7 +51,7 @@ export function Picker({ findings, width, height, onPick, onClose }: {
     <Box paddingLeft={column.left} width={width}>
       <Box borderStyle="round" borderColor={C.borderFocus} width={column.width} height={Math.min(Math.max(5, height - 1), 2 + 2 + rows + (previewRows && chosen ? previewRows : 0))} paddingX={1} flexDirection="column" overflow="hidden">
         <Box justifyContent="space-between" width={inner}>
-          <Text wrap="truncate-end"><Text bold>Go to a finding</Text><Text color={C.accent}>{'  › '}</Text>{text}<Text color={C.accent}>▏</Text></Text>
+          <Text wrap="truncate-end"><Text bold>Go to a finding</Text><Text color={C.accent}>{'  › '}</Text><Caret line={line} width={inner - 36} /></Text>
           <Text color={MUTED}>{`${hits.length} of ${findings.length}`}</Text>
         </Box>
         <Text> </Text>

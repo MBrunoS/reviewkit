@@ -149,6 +149,26 @@ describe('the new TUI: New review', () => {
     app.unmount()
   })
 
+  it('moves the cursor in what you type, and edits there', async () => {
+    const { app, frame, press } = open(BIG)
+    await settle()
+    await press('n', '4', '2')
+    // Left twice puts the cursor before the 4, so a 1 goes in front: 42 becomes 142, and the cursor stays after the 1.
+    await press(KEY.left, KEY.left, '1')
+    expect(frame()).toContain('PR #142')
+    await press('9')
+    expect(frame()).toContain('PR #1942')
+    // Backspace takes what is before the cursor, not the last character.
+    await press('\u007F')
+    expect(frame()).toContain('PR #142')
+    // Home and end.
+    await press('\u001B[H', '7')
+    expect(frame()).toContain('PR #7142')
+    await press('\u001B[F', '0')
+    expect(frame()).toContain('PR #71420')
+    app.unmount()
+  })
+
   it('chooses a PR, shows how it will run, goes back with esc, and starts it with enter', async () => {
     const { app, frame, press, calls } = open(BIG)
     await settle()

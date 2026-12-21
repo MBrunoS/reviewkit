@@ -14,7 +14,8 @@ import { copiedMessage } from '../clipboard'
 import { safeText, truncate, wrap } from '../model'
 import type { DoctorResult, SettingsInForce, SetupSource, UserSettings } from '../setup'
 import { cycle, fields, parse, patchOf, SECTIONS, shown, valueAt, type Field, type Value } from '../settings-form'
-import { edited } from '../components/input'
+import { editLine, lineOf, type Line } from '../components/input'
+import { Caret } from '../components/Caret'
 import { Viewport, type Row } from '../components/Viewport'
 import { doctorRows, settingsRows } from './settings-rows'
 import { C, MUTED, PLAIN, TONE } from '../theme'
@@ -74,7 +75,7 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
   /** Your changes, not saved yet: path → value. */
   const [edits, setEdits] = useState<Map<string, Value>>(() => new Map())
   /** A number or a name being typed. `fresh`: the old value is shown, and the first key typed replaces it. */
-  const [typing, setTyping] = useState<{ field: Field; text: string; error?: string; fresh?: boolean }>()
+  const [typing, setTyping] = useState<{ field: Field; line: Line; error?: string; fresh?: boolean }>()
   const [leaving, setLeaving] = useState(false)
   const [doctor, setDoctor] = useState<Doctor>({ state: 'idle' })
   const running = useRef<AbortController | undefined>(undefined)
@@ -139,7 +140,7 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
           : field.kind === 'enum'
             ? <Text color={filled ? undefined : C.accent}>‹ {shown(field, value)} ›</Text>
             : editingThis
-              ? <Text inverse={typing.fresh}>{typing.text}{typing.fresh ? '' : <Text inverse> </Text>}</Text>
+              ? <Text inverse={typing.fresh}>{typing.fresh ? typing.line.text : <Caret line={typing.line} />}</Text>
               : <Text color={filled ? undefined : value === null || value === undefined ? MUTED : undefined} underline={here}>{shown(field, value)}</Text>
         return {
           key: field.path,
@@ -211,7 +212,7 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
     if (!selected || !user.value) return
     if (selected.kind === 'bool' || selected.kind === 'enum') return setValue(selected, cycle(selected, valueOf(selected)))
     const value = valueOf(selected)
-    setTyping({ field: selected, text: value === null || value === undefined ? '' : String(value), fresh: true })
+    setTyping({ field: selected, line: lineOf(value === null || value === undefined ? '' : String(value)), fresh: true })
   }
 
   useInput((input, key) => {
@@ -220,14 +221,15 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
     if (typing) {
       if (key.escape) return setTyping(undefined)
       if (key.return) {
-        const parsed = parse(typing.field, typing.text)
+        const parsed = parse(typing.field, typing.line.text)
         if ('problem' in parsed) return setTyping({ ...typing, error: parsed.problem })
         setValue(typing.field, parsed.value)
         return setTyping(undefined)
       }
-      if (key.ctrl && input === 'u') return setTyping({ ...typing, text: '', fresh: false, error: undefined })
-      const next = edited(typing.fresh ? '' : typing.text, input, key)
-      if (next !== undefined) setTyping({ ...typing, text: next, fresh: false, error: undefined })
+      // The value is selected when typing opens: a character replaces it, but a key that moves the cursor keeps it.
+      const moves = key.leftArrow || key.rightArrow || key.home || key.end || (key.ctrl && 'aebf'.includes(input))
+      const next = editLine(typing.fresh && !moves ? lineOf() : typing.line, input, key)
+      if (next) setTyping({ ...typing, line: next, fresh: false, error: undefined })
       return
     }
     if ((key.ctrl && input === 's') || (input === 'w' && plain && isForm)) return save()
@@ -287,7 +289,7 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
       {isForm ? (
         <Box flexDirection="column" marginTop={1} height={aboutRows} flexShrink={0}>
           {typing
-            ? <Text wrap="truncate-end"><Text bold>{typing.field.label}:</Text> {typing.text}<Text inverse> </Text>{typing.error ? <Text color={TONE.bad}>  {typing.error}</Text> : <Text color={MUTED}>  enter ok · esc cancel</Text>}</Text>
+            ? <Text wrap="truncate-end"><Text bold>{typing.field.label}:</Text> <Caret line={typing.line} width={Math.max(8, inner - typing.field.label.length - 30)} />{typing.error ? <Text color={TONE.bad}>  {typing.error}</Text> : <Text color={MUTED}>  enter ok · esc cancel</Text>}</Text>
             : about.slice(0, aboutRows).map((line, i) => <Text key={i} color={MUTED} wrap="truncate-end">{line}</Text>)}
         </Box>
       ) : null}

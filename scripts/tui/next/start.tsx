@@ -18,7 +18,8 @@ import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview
 import type { DriveOptions, DriveStarted, PlanLoad, RunSummary } from '../source'
 import { HOST_NAME, planCrowded } from '../plan-load'
 import type { Targets } from '../targets'
-import { edited } from '../components/input'
+import { editLine, lineOf, type Line } from '../components/input'
+import { Caret } from '../components/Caret'
 import { C, MUTED, PLAIN, TONE } from '../theme'
 import { Button, columnOf } from './frame'
 import { Hit } from './mouse'
@@ -56,13 +57,14 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   width: number
   height: number
 }) {
-  const [text, setText] = useState('')
+  const [line, setLine] = useState<Line>(lineOf())
+  const text = line.text
   const [cursor, setCursor] = useState(0)
   const [targets, setTargets] = useState<{ data?: Targets; error?: string; done: boolean }>({ done: !starter.targets })
   const [found, setFound] = useState<StartPreview>()
   const [phase, setPhase] = useState<'pick' | 'intent' | 'how'>('pick')
   /** Uncommitted work asks what it is for first (no intent: Lite only, no QA): which kind, and the line so far. */
-  const [intentFor, setIntentFor] = useState<{ staged: boolean; text: string }>()
+  const [intentFor, setIntentFor] = useState<{ staged: boolean; line: Line }>()
   const [target, setTarget] = useState<TargetChoice>()
   const [purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)
   const [level, setLevel] = useState<'auto' | ReviewLevel>('auto')
@@ -160,7 +162,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   }
   const pick = (option: Option | undefined) => {
     if (!option?.target) return
-    if (option.target.kind === 'uncommitted' && option.target.intent === undefined) { setIntentFor({ staged: option.target.staged, text: '' }); return setPhase('intent') }
+    if (option.target.kind === 'uncommitted' && option.target.intent === undefined) { setIntentFor({ staged: option.target.staged, line: lineOf() }); return setPhase('intent') }
     choose(option.target)
   }
 
@@ -239,21 +241,21 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
       if (k.return) return pick(options[at])
       if (k.downArrow || (k.ctrl && char === 'n')) return setCursor(Math.min(at + 1, options.length - 1))
       if (k.upArrow || (k.ctrl && char === 'p')) return setCursor(Math.max(at - 1, 0))
-      const next = edited(text, char, k)
-      if (next !== undefined) { setText(next); setCursor(0) }
+      const next = editLine(line, char, k)
+      if (next) { setLine(next); if (next.text !== text) setCursor(0) }
       return
     }
     if (phase === 'intent' && intentFor) {
       if (k.escape) { setIntentFor(undefined); return setPhase('pick') }
       if (k.return) {
-        const line = intentFor.text.trim()
-        if (intentProblem(line)) return onNote(`Not a usable intent: ${intentProblem(line)}.`)
-        const chosen: TargetChoice = { kind: 'uncommitted', staged: intentFor.staged, ...(line ? { intent: line } : {}) }
+        const said = intentFor.line.text.trim()
+        if (intentProblem(said)) return onNote(`Not a usable intent: ${intentProblem(said)}.`)
+        const chosen: TargetChoice = { kind: 'uncommitted', staged: intentFor.staged, ...(said ? { intent: said } : {}) }
         setIntentFor(undefined)
         return choose(chosen)
       }
-      const next = edited(intentFor.text, char, k)
-      if (next !== undefined && !/[\r\n]/.test(next)) setIntentFor({ ...intentFor, text: next })
+      const next = editLine(intentFor.line, char, k)
+      if (next) setIntentFor({ ...intentFor, line: next })
       return
     }
     if (k.escape) return setPhase('pick')
@@ -281,7 +283,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
         {phase === 'pick' ? (
           <>
             <Box justifyContent="space-between" width={inner}>
-              <Text wrap="truncate-end"><Text bold>New review</Text><Text color={C.accent}>{'  › '}</Text>{text}<Text color={C.accent}>▏</Text></Text>
+              <Text wrap="truncate-end"><Text bold>New review</Text><Text color={C.accent}>{'  › '}</Text><Caret line={line} width={inner - 23} /></Text>
               <Text color={MUTED}>{targets.done ? '' : 'listing…'}</Text>
             </Box>
             <Text color={MUTED} wrap="truncate-end">Type a PR number, a range (a..b) or a commit, or choose.</Text>
@@ -306,7 +308,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
             <Text bold>{intentFor.staged ? 'Only what is staged' : 'Uncommitted work'}</Text>
             <Text color={MUTED} wrap="truncate-end">What it is for, one line (enter alone: Lite only, and no QA).</Text>
             <Text> </Text>
-            <Text wrap="truncate-end"><Text color={C.accent}>{'› '}</Text>{intentFor.text}<Text color={C.accent}>▏</Text></Text>
+            <Text wrap="truncate-end"><Text color={C.accent}>{'› '}</Text><Caret line={intentFor.line} width={inner - 2} /></Text>
             <Text> </Text>
             <Text color={MUTED}>⏎ continue · esc back</Text>
           </>
