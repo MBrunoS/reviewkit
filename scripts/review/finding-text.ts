@@ -24,8 +24,12 @@ export const titleOf = (finding: ReviewFinding): string => finding.title ?? find
 /** `H` → `high`: a finding's risk as a word. */
 export const riskWord = (risk: string): string => ({ H: 'high', M: 'medium', L: 'low' } as Record<string, string>)[risk] ?? risk
 
-/** `Should fix · high risk`: a finding's category and risk, the line above its title. */
-export const findingKind = (finding: Pick<ReviewFinding, 'category' | 'risk'>): string => `${finding.category} · ${riskWord(finding.risk)} risk`
+/**
+ * `Should fix · high risk`: a finding's category and risk, the line above its
+ * title. A finding of a stack review names its PR after them: `Should fix · high risk · PR #12`.
+ */
+export const findingKind = (finding: Pick<ReviewFinding, 'category' | 'risk'> & { pullRequest?: number }): string =>
+  `${finding.category} · ${riskWord(finding.risk)} risk${finding.pullRequest === undefined ? '' : ` · PR #${finding.pullRequest}`}`
 
 /** Where a finding points, as `path:line` or `path:start-end`; undefined for one that doesn't point at code. */
 export function rangeText(at: { path?: string; startLine?: unknown; endLine?: unknown }): string | undefined {

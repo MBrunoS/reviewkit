@@ -88,6 +88,8 @@ export interface PlanSides<E> {
   sh: Sh
   /** Uncommitted work as a commit on `parent`. Default: start-target.ts's, in the repository. */
   snapshot?: (parent: string, staged: boolean) => string
+  /** Read a stack from this clone only, fetching nothing: the TUI's preview. */
+  offline?: boolean
   db?: { db: Db; repo: number }
   /** Once the target is known, before a PR is read. */
   onTarget?: (target: { key: string; label: string; local: LocalTarget | undefined; unstated: boolean; settings: UserSettings }) => void
@@ -177,7 +179,7 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
   const settings = loadSettings()
 
   // ── target ─────────────────────────────────────────────────────────────────
-  const local = typeof subject === 'string' ? undefined : resolveLocal(subject, sh, request.pinned, sides.snapshot ?? repositorySnapshot)
+  const local = typeof subject === 'string' ? undefined : resolveLocal(subject, sh, request.pinned, sides.snapshot ?? repositorySnapshot, sides.offline)
   const pr = typeof subject === 'string' ? subject : ''
   const key = local ? local.key : prKey(Number(pr))
   const label = describeTarget(key)

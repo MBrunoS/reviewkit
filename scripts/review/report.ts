@@ -28,6 +28,7 @@ import { codeSpan, escapeInline, sectionBody } from './markdown'
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
 import { transaction, type Db } from './db'
+import { stackGit, stackPrOf } from './stack-findings'
 import { getRun, projectConfigOf, recordArtifacts, reviewRecordOf, saveReviewRecord, stagesOf, type RenderableReview, type Run, type ReviewRecord, type RunExclusions } from './run-records'
 import { COMMENTS_FILE, NON_FINDINGS_FILE, settledProblems, type SettledNote, type SettledRef, type SettledSources } from './settled'
 import { inVerificationScope, isVerificationClaim, knownSourceModels, readVerification, selectVerificationBatch, verificationCandidate, verificationExclusions } from './verification'
@@ -324,7 +325,8 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
     for (const f of rankedFindings(review, category)) {
       const code = 'path' in f
       const details: FindingProse | undefined = prose.details?.[f.findingId] ?? (!code ? SCOPE_TEXT : undefined)
-      const label = plain(details?.title ?? f.rule)
+      // A stack review says which PR of the stack the finding is on.
+      const label = `${plain(details?.title ?? f.rule)}${code && f.pullRequest !== undefined ? ` (PR #${f.pullRequest})` : ''}`
       const overrides = code && prose.details?.[f.findingId]?.overrides
       // A repository path can have the same name as a transient review artifact or plan case.
       const evidence = code
@@ -596,12 +598,16 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
   const saved = reviewRecordOf(db, run.key)
   const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
   const drift = scopeFinding(run.scope, repository, run.pr, origin)
+  const stack = run.config?.stack
+  const stackSh = stack?.length ? stackGit(run.root) : undefined
   const exportedFindings: Review['findings'] = findings.map(({ evidence, ...f }) => {
     const details = prose.details?.[f.findingId]
     const kind = details?.evidenceKind ?? (f.category === 'Blocker' ? 'proof' : 'claim')
     const verification = decisions?.get(f.findingId)
+    const pullRequest = stack && stackSh ? stackPrOf(stack, f, stackSh) : undefined
     return {
       ...f, ...(verification ? { verification } : {}),
+      ...(pullRequest !== undefined ? { pullRequest } : {}),
       ...(knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {}),
       ...(details?.sourceStages !== undefined ? { sourceStages: details.sourceStages as FindingStage[] } : {}),
       // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.

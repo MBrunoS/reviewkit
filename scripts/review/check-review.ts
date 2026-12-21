@@ -33,6 +33,8 @@ export type CodeFinding = Omit<Finding, 'evidence'> & FindingText & {
   sourceStages?: FindingStage[]
   /** 1-based explain.md "Removed behaviour" rows this finding covers. */
   removedBehaviour?: number[]
+  /** A stack review only: the PR of the stack whose change the finding is on. Absent when no PR of the stack changed that code. */
+  pullRequest?: number
   verification?: Omit<FindingVerification, 'reason'> & { reason?: string }
 }
 type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>> & FindingText
@@ -82,8 +84,8 @@ export interface Coverage {
 }
 
 /** What a review looked at (v0.6). Earlier versions review pull requests only. */
-export type SubjectKind = 'pullRequest' | 'commit' | 'range' | 'uncommitted'
-export const SUBJECT_KINDS: Record<TargetKind, SubjectKind> = { pr: 'pullRequest', commit: 'commit', range: 'range', uncommitted: 'uncommitted' }
+export type SubjectKind = 'pullRequest' | 'commit' | 'range' | 'stack' | 'uncommitted'
+export const SUBJECT_KINDS: Record<TargetKind, SubjectKind> = { pr: 'pullRequest', commit: 'commit', range: 'range', stack: 'stack', uncommitted: 'uncommitted' }
 
 /** How a report's heading names its subject: "PR #42", "commit 0123456789ab", … */
 export function subjectLabel({ kind, pullRequest, base, head }: Review['subject']): string {
@@ -91,6 +93,7 @@ export function subjectLabel({ kind, pullRequest, base, head }: Review['subject'
     case 'pullRequest': return `PR #${pullRequest}`
     case 'commit': return `commit ${short(head)}`
     case 'range': return `range ${short(base)}..${short(head)}`
+    case 'stack': return `stack ${short(base)}..${short(head)}`
     case 'uncommitted': return `uncommitted changes on ${short(base)}`
   }
 }

@@ -1,16 +1,17 @@
 /**
- * What a review run looks at: a pull request, one commit, a commit range, or
- * uncommitted work (#57, #58). Each target has a key, which names its folder
+ * What a review run looks at: a pull request, one commit, a commit range, a
+ * stack of pull requests, or uncommitted work (#57, #58). Each target has a key, which names its folder
  * (`.review/<key>/`) and its git ref (`refs/review/<key>`):
  *
  *   pr-42                            pull request #42
  *   commit-<sha12>                   one commit, against its first parent
  *   range-<base12>-<head12>          the commits in head that base lacks
+ *   stack-<base12>-<head12>          a stack of PRs, from the default branch to the top PR
  *   uncommitted-<snapshot12>         a snapshot of the working tree, against HEAD
  *
  * PR runs keep their `<pr>-<seq>` ids. Other runs are `<key>-<seq>`.
  */
-export type TargetKind = 'pr' | 'commit' | 'range' | 'uncommitted'
+export type TargetKind = 'pr' | 'commit' | 'range' | 'stack' | 'uncommitted'
 
 const SHA12 = '[0-9a-f]{12}'
 /**
@@ -18,7 +19,7 @@ const SHA12 = '[0-9a-f]{12}'
  * match a key inside other text. Each spells its own PR part: a key is
  * `pr-<n>`, a run id stem is the bare number.
  */
-export const NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`
+export const NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|stack-${SHA12}-${SHA12}|uncommitted-${SHA12}`
 const KEY = `pr-[1-9]\\d*|${NON_PR_KEY}`
 const TARGET_KEY = new RegExp(`^(?:${KEY})$`)
 
@@ -50,6 +51,10 @@ export function rangeKey(base: string, head: string): string {
   return `range-${short(base)}-${short(head)}`
 }
 
+export function stackKey(base: string, head: string): string {
+  return `stack-${short(base)}-${short(head)}`
+}
+
 export function uncommittedKey(snapshot: string): string {
   return `uncommitted-${short(snapshot)}`
 }
@@ -60,6 +65,7 @@ export function describeTarget(key: string): string {
   if (pr !== undefined) return `PR #${pr}`
   const [kind, ...shas] = key.split('-')
   if (kind === 'range') return `range ${shas[0]}..${shas[1]}`
+  if (kind === 'stack') return `stack ${shas[0]}..${shas[1]}`
   if (kind === 'uncommitted') return `uncommitted changes (snapshot ${shas[0]})`
   return `commit ${shas[0]}`
 }

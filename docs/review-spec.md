@@ -1,6 +1,6 @@
 # The Review Spec (`review.json`)
 
-A review describes one pull request, commit, range or uncommitted change at one reviewed commit. The contract is [review.schema.json](../spec/review.schema.json) (stable `$id` on `raw.githubusercontent.com/MBrunoS/reviewkit/main/spec/`; it validates every supported version offline); an [example](../tests/fixtures/review.json) is in the tests. `reviewkit check review ./review.json` checks the schema and cross-field rules; pass a run ID to also check the run's files and findings. The current version is 0.9. Additive changes bump the minor version and breaking ones the major, so consumers should pick the schema for the declared version and tolerate unknown fields. A run's draft and final share a review ID; prefer the final. A push makes a review stale: compare its head with the PR's before acting on it.
+A review describes one pull request, commit, range, stack of pull requests or uncommitted change at one reviewed commit. The contract is [review.schema.json](../spec/review.schema.json) (stable `$id` on `raw.githubusercontent.com/MBrunoS/reviewkit/main/spec/`; it validates every supported version offline); an [example](../tests/fixtures/review.json) is in the tests. `reviewkit check review ./review.json` checks the schema and cross-field rules; pass a run ID to also check the run's files and findings. The current version is 0.9. Additive changes bump the minor version and breaking ones the major, so consumers should pick the schema for the declared version and tolerate unknown fields. A run's draft and final share a review ID; prefer the final. A push makes a review stale: compare its head with the PR's before acting on it.
 
 ## Fields
 
@@ -8,10 +8,10 @@ A review describes one pull request, commit, range or uncommitted change at one 
 | --- | --- |
 | `specVersion`, `reviewId`, `phase` | The format version; the run ID (`42-2`, `commit-<sha12>-1`); `draft` or `final` |
 | `purpose` | `codeReview`, or `testing` for QA (v0.8+) |
-| `subject` | Repository, base and head SHA, `kind` (`pullRequest`, `commit`, `range`, `uncommitted`) and the PR number |
+| `subject` | Repository, base and head SHA, `kind` (`pullRequest`, `commit`, `range`, `stack`, `uncommitted`) and the PR number |
 | `level`, `mode`, `supersedes` | `lite`, `standard` or `deep`; the run mode; the review an incremental one builds on |
 | `verdict` | Whether a Blocker exists, counts by category, highest risk, tool, version, models. Disputed findings aren't counted |
-| `findings` | Structured findings, including those under **Also noted**: ID, category, risk, path, inclusive 1-based lines at `subject.head`, a short quote, rule, evidence; optionally `sourceModels`, `sourceStages`, `removedBehaviour`, `verification`. IDs carry over between incremental runs when path, rule and quote match |
+| `findings` | Structured findings, including those under **Also noted**: ID, category, risk, path, inclusive 1-based lines at `subject.head`, a short quote, rule, evidence; optionally `sourceModels`, `sourceStages`, `removedBehaviour`, `pullRequest` (a stack review: the PR of the stack the finding is on), `verification`. IDs carry over between incremental runs when path, rule and quote match |
 | `verification` | `checked` and `refuted` counts, the verifier `model`, `notRun`, and `excluded` claims |
 | `scope`, `coverage` | Expected and outside paths; `unchecked` work, `complete`, `budget`, `skipped` stages with reasons |
 | `title`, `summary`, `changes`, `readingGuide` | What the PR does, each change with `explainedBy` and its `locations`, and the ordered Read closely/Skim/Safe to skip entries |

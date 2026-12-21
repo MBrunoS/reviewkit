@@ -151,8 +151,9 @@ export function previewStart(input: PreviewInput): StartPreview {
   const qa = input.purpose === TESTING_PURPOSE
   const subject: string | LocalRequest = target.kind === 'commit' ? { commit: target.rev }
     : target.kind === 'range' ? { range: target.range }
+      : target.kind === 'stack' ? { stack: target.pr }
       : target.kind === 'uncommitted' ? { uncommitted: true, staged: target.staged } : String(target.pr)
-  const fallbackLabel = target.kind === 'pr' ? `PR #${target.pr}` : target.kind === 'commit' ? `commit ${target.rev}`
+  const fallbackLabel = target.kind === 'pr' ? `PR #${target.pr}` : target.kind === 'stack' ? `the stack ending at PR #${target.pr}` : target.kind === 'commit' ? `commit ${target.rev}`
     : target.kind === 'range' ? `range ${target.range}` : `${target.staged ? 'staged' : 'uncommitted'} changes`
   const stop = (problem: string, label = fallbackLabel): StartPreview => ({ target, label, notes, problem, estimates: [] })
 
@@ -194,7 +195,7 @@ export function previewStart(input: PreviewInput): StartPreview {
     try {
       plan = planReview<never>({
         subject, sinceLast: !input.full && !qa, exclude: input.exclude, stopWhenUnchanged: false,
-      }, { root, sh, snapshot: previewSnapshot, db: opened, pullRequest: fromClone, log: note, warn: note })
+      }, { root, sh, snapshot: previewSnapshot, db: opened, pullRequest: fromClone, offline: true, log: note, warn: note })
     } catch (error) {
       if (error instanceof Unavailable) return stop(error.message, error.label)
       if (error instanceof TargetUnresolved) return stop(error.message)

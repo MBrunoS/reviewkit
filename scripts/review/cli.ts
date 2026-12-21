@@ -75,8 +75,8 @@ const RUN_ROW: HelpRow = { name: 'run start|drive|handoff', summary: 'set up a r
 
 export const RUN_COMMANDS: Record<string, Command> = {
   start: {
-    usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…`,
-    summary: 'set up a review of a PR, a commit, a range or uncommitted work; run drive runs it',
+    usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --stack <top pr> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…`,
+    summary: 'set up a review of a PR, a commit, a range, a stack of PRs or uncommitted work; run drive runs it',
     audience: 'user',
     row: RUN_ROW,
     details: [
@@ -86,6 +86,8 @@ export const RUN_COMMANDS: Record<string, Command> = {
       '  <pr>                          a pull request, by number',
       '  --commit <rev>                one commit, against its first parent',
       '  --range <base>..<head>        the commits in <head> that <base> lacks',
+      '  --stack <top pr>              a stack of PRs as one review, from the default branch to that PR;',
+      '                                findings say which PR of the stack they are on',
       '  --uncommitted [--staged]      your working tree, or only what is staged, before you commit;',
       '    [--intent <line>]           say what it is for, or only Lite runs',
       '  --exclude <glob>…             leave matching files out of the review',
@@ -108,7 +110,7 @@ export const RUN_COMMANDS: Record<string, Command> = {
       'The agent that runs it (with none, run drive picks: Claude Code when it is on PATH):',
       '  --host claude|codex',
     ],
-    options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, post: flag, host: value, exclude: values },
+    options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, stack: value, uncommitted: flag, staged: flag, intent: value, full: flag, 'since-last': flag, join: flag, replace: flag, 'replace-run': value, post: flag, host: value, exclude: values },
     load: () => import('./run-start'),
   },
   cancel: {

@@ -20,9 +20,10 @@ import { UNSTATED_LEVEL } from '../review/start-routing'
 import { safeText } from './model'
 import type { LevelEstimate } from './start-preview'
 
-/** What to review, as `run start` takes it: a PR, one commit, a range, or the working tree (or only what is staged). */
+/** What to review, as `run start` takes it: a PR, a stack of PRs (named by its top PR), one commit, a range, or the working tree (or only what is staged). */
 export type TargetChoice =
   | { kind: 'pr'; pr: number }
+  | { kind: 'stack'; pr: number }
   | { kind: 'commit'; rev: string }
   | { kind: 'range'; range: string }
   | { kind: 'uncommitted'; staged: boolean; intent?: string }
@@ -136,7 +137,7 @@ export const purposeFor = (purpose: Purpose, runsApp: boolean, target: TargetCho
   purposeProblem(purpose, runsApp, target) ? DEFAULT_PURPOSE : purpose
 
 export const fullProblem = (target: TargetChoice): Problem =>
-  target.kind === 'pr' ? undefined : 'commits, ranges and uncommitted work are always reviewed whole'
+  target.kind === 'pr' ? undefined : 'commits, ranges, stacks and uncommitted work are always reviewed whole'
 
 /** The level run start gives this choice without a flag, before the diff is known: Lite for unstated uncommitted work, a purpose's own (QA's Standard). */
 export function fixedLevel(target: TargetChoice, purpose: Purpose): { level: ReviewLevel; why: string } | undefined {
@@ -161,6 +162,10 @@ export function startArgv(choice: StartChoice): string[] {
     case 'pr':
       check(prProblem(String(target.pr)))
       argv.push(String(target.pr))
+      break
+    case 'stack':
+      check(prProblem(String(target.pr)))
+      argv.push('--stack', String(target.pr))
       break
     case 'commit':
       check(revProblem(target.rev))
@@ -248,6 +253,7 @@ export const commandLine = (argv: string[]): string => ['reviewkit', ...argv].ma
 export function targetText(target: TargetChoice): string {
   switch (target.kind) {
     case 'pr': return `PR #${target.pr}`
+    case 'stack': return `the stack ending at PR #${target.pr}`
     case 'commit': return `commit ${target.rev}`
     case 'range': return `range ${target.range}`
     case 'uncommitted': return `${target.staged ? 'staged' : 'uncommitted'} changes${target.intent?.trim() ? `: "${target.intent.trim()}"` : ''}`

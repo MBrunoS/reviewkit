@@ -1317,6 +1317,9 @@ function commitKey(head) {
 function rangeKey(base, head) {
   return `range-${short(base)}-${short(head)}`;
 }
+function stackKey(base, head) {
+  return `stack-${short(base)}-${short(head)}`;
+}
 function uncommittedKey(snapshot4) {
   return `uncommitted-${short(snapshot4)}`;
 }
@@ -1325,6 +1328,7 @@ function describeTarget(key) {
   if (pr !== void 0) return `PR #${pr}`;
   const [kind, ...shas] = key.split("-");
   if (kind === "range") return `range ${shas[0]}..${shas[1]}`;
+  if (kind === "stack") return `stack ${shas[0]}..${shas[1]}`;
   if (kind === "uncommitted") return `uncommitted changes (snapshot ${shas[0]})`;
   return `commit ${shas[0]}`;
 }
@@ -1339,7 +1343,7 @@ var init_target = __esm({
   "scripts/review/target.ts"() {
     "use strict";
     SHA12 = "[0-9a-f]{12}";
-    NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
+    NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|stack-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
     KEY = `pr-[1-9]\\d*|${NON_PR_KEY}`;
     TARGET_KEY = new RegExp(`^(?:${KEY})$`);
     prKey = (pr) => `pr-${pr}`;
@@ -8710,12 +8714,12 @@ var init_review_schema = __esm({
         reviewId: {
           type: "string",
           minLength: 1,
-          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
+          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|stack-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
         },
         supersedes: {
           type: "string",
           minLength: 1,
-          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
+          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|stack-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
         },
         phase: {
           enum: [
@@ -8761,11 +8765,12 @@ var init_review_schema = __esm({
           },
           properties: {
             kind: {
-              description: "v0.6. What the review looked at: a pull request, one commit, a commit range, or uncommitted work. Earlier versions review pull requests only.",
+              description: "v0.6. What the review looked at: a pull request, one commit, a commit range, a stack of pull requests, or uncommitted work. Earlier versions review pull requests only.",
               enum: [
                 "pullRequest",
                 "commit",
                 "range",
+                "stack",
                 "uncommitted"
               ]
             },
@@ -9454,6 +9459,11 @@ var init_review_schema = __esm({
                 type: "integer",
                 minimum: 1
               }
+            },
+            pullRequest: {
+              description: "A stack review only: the pull request of the stack whose change this finding is on.",
+              type: "integer",
+              minimum: 1
             },
             verification: {
               type: "object",
@@ -12852,7 +12862,7 @@ var init_finding_text = __esm({
     lineOf = (line) => typeof line === "number" && Number.isInteger(line) && line > 0 ? line : 1;
     titleOf2 = (finding) => finding.title ?? finding.rule;
     riskWord = (risk) => ({ H: "high", M: "medium", L: "low" })[risk] ?? risk;
-    findingKind = (finding) => `${finding.category} \xB7 ${riskWord(finding.risk)} risk`;
+    findingKind = (finding) => `${finding.category} \xB7 ${riskWord(finding.risk)} risk${finding.pullRequest === void 0 ? "" : ` \xB7 PR #${finding.pullRequest}`}`;
     findingLineMarkdown = ({ label: label2, text: text4 }) => `- **${label2}:** ${label2 === "Where" ? codeSpan(text4) : text4}`;
   }
 });
@@ -15866,6 +15876,58 @@ var init_unchecked_note = __esm({
   }
 });
 
+// scripts/review/stack-findings.ts
+function blamedCommits(porcelain) {
+  return porcelain.split("\n").flatMap((line) => /^([0-9a-f]{40}) \d+ \d+/.exec(line)?.[1] ?? []);
+}
+function mostVotes(votes) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const vote of votes) counts.set(vote, (counts.get(vote) ?? 0) + 1);
+  let best;
+  for (const [index, count] of [...counts].sort((a2, b3) => a2[0] - b3[0])) if (best === void 0 || count > counts.get(best)) best = index;
+  return best;
+}
+function stackPrOf(stack, finding, sh) {
+  if (!stack.length) return void 0;
+  const base = stack[0].parent;
+  const owner = /* @__PURE__ */ new Map();
+  const ownerOf = (commit) => {
+    let found = owner.get(commit);
+    if (found === void 0) {
+      const index = sh.isAncestor(commit, base) ? -1 : stack.findIndex((pr) => sh.isAncestor(commit, pr.head));
+      found = index < 0 ? null : index;
+      owner.set(commit, found);
+    }
+    return found;
+  };
+  const top = stack[stack.length - 1];
+  try {
+    const votes = sh.blame(top.head, finding.path, finding.startLine, finding.endLine).flatMap((commit) => ownerOf(commit) ?? []);
+    const index = mostVotes(votes);
+    if (index !== void 0) return stack[index].number;
+  } catch {
+  }
+  try {
+    for (let i2 = stack.length - 1; i2 >= 0; i2--) {
+      if (sh.changedFiles(stack[i2].parent, stack[i2].head).includes(finding.path)) return stack[i2].number;
+    }
+  } catch {
+  }
+  return void 0;
+}
+var stackGit;
+var init_stack_findings = __esm({
+  "scripts/review/stack-findings.ts"() {
+    "use strict";
+    init_proc();
+    stackGit = (cwd) => ({
+      blame: (head, path2, startLine, endLine) => blamedCommits(git(["blame", "--line-porcelain", "-L", `${startLine},${endLine}`, head, "--", path2], { cwd, trim: false, stderr: "ignore" })),
+      isAncestor: (commit, of) => gitOk(["merge-base", "--is-ancestor", commit, of], { cwd }),
+      changedFiles: (parent, head) => git(["diff", "--name-only", "--no-renames", "-z", parent, head], { cwd, trim: false }).split("\0").filter(Boolean)
+    });
+  }
+});
+
 // scripts/review/context-limits.ts
 import { dirname as dirname6 } from "node:path";
 function capContext(text4, limit) {
@@ -16295,7 +16357,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
     for (const f2 of rankedFindings(review, category)) {
       const code = "path" in f2;
       const details = prose.details?.[f2.findingId] ?? (!code ? SCOPE_TEXT : void 0);
-      const label2 = plain4(details?.title ?? f2.rule);
+      const label2 = `${plain4(details?.title ?? f2.rule)}${code && f2.pullRequest !== void 0 ? ` (PR #${f2.pullRequest})` : ""}`;
       const overrides = code && prose.details?.[f2.findingId]?.overrides;
       const evidence = code ? `${location(review, f2, local)} \xB7 ${plain4(f2.evidence.text)}${overrides ? ` \xB7 ${overridesNote(overrides)}` : ""}` : plain4(f2.evidence.text).replaceAll(".", "\\.").replace(/\bP(?=\d{1,2}\b)/g, "&#80;");
       if (code && f2.verification?.outcome === "disputed") {
@@ -16533,13 +16595,17 @@ function renderCodeReviewRun(db, run3, ws, { subject, title, prose, final, verif
   const saved = reviewRecordOf(db, run3.key);
   const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run3.head ? { localHead: run3.head } : {};
   const drift = scopeFinding(run3.scope, repository, run3.pr, origin);
+  const stack = run3.config?.stack;
+  const stackSh = stack?.length ? stackGit(run3.root) : void 0;
   const exportedFindings = findings.map(({ evidence, ...f2 }) => {
     const details = prose.details?.[f2.findingId];
     const kind = details?.evidenceKind ?? (f2.category === "Blocker" ? "proof" : "claim");
     const verification = decisions?.get(f2.findingId);
+    const pullRequest = stack && stackSh ? stackPrOf(stack, f2, stackSh) : void 0;
     return {
       ...f2,
       ...verification ? { verification } : {},
+      ...pullRequest !== void 0 ? { pullRequest } : {},
       ...knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {},
       ...details?.sourceStages !== void 0 ? { sourceStages: details.sourceStages } : {},
       // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
@@ -16710,6 +16776,7 @@ var init_report = __esm({
     init_markdown();
     init_fast_approval();
     init_db();
+    init_stack_findings();
     init_run_records();
     init_settled();
     init_verification();
@@ -18305,6 +18372,8 @@ function subjectLabel({ kind, pullRequest, base, head }) {
       return `commit ${short(head)}`;
     case "range":
       return `range ${short(base)}..${short(head)}`;
+    case "stack":
+      return `stack ${short(base)}..${short(head)}`;
     case "uncommitted":
       return `uncommitted changes on ${short(base)}`;
   }
@@ -18544,7 +18613,7 @@ var init_check_review = __esm({
     init_report();
     init_manual_checklist();
     init_profiles();
-    SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", uncommitted: "uncommitted" };
+    SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", stack: "stack", uncommitted: "uncommitted" };
     currentSpec = (version) => ["0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"].includes(version);
     completeSpec = (version) => version === "0.7" || version === "0.8" || version === "0.9";
   }
@@ -24021,7 +24090,7 @@ import { tmpdir as tmpdir6 } from "node:os";
 import { join as join36 } from "node:path";
 function inferTarget(args) {
   const { positionals, values: values2 } = args;
-  if (positionals.length || values2.commit !== void 0 || values2.range !== void 0 || values2.uncommitted === true) return args;
+  if (positionals.length || values2.commit !== void 0 || values2.range !== void 0 || values2.stack !== void 0 || values2.uncommitted === true) return args;
   const git3 = (...cmd) => git(cmd);
   const picked = (note2, target) => {
     console.log(`No target given: ${note2}`);
@@ -24097,7 +24166,7 @@ function repositoryUrlOf(remote) {
   if (host === "file" || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`);
   return `https://${host}/${owner}/${name}`;
 }
-function resolveLocal(request, sh, pinned, take = snapshot3) {
+function resolveLocal(request, sh, pinned, take = snapshot3, offline = false) {
   const rev = (name) => {
     if (!name || name.startsWith("-")) throw new TargetUnresolved(`${JSON.stringify(name)} is not a commit`);
     try {
@@ -24110,6 +24179,7 @@ function resolveLocal(request, sh, pinned, take = snapshot3) {
   let head;
   let key;
   let uncommitted;
+  let stack;
   if ("uncommitted" in request) {
     base = rev(pinned?.base ?? "HEAD");
     head = pinned ? rev(pinned.head) : take(base, request.staged);
@@ -24121,6 +24191,12 @@ function resolveLocal(request, sh, pinned, take = snapshot3) {
     if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`);
     base = parent;
     key = commitKey(head);
+  } else if ("stack" in request) {
+    const stacked = resolveStack(request.stack, sh, offline);
+    base = stacked.base;
+    head = stacked.head;
+    key = stackKey(base, head);
+    stack = stacked.stack;
   } else {
     const ends = parseRange(request.range);
     if (!ends) throw new TargetUnresolved(`--range takes <base>..<head>, not ${JSON.stringify(request.range)}`);
@@ -24141,7 +24217,84 @@ function resolveLocal(request, sh, pinned, take = snapshot3) {
   } catch {
     throw new TargetUnresolved("this repository has no origin remote; report links need its GitHub repository");
   }
-  return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {} };
+  return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {}, ...stack ? { stack } : {} };
+}
+function stackOf(top, open) {
+  const found = open.find((pr) => pr.number === top);
+  if (!found) throw new TargetUnresolved(`PR #${top} is not an open PR of this repository`);
+  const byBranch = /* @__PURE__ */ new Map();
+  for (const pr of open) if (!pr.isCrossRepository && !byBranch.has(pr.headRefName)) byBranch.set(pr.headRefName, pr);
+  const chain = [found];
+  const seen = /* @__PURE__ */ new Set([found.number]);
+  for (; ; ) {
+    const below = byBranch.get(chain[0].baseRefName);
+    if (!below || seen.has(below.number)) return chain;
+    chain.unshift(below);
+    seen.add(below.number);
+  }
+}
+function resolveStack(top, sh, offline) {
+  let open;
+  try {
+    open = JSON.parse(sh("gh", ["pr", "list", "--state", "open", "--limit", "200", "--json", STACK_FIELDS]));
+  } catch (error) {
+    throw new TargetUnresolved(`couldn't list the open PRs to find the stack: ${(error.stderr || error.message).trim().split("\n")[0]}`);
+  }
+  const prs = stackOf(top, open);
+  if (prs.length < 2) throw new TargetUnresolved(`PR #${top} is not stacked on another open PR: review it as a PR`);
+  for (const pr of prs) {
+    try {
+      sh("git", ["cat-file", "-e", `${pr.headRefOid}^{commit}`]);
+    } catch {
+      if (offline) throw new TargetUnresolved(`PR #${pr.number}'s head ${pr.headRefOid.slice(0, 12)} isn't in this clone yet. run start fetches it (git fetch origin pull/${pr.number}/head)`);
+      const ref = `refs/review/incoming/${randomUUID8()}`;
+      try {
+        sh("git", ["fetch", "--quiet", "--no-tags", "origin", `+pull/${pr.number}/head:${ref}`]);
+      } finally {
+        try {
+          sh("git", ["update-ref", "-d", ref]);
+        } catch {
+        }
+      }
+      try {
+        sh("git", ["cat-file", "-e", `${pr.headRefOid}^{commit}`]);
+      } catch {
+        throw new HeadChanged(`PR #${pr.number}: GitHub says its head is ${pr.headRefOid}, but the fetch did not bring it. Run again after the push lands`);
+      }
+    }
+  }
+  const head = prs.at(-1).headRefOid;
+  const baseBranch = prs[0].baseRefName;
+  if (!offline) {
+    try {
+      sh("git", ["fetch", "--quiet", "origin", baseBranch]);
+    } catch {
+      console.warn(`warning: couldn't fetch origin/${baseBranch}; using this clone's copy of it`);
+    }
+  }
+  let base;
+  try {
+    base = sh("git", ["merge-base", `origin/${baseBranch}`, head]);
+  } catch {
+    throw new TargetUnresolved(`origin/${baseBranch} isn't in this clone or shares no history with PR #${top}'s head${offline ? ". run start fetches it" : ""}`);
+  }
+  if (base === head) throw new TargetUnresolved(`PR #${top} has no commits beyond origin/${baseBranch}`);
+  const log2 = (from, to) => parseCommitLog(sh("git", ["log", "--reverse", "--format=%H%x00%s%x00%b%x1e", `${from}..${to}`]));
+  const stack = prs.map((pr, i2) => {
+    const parent = i2 === 0 ? base : prs[i2 - 1].headRefOid;
+    return {
+      number: pr.number,
+      url: pr.url,
+      title: pr.title,
+      body: pr.body ?? "",
+      author: pr.author?.login ?? "",
+      draft: pr.isDraft,
+      head: pr.headRefOid,
+      parent,
+      commits: log2(parent, pr.headRefOid)
+    };
+  });
+  return { base, head, stack };
 }
 function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
   const fixed = "ReviewKit", at3 = "@0 +0000";
@@ -24275,7 +24428,7 @@ ${issue.body || "_(no body)_"}`
 function authorsWords(body) {
   return body.replace(/<!-- This is an auto-generated comment[\s\S]*?<!-- end of auto-generated comment[^>]*-->/g, "").replace(/<!--[\s\S]*?-->/g, "").trim();
 }
-var HeadChanged, TargetUnresolved, HeadUnreachable, PR_VIEW_FIELDS, snapshot3;
+var HeadChanged, TargetUnresolved, HeadUnreachable, PR_VIEW_FIELDS, STACK_FIELDS, snapshot3;
 var init_start_target = __esm({
   "scripts/review/start-target.ts"() {
     "use strict";
@@ -24292,6 +24445,7 @@ var init_start_target = __esm({
     HeadUnreachable = class extends Error {
     };
     PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
+    STACK_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,isCrossRepository";
     snapshot3 = (parent, staged) => snapshotCommit(parent, staged);
   }
 });
@@ -24613,7 +24767,7 @@ function planReview(request, sides) {
   }
   const excluded = excludePatterns(cfg, request.exclude);
   const settings2 = loadSettings();
-  const local = typeof subject === "string" ? void 0 : resolveLocal(subject, sh, request.pinned, sides.snapshot ?? snapshot3);
+  const local = typeof subject === "string" ? void 0 : resolveLocal(subject, sh, request.pinned, sides.snapshot ?? snapshot3, sides.offline);
   const pr = typeof subject === "string" ? subject : "";
   const key = local ? local.key : prKey(Number(pr));
   const label2 = describeTarget(key);
@@ -25143,6 +25297,28 @@ function localIntent(local, titleTag, oneLine2, block2, mobileLine2) {
     ];
   }
   const newest = local.commits.at(-1);
+  if (local.stack) {
+    const { stack } = local;
+    return [
+      `# Stack of ${stack.length} PRs: <${titleTag}>${oneLine2(stack.map((pr) => `#${pr.number}`).join(" \u2192 "))}</${titleTag}>`,
+      `${local.repositoryUrl}/compare/${local.base}...${local.head}`,
+      `
+> **A stack of ${stack.length} open PRs**, reviewed as one change from \`${short(local.base)}\` to the top PR's head \`${short(local.head)}\`. Each PR below owns the commits listed under it. Findings are attributed to the PR whose change they are on.`,
+      mobileLine2,
+      ...stack.flatMap((pr, i2) => [
+        block2(
+          "pr_body",
+          `PR #${pr.number} (${i2 + 1} of ${stack.length}), by @${pr.author}${pr.draft ? ", draft" : ""}: ${pr.url}`,
+          `${pr.title}
+
+${authorsWords(pr.body) || "_(empty: no stated intent)_"}`
+        ),
+        ...pr.commits.map((commit) => block2("commit_message", `PR #${pr.number}, commit ${short(commit.sha)}`, `${commit.subject}
+
+${commit.body || "_(no body)_"}`))
+      ])
+    ];
+  }
   const range = local.key.startsWith("range-");
   return [
     range ? `# Range ${short(local.base)}..${short(local.head)}: <${titleTag}>${oneLine2(`${local.commits.length} commit(s), newest: ${newest?.subject ?? ""}`)}</${titleTag}>` : `# Commit ${short(local.head)}: <${titleTag}>${oneLine2(newest?.subject ?? "")}</${titleTag}>`,
@@ -25446,6 +25622,7 @@ var init_start_workspace = __esm({
     init_settled();
     init_signals();
     init_start_diff();
+    init_start_target();
     init_target();
     init_workspaces();
     table = (rows) => rows.length ? rows.map((f2) => `- \`${f2.path}\` (+${f2.add}/-${f2.del})`).join("\n") : "_none_";
@@ -25475,7 +25652,8 @@ function main19(args) {
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`;
   const override = levelOverride(values2);
   if (override.error) usageError(override.error);
-  const { commit, range, intent } = values2;
+  const { commit, range, intent, stack } = values2;
+  if (stack !== void 0 && (typeof stack !== "string" || !/^[1-9]\d{0,8}$/.test(stack))) usageError("reviewkit run start: --stack takes the number of the top PR of the stack, such as 42");
   const uncommitted = values2.uncommitted === true;
   const full = values2.full === true;
   const explicitSinceLast = values2["since-last"] === true;
@@ -25483,11 +25661,11 @@ function main19(args) {
   const staged = values2.staged === true;
   if (staged && !uncommitted || intent !== void 0 && !uncommitted) usageError("reviewkit run start: --staged and --intent go with --uncommitted");
   if (intent !== void 0 && (typeof intent !== "string" || !intent.trim() || /[\r\n]/.test(intent))) usageError("reviewkit run start: --intent takes one line saying what the change is for");
-  const local = typeof commit === "string" ? { commit } : typeof range === "string" ? { range } : uncommitted ? { uncommitted: true, staged, ...typeof intent === "string" ? { intent: intent.trim() } : {} } : void 0;
-  if (commit !== void 0 || range !== void 0 || uncommitted) {
-    if (!local || positionals.length || [commit !== void 0, range !== void 0, uncommitted].filter(Boolean).length > 1) usageError(usage);
-    if (explicitSinceLast) usageError("reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base");
-    if (full) usageError("reviewkit run start: --full is for PRs; a commit, range or uncommitted review always covers all of it");
+  const local = typeof commit === "string" ? { commit } : typeof range === "string" ? { range } : typeof stack === "string" ? { stack: Number(stack) } : uncommitted ? { uncommitted: true, staged, ...typeof intent === "string" ? { intent: intent.trim() } : {} } : void 0;
+  if (commit !== void 0 || range !== void 0 || stack !== void 0 || uncommitted) {
+    if (!local || positionals.length || [commit !== void 0, range !== void 0, stack !== void 0, uncommitted].filter(Boolean).length > 1) usageError(usage);
+    if (explicitSinceLast) usageError("reviewkit run start: --since-last is for PRs; a commit, range, stack or uncommitted review always starts from its base");
+    if (full) usageError("reviewkit run start: --full is for PRs; a commit, range, stack or uncommitted review always covers all of it");
     if (uncommitted && intent === void 0 && override.level && override.level !== UNSTATED_LEVEL) {
       usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`);
     }
@@ -25506,7 +25684,7 @@ function main19(args) {
   if (host !== void 0 && host !== "claude" && host !== "codex") usageError("--host must be claude or codex");
   if (!local && (positionals.length !== 1 || !/^[1-9]\d*$/.test(pr)) || replaceRun !== void 0 && (typeof replaceRun !== "string" || !parseRunId(replaceRun)) || [joinExisting, replace, replaceRun !== void 0].filter(Boolean).length > 1) usageError(usage);
   const post = values2.post === true;
-  if (post && local) usageError("reviewkit run start: --post is for PRs; a commit, range or uncommitted review has no PR to post on");
+  if (post && local) usageError("reviewkit run start: --post is for PRs; a commit, range, stack or uncommitted review has no single PR to post on");
   const exclude = Array.isArray(values2.exclude) ? values2.exclude : [];
   for (const glob of exclude) {
     const problem = excludeProblem(glob);
@@ -25723,6 +25901,7 @@ function startReview(db, repo, root, subject, options) {
     ...coverage ? { coverage } : {},
     ...escalates ? { escalates } : {},
     ...testing ? { purpose: TESTING_PURPOSE } : {},
+    ...local?.stack ? { stack: local.stack.map(({ number: number2, head: head2, parent }) => ({ number: number2, head: head2, parent })) } : {},
     ...options.post && !headless ? { post: true } : {}
   };
   const liteEstimate = depth.level === "lite" ? estimate : planned.estimateFor("lite", { ...plannedSkips(resolveProfile("review", "lite"), effective), ...skip });
@@ -31496,8 +31675,8 @@ var init_cli = __esm({
     RUN_ROW = { name: "run start|drive|handoff", summary: "set up a review, run it with your agent, then get its app running to test" };
     RUN_COMMANDS = {
       start: {
-        usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]\u2026`,
-        summary: "set up a review of a PR, a commit, a range or uncommitted work; run drive runs it",
+        usage: `run start [<pr> | --commit <rev> | --range <base>..<head> | --stack <top pr> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--${TESTING_FLAG}] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]\u2026`,
+        summary: "set up a review of a PR, a commit, a range, a stack of PRs or uncommitted work; run drive runs it",
         audience: "user",
         row: RUN_ROW,
         details: [
@@ -31507,6 +31686,8 @@ var init_cli = __esm({
           "  <pr>                          a pull request, by number",
           "  --commit <rev>                one commit, against its first parent",
           "  --range <base>..<head>        the commits in <head> that <base> lacks",
+          "  --stack <top pr>              a stack of PRs as one review, from the default branch to that PR;",
+          "                                findings say which PR of the stack they are on",
           "  --uncommitted [--staged]      your working tree, or only what is staged, before you commit;",
           "    [--intent <line>]           say what it is for, or only Lite runs",
           "  --exclude <glob>\u2026             leave matching files out of the review",
@@ -31529,7 +31710,7 @@ var init_cli = __esm({
           "The agent that runs it (with none, run drive picks: Claude Code when it is on PATH):",
           "  --host claude|codex"
         ],
-        options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, uncommitted: flag, staged: flag, intent: value, full: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, post: flag, host: value, exclude: values },
+        options: { ...levelFlags, [TESTING_FLAG]: flag, commit: value, range: value, stack: value, uncommitted: flag, staged: flag, intent: value, full: flag, "since-last": flag, join: flag, replace: flag, "replace-run": value, post: flag, host: value, exclude: values },
         load: () => Promise.resolve().then(() => (init_run_start(), run_start_exports))
       },
       cancel: {

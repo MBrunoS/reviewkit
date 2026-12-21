@@ -13,4 +13,4 @@ export const runLevelText = (run: Pick<RunSummary, 'level' | 'label'>): string =
  * characters, `range-e56fc9131a99-4d1e39b9080a-1` → `e56fc91..4d1e39b-1`, the
  * way the report's header names it. Anything else as it is.
  */
-export const shortRun = (text: string): string => text.replace(/^range-([0-9a-f]{7})[0-9a-f]*-([0-9a-f]{7})[0-9a-f]*/, '$1..$2')
+export const shortRun = (text: string): string => text.replace(/^(?:range|stack)-([0-9a-f]{7})[0-9a-f]*-([0-9a-f]{7})[0-9a-f]*/, '$1..$2')

@@ -242,6 +242,27 @@ describe('the new TUI: New review', () => {
     app.unmount()
   })
 
+  it('lists a stack of PRs as one review, and starts it from its top PR', async () => {
+    const calls: string[][] = []
+    const lower = { ...PR_21, number: 20, title: 'Add the export model', additions: 10, deletions: 2 }
+    const targets: Targets = { ...TARGETS, prs: [PR_21, lower], stacks: [{ top: 21, prs: [lower, PR_21] }] }
+    const { app, frame, press } = open(BIG, { starter: { runsApp: () => false, preview: async (input) => (input.target ? PREVIEW('the stack ending at PR #21') : FOUND), targets: async () => targets, hosts: () => ['claude'], start: async (argv) => { calls.push(argv); return { run: 'stack-aaaaaaaaaaaa-bbbbbbbbbbbb-1', lines: [] } } } })
+    await settle()
+    await press('n')
+    await settle()
+    expect(frame()).toContain('Stack  #20 → #21')
+    expect(frame()).toContain('2 PRs as one review')
+    await press(...'Stack'.split(''))
+    await press(KEY.enter)
+    await settle()
+    expect(frame()).toContain('the stack ending at PR #21')
+    await press(KEY.enter)
+    await settle()
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toEqual(expect.arrayContaining(['run', 'start', '--stack', '21']))
+    app.unmount()
+  })
+
   it('asks what uncommitted work is for, and starts with that intent', async () => {
     const calls: string[][] = []
     const targets: Targets = { ...TARGETS, uncommitted: 2 }
@@ -700,7 +721,7 @@ describe('the new TUI: New review, full scope (f)', () => {
     await settle()
     expect(frame()).not.toContain('f scope')
     await press('f')
-    expect(frame()).toContain('Full review: commits, ranges and uncommitted work are always reviewed whole.')
+    expect(frame()).toContain('Full review: commits, ranges, stacks and uncommitted work are always reviewed whole.')
     app.unmount()
   })
 })

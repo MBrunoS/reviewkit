@@ -17949,12 +17949,12 @@ var init_review_schema = __esm({
         reviewId: {
           type: "string",
           minLength: 1,
-          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
+          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|stack-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
         },
         supersedes: {
           type: "string",
           minLength: 1,
-          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
+          pattern: "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|stack-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
         },
         phase: {
           enum: [
@@ -18000,11 +18000,12 @@ var init_review_schema = __esm({
           },
           properties: {
             kind: {
-              description: "v0.6. What the review looked at: a pull request, one commit, a commit range, or uncommitted work. Earlier versions review pull requests only.",
+              description: "v0.6. What the review looked at: a pull request, one commit, a commit range, a stack of pull requests, or uncommitted work. Earlier versions review pull requests only.",
               enum: [
                 "pullRequest",
                 "commit",
                 "range",
+                "stack",
                 "uncommitted"
               ]
             },
@@ -18693,6 +18694,11 @@ var init_review_schema = __esm({
                 type: "integer",
                 minimum: 1
               }
+            },
+            pullRequest: {
+              description: "A stack review only: the pull request of the stack whose change this finding is on.",
+              type: "integer",
+              minimum: 1
             },
             verification: {
               type: "object",
@@ -19730,6 +19736,9 @@ function commitKey(head) {
 function rangeKey(base, head) {
   return `range-${short(base)}-${short(head)}`;
 }
+function stackKey(base, head) {
+  return `stack-${short(base)}-${short(head)}`;
+}
 function uncommittedKey(snapshot3) {
   return `uncommitted-${short(snapshot3)}`;
 }
@@ -19738,6 +19747,7 @@ function describeTarget(key) {
   if (pr !== void 0) return `PR #${pr}`;
   const [kind, ...shas] = key.split("-");
   if (kind === "range") return `range ${shas[0]}..${shas[1]}`;
+  if (kind === "stack") return `stack ${shas[0]}..${shas[1]}`;
   if (kind === "uncommitted") return `uncommitted changes (snapshot ${shas[0]})`;
   return `commit ${shas[0]}`;
 }
@@ -19752,7 +19762,7 @@ var init_target = __esm({
   "scripts/review/target.ts"() {
     "use strict";
     SHA12 = "[0-9a-f]{12}";
-    NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
+    NON_PR_KEY = `commit-${SHA12}|range-${SHA12}-${SHA12}|stack-${SHA12}-${SHA12}|uncommitted-${SHA12}`;
     KEY = `pr-[1-9]\\d*|${NON_PR_KEY}`;
     TARGET_KEY = new RegExp(`^(?:${KEY})$`);
     prKey = (pr) => `pr-${pr}`;
@@ -24803,7 +24813,7 @@ var init_finding_text = __esm({
     locationText = (at3) => at3 ? `${at3.path}:${at3.line ?? 1}` : "";
     titleOf = (finding) => finding.title ?? finding.rule;
     riskWord = (risk) => ({ H: "high", M: "medium", L: "low" })[risk] ?? risk;
-    findingKind = (finding) => `${finding.category} \xB7 ${riskWord(finding.risk)} risk`;
+    findingKind = (finding) => `${finding.category} \xB7 ${riskWord(finding.risk)} risk${finding.pullRequest === void 0 ? "" : ` \xB7 PR #${finding.pullRequest}`}`;
     findingLineMarkdown = ({ label, text: text3 }) => `- **${label}:** ${label === "Where" ? codeSpan(text3) : text3}`;
   }
 });
@@ -24859,6 +24869,58 @@ var init_unchecked_note = __esm({
       blocked: "blocked",
       headless: "needs the running app or a person"
     };
+  }
+});
+
+// scripts/review/stack-findings.ts
+function blamedCommits(porcelain) {
+  return porcelain.split("\n").flatMap((line) => /^([0-9a-f]{40}) \d+ \d+/.exec(line)?.[1] ?? []);
+}
+function mostVotes(votes) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const vote of votes) counts.set(vote, (counts.get(vote) ?? 0) + 1);
+  let best;
+  for (const [index, count2] of [...counts].sort((a, b) => a[0] - b[0])) if (best === void 0 || count2 > counts.get(best)) best = index;
+  return best;
+}
+function stackPrOf(stack, finding, sh) {
+  if (!stack.length) return void 0;
+  const base = stack[0].parent;
+  const owner = /* @__PURE__ */ new Map();
+  const ownerOf = (commit) => {
+    let found = owner.get(commit);
+    if (found === void 0) {
+      const index = sh.isAncestor(commit, base) ? -1 : stack.findIndex((pr) => sh.isAncestor(commit, pr.head));
+      found = index < 0 ? null : index;
+      owner.set(commit, found);
+    }
+    return found;
+  };
+  const top = stack[stack.length - 1];
+  try {
+    const votes = sh.blame(top.head, finding.path, finding.startLine, finding.endLine).flatMap((commit) => ownerOf(commit) ?? []);
+    const index = mostVotes(votes);
+    if (index !== void 0) return stack[index].number;
+  } catch {
+  }
+  try {
+    for (let i = stack.length - 1; i >= 0; i--) {
+      if (sh.changedFiles(stack[i].parent, stack[i].head).includes(finding.path)) return stack[i].number;
+    }
+  } catch {
+  }
+  return void 0;
+}
+var stackGit;
+var init_stack_findings = __esm({
+  "scripts/review/stack-findings.ts"() {
+    "use strict";
+    init_proc();
+    stackGit = (cwd2) => ({
+      blame: (head, path, startLine, endLine) => blamedCommits(git(["blame", "--line-porcelain", "-L", `${startLine},${endLine}`, head, "--", path], { cwd: cwd2, trim: false, stderr: "ignore" })),
+      isAncestor: (commit, of) => gitOk(["merge-base", "--is-ancestor", commit, of], { cwd: cwd2 }),
+      changedFiles: (parent, head) => git(["diff", "--name-only", "--no-renames", "-z", parent, head], { cwd: cwd2, trim: false }).split("\0").filter(Boolean)
+    });
   }
 });
 
@@ -25003,7 +25065,7 @@ function render2({ review, title: title2, prose, stageNotes, scopeUnknown, exclu
     for (const f of rankedFindings(review, category)) {
       const code = "path" in f;
       const details = prose.details?.[f.findingId] ?? (!code ? SCOPE_TEXT : void 0);
-      const label = plain3(details?.title ?? f.rule);
+      const label = `${plain3(details?.title ?? f.rule)}${code && f.pullRequest !== void 0 ? ` (PR #${f.pullRequest})` : ""}`;
       const overrides = code && prose.details?.[f.findingId]?.overrides;
       const evidence = code ? `${location(review, f, local)} \xB7 ${plain3(f.evidence.text)}${overrides ? ` \xB7 ${overridesNote(overrides)}` : ""}` : plain3(f.evidence.text).replaceAll(".", "\\.").replace(/\bP(?=\d{1,2}\b)/g, "&#80;");
       if (code && f.verification?.outcome === "disputed") {
@@ -25183,13 +25245,17 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title2, prose, fina
   const saved = reviewRecordOf(db, run3.key);
   const local = citations.refuseLinks || saved && "prose" in saved && saved.localHead === run3.head ? { localHead: run3.head } : {};
   const drift = scopeFinding(run3.scope, repository, run3.pr, origin);
+  const stack = run3.config?.stack;
+  const stackSh = stack?.length ? stackGit(run3.root) : void 0;
   const exportedFindings = findings.map(({ evidence, ...f }) => {
     const details = prose.details?.[f.findingId];
     const kind = details?.evidenceKind ?? (f.category === "Blocker" ? "proof" : "claim");
     const verification = decisions?.get(f.findingId);
+    const pullRequest = stack && stackSh ? stackPrOf(stack, f, stackSh) : void 0;
     return {
       ...f,
       ...verification ? { verification } : {},
+      ...pullRequest !== void 0 ? { pullRequest } : {},
       ...knownSourceModels(details?.sourceModels) ? { sourceModels: details.sourceModels } : {},
       ...details?.sourceStages !== void 0 ? { sourceStages: details.sourceStages } : {},
       // Kept in review.json so check-report can follow it after cleanup deletes report-prose.json.
@@ -25360,6 +25426,7 @@ var init_report = __esm({
     init_markdown();
     init_fast_approval();
     init_db();
+    init_stack_findings();
     init_run_records();
     init_settled();
     init_verification();
@@ -26082,6 +26149,8 @@ function subjectLabel({ kind, pullRequest, base, head }) {
       return `commit ${short(head)}`;
     case "range":
       return `range ${short(base)}..${short(head)}`;
+    case "stack":
+      return `stack ${short(base)}..${short(head)}`;
     case "uncommitted":
       return `uncommitted changes on ${short(base)}`;
   }
@@ -26291,7 +26360,7 @@ var init_check_review = __esm({
     init_report();
     init_manual_checklist();
     init_profiles();
-    SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", uncommitted: "uncommitted" };
+    SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", stack: "stack", uncommitted: "uncommitted" };
     currentSpec = (version) => ["0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"].includes(version);
     completeSpec = (version) => version === "0.7" || version === "0.8" || version === "0.9";
   }
@@ -37524,6 +37593,11 @@ function labelOf2(run3) {
   const { label, codeFindings } = profileOf(run3);
   return { ...label ? { label } : {}, codeFindings };
 }
+function stackSubject(run3) {
+  const prs = run3.target.startsWith("stack-") ? run3.config?.stack?.map(({ number: number2 }) => `#${number2}`) : void 0;
+  if (!prs?.length) return void 0;
+  return `Stack ${prs.length > 3 ? `${prs[0]} \u2026 ${prs.at(-1)} (${prs.length} PRs)` : prs.join(" \u2192 ")}`;
+}
 function summaryOf(run3, db) {
   const state = run3.state === "active" && leaseExpired(run3) ? "interrupted" : run3.state;
   const deliveredAt2 = db && state === "active" && closeoutLeft(db, run3) ? deliveryOf(db, run3) : void 0;
@@ -37535,7 +37609,7 @@ function summaryOf(run3, db) {
     state,
     pr: run3.pr,
     target: run3.target,
-    subject: run3.pr > 0 ? `PR #${run3.pr}` : run3.target,
+    subject: run3.pr > 0 ? `PR #${run3.pr}` : stackSubject(run3) ?? run3.target,
     level: run3.level,
     ...labelOf2(run3),
     createdAt: run3.createdAt,
@@ -38836,8 +38910,24 @@ function parsePrs(out, branch, now2 = Date.now()) {
     additions: pr.additions ?? 0,
     deletions: pr.deletions ?? 0,
     draft: Boolean(pr.isDraft),
-    here: pr.headRefName === branch
+    here: pr.headRefName === branch,
+    ...pr.headRefName ? { branch: pr.headRefName } : {},
+    ...pr.baseRefName ? { base: pr.baseRefName } : {},
+    ...pr.isCrossRepository ? { fork: true } : {}
   })).sort((a, b) => Number(b.here) - Number(a.here));
+}
+function stacksOf(prs) {
+  const byBranch = /* @__PURE__ */ new Map();
+  for (const pr of prs) if (pr.branch && !pr.fork && !byBranch.has(pr.branch)) byBranch.set(pr.branch, pr);
+  const built = new Set(prs.flatMap((pr) => pr.base && byBranch.has(pr.base) ? [byBranch.get(pr.base).number] : []));
+  const stacks = [];
+  for (const top of prs) {
+    if (built.has(top.number)) continue;
+    const chain = [top];
+    for (let below = top.base ? byBranch.get(top.base) : void 0; below && !chain.includes(below); below = below.base ? byBranch.get(below.base) : void 0) chain.unshift(below);
+    if (chain.length > 1) stacks.push({ top: top.number, prs: chain });
+  }
+  return stacks.sort((a, b) => b.prs.length - a.prs.length);
 }
 function parseStatus(out) {
   const lines = out.split("\n").filter(Boolean);
@@ -38852,7 +38942,7 @@ async function readTargets(root, signal, sh = run2) {
     git2("log", format, "-n", "50", `${base}..HEAD`, "--").catch(() => ""),
     git2("log", format, "-n", "8", base, "--").catch(() => ""),
     git2("status", "--porcelain", "--untracked-files=all").catch(() => ""),
-    sh("gh", ["pr", "list", "--state", "open", "--limit", "30", "--json", "number,title,author,updatedAt,additions,deletions,isDraft,headRefName"], signal).then((out) => ({ list: parsePrs(out, branch) }), (error) => ({ list: [], problem: error.code === "ENOENT" ? "gh is not installed: name a PR by its number" : "gh could not list the PRs here: name one by its number" }))
+    sh("gh", ["pr", "list", "--state", "open", "--limit", "30", "--json", "number,title,author,updatedAt,additions,deletions,isDraft,headRefName,baseRefName,isCrossRepository"], signal).then((out) => ({ list: parsePrs(out, branch) }), (error) => ({ list: [], problem: error.code === "ENOENT" ? "gh is not installed: name a PR by its number" : "gh could not list the PRs here: name one by its number" }))
   ]);
   const aheadCommits = parseLog(ahead, true);
   const seen = new Set(aheadCommits.map((c) => c.sha));
@@ -38860,6 +38950,7 @@ async function readTargets(root, signal, sh = run2) {
     branch,
     base,
     prs: prs.list,
+    stacks: stacksOf(prs.list),
     ...prs.problem ? { prProblem: prs.problem } : {},
     commits: [...aheadCommits, ...parseLog(older, false).filter((c) => !seen.has(c.sha))],
     ...parseStatus(status)
@@ -39312,15 +39403,18 @@ init_proc();
 init_repo();
 init_settled();
 init_target();
+import { randomUUID as randomUUID2 } from "node:crypto";
 import { copyFileSync, existsSync as existsSync21, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync3, utimesSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
 import { join as join26 } from "node:path";
+var HeadChanged = class extends Error {
+};
 var TargetUnresolved = class extends Error {
 };
 var PR_VIEW_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,closingIssuesReferences";
 function inferTarget(args) {
   const { positionals, values } = args;
-  if (positionals.length || values.commit !== void 0 || values.range !== void 0 || values.uncommitted === true) return args;
+  if (positionals.length || values.commit !== void 0 || values.range !== void 0 || values.stack !== void 0 || values.uncommitted === true) return args;
   const git2 = (...cmd) => git(cmd);
   const picked = (note, target) => {
     console.log(`No target given: ${note}`);
@@ -39396,7 +39490,7 @@ function repositoryUrlOf(remote) {
   if (host === "file" || !owner || !name) throw new TargetUnresolved(`origin ${remote} is not a GitHub repository; report links need one`);
   return `https://${host}/${owner}/${name}`;
 }
-function resolveLocal(request, sh, pinned, take = snapshot2) {
+function resolveLocal(request, sh, pinned, take = snapshot2, offline = false) {
   const rev = (name) => {
     if (!name || name.startsWith("-")) throw new TargetUnresolved(`${JSON.stringify(name)} is not a commit`);
     try {
@@ -39409,6 +39503,7 @@ function resolveLocal(request, sh, pinned, take = snapshot2) {
   let head;
   let key;
   let uncommitted;
+  let stack;
   if ("uncommitted" in request) {
     base = rev(pinned?.base ?? "HEAD");
     head = pinned ? rev(pinned.head) : take(base, request.staged);
@@ -39420,6 +39515,12 @@ function resolveLocal(request, sh, pinned, take = snapshot2) {
     if (!parent) throw new TargetUnresolved(`${request.commit} is a root commit, with no parent to compare it with`);
     base = parent;
     key = commitKey(head);
+  } else if ("stack" in request) {
+    const stacked = resolveStack(request.stack, sh, offline);
+    base = stacked.base;
+    head = stacked.head;
+    key = stackKey(base, head);
+    stack = stacked.stack;
   } else {
     const ends = parseRange(request.range);
     if (!ends) throw new TargetUnresolved(`--range takes <base>..<head>, not ${JSON.stringify(request.range)}`);
@@ -39440,7 +39541,85 @@ function resolveLocal(request, sh, pinned, take = snapshot2) {
   } catch {
     throw new TargetUnresolved("this repository has no origin remote; report links need its GitHub repository");
   }
-  return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {} };
+  return { key, base, head, commits, repositoryUrl: repositoryUrlOf(remote), ...uncommitted ? { uncommitted } : {}, ...stack ? { stack } : {} };
+}
+var STACK_FIELDS = "number,url,title,body,baseRefName,headRefName,headRefOid,isDraft,author,isCrossRepository";
+function stackOf(top, open) {
+  const found = open.find((pr) => pr.number === top);
+  if (!found) throw new TargetUnresolved(`PR #${top} is not an open PR of this repository`);
+  const byBranch = /* @__PURE__ */ new Map();
+  for (const pr of open) if (!pr.isCrossRepository && !byBranch.has(pr.headRefName)) byBranch.set(pr.headRefName, pr);
+  const chain = [found];
+  const seen = /* @__PURE__ */ new Set([found.number]);
+  for (; ; ) {
+    const below = byBranch.get(chain[0].baseRefName);
+    if (!below || seen.has(below.number)) return chain;
+    chain.unshift(below);
+    seen.add(below.number);
+  }
+}
+function resolveStack(top, sh, offline) {
+  let open;
+  try {
+    open = JSON.parse(sh("gh", ["pr", "list", "--state", "open", "--limit", "200", "--json", STACK_FIELDS]));
+  } catch (error) {
+    throw new TargetUnresolved(`couldn't list the open PRs to find the stack: ${(error.stderr || error.message).trim().split("\n")[0]}`);
+  }
+  const prs = stackOf(top, open);
+  if (prs.length < 2) throw new TargetUnresolved(`PR #${top} is not stacked on another open PR: review it as a PR`);
+  for (const pr of prs) {
+    try {
+      sh("git", ["cat-file", "-e", `${pr.headRefOid}^{commit}`]);
+    } catch {
+      if (offline) throw new TargetUnresolved(`PR #${pr.number}'s head ${pr.headRefOid.slice(0, 12)} isn't in this clone yet. run start fetches it (git fetch origin pull/${pr.number}/head)`);
+      const ref = `refs/review/incoming/${randomUUID2()}`;
+      try {
+        sh("git", ["fetch", "--quiet", "--no-tags", "origin", `+pull/${pr.number}/head:${ref}`]);
+      } finally {
+        try {
+          sh("git", ["update-ref", "-d", ref]);
+        } catch {
+        }
+      }
+      try {
+        sh("git", ["cat-file", "-e", `${pr.headRefOid}^{commit}`]);
+      } catch {
+        throw new HeadChanged(`PR #${pr.number}: GitHub says its head is ${pr.headRefOid}, but the fetch did not bring it. Run again after the push lands`);
+      }
+    }
+  }
+  const head = prs.at(-1).headRefOid;
+  const baseBranch = prs[0].baseRefName;
+  if (!offline) {
+    try {
+      sh("git", ["fetch", "--quiet", "origin", baseBranch]);
+    } catch {
+      console.warn(`warning: couldn't fetch origin/${baseBranch}; using this clone's copy of it`);
+    }
+  }
+  let base;
+  try {
+    base = sh("git", ["merge-base", `origin/${baseBranch}`, head]);
+  } catch {
+    throw new TargetUnresolved(`origin/${baseBranch} isn't in this clone or shares no history with PR #${top}'s head${offline ? ". run start fetches it" : ""}`);
+  }
+  if (base === head) throw new TargetUnresolved(`PR #${top} has no commits beyond origin/${baseBranch}`);
+  const log = (from, to) => parseCommitLog(sh("git", ["log", "--reverse", "--format=%H%x00%s%x00%b%x1e", `${from}..${to}`]));
+  const stack = prs.map((pr, i) => {
+    const parent = i === 0 ? base : prs[i - 1].headRefOid;
+    return {
+      number: pr.number,
+      url: pr.url,
+      title: pr.title,
+      body: pr.body ?? "",
+      author: pr.author?.login ?? "",
+      draft: pr.isDraft,
+      head: pr.headRefOid,
+      parent,
+      commits: log(parent, pr.headRefOid)
+    };
+  });
+  return { base, head, stack };
 }
 function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
   const fixed = "ReviewKit", at3 = "@0 +0000";
@@ -39500,7 +39679,7 @@ function planReview(request, sides) {
   }
   const excluded = excludePatterns(cfg, request.exclude);
   const settings = loadSettings();
-  const local = typeof subject === "string" ? void 0 : resolveLocal(subject, sh, request.pinned, sides.snapshot ?? snapshot2);
+  const local = typeof subject === "string" ? void 0 : resolveLocal(subject, sh, request.pinned, sides.snapshot ?? snapshot2, sides.offline);
   const pr = typeof subject === "string" ? subject : "";
   const key = local ? local.key : prKey(Number(pr));
   const label = describeTarget(key);
@@ -39769,7 +39948,7 @@ function purposeOptions(runsApp, target) {
   });
 }
 var purposeFor = (purpose, runsApp, target) => purposeProblem(purpose, runsApp, target) ? DEFAULT_PURPOSE : purpose;
-var fullProblem = (target) => target.kind === "pr" ? void 0 : "commits, ranges and uncommitted work are always reviewed whole";
+var fullProblem = (target) => target.kind === "pr" ? void 0 : "commits, ranges, stacks and uncommitted work are always reviewed whole";
 function fixedLevel(target, purpose) {
   if (isUnstated(target)) return { level: UNSTATED_LEVEL, why: "uncommitted work without an intent" };
   const level = purposeDefinition(purpose).defaultLevel;
@@ -39790,6 +39969,10 @@ function startArgv(choice) {
     case "pr":
       check2(prProblem(String(target.pr)));
       argv.push(String(target.pr));
+      break;
+    case "stack":
+      check2(prProblem(String(target.pr)));
+      argv.push("--stack", String(target.pr));
       break;
     case "commit":
       check2(revProblem(target.rev));
@@ -39855,6 +40038,8 @@ function targetText(target) {
   switch (target.kind) {
     case "pr":
       return `PR #${target.pr}`;
+    case "stack":
+      return `the stack ending at PR #${target.pr}`;
     case "commit":
       return `commit ${target.rev}`;
     case "range":
@@ -39910,8 +40095,8 @@ function previewStart(input) {
   const root = repoRoot();
   const sh = runner(root);
   const qa = input.purpose === TESTING_PURPOSE;
-  const subject = target.kind === "commit" ? { commit: target.rev } : target.kind === "range" ? { range: target.range } : target.kind === "uncommitted" ? { uncommitted: true, staged: target.staged } : String(target.pr);
-  const fallbackLabel = target.kind === "pr" ? `PR #${target.pr}` : target.kind === "commit" ? `commit ${target.rev}` : target.kind === "range" ? `range ${target.range}` : `${target.staged ? "staged" : "uncommitted"} changes`;
+  const subject = target.kind === "commit" ? { commit: target.rev } : target.kind === "range" ? { range: target.range } : target.kind === "stack" ? { stack: target.pr } : target.kind === "uncommitted" ? { uncommitted: true, staged: target.staged } : String(target.pr);
+  const fallbackLabel = target.kind === "pr" ? `PR #${target.pr}` : target.kind === "stack" ? `the stack ending at PR #${target.pr}` : target.kind === "commit" ? `commit ${target.rev}` : target.kind === "range" ? `range ${target.range}` : `${target.staged ? "staged" : "uncommitted"} changes`;
   const stop = (problem, label = fallbackLabel) => ({ target, label, notes, problem, estimates: [] });
   const cfg = loadConfig(root);
   for (const glob of [...cfg.exclude, ...input.exclude]) {
@@ -39951,7 +40136,7 @@ function previewStart(input) {
         sinceLast: !input.full && !qa,
         exclude: input.exclude,
         stopWhenUnchanged: false
-      }, { root, sh, snapshot: previewSnapshot, db: opened, pullRequest: fromClone, log: note, warn: note });
+      }, { root, sh, snapshot: previewSnapshot, db: opened, pullRequest: fromClone, offline: true, log: note, warn: note });
     } catch (error) {
       if (error instanceof Unavailable) return stop(error.message, error.label);
       if (error instanceof TargetUnresolved) return stop(error.message);
@@ -40994,7 +41179,7 @@ function Picker({ findings, width, height, onPick, onClose }) {
 
 // scripts/tui/history.ts
 var runLevelText = (run3) => [run3.level, run3.label].filter(Boolean).join(" ");
-var shortRun = (text3) => text3.replace(/^range-([0-9a-f]{7})[0-9a-f]*-([0-9a-f]{7})[0-9a-f]*/, "$1..$2");
+var shortRun = (text3) => text3.replace(/^(?:range|stack)-([0-9a-f]{7})[0-9a-f]*-([0-9a-f]{7})[0-9a-f]*/, "$1..$2");
 
 // scripts/tui/next/run.tsx
 var import_jsx_runtime12 = __toESM(require_jsx_runtime(), 1);
@@ -42362,6 +42547,15 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     const out = [];
     if (typed) out.push({ id: "typed", label: `${targetText(typed)}`, note: "what you typed", target: typed });
     if (found && !typed) out.push({ id: "found", label: `${found.label} (this branch)`, note: "what reviewkit run start picks", target: found.target });
+    for (const stack of t?.stacks ?? []) {
+      const lines = stack.prs.reduce((sum2, pr) => ({ add: sum2.add + pr.additions, del: sum2.del + pr.deletions }), { add: 0, del: 0 });
+      out.push({
+        id: `stack:${stack.top}`,
+        label: `Stack  ${stack.prs.map((pr) => `#${pr.number}`).join(" \u2192 ")}`,
+        note: `${stack.prs.length} PRs as one review \xB7 ${stack.prs.some((pr) => pr.here) ? "this branch \xB7 " : ""}${safeText(stack.prs.at(-1).author)} \xB7 +${lines.add} \u2212${lines.del}`,
+        target: { kind: "stack", pr: stack.top }
+      });
+    }
     for (const pr of t?.prs ?? []) {
       const choice2 = { kind: "pr", pr: pr.number };
       if (found && sameTarget(found.target, choice2)) continue;
