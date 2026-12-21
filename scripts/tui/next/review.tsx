@@ -11,7 +11,8 @@ import { findingFate, findingLines, guideEntries, handoff, lineOf, mergedTitle, 
 import { findingKind, locationOf, locationText } from '../../review/finding-text'
 import type { OpenedTarget } from '../source'
 import { Badge } from '../components/Pane'
-import { edited } from '../components/input'
+import { editLine, lineOf as typedOf, type Line as TypedLine } from '../components/input'
+import { Caret } from '../components/Caret'
 import { C, MUTED, PLAIN, riskTone, TONE, TONE_GLYPH } from '../theme'
 import { Button, COLUMN, columnOf } from './frame'
 import { DISMISS_KINDS, fateMark, keyOf, stepBy, stepsOf, type StepName, type StepState } from './model'
@@ -129,9 +130,9 @@ export const DRAWER_MIN = DRAWER + 2 + COLUMN + 2
 /** A prompt: it names the finding or check it was opened on, so a refresh that reorders the list can't change what it acts on. */
 type Mode =
   | { name: 'kind'; on: string }
-  | { name: 'reason'; on: string; kind: (typeof DISMISS_KINDS)[number]; text: string }
+  | { name: 'reason'; on: string; kind: (typeof DISMISS_KINDS)[number]; line: TypedLine }
   | { name: 'undo'; on: string }
-  | { name: 'result'; on: string; status: 'pass' | 'fail' | 'skip'; text: string }
+  | { name: 'result'; on: string; status: 'pass' | 'fail' | 'skip'; line: TypedLine }
   | { name: 'end' }
 
 /** The steps that show one item at a time, and where you are in each. */
@@ -273,28 +274,28 @@ export function Review({ target, findings, step, positions, visited, status, wid
       if (mode.name === 'result') {
         if (!onCheck) { setMode(undefined); return onNote('That check changed under you, so nothing was recorded.') }
         if (key.return) {
-          const note = mode.text.trim()
+          const note = mode.line.text.trim()
           if (mode.status === 'fail' && !note) return onNote('Say what you saw: a fail needs it.')
           setMode(undefined)
           return actions.check(onCheck, mode.status, note || undefined)
         }
-        const next = edited(mode.text, input, key)
-        return next === undefined ? undefined : setMode({ ...mode, text: next })
+        const next = editLine(mode.line, input, key)
+        return next ? setMode({ ...mode, line: next }) : undefined
       }
       if (!onFinding) { setMode(undefined); return onNote('That finding changed under you, so nothing was recorded.') }
       if (mode.name === 'kind') {
         const kind = DISMISS_KINDS.find((one) => one.key === input)
-        return kind ? setMode({ name: 'reason', on: mode.on, kind, text: '' }) : undefined
+        return kind ? setMode({ name: 'reason', on: mode.on, kind, line: typedOf() }) : undefined
       }
       if (mode.name === 'reason') {
         if (key.return) {
-          const reason = mode.text.trim()
+          const reason = mode.line.text.trim()
           if (mode.kind.required && !reason) return onNote(`Say it first: ${mode.kind.ask.toLowerCase()}.`)
           setMode(undefined)
           return actions.dismiss(onFinding, mode.kind.kind, reason || undefined)
         }
-        const next = edited(mode.text, input, key)
-        return next === undefined ? undefined : setMode({ ...mode, text: next })
+        const next = editLine(mode.line, input, key)
+        return next ? setMode({ ...mode, line: next }) : undefined
       }
       setMode(undefined)
       return input === 'y' ? actions.reopen(onFinding) : onNote('Kept the decision.')
@@ -331,7 +332,7 @@ export function Review({ target, findings, step, positions, visited, status, wid
       if (!result) return
       if (!check) return onNote('There is no check here to record.')
       if (!target.latest?.review) return onNote('No finished run with a report to record on.')
-      return setMode({ name: 'result', on: check.id, status: result.status, text: '' })
+      return setMode({ name: 'result', on: check.id, status: result.status, line: typedOf() })
     }
     if (input === 'b') return actions.drawer()
     if (!finding) return
@@ -365,10 +366,10 @@ export function Review({ target, findings, step, positions, visited, status, wid
       return <Text wrap="truncate-end"><Text bold>Why dismiss it?</Text>{DISMISS_KINDS.map((one) => <Text key={one.key}>{'  '}<Text color={C.accent}>{one.key}</Text><Text color={MUTED}>{` ${one.short}`}</Text></Text>)}<Text color={MUTED}>{'  esc'}</Text></Text>
     }
     if (mode?.name === 'reason') {
-      return <Text wrap="truncate-start"><Text bold>{mode.kind.ask}</Text><Text color={C.accent}>{'  › '}</Text>{mode.text}<Text color={C.accent}>▏</Text></Text>
+      return <Text wrap="truncate-start"><Text bold>{mode.kind.ask}</Text><Text color={C.accent}>{'  › '}</Text><Caret line={mode.line} width={column.width - mode.kind.ask.length - 6} /></Text>
     }
     if (mode?.name === 'result') {
-      return <Text wrap="truncate-start"><Text bold>{RESULTS[mode.status === 'pass' ? 'y' : mode.status === 'fail' ? 'x' : 's'].ask}</Text><Text color={C.accent}>{'  › '}</Text>{mode.text}<Text color={C.accent}>▏</Text></Text>
+      return <Text wrap="truncate-start"><Text bold>{RESULTS[mode.status === 'pass' ? 'y' : mode.status === 'fail' ? 'x' : 's'].ask}</Text><Text color={C.accent}>{'  › '}</Text><Caret line={mode.line} width={column.width - RESULTS[mode.status === 'pass' ? 'y' : mode.status === 'fail' ? 'x' : 's'].ask.length - 6} /></Text>
     }
     if (mode?.name === 'undo') return <Text><Text bold>Undo your decision on this finding?</Text><Text color={MUTED}>{'  y yes · any other key keeps it'}</Text></Text>
     if (mode?.name === 'end') {

@@ -12,7 +12,7 @@ import { openSetup, type DoctorResult, type SetupSource } from '../../../scripts
 import { codeReview, fixtureSource } from './fixtures'
 import { useEnv } from './git-seed'
 
-const KEY = { enter: '\r', escape: '\u001B', ctrlS: '\u0013', tab: '\t' }
+const KEY = { enter: '\r', escape: '\u001B', ctrlS: '\u0013', tab: '\t', left: '\u001B[D' }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 40))
 const size = { columns: 100, rows: 30 }
 
@@ -81,6 +81,24 @@ describe('settings in the walkthrough', () => {
     expect(file.budget.tokens.lite).toBe(150_000)
     expect(file.stages.nearby).toBe(true)
     expect(JSON.parse(readFileSync(join(dir, 'config', 'settings.json'), 'utf8')).stages.revertCheck).toBe(false)
+    app.unmount()
+  })
+
+  it('replaces the value on a first character, but a cursor key keeps it and edits in place', async () => {
+    const { app, press } = open(openSetup(dir))
+    await settle()
+    await press('s', '2', KEY.enter)
+    for (const key of ['1', '5', '0', 'k']) await press(key)
+    await press(KEY.enter)
+    // Open again: the value is selected, so a left arrow keeps it and moves the cursor into it.
+    await press(KEY.enter)
+    await press(KEY.left, KEY.left)
+    const now = await press('9')
+    expect(now).toContain('1500900')
+    // alt-b (a word move) keeps a selected value too; it doesn't wipe it.
+    await press(KEY.enter, KEY.escape)
+    await press(KEY.enter)
+    expect(await press('\u001Bb')).toContain('1500900')
     app.unmount()
   })
 

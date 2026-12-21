@@ -18,15 +18,25 @@ import type { Bill, PreviewInput, StartPreview, Starter } from '../start-preview
 import type { DriveOptions, DriveStarted, PlanLoad, RunSummary } from '../source'
 import { HOST_NAME, planCrowded } from '../plan-load'
 import type { Targets } from '../targets'
-import { edited } from '../components/input'
+import { editLine, lineOf, type Line } from '../components/input'
+import { Caret } from '../components/Caret'
 import { C, MUTED, PLAIN, TONE } from '../theme'
-import { Button, columnOf } from './frame'
+import { Button, columnOf, TabBar } from './frame'
 import { Hit } from './mouse'
 
 /** What the popup tells the screen once a run is set up: its id and what to say about it. */
 export interface Started { run: string; text: string; tone?: 'good' | 'warn' | 'bad' }
 
 interface Option { id: string; label: string; note?: string; target?: TargetChoice; disabled?: string }
+
+/** The lists to choose from, one tab each. */
+const TABS = ['Stacks', 'PRs', 'Commits', 'Uncommitted'] as const
+type Tab = (typeof TABS)[number]
+
+/** The tab a target is listed on. */
+export function tabOf(target: TargetChoice): Tab {
+  return target.kind === 'stack' ? 'Stacks' : target.kind === 'pr' ? 'PRs' : target.kind === 'uncommitted' ? 'Uncommitted' : 'Commits'
+}
 
 /** A typed value as a target: a PR number, a range, or a commit. */
 export function typedTarget(text: string): TargetChoice | undefined {
@@ -56,13 +66,16 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   width: number
   height: number
 }) {
-  const [text, setText] = useState('')
+  const [line, setLine] = useState<Line>(lineOf())
+  const text = line.text
   const [cursor, setCursor] = useState(0)
   const [targets, setTargets] = useState<{ data?: Targets; error?: string; done: boolean }>({ done: !starter.targets })
   const [found, setFound] = useState<StartPreview>()
+  /** The tab you switched to; until you do, the one the suggestion is on. */
+  const [chosenTab, setChosenTab] = useState<Tab>()
   const [phase, setPhase] = useState<'pick' | 'intent' | 'how'>('pick')
   /** Uncommitted work asks what it is for first (no intent: Lite only, no QA): which kind, and the line so far. */
-  const [intentFor, setIntentFor] = useState<{ staged: boolean; text: string }>()
+  const [intentFor, setIntentFor] = useState<{ staged: boolean; line: Line }>()
   const [target, setTarget] = useState<TargetChoice>()
   const [purpose, setPurpose] = useState<Purpose>(DEFAULT_PURPOSE)
   const [level, setLevel] = useState<'auto' | ReviewLevel>('auto')
@@ -112,15 +125,15 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   }, [key])
   const preview = previews[key]
 
-  const options = ((): Option[] => {
+  /** Everything to choose from, by tab. */
+  const lists = ((): Record<Tab, Option[]> => {
     const t = targets.data
-    const typed = typedTarget(text)
-    const out: Option[] = []
-    if (typed) out.push({ id: 'typed', label: `${targetText(typed)}`, note: 'what you typed', target: typed })
-    if (found && !typed) out.push({ id: 'found', label: `${found.label} (this branch)`, note: 'what reviewkit run start picks', target: found.target })
+    const out: Record<Tab, Option[]> = { Stacks: [], PRs: [], Commits: [], Uncommitted: [] }
+    // What `run start` with no target would pick goes first on the tab it belongs to, unless something is typed.
+    if (found) out[tabOf(found.target)].push({ id: 'found', label: `${found.label} (this branch)`, note: 'what reviewkit run start picks', target: found.target })
     for (const stack of t?.stacks ?? []) {
       const lines = stack.prs.reduce((sum, pr) => ({ add: sum.add + pr.additions, del: sum.del + pr.deletions }), { add: 0, del: 0 })
-      out.push({
+      out.Stacks.push({
         id: `stack:${stack.top}`, label: `Stack  ${stack.prs.map((pr) => `#${pr.number}`).join(' → ')}`,
         note: `${stack.prs.length} PRs as one review · ${stack.prs.some((pr) => pr.here) ? 'this branch · ' : ''}${safeText(stack.prs.at(-1)!.author)} · +${lines.add} −${lines.del}`,
         target: { kind: 'stack', pr: stack.top },
@@ -129,16 +142,36 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     for (const pr of t?.prs ?? []) {
       const choice: TargetChoice = { kind: 'pr', pr: pr.number }
       if (found && sameTarget(found.target, choice)) continue
-      out.push({ id: `pr:${pr.number}`, label: `#${pr.number}  ${safeText(pr.title)}`, note: `${pr.here ? 'this branch · ' : ''}${pr.draft ? 'draft · ' : ''}${safeText(pr.author)} · ${pr.age} · +${pr.additions} −${pr.deletions}`, target: choice })
+      out.PRs.push({ id: `pr:${pr.number}`, label: `#${pr.number}  ${safeText(pr.title)}`, note: `${pr.here ? 'this branch · ' : ''}${pr.draft ? 'draft · ' : ''}${safeText(pr.author)} · ${pr.age} · +${pr.additions} −${pr.deletions}`, target: choice })
     }
     const ahead = (t?.commits ?? []).filter((c) => c.ahead).length
-    if (t && ahead > 1) out.push({ id: 'branch', label: `The whole branch: ${t.base}..HEAD`, note: `${ahead} commits`, target: { kind: 'range', range: `${t.base}..HEAD` } })
-    if (t?.uncommitted) {
-      out.push({ id: 'uncommitted', label: 'Uncommitted work', note: `${t.uncommitted} file${t.uncommitted === 1 ? '' : 's'}`, target: { kind: 'uncommitted', staged: false } })
-      if (t.staged) out.push({ id: 'staged', label: 'Only what is staged', note: `${t.staged} file${t.staged === 1 ? '' : 's'}`, target: { kind: 'uncommitted', staged: true } })
+    const whole: TargetChoice | undefined = t ? { kind: 'range', range: `${t.base}..HEAD` } : undefined
+    if (t && whole && ahead > 1 && !(found && sameTarget(found.target, whole))) out.Commits.push({ id: 'branch', label: `The whole branch: ${t.base}..HEAD`, note: `${ahead} commits`, target: whole })
+    for (const commit of t?.commits ?? []) {
+      const choice: TargetChoice = { kind: 'commit', rev: commit.sha }
+      if (found && sameTarget(found.target, choice)) continue
+      out.Commits.push({ id: `commit:${commit.sha}`, label: `${commit.sha}  ${safeText(commit.subject)}`, note: `${commit.ahead ? 'on this branch · ' : ''}${commit.age}`, target: choice })
     }
-    return out.filter((option) => option.id === 'typed' || matches(text, option.label, option.note))
+    if (t?.uncommitted) {
+      out.Uncommitted.push({ id: 'uncommitted', label: 'Uncommitted work', note: `${t.uncommitted} file${t.uncommitted === 1 ? '' : 's'}`, target: { kind: 'uncommitted', staged: false } })
+      if (t.staged) out.Uncommitted.push({ id: 'staged', label: 'Only what is staged', note: `${t.staged} file${t.staged === 1 ? '' : 's'}`, target: { kind: 'uncommitted', staged: true } })
+    }
+    return out
   })()
+  // Until you switch, the first tab that has something: the open PRs, else uncommitted work, else commits.
+  const firstTab: Tab = !targets.done ? 'PRs' : (['PRs', 'Uncommitted', 'Commits', 'Stacks'] as const).find((name) => lists[name].length) ?? 'PRs'
+  const tab: Tab = chosenTab ?? firstTab
+  const typed = typedTarget(text)
+  const options = ((): Option[] => {
+    const out: Option[] = []
+    if (typed) out.push({ id: 'typed', label: `${targetText(typed)}`, note: 'what you typed', target: typed })
+    return [...out, ...lists[tab].filter((option) => !(typed && option.target && sameTarget(typed, option.target)) && matches(text, option.label, option.note))]
+  })()
+  const switchTab = (by: number | Tab) => {
+    const next = typeof by === 'number' ? TABS[(TABS.indexOf(tab) + by + TABS.length) % TABS.length]! : by
+    setChosenTab(next)
+    setCursor(0)
+  }
   const at = Math.min(cursor, Math.max(0, options.length - 1))
 
   const choice: StartChoice | undefined = target && { target, level, purpose, full, existing: 'refuse', exclude: [] }
@@ -160,7 +193,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
   }
   const pick = (option: Option | undefined) => {
     if (!option?.target) return
-    if (option.target.kind === 'uncommitted' && option.target.intent === undefined) { setIntentFor({ staged: option.target.staged, text: '' }); return setPhase('intent') }
+    if (option.target.kind === 'uncommitted' && option.target.intent === undefined) { setIntentFor({ staged: option.target.staged, line: lineOf() }); return setPhase('intent') }
     choose(option.target)
   }
 
@@ -237,23 +270,24 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     if (phase === 'pick') {
       if (k.escape) return onClose()
       if (k.return) return pick(options[at])
+      if (k.tab) return switchTab(k.shift ? -1 : 1)
       if (k.downArrow || (k.ctrl && char === 'n')) return setCursor(Math.min(at + 1, options.length - 1))
       if (k.upArrow || (k.ctrl && char === 'p')) return setCursor(Math.max(at - 1, 0))
-      const next = edited(text, char, k)
-      if (next !== undefined) { setText(next); setCursor(0) }
+      const next = editLine(line, char, k)
+      if (next) { setLine(next); if (next.text !== text) setCursor(0) }
       return
     }
     if (phase === 'intent' && intentFor) {
       if (k.escape) { setIntentFor(undefined); return setPhase('pick') }
       if (k.return) {
-        const line = intentFor.text.trim()
-        if (intentProblem(line)) return onNote(`Not a usable intent: ${intentProblem(line)}.`)
-        const chosen: TargetChoice = { kind: 'uncommitted', staged: intentFor.staged, ...(line ? { intent: line } : {}) }
+        const said = intentFor.line.text.trim()
+        if (intentProblem(said)) return onNote(`Not a usable intent: ${intentProblem(said)}.`)
+        const chosen: TargetChoice = { kind: 'uncommitted', staged: intentFor.staged, ...(said ? { intent: said } : {}) }
         setIntentFor(undefined)
         return choose(chosen)
       }
-      const next = edited(intentFor.text, char, k)
-      if (next !== undefined && !/[\r\n]/.test(next)) setIntentFor({ ...intentFor, text: next })
+      const next = editLine(intentFor.line, char, k)
+      if (next) setIntentFor({ ...intentFor, line: next })
       return
     }
     if (k.escape) return setPhase('pick')
@@ -265,6 +299,12 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     if (char === 'c') return argv && onCopy ? onCopy(commandLine(argv)) : onNote(argvProblem ?? 'Nothing to copy yet.')
   })
 
+  const emptyText = targets.error ?? (!targets.done ? 'Listing the open PRs and this branch…'
+    : (tab === 'PRs' || tab === 'Stacks') && targets.data?.prProblem ? targets.data.prProblem
+      : text ? 'Nothing matches. Type a PR number, a range or a commit.'
+      : tab === 'Stacks' ? 'No stacks: no open PR builds on another one.'
+        : tab === 'PRs' ? 'No open PRs.'
+          : tab === 'Commits' ? 'No commits to list.' : 'Nothing uncommitted.')
   const column = columnOf(width)
   const inner = column.width - 4
   const rows = Math.max(3, height - 8)
@@ -281,12 +321,12 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
         {phase === 'pick' ? (
           <>
             <Box justifyContent="space-between" width={inner}>
-              <Text wrap="truncate-end"><Text bold>New review</Text><Text color={C.accent}>{'  › '}</Text>{text}<Text color={C.accent}>▏</Text></Text>
+              <Text wrap="truncate-end"><Text bold>New review</Text><Text color={C.accent}>{'  › '}</Text><Caret line={line} width={inner - 23} /></Text>
               <Text color={MUTED}>{targets.done ? '' : 'listing…'}</Text>
             </Box>
-            <Text color={MUTED} wrap="truncate-end">Type a PR number, a range (a..b) or a commit, or choose.</Text>
-            <Text> </Text>
-            {options.length === 0 ? <Text color={MUTED}>{targets.error ?? (targets.done ? 'Nothing matches. Type a PR number, a range or a commit.' : 'Listing the open PRs and this branch…')}</Text> : null}
+            <Text color={MUTED} wrap="truncate-end">Type a PR number, a range (a..b) or a commit · tab switches lists</Text>
+            <TabBar labels={TABS.map((name) => (targets.done || lists[name].length ? `${name} ${lists[name].length}` : name))} active={TABS.indexOf(tab)} width={inner} onPick={(i) => switchTab(TABS[i]!)} />
+            {options.length === 0 ? <Text color={MUTED}>{emptyText}</Text> : null}
             {options.slice(first, first + rows).map((option, i) => {
               const selected = first + i === at
               return (
@@ -306,7 +346,7 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
             <Text bold>{intentFor.staged ? 'Only what is staged' : 'Uncommitted work'}</Text>
             <Text color={MUTED} wrap="truncate-end">What it is for, one line (enter alone: Lite only, and no QA).</Text>
             <Text> </Text>
-            <Text wrap="truncate-end"><Text color={C.accent}>{'› '}</Text>{intentFor.text}<Text color={C.accent}>▏</Text></Text>
+            <Text wrap="truncate-end"><Text color={C.accent}>{'› '}</Text><Caret line={intentFor.line} width={inner - 2} /></Text>
             <Text> </Text>
             <Text color={MUTED}>⏎ continue · esc back</Text>
           </>
