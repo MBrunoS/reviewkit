@@ -40529,14 +40529,15 @@ function Frame({ width, height, crumb, chips, tools, hints, toast, prompt, child
     }) }) })
   ] });
 }
-function tabLabels(labels, active, room) {
-  const named = labels.map((label, i) => ` ${i + 1} ${label} `);
+function tabLabels(labels, active, room, numbered = true) {
+  const named = labels.map((label, i) => numbered ? ` ${i + 1} ${label} ` : ` ${label} `);
+  if (!numbered) return named;
   if (named.reduce((sum2, text3) => sum2 + text3.length + 1, 0) <= room) return named;
   return labels.map((label, i) => i === active ? ` ${i + 1} ${label} ` : ` ${i + 1} `);
 }
-function TabBar({ labels, active, width }) {
-  const texts = tabLabels(labels, active, width);
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width, height: 1, flexShrink: 0, children: texts.map((text3, i) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginRight: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Hit, { keys: String(i + 1), children: i === active ? PLAIN || !C.accent ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { bold: true, children: `[${text3.trim()}]` }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { backgroundColor: C.accent, color: C.onAccent, bold: true, children: text3 }) : PLAIN || !C.pillBg ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: text3 }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { backgroundColor: C.pillBg, color: MUTED, children: text3 }) }) }, labels[i])) });
+function TabBar({ labels, active, width, onPick }) {
+  const texts = tabLabels(labels, active, width, !onPick);
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { width, height: 1, flexShrink: 0, children: texts.map((text3, i) => /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Box_default, { marginRight: 1, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Hit, { ...onPick ? { onClick: () => onPick(i) } : { keys: String(i + 1) }, children: i === active ? PLAIN || !C.accent ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { bold: true, children: `[${text3.trim()}]` }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { backgroundColor: C.accent, color: C.onAccent, bold: true, children: text3 }) : PLAIN || !C.pillBg ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { color: MUTED, children: text3 }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Text, { backgroundColor: C.pillBg, color: MUTED, children: text3 }) }) }, labels[i])) });
 }
 
 // scripts/tui/next/gear.tsx
@@ -42532,6 +42533,10 @@ var import_react43 = __toESM(require_react(), 1);
 init_profiles();
 init_depth();
 var import_jsx_runtime18 = __toESM(require_jsx_runtime(), 1);
+var TABS2 = ["Stacks", "PRs", "Commits", "Uncommitted"];
+function tabOf(target) {
+  return target.kind === "stack" ? "Stacks" : target.kind === "pr" ? "PRs" : target.kind === "uncommitted" ? "Uncommitted" : "Commits";
+}
 function typedTarget(text3) {
   const value = text3.trim().replace(/^#/, "");
   if (value.startsWith("-")) return void 0;
@@ -42547,6 +42552,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
   const [cursor, setCursor] = (0, import_react43.useState)(0);
   const [targets, setTargets] = (0, import_react43.useState)({ done: !starter.targets });
   const [found, setFound] = (0, import_react43.useState)();
+  const [chosenTab, setChosenTab] = (0, import_react43.useState)();
   const [phase, setPhase] = (0, import_react43.useState)("pick");
   const [intentFor, setIntentFor] = (0, import_react43.useState)();
   const [target, setTarget] = (0, import_react43.useState)();
@@ -42605,15 +42611,13 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     );
   }, [key]);
   const preview = previews[key];
-  const options = (() => {
+  const lists = (() => {
     const t = targets.data;
-    const typed = typedTarget(text3);
-    const out = [];
-    if (typed) out.push({ id: "typed", label: `${targetText(typed)}`, note: "what you typed", target: typed });
-    if (found && !typed) out.push({ id: "found", label: `${found.label} (this branch)`, note: "what reviewkit run start picks", target: found.target });
+    const out = { Stacks: [], PRs: [], Commits: [], Uncommitted: [] };
+    if (found) out[tabOf(found.target)].push({ id: "found", label: `${found.label} (this branch)`, note: "what reviewkit run start picks", target: found.target });
     for (const stack of t?.stacks ?? []) {
       const lines = stack.prs.reduce((sum2, pr) => ({ add: sum2.add + pr.additions, del: sum2.del + pr.deletions }), { add: 0, del: 0 });
-      out.push({
+      out.Stacks.push({
         id: `stack:${stack.top}`,
         label: `Stack  ${stack.prs.map((pr) => `#${pr.number}`).join(" \u2192 ")}`,
         note: `${stack.prs.length} PRs as one review \xB7 ${stack.prs.some((pr) => pr.here) ? "this branch \xB7 " : ""}${safeText(stack.prs.at(-1).author)} \xB7 +${lines.add} \u2212${lines.del}`,
@@ -42623,16 +42627,35 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     for (const pr of t?.prs ?? []) {
       const choice2 = { kind: "pr", pr: pr.number };
       if (found && sameTarget(found.target, choice2)) continue;
-      out.push({ id: `pr:${pr.number}`, label: `#${pr.number}  ${safeText(pr.title)}`, note: `${pr.here ? "this branch \xB7 " : ""}${pr.draft ? "draft \xB7 " : ""}${safeText(pr.author)} \xB7 ${pr.age} \xB7 +${pr.additions} \u2212${pr.deletions}`, target: choice2 });
+      out.PRs.push({ id: `pr:${pr.number}`, label: `#${pr.number}  ${safeText(pr.title)}`, note: `${pr.here ? "this branch \xB7 " : ""}${pr.draft ? "draft \xB7 " : ""}${safeText(pr.author)} \xB7 ${pr.age} \xB7 +${pr.additions} \u2212${pr.deletions}`, target: choice2 });
     }
     const ahead = (t?.commits ?? []).filter((c) => c.ahead).length;
-    if (t && ahead > 1) out.push({ id: "branch", label: `The whole branch: ${t.base}..HEAD`, note: `${ahead} commits`, target: { kind: "range", range: `${t.base}..HEAD` } });
-    if (t?.uncommitted) {
-      out.push({ id: "uncommitted", label: "Uncommitted work", note: `${t.uncommitted} file${t.uncommitted === 1 ? "" : "s"}`, target: { kind: "uncommitted", staged: false } });
-      if (t.staged) out.push({ id: "staged", label: "Only what is staged", note: `${t.staged} file${t.staged === 1 ? "" : "s"}`, target: { kind: "uncommitted", staged: true } });
+    const whole = t ? { kind: "range", range: `${t.base}..HEAD` } : void 0;
+    if (t && whole && ahead > 1 && !(found && sameTarget(found.target, whole))) out.Commits.push({ id: "branch", label: `The whole branch: ${t.base}..HEAD`, note: `${ahead} commits`, target: whole });
+    for (const commit of t?.commits ?? []) {
+      const choice2 = { kind: "commit", rev: commit.sha };
+      if (found && sameTarget(found.target, choice2)) continue;
+      out.Commits.push({ id: `commit:${commit.sha}`, label: `${commit.sha}  ${safeText(commit.subject)}`, note: `${commit.ahead ? "on this branch \xB7 " : ""}${commit.age}`, target: choice2 });
     }
-    return out.filter((option) => option.id === "typed" || matches(text3, option.label, option.note));
+    if (t?.uncommitted) {
+      out.Uncommitted.push({ id: "uncommitted", label: "Uncommitted work", note: `${t.uncommitted} file${t.uncommitted === 1 ? "" : "s"}`, target: { kind: "uncommitted", staged: false } });
+      if (t.staged) out.Uncommitted.push({ id: "staged", label: "Only what is staged", note: `${t.staged} file${t.staged === 1 ? "" : "s"}`, target: { kind: "uncommitted", staged: true } });
+    }
+    return out;
   })();
+  const firstTab = ["PRs", "Uncommitted", "Commits", "Stacks"].find((name) => lists[name].length) ?? "PRs";
+  const tab = chosenTab ?? firstTab;
+  const typed = typedTarget(text3);
+  const options = (() => {
+    const out = [];
+    if (typed) out.push({ id: "typed", label: `${targetText(typed)}`, note: "what you typed", target: typed });
+    return [...out, ...lists[tab].filter((option) => matches(text3, option.label, option.note))];
+  })();
+  const switchTab = (by) => {
+    const next = typeof by === "number" ? TABS2[(TABS2.indexOf(tab) + by + TABS2.length) % TABS2.length] : by;
+    setChosenTab(next);
+    setCursor(0);
+  };
   const at3 = Math.min(cursor, Math.max(0, options.length - 1));
   const choice = target && { target, level, purpose, full, existing: "refuse", exclude: [] };
   let argv;
@@ -42735,6 +42758,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     if (phase === "pick") {
       if (k.escape) return onClose();
       if (k.return) return pick(options[at3]);
+      if (k.tab) return switchTab(k.shift ? -1 : 1);
       if (k.downArrow || k.ctrl && char === "n") return setCursor(Math.min(at3 + 1, options.length - 1));
       if (k.upArrow || k.ctrl && char === "p") return setCursor(Math.max(at3 - 1, 0));
       const next = editLine(line, char, k);
@@ -42768,6 +42792,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     if (char === "f") return toggleFull();
     if (char === "c") return argv && onCopy ? onCopy(commandLine(argv)) : onNote(argvProblem ?? "Nothing to copy yet.");
   });
+  const emptyText = targets.error ?? (!targets.done ? "Listing the open PRs and this branch\u2026" : text3 ? "Nothing matches. Type a PR number, a range or a commit." : tab === "Stacks" ? "No stacks: no open PR builds on another one." : tab === "PRs" ? targets.data?.prProblem ?? "No open PRs." : tab === "Commits" ? "No commits to list." : "Nothing uncommitted.");
   const column = columnOf(width);
   const inner = column.width - 4;
   const rows = Math.max(3, height - 8);
@@ -42787,9 +42812,9 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: targets.done ? "" : "listing\u2026" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: "Type a PR number, a range (a..b) or a commit, or choose." }),
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { children: " " }),
-    options.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: targets.error ?? (targets.done ? "Nothing matches. Type a PR number, a range or a commit." : "Listing the open PRs and this branch\u2026") }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: "Type a PR number, a range (a..b) or a commit \xB7 tab switches lists" }),
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(TabBar, { labels: TABS2.map((name) => targets.done || lists[name].length ? `${name} ${lists[name].length}` : name), active: TABS2.indexOf(tab), width: inner, onPick: (i) => switchTab(TABS2[i]) }),
+    options.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Text, { color: MUTED, children: emptyText }) : null,
     options.slice(first, first + rows).map((option, i) => {
       const selected = first + i === at3;
       return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Box_default, { width: inner, flexShrink: 0, children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Hit, { fill: true, onClick: () => pick(option), children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(Text, { wrap: "truncate-end", backgroundColor: selected && !PLAIN ? C.selectedBg : void 0, color: selected ? C.selectedFg : void 0, bold: selected, children: [

@@ -13,7 +13,7 @@ import type { PlanLoad, ReviewSource, RunSummary } from '../../../scripts/tui/so
 import type { Targets } from '../../../scripts/tui/targets'
 import { codeReview, fixtureSource, qaReview } from './fixtures'
 
-const KEY = { enter: '\r', escape: '\u001B', tab: '\t', down: '\u001B[B', up: '\u001B[A', left: '\u001B[D', right: '\u001B[C' }
+const KEY = { enter: '\r', escape: '\u001B', tab: '\t', shiftTab: '\u001B[Z', down: '\u001B[B', up: '\u001B[A', left: '\u001B[D', right: '\u001B[C' }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 const STAGES: Stage[] = ['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish']
 
@@ -137,8 +137,15 @@ describe('the new TUI: New review', () => {
     expect(text).toContain('#21')
     expect(text).toContain('Add the export button')
     expect(text).toContain('ana')
-    // What `run start` would pick comes first.
-    expect(text).toContain('origin/main..HEAD (this branch)')
+    // The tabs, with what each holds; it opens on the PRs. What `run start` would pick is the first row of its own tab (here, Commits).
+    expect(text).toContain('Stacks 0')
+    expect(text).toContain('PRs 1')
+    expect(text).toContain('Commits 1')
+    expect(text).toContain('Uncommitted 0')
+    expect(text).not.toContain('origin/main..HEAD (this branch)')
+    expect(await press(KEY.tab)).toContain('origin/main..HEAD (this branch)')
+    expect(frame()).not.toContain('Add the export button')
+    await press(KEY.shiftTab)
     await press('4', '2')
     expect(frame()).toContain('PR #42')
     expect(frame()).toContain('what you typed')
@@ -146,6 +153,54 @@ describe('the new TUI: New review', () => {
     // esc closes the popup, back to the inbox.
     await press(KEY.escape, KEY.escape)
     expect(frame()).not.toContain('New review ›')
+    app.unmount()
+  })
+
+  it('keeps the lists on their own tabs: tab and shift-tab go round, typing filters the open one, a typed target shows on every tab', async () => {
+    const lower = { ...PR_21, number: 20, title: 'Add the export model', additions: 10, deletions: 2 }
+    const commit = { sha: 'abc1234', subject: 'Save the export', age: '2h', ahead: true }
+    const targets: Targets = { ...TARGETS, prs: [PR_21, lower], stacks: [{ top: 21, prs: [lower, PR_21] }], commits: [commit, { ...commit, sha: 'def5678', subject: 'Older work', ahead: false }], uncommitted: 3, staged: 1 }
+    const { app, frame, press } = open(BIG, { starter: { runsApp: () => false, preview: async (input) => (input.target ? PREVIEW() : FOUND), targets: async () => targets, hosts: () => ['claude'], start: async () => ({ run: '9-1', lines: [] }) } })
+    await settle()
+    await press('n')
+    await settle()
+    expect(frame()).toContain('Stacks 1   PRs 2   Commits 3   Uncommitted 2')
+    // Round: PRs, Commits, Uncommitted, Stacks, and back to the PRs.
+    expect(await press(KEY.tab)).toContain('abc1234  Save the export')
+    expect(frame()).toContain('on this branch')
+    expect(frame()).toContain('def5678  Older work')
+    expect(frame()).toContain('origin/main..HEAD (this branch)')
+    expect(await press(KEY.tab)).toContain('Uncommitted work')
+    expect(frame()).toContain('Only what is staged')
+    expect(await press(KEY.tab)).toContain('Stack  #20 → #21')
+    expect(await press(KEY.tab)).toContain('Add the export model')
+    // Typing filters the open tab only.
+    await press(...'older'.split(''))
+    expect(frame()).toContain('Nothing matches')
+    await press(KEY.tab)
+    expect(frame()).toContain('def5678  Older work')
+    expect(frame()).not.toContain('abc1234')
+    // A typed target is a row on whichever tab is open, and picking it goes on.
+    await press('\u007F', '\u007F', '\u007F', '\u007F', '\u007F', '7')
+    expect(frame()).toContain('PR #7')
+    expect(frame()).toContain('what you typed')
+    await press(KEY.tab)
+    expect(frame()).toContain('what you typed')
+    await press(KEY.enter)
+    await settle()
+    expect(frame()).toContain('Depth')
+    app.unmount()
+  })
+
+  it('says what an empty tab is missing', async () => {
+    const { app, frame, press } = open(BIG)
+    await settle()
+    await press('n')
+    await settle()
+    await press(KEY.shiftTab)
+    expect(frame()).toContain('No stacks')
+    await press(KEY.tab, KEY.tab, KEY.tab)
+    expect(frame()).toContain('Nothing uncommitted.')
     app.unmount()
   })
 
@@ -270,9 +325,12 @@ describe('the new TUI: New review', () => {
     await settle()
     await press('n')
     await settle()
+    expect(frame()).toContain('Stacks 1')
+    // The stacks are on their own tab, the one before the PRs.
+    await press(KEY.shiftTab)
     expect(frame()).toContain('Stack  #20 → #21')
     expect(frame()).toContain('2 PRs as one review')
-    await press(...'Stack'.split(''))
+    expect(frame()).not.toContain('Add the export model')
     await press(KEY.enter)
     await settle()
     expect(frame()).toContain('the stack ending at PR #21')
@@ -290,7 +348,7 @@ describe('the new TUI: New review', () => {
     await settle()
     await press('n')
     await settle()
-    await press(...'Uncommitted'.split(''))
+    await press(KEY.tab, KEY.tab)
     expect(await press(KEY.enter)).toContain('What it is for, one line')
     await press(...'fix the retry'.split(''))
     expect(frame()).toContain('fix the retry')
@@ -312,7 +370,7 @@ describe('the new TUI: New review', () => {
     await settle()
     await press('n')
     await settle()
-    await press(...'Uncommitted'.split(''))
+    await press(KEY.tab, KEY.tab)
     await press(KEY.enter)
     expect(frame()).toContain('What it is for')
     await press(KEY.escape)

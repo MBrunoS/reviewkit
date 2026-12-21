@@ -234,6 +234,19 @@ describe('the new TUI: clicking', () => {
     app.unmount()
   })
 
+  it('switches the New review tab by clicking it', async () => {
+    const { app, frame, press, clickOn } = open(BIG)
+    await settle()
+    await press('n')
+    await settle()
+    expect(frame()).toContain('Add the export button')
+    await clickOn('Commits 1')
+    // The suggestion (what `run start` picks) is the first row of the Commits tab.
+    expect(frame()).toContain('PR #21 (this branch)')
+    expect(frame()).not.toContain('Add the export button')
+    app.unmount()
+  })
+
   it('does nothing for a click on empty space, and pauses and resumes the reports for the editor', async () => {
     const { app, frame, hub, written } = open(BIG)
     await settle()
