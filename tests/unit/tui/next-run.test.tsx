@@ -192,6 +192,23 @@ describe('the new TUI: New review', () => {
     app.unmount()
   })
 
+  it('shows a typed target once, not again as the suggestion, and shrinks the tabs when the popup is narrow', async () => {
+    const SMALL = { columns: 50, rows: 24 }
+    const { app, frame, press } = open(SMALL, { starter: { runsApp: () => false, preview: async (input) => (input.target ? PREVIEW() : { ...FOUND, target: { kind: 'pr', pr: 21 }, label: 'PR #21' }), targets: async () => TARGETS, hosts: () => ['claude'], start: async () => ({ run: '9-1', lines: [] }) } })
+    await settle()
+    await press('n')
+    await settle()
+    expect(frame()).toContain('PR #21 (this branch)')
+    await press('2', '1')
+    expect(frame().match(/PR #21/g)).toHaveLength(1)
+    expect(frame()).toContain('what you typed')
+    fits(frame(), SMALL)
+    // The open tab keeps its name; the others a letter and their count.
+    expect(frame()).toContain(' PRs ')
+    expect(frame()).toContain(' S0 ')
+    app.unmount()
+  })
+
   it('says what an empty tab is missing', async () => {
     const { app, frame, press } = open(BIG)
     await settle()

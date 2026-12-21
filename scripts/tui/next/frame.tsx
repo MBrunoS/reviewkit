@@ -132,7 +132,8 @@ export function Frame({ width, height, crumb, chips, tools, hints, toast, prompt
 /** What a tab strip takes at `room` columns: every tab named, or only the open one named when that is too wide. */
 export function tabLabels(labels: readonly string[], active: number, room: number, numbered = true): string[] {
   const named = labels.map((label, i) => (numbered ? ` ${i + 1} ${label} ` : ` ${label} `))
-  if (!numbered) return named
+  // Too wide: only the open tab keeps its name (the others shrink to a letter and their count).
+  if (!numbered) return named.reduce((sum, text) => sum + text.length + 1, 0) <= room ? named : labels.map((label, i) => (i === active ? ` ${label} ` : ` ${label.replace(/^(\S)\S*\s*/, '$1')} `))
   if (named.reduce((sum, text) => sum + text.length + 1, 0) <= room) return named
   return labels.map((label, i) => (i === active ? ` ${i + 1} ${label} ` : ` ${i + 1} `))
 }

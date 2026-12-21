@@ -40531,7 +40531,7 @@ function Frame({ width, height, crumb, chips, tools, hints, toast, prompt, child
 }
 function tabLabels(labels, active, room, numbered = true) {
   const named = labels.map((label, i) => numbered ? ` ${i + 1} ${label} ` : ` ${label} `);
-  if (!numbered) return named;
+  if (!numbered) return named.reduce((sum2, text3) => sum2 + text3.length + 1, 0) <= room ? named : labels.map((label, i) => i === active ? ` ${label} ` : ` ${label.replace(/^(\S)\S*\s*/, "$1")} `);
   if (named.reduce((sum2, text3) => sum2 + text3.length + 1, 0) <= room) return named;
   return labels.map((label, i) => i === active ? ` ${i + 1} ${label} ` : ` ${i + 1} `);
 }
@@ -42643,13 +42643,13 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     }
     return out;
   })();
-  const firstTab = ["PRs", "Uncommitted", "Commits", "Stacks"].find((name) => lists[name].length) ?? "PRs";
+  const firstTab = !targets.done ? "PRs" : ["PRs", "Uncommitted", "Commits", "Stacks"].find((name) => lists[name].length) ?? "PRs";
   const tab = chosenTab ?? firstTab;
   const typed = typedTarget(text3);
   const options = (() => {
     const out = [];
     if (typed) out.push({ id: "typed", label: `${targetText(typed)}`, note: "what you typed", target: typed });
-    return [...out, ...lists[tab].filter((option) => matches(text3, option.label, option.note))];
+    return [...out, ...lists[tab].filter((option) => !(typed && option.target && sameTarget(typed, option.target)) && matches(text3, option.label, option.note))];
   })();
   const switchTab = (by) => {
     const next = typeof by === "number" ? TABS2[(TABS2.indexOf(tab) + by + TABS2.length) % TABS2.length] : by;
@@ -42792,7 +42792,7 @@ function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion: prCodeQues
     if (char === "f") return toggleFull();
     if (char === "c") return argv && onCopy ? onCopy(commandLine(argv)) : onNote(argvProblem ?? "Nothing to copy yet.");
   });
-  const emptyText = targets.error ?? (!targets.done ? "Listing the open PRs and this branch\u2026" : text3 ? "Nothing matches. Type a PR number, a range or a commit." : tab === "Stacks" ? "No stacks: no open PR builds on another one." : tab === "PRs" ? targets.data?.prProblem ?? "No open PRs." : tab === "Commits" ? "No commits to list." : "Nothing uncommitted.");
+  const emptyText = targets.error ?? (!targets.done ? "Listing the open PRs and this branch\u2026" : (tab === "PRs" || tab === "Stacks") && targets.data?.prProblem ? targets.data.prProblem : text3 ? "Nothing matches. Type a PR number, a range or a commit." : tab === "Stacks" ? "No stacks: no open PR builds on another one." : tab === "PRs" ? "No open PRs." : tab === "Commits" ? "No commits to list." : "Nothing uncommitted.");
   const column = columnOf(width);
   const inner = column.width - 4;
   const rows = Math.max(3, height - 8);
