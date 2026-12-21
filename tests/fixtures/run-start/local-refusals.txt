@@ -3,21 +3,21 @@ exit 2
 --- stdout
 
 --- stderr
-reviewkit run start: --full is for PRs; a commit, range or uncommitted review always covers all of it
+reviewkit run start: --full is for PRs; a commit, range, stack or uncommitted review always covers all of it
 
 $ reviewkit run start --commit f7897821af76a87d4b55dd972e46eafd7b5c7619 --since-last
 exit 2
 --- stdout
 
 --- stderr
-reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base
+reviewkit run start: --since-last is for PRs; a commit, range, stack or uncommitted review always starts from its base
 
 $ reviewkit run start --commit f7897821af76a87d4b55dd972e46eafd7b5c7619 --range 79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115..f7897821af76a87d4b55dd972e46eafd7b5c7619
 exit 2
 --- stdout
 
 --- stderr
-usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--qa] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --stack <top pr> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--qa] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…
 
 $ reviewkit run start --commit 79ed5031b4a1ff55b69bbe3ab6b3e8be690a6115
 exit 1
@@ -59,7 +59,7 @@ exit 2
 --- stdout
 
 --- stderr
-usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--qa] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --stack <top pr> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--qa] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…
 
 $ reviewkit run start --uncommitted --intent two
 lines

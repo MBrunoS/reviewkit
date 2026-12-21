@@ -835,7 +835,7 @@ exit 2
 --- stdout
 
 --- stderr
-usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--qa] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…
+usage: reviewkit run start [<pr> | --commit <rev> | --range <base>..<head> | --stack <top pr> | --uncommitted [--staged] [--intent <line>]] [--lite|--standard|--deep] [--qa] [--full] [--join|--replace|--replace-run <run>] [--post] [--host claude|codex] [--exclude <glob>]…
 
 === refs/review
 refs/review/pr-7 f7897821af76a87d4b55dd972e46eafd7b5c7619

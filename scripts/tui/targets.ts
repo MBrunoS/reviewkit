@@ -19,6 +19,19 @@ export interface PullRequestSummary {
   draft: boolean
   /** It is the branch checked out here. */
   here: boolean
+  /** Its branch, and the branch it is meant to merge into: how PRs stacked on each other are found. */
+  branch?: string
+  base?: string
+  /** From a fork: its branch isn't one of this repository's. */
+  fork?: boolean
+}
+
+/** PRs that build on each other: the open PRs from the one on the default branch up to the top one, which no other PR builds on. */
+export interface Stack {
+  /** The top PR: what `--stack` takes. */
+  top: number
+  /** Every PR of the stack, bottom first. */
+  prs: PullRequestSummary[]
 }
 
 export interface CommitSummary {
@@ -34,6 +47,8 @@ export interface Targets {
   /** The branch it is compared with: origin's default branch, as this clone knows it. */
   base: string
   prs: PullRequestSummary[]
+  /** The stacks among them: two PRs or more, each building on the one below. */
+  stacks?: Stack[]
   /** Why there is no PR list, when there is none: gh missing, not logged in, no GitHub origin. */
   prProblem?: string
   commits: CommitSummary[]
@@ -72,13 +87,33 @@ export function parseLog(out: string, ahead: boolean, now = Date.now()): CommitS
   })
 }
 
-/** Parse `gh pr list --json number,title,author,updatedAt,additions,deletions,isDraft,headRefName`. */
+/** Parse `gh pr list --json number,title,author,updatedAt,additions,deletions,isDraft,headRefName,baseRefName,isCrossRepository`. */
 export function parsePrs(out: string, branch: string, now = Date.now()): PullRequestSummary[] {
-  const list = JSON.parse(out) as { number: number; title: string; author?: { login?: string }; updatedAt: string; additions?: number; deletions?: number; isDraft?: boolean; headRefName?: string }[]
+  const list = JSON.parse(out) as { number: number; title: string; author?: { login?: string }; updatedAt: string; additions?: number; deletions?: number; isDraft?: boolean; headRefName?: string; baseRefName?: string; isCrossRepository?: boolean }[]
   return list.map((pr) => ({
     number: pr.number, title: pr.title, author: pr.author?.login ?? '', age: age(pr.updatedAt, now),
     additions: pr.additions ?? 0, deletions: pr.deletions ?? 0, draft: Boolean(pr.isDraft), here: pr.headRefName === branch,
+    ...(pr.headRefName ? { branch: pr.headRefName } : {}), ...(pr.baseRefName ? { base: pr.baseRefName } : {}), ...(pr.isCrossRepository ? { fork: true } : {}),
   })).sort((a, b) => Number(b.here) - Number(a.here))
+}
+
+/**
+ * The stacks among these PRs: a PR whose base branch is another PR's branch
+ * builds on it. Each stack is named by its top PR, the one nothing builds on;
+ * a PR with two PRs on it starts a stack for each. Biggest first.
+ */
+export function stacksOf(prs: PullRequestSummary[]): Stack[] {
+  const byBranch = new Map<string, PullRequestSummary>()
+  for (const pr of prs) if (pr.branch && !pr.fork && !byBranch.has(pr.branch)) byBranch.set(pr.branch, pr)
+  const built = new Set(prs.flatMap((pr) => (pr.base && byBranch.has(pr.base) ? [byBranch.get(pr.base)!.number] : [])))
+  const stacks: Stack[] = []
+  for (const top of prs) {
+    if (built.has(top.number)) continue
+    const chain = [top]
+    for (let below = top.base ? byBranch.get(top.base) : undefined; below && !chain.includes(below); below = below.base ? byBranch.get(below.base) : undefined) chain.unshift(below)
+    if (chain.length > 1) stacks.push({ top: top.number, prs: chain })
+  }
+  return stacks.sort((a, b) => b.prs.length - a.prs.length)
 }
 
 /** Count `git status --porcelain` lines: every changed or new file, and those with staged changes. */
@@ -97,14 +132,14 @@ export async function readTargets(root: string, signal?: AbortSignal, sh: Run = 
     git('log', format, '-n', '50', `${base}..HEAD`, '--').catch(() => ''),
     git('log', format, '-n', '8', base, '--').catch(() => ''),
     git('status', '--porcelain', '--untracked-files=all').catch(() => ''),
-    sh('gh', ['pr', 'list', '--state', 'open', '--limit', '30', '--json', 'number,title,author,updatedAt,additions,deletions,isDraft,headRefName'], signal)
+    sh('gh', ['pr', 'list', '--state', 'open', '--limit', '30', '--json', 'number,title,author,updatedAt,additions,deletions,isDraft,headRefName,baseRefName,isCrossRepository'], signal)
       .then((out): { list: PullRequestSummary[]; problem?: string } => ({ list: parsePrs(out, branch) }), (error: Error & { code?: string }) => ({ list: [] as PullRequestSummary[], problem: error.code === 'ENOENT' ? 'gh is not installed: name a PR by its number' : 'gh could not list the PRs here: name one by its number' })),
   ])
   const aheadCommits = parseLog(ahead, true)
   const seen = new Set(aheadCommits.map((c) => c.sha))
   return {
     branch, base,
-    prs: prs.list, ...(prs.problem ? { prProblem: prs.problem } : {}),
+    prs: prs.list, stacks: stacksOf(prs.list), ...(prs.problem ? { prProblem: prs.problem } : {}),
     commits: [...aheadCommits, ...parseLog(older, false).filter((c) => !seen.has(c.sha))],
     ...parseStatus(status),
   }

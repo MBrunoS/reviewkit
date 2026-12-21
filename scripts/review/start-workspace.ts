@@ -42,7 +42,7 @@ import { COMMENTS_FILE, commentsUnavailable, NON_FINDINGS_FILE, nonFindingEntrie
 import { extractSignals, parseDiff, removedBlocks, removedSurfaces, type RemovedBlock, type Signals } from './signals'
 import type { SharedPath } from './shared-paths'
 import { changedLines, ofKind, type ChangedFile, type DiffCapture } from './start-diff'
-import type { IntentIssue, LocalTarget, PrView, Sh } from './start-target'
+import { authorsWords, type IntentIssue, type LocalTarget, type PrView, type Sh } from './start-target'
 import { short } from './target'
 import { ROOT_UNIT } from './workspaces'
 
@@ -155,6 +155,8 @@ export function intentMarkdown(input: {
  * intent.md for a commit or range: its commit messages, the only stated
  * intent there is, each in its own untrusted block. The heading names the
  * newest commit's subject, and the link under it names the repository.
+ * A stack's intent is each PR's title and description, bottom PR first, then
+ * its own commit messages: what each PR says it is for stays with that PR.
  */
 export function localIntent(
   local: LocalTarget, titleTag: string, oneLine: (text: string) => string,
@@ -173,6 +175,21 @@ export function localIntent(
     ]
   }
   const newest = local.commits.at(-1)
+  if (local.stack) {
+    const { stack } = local
+    return [
+      `# Stack of ${stack.length} PRs: <${titleTag}>${oneLine(stack.map((pr) => `#${pr.number}`).join(' → '))}</${titleTag}>`,
+      `${local.repositoryUrl}/compare/${local.base}...${local.head}`,
+      `\n> **A stack of ${stack.length} open PRs**, reviewed as one change from \`${short(local.base)}\` to the top PR's head \`${short(local.head)}\`. ` +
+        'Each PR below owns the commits listed under it. Findings are attributed to the PR whose change they are on.',
+      mobileLine,
+      ...stack.flatMap((pr, i) => [
+        block('pr_body', `PR #${pr.number} (${i + 1} of ${stack.length}), by @${pr.author}${pr.draft ? ', draft' : ''}: ${pr.url}`,
+          `${pr.title}\n\n${authorsWords(pr.body) || '_(empty: no stated intent)_'}`),
+        ...pr.commits.map((commit) => block('commit_message', `PR #${pr.number}, commit ${short(commit.sha)}`, `${commit.subject}\n\n${commit.body || '_(no body)_'}`)),
+      ]),
+    ]
+  }
   const range = local.key.startsWith('range-')
   return [
     range

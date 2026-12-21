@@ -344,6 +344,13 @@ function labelOf(run: Run): Pick<RunSummary, 'label' | 'codeFindings'> {
   return { ...(label ? { label } : {}), codeFindings }
 }
 
+/** A stack review's name: its PRs, bottom to top (`Stack #12 → #13 → #14`), or just its ends past three. Undefined for any other run. */
+export function stackSubject(run: Pick<Run, 'target' | 'config'>): string | undefined {
+  const prs = run.target.startsWith('stack-') ? run.config?.stack?.map(({ number }) => `#${number}`) : undefined
+  if (!prs?.length) return undefined
+  return `Stack ${prs.length > 3 ? `${prs[0]} … ${prs.at(-1)} (${prs.length} PRs)` : prs.join(' → ')}`
+}
+
 function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
   const state = run.state === 'active' && leaseExpired(run) ? 'interrupted' : run.state
   const deliveredAt = db && state === 'active' && closeoutLeft(db, run) ? deliveryOf(db, run) : undefined
@@ -351,7 +358,7 @@ function summaryOf(run: Run & { findingCount?: number }, db?: Db): RunSummary {
   const handoff = state === 'finished' || deliveredAt ? handoffStateOf(run) : undefined
   return {
     id: run.id, head: run.head, state, pr: run.pr, target: run.target,
-    subject: run.pr > 0 ? `PR #${run.pr}` : run.target, level: run.level,
+    subject: run.pr > 0 ? `PR #${run.pr}` : stackSubject(run) ?? run.target, level: run.level,
     ...labelOf(run), createdAt: run.createdAt, finishedAt: run.finishedAt, findings: run.findingCount ?? 0,
     ...(state === 'active' && run.waitingFor ? { waitingFor: run.waitingFor } : {}),
     ...(state === 'active' && run.waitingFor && run.waitingReason ? { waitingReason: run.waitingReason } : {}),

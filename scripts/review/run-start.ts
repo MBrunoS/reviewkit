@@ -1,11 +1,12 @@
 #!/usr/bin/env tsx
 /**
- * Start a review run for a PR, a commit or a commit range, and build its
- * workspace: `.review/<target>/runs/<seq>/`, where the target is `pr-<N>`,
- * `commit-<sha12>` or `range-<base12>-<head12>` (target.ts).
+ * Start a review run for a PR, a commit, a commit range or a stack of PRs, and
+ * build its workspace: `.review/<target>/runs/<seq>/`, where the target is
+ * `pr-<N>`, `commit-<sha12>`, `range-<base12>-<head12>` or
+ * `stack-<base12>-<head12>` (target.ts).
  *
  *   reviewkit run start [<pr>] [--lite|--standard|--deep] [--full] [--join|--replace] [--exclude <glob>]…
- *   reviewkit run start --commit <rev> | --range <base>..<head> [--lite|--standard|--deep] [--join|--replace] [--exclude <glob>]…
+ *   reviewkit run start --commit <rev> | --range <base>..<head> | --stack <top pr> [--lite|--standard|--deep] [--join|--replace] [--exclude <glob>]…
  *   reviewkit run start --uncommitted [--staged] [--intent "<one line>"] [--lite|--standard|--deep] …
  *
  * With no target, run start picks one: the current branch's open PR, else
@@ -85,7 +86,8 @@ export function main(args: Args): void {
   const usage = `usage: reviewkit ${RUN_COMMANDS.start.usage}`
   const override = levelOverride(values)
   if (override.error) usageError(override.error)
-  const { commit, range, intent } = values
+  const { commit, range, intent, stack } = values
+  if (stack !== undefined && (typeof stack !== 'string' || !/^[1-9]\d{0,8}$/.test(stack))) usageError('reviewkit run start: --stack takes the number of the top PR of the stack, such as 42')
   const uncommitted = values.uncommitted === true
   const full = values.full === true
   const explicitSinceLast = values['since-last'] === true
@@ -94,11 +96,12 @@ export function main(args: Args): void {
   if ((staged && !uncommitted) || (intent !== undefined && !uncommitted)) usageError('reviewkit run start: --staged and --intent go with --uncommitted')
   if (intent !== undefined && (typeof intent !== 'string' || !intent.trim() || /[\r\n]/.test(intent))) usageError('reviewkit run start: --intent takes one line saying what the change is for')
   const local: LocalRequest | undefined = typeof commit === 'string' ? { commit } : typeof range === 'string' ? { range }
+    : typeof stack === 'string' ? { stack: Number(stack) }
     : uncommitted ? { uncommitted: true, staged, ...(typeof intent === 'string' ? { intent: intent.trim() } : {}) } : undefined
-  if (commit !== undefined || range !== undefined || uncommitted) {
-    if (!local || positionals.length || [commit !== undefined, range !== undefined, uncommitted].filter(Boolean).length > 1) usageError(usage)
-    if (explicitSinceLast) usageError('reviewkit run start: --since-last is for PRs; a commit, range or uncommitted review always starts from its base')
-    if (full) usageError('reviewkit run start: --full is for PRs; a commit, range or uncommitted review always covers all of it')
+  if (commit !== undefined || range !== undefined || stack !== undefined || uncommitted) {
+    if (!local || positionals.length || [commit !== undefined, range !== undefined, stack !== undefined, uncommitted].filter(Boolean).length > 1) usageError(usage)
+    if (explicitSinceLast) usageError('reviewkit run start: --since-last is for PRs; a commit, range, stack or uncommitted review always starts from its base')
+    if (full) usageError('reviewkit run start: --full is for PRs; a commit, range, stack or uncommitted review always covers all of it')
     if (uncommitted && intent === undefined && override.level && override.level !== UNSTATED_LEVEL) {
       usageError(`reviewkit run start: --${override.level} on uncommitted work needs --intent "<one line>". Without a stated intent only Lite runs`)
     }
@@ -122,7 +125,7 @@ export function main(args: Args): void {
       (replaceRun !== undefined && (typeof replaceRun !== 'string' || !parseRunId(replaceRun))) ||
       [joinExisting, replace, replaceRun !== undefined].filter(Boolean).length > 1) usageError(usage)
   const post = values.post === true
-  if (post && local) usageError('reviewkit run start: --post is for PRs; a commit, range or uncommitted review has no PR to post on')
+  if (post && local) usageError('reviewkit run start: --post is for PRs; a commit, range, stack or uncommitted review has no single PR to post on')
   const exclude = Array.isArray(values.exclude) ? values.exclude : []
   for (const glob of exclude) {
     const problem = excludeProblem(glob)
@@ -349,6 +352,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     ...(coverage ? { coverage } : {}),
     ...(escalates ? { escalates } : {}),
     ...(testing ? { purpose: TESTING_PURPOSE } : {}),
+    ...(local?.stack ? { stack: local.stack.map(({ number, head, parent, commits }) => ({ number, head, parent, commits: commits.map(({ sha }) => sha) })) } : {}),
     ...(options.post && !headless ? { post: true as const } : {}),
   }
   const liteEstimate = depth.level === 'lite' ? estimate

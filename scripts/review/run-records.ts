@@ -55,6 +55,12 @@ export interface RunConfig {
    * Set when the launcher first claims it; absent on a run nobody drove.
    */
   driver?: Host
+  /**
+   * A stack review's PRs, bottom first: each one's head, the head of what it
+   * builds on (the stack's base for the bottom PR), and the commits that are
+   * its own (`parent..head`), which findings are attributed by. Absent for any other target.
+   */
+  stack?: { number: number; head: string; parent: string; commits: string[] }[]
   /** `run start --post`: the reviewer asked to post the review. It doesn't keep the run open: the post is a task on the run until it is sent (#158). */
   post?: true
 }
@@ -137,7 +143,7 @@ export interface Run {
   id: string
   /** The PR number. Negative for a target other than a PR: a per-repo number from `targets`, never a GitHub PR. */
   pr: number
-  /** The target key (target.ts): `pr-<N>`, `commit-<sha12>`, `range-<sha12>-<sha12>` or `uncommitted-<sha12>`. */
+  /** The target key (target.ts): `pr-<N>`, `commit-<sha12>`, `range-<sha12>-<sha12>`, `stack-<sha12>-<sha12>` or `uncommitted-<sha12>`. */
   target: string
   seq: number
   /** The worktree the run was started in: its workspace is under it. */

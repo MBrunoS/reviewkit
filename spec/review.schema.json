@@ -308,12 +308,12 @@
     "reviewId": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
+      "pattern": "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|stack-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
     },
     "supersedes": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
+      "pattern": "^(?:[1-9][0-9]*|commit-[a-f0-9]{12}|range-[a-f0-9]{12}-[a-f0-9]{12}|stack-[a-f0-9]{12}-[a-f0-9]{12}|uncommitted-[a-f0-9]{12})-[1-9][0-9]*$"
     },
     "phase": {
       "enum": [
@@ -359,11 +359,12 @@
       },
       "properties": {
         "kind": {
-          "description": "v0.6. What the review looked at: a pull request, one commit, a commit range, or uncommitted work. Earlier versions review pull requests only.",
+          "description": "v0.6. What the review looked at: a pull request, one commit, a commit range, a stack of pull requests, or uncommitted work. Earlier versions review pull requests only.",
           "enum": [
             "pullRequest",
             "commit",
             "range",
+            "stack",
             "uncommitted"
           ]
         },
@@ -1052,6 +1053,11 @@
             "type": "integer",
             "minimum": 1
           }
+        },
+        "pullRequest": {
+          "description": "A stack review only: the pull request of the stack whose change this finding is on.",
+          "type": "integer",
+          "minimum": 1
         },
         "verification": {
           "type": "object",

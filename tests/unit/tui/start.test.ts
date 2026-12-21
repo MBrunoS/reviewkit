@@ -33,6 +33,10 @@ describe('the run start command', () => {
     expect(parsed(startArgv(choice({ target: { kind: 'commit', rev: 'HEAD~1' }, existing: 'replace' })))).toEqual({
       positionals: [], values: { commit: 'HEAD~1', replace: true },
     })
+    expect(parsed(startArgv(choice({ target: { kind: 'stack', pr: 14 }, level: 'standard' })))).toEqual({
+      positionals: [], values: { stack: '14', standard: true },
+    })
+    expect(() => startArgv(choice({ target: { kind: 'stack', pr: 14 }, full: true }))).toThrow('always reviewed whole')
     expect(parsed(startArgv(choice({ target: { kind: 'range', range: 'origin/main..HEAD' }, level: 'lite' })))).toEqual({
       positionals: [], values: { range: 'origin/main..HEAD', lite: true },
     })

@@ -118,6 +118,14 @@ export function NewReview({ starter, drive, runOf, planLoad, prCodeQuestion, all
     const out: Option[] = []
     if (typed) out.push({ id: 'typed', label: `${targetText(typed)}`, note: 'what you typed', target: typed })
     if (found && !typed) out.push({ id: 'found', label: `${found.label} (this branch)`, note: 'what reviewkit run start picks', target: found.target })
+    for (const stack of t?.stacks ?? []) {
+      const lines = stack.prs.reduce((sum, pr) => ({ add: sum.add + pr.additions, del: sum.del + pr.deletions }), { add: 0, del: 0 })
+      out.push({
+        id: `stack:${stack.top}`, label: `Stack  ${stack.prs.map((pr) => `#${pr.number}`).join(' → ')}`,
+        note: `${stack.prs.length} PRs as one review · ${stack.prs.some((pr) => pr.here) ? 'this branch · ' : ''}${safeText(stack.prs.at(-1)!.author)} · +${lines.add} −${lines.del}`,
+        target: { kind: 'stack', pr: stack.top },
+      })
+    }
     for (const pr of t?.prs ?? []) {
       const choice: TargetChoice = { kind: 'pr', pr: pr.number }
       if (found && sameTarget(found.target, choice)) continue

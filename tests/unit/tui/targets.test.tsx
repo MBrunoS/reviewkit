@@ -2,7 +2,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import { render } from 'ink-testing-library'
 import type { Starter } from '../../../scripts/tui/start-preview'
-import { age, parseLog, parsePrs, parseStatus, readTargets, type Targets } from '../../../scripts/tui/targets'
+import { age, parseLog, parsePrs, parseStatus, readTargets, stacksOf, type Targets } from '../../../scripts/tui/targets'
 import { fixtureSource, paneLines } from './fixtures'
 
 const KEY = { enter: '\r', escape: '\u001B' }
@@ -19,6 +19,20 @@ describe('reading the targets', () => {
     expect(prs.map((pr) => [pr.number, pr.here, pr.age, pr.draft])).toEqual([[42, true, '2h', true], [7, false, '6d', false]])
     expect(parseStatus(' M a.ts\nM  b.ts\n?? c.ts\n')).toEqual({ uncommitted: 3, staged: 1 })
     expect(age('2026-10-01T00:00:00Z', NOW)).toBe('8w')
+  })
+
+  it('finds the stacks among the open PRs: each PR whose base is another PR\'s branch, named by its top', () => {
+    const pr = (number: number, branch: string, base: string, fork = false) => ({ number, title: `PR ${number}`, author: '', age: '1d', additions: 1, deletions: 0, draft: false, here: false, branch, base, ...(fork ? { fork } : {}) })
+    const stacks = stacksOf([
+      pr(5, 'part-3', 'part-2'), pr(4, 'part-2', 'part-1'), pr(3, 'part-1', 'main'), pr(9, 'solo', 'main'), pr(8, 'on-main', 'main', true),
+      pr(7, 'other-2', 'other-1'), pr(6, 'other-1', 'main'), pr(10, 'sibling', 'part-1'),
+    ])
+    // The biggest first; a PR two others build on is in both.
+    expect(stacks.map((stack) => [stack.top, stack.prs.map((one) => one.number)])).toEqual([[5, [3, 4, 5]], [7, [6, 7]], [10, [3, 10]]])
+    // A fork's PR is never a branch of this repository, and a PR with nothing under it or on it is no stack.
+    expect(stacksOf([pr(1, 'main', 'main', true), pr(2, 'topic', 'main')])).toEqual([])
+    // Two PRs that name each other's branch don't loop.
+    expect(stacksOf([pr(1, 'a', 'b'), pr(2, 'b', 'a')])).toEqual([])
   })
 
   it('runs git and gh as argument lists, and lists no PR, with why, when gh is missing', async () => {

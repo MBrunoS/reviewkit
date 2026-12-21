@@ -111,7 +111,7 @@ export interface StatsFinding {
 export interface StatsRun {
   repository: string
   id: string
-  /** Null for a commit, range or uncommitted review. */
+  /** Null for a commit, range, stack or uncommitted review. */
   pr: number | null
   /** The target key (target.ts). Absent from exports made before targets. */
   target?: string

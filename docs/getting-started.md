@@ -52,15 +52,18 @@ Then read it in the TUI (a run that delivers a report that renders is finished f
 
 **Reviewing again** after new commits covers only those commits and rechecks open findings; `--full` reviews everything. With no new commits nothing starts.
 
-**Commits, ranges and uncommitted work** work the same way:
+**Commits, ranges, stacks and uncommitted work** work the same way:
 
 ```bash
 reviewkit run start --commit <rev>
 reviewkit run start --range <base>..<head>
+reviewkit run start --stack <top pr>
 reviewkit run start --uncommitted --intent "Retry saves once"
 ```
 
-Intent comes from the commit messages, or for uncommitted work from `--intent` (without it only Lite runs). Uncommitted work is pinned in a snapshot commit, so your checkout isn't touched, and it has no revert check. These have no incremental reviews.
+**A stack of PRs** (each one's base branch is the one below it) is reviewed as one change, from the default branch to the top PR. `n` lists each stack as one option (`Stack  #12 → #13 → #14`); `--stack` takes its top PR. Each PR's title and description are the intent, and every finding says which PR of the stack it is on (`Should fix · high risk · PR #13`): the PR that added the lines it points at. A stack can't be posted as one PR comment, so copy its findings (`c`) or post them from each PR.
+
+Intent comes from the commit messages (a stack's, from its PRs), or for uncommitted work from `--intent` (without it only Lite runs). Uncommitted work is pinned in a snapshot commit, so your checkout isn't touched, and it has no revert check. These have no incremental reviews.
 
 **Expected paths.** To flag changes outside a PR's scope, list the paths in its description under `## Expected paths` (one backticked path or glob per bullet). A changed file outside the list is a **Should fix**.
 
