@@ -77,8 +77,3 @@ export function lineView(line: Line, width = Infinity): { before: string; under:
   const to = from + room
   return { before: chars.slice(from, at).join(''), under: chars[at] ?? ' ', after: chars.slice(at + 1, to).join('') }
 }
-
-/** Text typed into a prompt with no cursor to move: the new value, or undefined when the key isn't text. */
-export function edited(value: string, input: string, key: Key): string | undefined {
-  return editLine(lineOf(value), input, key)?.text
-}

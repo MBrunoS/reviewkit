@@ -888,6 +888,17 @@ describe('the new TUI: a review\'s runs (o)', () => {
     app.unmount()
   })
 
+  it('moves the cursor in the run filter and edits there', async () => {
+    const { app, frame, press } = open(BIG, { runs: RUNS, initial: 7, noActive: true })
+    await settle()
+    await press('o', '/', '7', '2')
+    await press(KEY.left, '-')
+    expect(frame()).toContain('filter: 7-2')
+    await press(KEY.left, KEY.left, 'x')
+    expect(frame()).toContain('filter: x7-2')
+    app.unmount()
+  })
+
   it('filters the list with / (a comma typed there is text), and says when nothing matches', async () => {
     const { app, frame, press } = open(BIG, { runs: RUNS, initial: 7, noActive: true })
     await settle()

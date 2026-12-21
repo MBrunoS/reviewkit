@@ -4,12 +4,12 @@
  * report. Enter opens a run's stages (the running screen shows any run, going
  * or finished); esc goes back to the review.
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput } from 'ink'
 import { runLevelText, shortRun } from '../history'
 import { matches, runDate, runState, safeText, truncate } from '../model'
 import type { OpenedTarget, RunSummary } from '../source'
-import { editLine } from '../components/input'
+import { editLine, lineOf, type Line } from '../components/input'
 import { Caret } from '../components/Caret'
 import { C, MUTED, PLAIN, TONE, TONE_GLYPH } from '../theme'
 import { columnOf } from './frame'
@@ -40,6 +40,7 @@ export function Runs({ target, width, height, active, view, onView, onTyping, on
   // Typing the filter; Enter keeps it and goes back to choosing, esc clears it.
   const [typing, setTyping] = useState(false)
   const [filterAt, setFilterAt] = useState(0)
+  const typed = useRef<Line>(lineOf())
   useEffect(() => { onTyping(typing) }, [typing])
   useEffect(() => () => onTyping(false), [])
   const [cursor, setCursor] = useState(view?.cursor ?? 0)
@@ -58,16 +59,19 @@ export function Runs({ target, width, height, active, view, onView, onTyping, on
     if (typing) {
       if (key.escape) { setTyping(false); return setFilter(undefined) }
       if (key.return) { setTyping(false); return setFilter((now) => now || undefined) }
-      const next = editLine({ text: filter ?? '', at: filterAt }, input, key)
+      // From the ref, not from this render's state: two keys in one tick both edit the latest line.
+      const before = typed.current
+      const next = editLine(before, input, key)
       if (!next) return
+      typed.current = next
       setFilterAt(next.at)
-      if (next.text !== (filter ?? '')) { setCursor(0); setFilter(next.text || undefined) }
+      if (next.text !== before.text) { setCursor(0); setFilter(next.text || undefined) }
       return
     }
     if (key.escape) return filter ? setFilter(undefined) : onBack()
     if (input === '?') return onHelp()
     if (input === 'q') return onQuit()
-    if (input === '/') { setTyping(true); setFilterAt(Array.from(filter ?? '').length); return setFilter((now) => now ?? '') }
+    if (input === '/') { setTyping(true); typed.current = lineOf(); setFilterAt(0); return setFilter('') }
     if (input === 'j' || key.downArrow) return setCursor(Math.min(at + 1, runs.length - 1))
     if (input === 'k' || key.upArrow) return setCursor(Math.max(0, at - 1))
     if (input === 'g' || key.home) return setCursor(0)

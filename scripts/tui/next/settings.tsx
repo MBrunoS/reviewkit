@@ -227,7 +227,7 @@ export function Settings({ setup, width, height, active, tab: firstTab, onBack, 
         return setTyping(undefined)
       }
       // The value is selected when typing opens: a character replaces it, but a key that moves the cursor keeps it.
-      const moves = key.leftArrow || key.rightArrow || key.home || key.end || (key.ctrl && 'aebf'.includes(input))
+      const moves = key.leftArrow || key.rightArrow || key.home || key.end || (input !== '' && (key.ctrl || key.meta) && 'aebf'.includes(input))
       const next = editLine(typing.fresh && !moves ? lineOf() : typing.line, input, key)
       if (next) setTyping({ ...typing, line: next, fresh: false, error: undefined })
       return

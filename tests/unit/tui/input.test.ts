@@ -61,3 +61,12 @@ describe('showing a line', () => {
     expect(lineView(at('0123456789', 0), 5)).toEqual({ before: '', under: '0', after: '1234' })
   })
 })
+
+describe('showing a long line around its cursor', () => {
+  it('keeps the cursor inside the window when it is in the middle', () => {
+    const shown = lineView(at('0123456789abcdef', 8), 6)
+    expect(shown.under).toBe('8')
+    expect(shown.before.length + 1 + shown.after.length).toBeLessThanOrEqual(6)
+    expect(shown.before + shown.under + shown.after).toBe('56789a')
+  })
+})

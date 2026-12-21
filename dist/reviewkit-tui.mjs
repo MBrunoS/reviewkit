@@ -41846,7 +41846,7 @@ function Settings({ setup, width, height, active, tab: firstTab, onBack, onNote,
         setValue(typing.field, parsed.value);
         return setTyping(void 0);
       }
-      const moves = key.leftArrow || key.rightArrow || key.home || key.end || key.ctrl && "aebf".includes(input);
+      const moves = key.leftArrow || key.rightArrow || key.home || key.end || input !== "" && (key.ctrl || key.meta) && "aebf".includes(input);
       const next = editLine(typing.fresh && !moves ? lineOf2() : typing.line, input, key);
       if (next) setTyping({ ...typing, line: next, fresh: false, error: void 0 });
       return;
@@ -41929,6 +41929,7 @@ function Runs({ target, width, height, active, view, onView, onTyping, onOpen, o
   const [filter, setFilter] = (0, import_react41.useState)(view?.filter);
   const [typing, setTyping] = (0, import_react41.useState)(false);
   const [filterAt, setFilterAt] = (0, import_react41.useState)(0);
+  const typed = (0, import_react41.useRef)(lineOf2());
   (0, import_react41.useEffect)(() => {
     onTyping(typing);
   }, [typing]);
@@ -41955,10 +41956,12 @@ function Runs({ target, width, height, active, view, onView, onTyping, onOpen, o
         setTyping(false);
         return setFilter((now2) => now2 || void 0);
       }
-      const next = editLine({ text: filter ?? "", at: filterAt }, input, key);
+      const before = typed.current;
+      const next = editLine(before, input, key);
       if (!next) return;
+      typed.current = next;
       setFilterAt(next.at);
-      if (next.text !== (filter ?? "")) {
+      if (next.text !== before.text) {
         setCursor(0);
         setFilter(next.text || void 0);
       }
@@ -41969,8 +41972,9 @@ function Runs({ target, width, height, active, view, onView, onTyping, onOpen, o
     if (input === "q") return onQuit();
     if (input === "/") {
       setTyping(true);
-      setFilterAt(Array.from(filter ?? "").length);
-      return setFilter((now2) => now2 ?? "");
+      typed.current = lineOf2();
+      setFilterAt(0);
+      return setFilter("");
     }
     if (input === "j" || key.downArrow) return setCursor(Math.min(at3 + 1, runs.length - 1));
     if (input === "k" || key.upArrow) return setCursor(Math.max(0, at3 - 1));
