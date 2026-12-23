@@ -393,3 +393,73 @@ describe('reviewkit issue', () => {
     expect(() => issuePreview(db, run, 'retry-twice.md', api)).toThrow(/has no issue drafts here: they go with its workspace/)
   })
 })
+
+describe('reviewkit post: a verdict, and your own text', () => {
+  it('sends your own text in place of the generated one, and records as filed only the findings whose title it still carries', () => {
+    const run = finished()
+    const generated = postPreview(db, run, [F1, F2])
+    const title = (id: string) => (codeReview().findings.find((finding) => finding.findingId === id) as { title: string }).title
+    const text = `Thanks for this.\n\nOne thing: ${title(F1)}.\n`
+    const own = postPreview(db, run, [F1, F2], undefined, { text })
+    expect(own.body).toBe(`Thanks for this.\n\nOne thing: ${title(F1)}.`)
+    expect(own.token).not.toBe(generated.token)
+    expect(own.files).toEqual([F1])
+    expect(own.event).toBe('comment')
+    const { api, calls } = stub()
+    const sent = confirmPost(db, run, [F1, F2], own.token, who, api, undefined, { text })
+    expect(sent.filed).toEqual([F1])
+    expect(calls[0]).toMatchObject({ args: ['--method', 'POST', 'repos/example/tasks/issues/7/comments', '--input', '-'], input: JSON.stringify({ body: own.body }) })
+    // Another text is another token.
+    expect(() => confirmPost(db, run, [F1, F2], own.token, who, api, undefined, { text: `${text}More.` })).toThrow(/token is wrong|already posted/)
+  })
+
+  it('approves or asks for changes as a review on the PR, and the verdict is part of the token', () => {
+    const run = finished()
+    const plain = postPreview(db, run, [F1])
+    const approve = postPreview(db, run, [F1], undefined, { event: 'approve' })
+    expect(approve).toMatchObject({ event: 'approve', body: plain.body })
+    expect(approve.token).not.toBe(plain.token)
+    expect(approve.command).toBe(`reviewkit post ${run.id} ${F1} --event approve --confirm ${approve.token}`)
+    const { api, calls } = stub((args) => JSON.stringify({ html_url: 'https://github.com/example/tasks/pull/7#pullrequestreview-9', args }))
+    const sent = confirmPost(db, run, [F1], approve.token, who, api, undefined, { event: 'approve' })
+    expect(sent.url).toBe('https://github.com/example/tasks/pull/7#pullrequestreview-9')
+    expect(calls[0]).toMatchObject({ args: ['--method', 'POST', 'repos/example/tasks/pulls/7/reviews', '--input', '-'], input: JSON.stringify({ event: 'APPROVE', body: approve.body }) })
+    expect(actionsOf(db, run, ['post'])[0].detail).toMatchObject({ event: 'approve', status: 'sent' })
+    const changes = postPreview(db, run, [F2], undefined, { event: 'request-changes' })
+    confirmPost(db, run, [F2], changes.token, who, api, undefined, { event: 'request-changes' })
+    expect(JSON.parse(calls[1].input!)).toMatchObject({ event: 'REQUEST_CHANGES' })
+  })
+
+  it('approves with no text at all, but a comment or a request for changes needs some', () => {
+    const run = finished()
+    const empty = postPreview(db, run, [], undefined, { event: 'approve', text: '' })
+    expect(empty).toMatchObject({ event: 'approve', body: '', files: [], findingIds: [] })
+    const { api, calls } = stub((args) => JSON.stringify({ html_url: 'https://github.com/example/tasks/pull/7#pullrequestreview-9', args }))
+    expect(confirmPost(db, run, [], empty.token, who, api, undefined, { event: 'approve', text: '' }).filed).toEqual([])
+    expect(JSON.parse(calls[0].input!)).toEqual({ event: 'APPROVE' })
+    expect(() => postPreview(db, run, [], undefined, { event: 'request-changes', text: '  \n' })).toThrow(/needs some text/)
+    expect(() => postPreview(db, run, [], undefined, { text: '' })).toThrow(/needs some text/)
+    expect(() => postPreview(db, run, [], undefined, { event: 'merge' as never })).toThrow(/not a verdict/)
+  })
+
+  it('finds a review whose answer was lost, and only one submitted after the claim', () => {
+    const run = finished()
+    const options = { event: 'approve' as const, text: 'Fine by me.' }
+    const preview = postPreview(db, run, [], undefined, options)
+    const items: Record<string, unknown>[] = []
+    const calls: string[][] = []
+    const api: GhApi = (_host, args, input) => {
+      calls.push(args)
+      if (args.includes('--method')) {
+        items.push({ ...JSON.parse(input!) as object, state: 'APPROVED', body: 'Fine by me.', submitted_at: new Date().toISOString(), html_url: 'https://github.com/example/tasks/pull/7#pullrequestreview-5' })
+        throw new Error(`gh api ${args.join(' ')} failed: timed out after 1m`)
+      }
+      if (/pulls\/7\/reviews/.test(args[0])) return JSON.stringify([{ state: 'APPROVED', body: 'Fine by me.', submitted_at: '2020-01-01T00:00:00Z' }, ...items])
+      throw new Error('HTTP 404')
+    }
+    expect(() => confirmPost(db, run, [], preview.token, who, api, undefined, options)).toThrow(/GitHub may have received it/)
+    const again = confirmPost(db, run, [], preview.token, who, api, undefined, options)
+    expect(again.url).toBe('https://github.com/example/tasks/pull/7#pullrequestreview-5')
+    expect(calls.filter((call) => call.includes('--method'))).toHaveLength(1)
+  })
+})

@@ -506,16 +506,20 @@ describe('the new TUI: Read, Test and Send', () => {
   })
 
   it('Send lists the queue, resolves it against the review as it is now, and sends only after y on the exact text', async () => {
-    const opened = open({ columns: 100, rows: 34 }, { initial: 7 })
+    const review = codeReview()
+    review.findings[0].draft = 'Steps in issues/tenant.md'
+    const opened = open({ columns: 100, rows: 34 }, { runs: [{ id: '7-1', review }], initial: 7 })
     await settle()
     await toStep(opened, 'Findings')
-    await opened.press('p', KEY.right, 'p')
-    expect(opened.queue.list('pr-7')).toHaveLength(2)
+    await opened.press('p', 'f', KEY.right, 'p')
+    expect(opened.queue.list('pr-7')).toHaveLength(3)
     await opened.press('w')
     const sendStep = opened.frame()
     expect(sendStep).toMatch(/● Send/)
-    expect(sendStep).toContain('2 items ready')
-    expect(sendStep).toContain('PR comment · Tenant check is skipped on the retry path')
+    // The two findings are one comment, and the issue is the other thing to send.
+    expect(sendStep).toContain('2 things to send')
+    expect(sendStep).toContain('Comment on the PR · 2 findings')
+    expect(sendStep).toContain('[x] Tenant check is skipped on the retry path')
     expect(opened.sent).toEqual([])
     // Enter previews the first one: the exact text and a token, still nothing sent.
     await opened.press(KEY.enter)
@@ -529,7 +533,8 @@ describe('the new TUI: Read, Test and Send', () => {
     await settle()
     expect(opened.frame()).toContain('2 of 2')
     expect(opened.sent.map((one) => one.token)).toEqual(['tok-1'])
-    expect(opened.queue.list('pr-7')).toHaveLength(1)
+    expect((opened.sent[0].request as { findingIds: string[] }).findingIds).toHaveLength(2)
+    expect(opened.queue.list('pr-7').map((entry) => entry.kind)).toEqual(['issue'])
     // n skips the second and keeps it queued.
     await opened.press('n')
     await settle()
@@ -557,7 +562,7 @@ describe('the new TUI: Read, Test and Send', () => {
     const opened = open({ columns: 100, rows: 34 }, { initial: 7 })
     await settle()
     await opened.press('w')
-    expect(opened.frame()).toContain('Nothing queued')
+    expect(opened.frame()).toContain('Nothing to send')
     await opened.press('r')
     expect(opened.queue.list('pr-7').map((entry) => entry.kind)).toEqual(['whole'])
     expect(opened.frame()).toContain('the whole review')
@@ -593,7 +598,7 @@ describe('the new TUI: Read, Test and Send', () => {
     await settle()
     await toStep(opened, 'Findings')
     await opened.press('p', 'f', 'w')
-    expect(opened.frame()).toContain('2 items ready')
+    expect(opened.frame()).toContain('2 things to send')
     await opened.press(KEY.enter)
     await settle()
     await opened.press('y')
@@ -614,7 +619,7 @@ describe('the new TUI: Read, Test and Send', () => {
     await settle()
     await opened.press('w')
     fits(opened.frame(), size)
-    expect(opened.frame()).toContain('send 5')
+    expect(opened.frame()).toContain('send 1')
     await opened.press(KEY.down, KEY.down, KEY.down, KEY.down, KEY.down, KEY.down, KEY.down, KEY.down)
     fits(opened.frame(), size)
     expect(opened.frame()).not.toContain('\u001B')
@@ -773,5 +778,139 @@ describe('the new TUI: review text in the terminal', () => {
     expect(seen.map((raw) => stripVTControlCharacters(raw)).join('\n')).toContain('Tenant')
     void frame
     app.unmount()
+  })
+})
+
+describe('the Send step: one comment you can edit, a verdict, and finishing without posting', () => {
+  const openSend = async (options: Parameters<typeof open>[1] = {}) => {
+    const opened = open({ columns: 100, rows: 34 }, { initial: 7, ...options })
+    await settle()
+    await opened.press('w')
+    return opened
+  }
+
+  it('lists the open findings with ticks, and space puts one in or out of the comment', async () => {
+    const opened = await openSend()
+    expect(opened.frame()).toContain('no findings picked')
+    expect(opened.frame()).toContain('[ ] Tenant check is skipped on the retry path')
+    await opened.press(' ')
+    expect(opened.frame()).toContain('[x] Tenant check is skipped on the retry path')
+    expect(opened.frame()).toContain('Comment on the PR · 1 finding')
+    expect(opened.queue.list('pr-7').map((entry) => entry.kind)).toEqual(['post'])
+    await opened.press(' ')
+    expect(opened.queue.list('pr-7')).toEqual([])
+    opened.app.unmount()
+  })
+
+  it('v changes the verdict, and the preview says what it will do before anything is sent', async () => {
+    const opened = await openSend()
+    await opened.press(' ', 'v')
+    expect(opened.frame()).toContain('◉ Approve')
+    expect(opened.queue.compose('pr-7').event).toBe('approve')
+    await opened.press(KEY.enter)
+    await settle()
+    expect(opened.frame()).toContain('Approve with exactly this?')
+    expect(opened.frame()).toContain('Approve PR #7')
+    expect(opened.sent).toEqual([])
+    expect(opened.previewed.at(-1)).toMatchObject({ kind: 'post', event: 'approve', findingIds: [expect.any(String)] })
+    await opened.press('y')
+    await settle()
+    expect(opened.sent[0].request).toMatchObject({ kind: 'post', event: 'approve' })
+    // What was queued and the verdict were for that comment: the step starts plain again.
+    expect(opened.queue.list('pr-7')).toEqual([])
+    expect(opened.queue.compose('pr-7').event).toBe('comment')
+    opened.app.unmount()
+  })
+
+  it('approves with no findings and no text, and asks for text when changes are requested', async () => {
+    const opened = await openSend()
+    await opened.press('v')
+    await opened.press(KEY.enter)
+    await settle()
+    expect(opened.previewed.at(-1)).toMatchObject({ kind: 'post', event: 'approve', findingIds: [], text: '' })
+    await opened.press(KEY.escape)
+    opened.app.unmount()
+  })
+
+  it('opens your editor on the comment text, keeps what you save, and sends exactly that', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rk-editor-'))
+    const editor = join(dir, 'editor.sh')
+    writeFileSync(editor, '#!/bin/sh\nfor last; do :; done\nprintf "Looks good to me.\\n\\nOne thing: the tenant check.\\n" > "$last"\n', { mode: 0o755 })
+    const before = process.env.EDITOR
+    const beforeVisual = process.env.VISUAL
+    process.env.EDITOR = editor
+    delete process.env.VISUAL
+    try {
+      const opened = await openSend()
+      await opened.press(' ', 'e')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(opened.queue.compose('pr-7').text).toBe('Looks good to me.\n\nOne thing: the tenant check.\n')
+      expect(opened.frame()).toContain('yours, 9 words')
+      await opened.press(KEY.enter)
+      await settle()
+      expect(opened.previewed.at(-1)).toMatchObject({ kind: 'post', text: 'Looks good to me.\n\nOne thing: the tenant check.\n' })
+      expect(opened.frame()).toContain('One thing: the tenant check.')
+      // Picking another finding makes the text stale: it goes, and the screen says so.
+      await opened.press(KEY.escape)
+      await settle()
+      await opened.press(KEY.down, ' ')
+      expect(opened.queue.compose('pr-7').text).toBeUndefined()
+      expect(opened.frame()).toContain('Your edited text was dropped')
+      opened.app.unmount()
+    } finally {
+      if (before === undefined) delete process.env.EDITOR; else process.env.EDITOR = before
+      if (beforeVisual !== undefined) process.env.VISUAL = beforeVisual
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('d finishes the review without posting, after y: it moves to Done, with its findings still open, and d again reopens it', async () => {
+    const opened = await openSend({ runs: [{ id: '7-1', review: codeReview() }] })
+    await opened.press('d')
+    expect(opened.frame()).toContain('Finish PR #7 without posting?')
+    await opened.press('n')
+    expect(opened.queue.closed('pr-7')).toBeUndefined()
+    await opened.press('d', 'y')
+    expect(opened.queue.closed('pr-7')).toBe('7-1')
+    expect(opened.sent).toEqual([])
+    // Back in the inbox, and the card is in the done group.
+    const inbox = opened.frame()
+    expect(inbox).toContain('Finished without posting')
+    await opened.press(KEY.enter)
+    await opened.press('w', 'd')
+    expect(opened.queue.closed('pr-7')).toBeUndefined()
+    expect(opened.frame()).toContain('PR #7 is open again')
+    opened.app.unmount()
+  })
+
+  it('a newer run opens a finished review again', () => {
+    const { source } = fixtureSource([{ id: '7-1', review: codeReview() }])
+    const target = source.openTarget(7)
+    const summary = source.targets().find((one) => one.pr === 7)!
+    expect(cardOf(summary, target, undefined, undefined, '7-1').group).toBe('done')
+    expect(cardOf(summary, target, undefined, undefined, '7-0').group).toBe('needs')
+  })
+})
+
+describe('the queue file keeps the verdict, the text and what was finished', () => {
+  it('keeps them per repository and target, ignores what a hand-edited file gets wrong, and forgets them when the review is cleared', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rk-queue-'))
+    const env = { REVIEWKIT_CONFIG_DIR: dir } as NodeJS.ProcessEnv
+    try {
+      const queue = fileQueue(dir, env)
+      expect(queue.compose('pr-7')).toEqual({ event: 'comment' })
+      queue.setCompose('pr-7', { event: 'request-changes', text: 'Please fix.', keys: ['post:F1'] })
+      queue.setClosed('pr-7', '7-3')
+      const again = fileQueue(dir, env)
+      expect(again.compose('pr-7')).toEqual({ event: 'request-changes', text: 'Please fix.', keys: ['post:F1'] })
+      expect(again.closed('pr-7')).toBe('7-3')
+      expect(again.compose('pr-8')).toEqual({ event: 'comment' })
+      again.clear('pr-7')
+      expect(fileQueue(dir, env).compose('pr-7')).toEqual({ event: 'comment' })
+      expect(fileQueue(dir, env).closed('pr-7')).toBeUndefined()
+      writeFileSync(join(dir, 'tui-queue.json'), JSON.stringify({ compose: { [repoKey(dir)]: { 'pr-7': { event: 'merge', text: 5 } } }, closed: { [repoKey(dir)]: { 'pr-7': '../x' } } }))
+      expect(fileQueue(dir, env).compose('pr-7')).toEqual({ event: 'comment' })
+      expect(fileQueue(dir, env).closed('pr-7')).toBeUndefined()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })

@@ -145,7 +145,17 @@ export function stageLine(progress: Pick<RunProgress, 'stages' | 'activity' | 'w
 }
 
 /** What one target's card says. `opened` is its review (undefined when it has no finished run to read); `running` is its run still going. */
-export function cardOf(summary: TargetSummary, opened: OpenedTarget | undefined, running: RunSummary | undefined, progress?: RunProgress): Card {
+export function cardOf(summary: TargetSummary, opened: OpenedTarget | undefined, running: RunSummary | undefined, progress?: RunProgress, closed?: string): Card {
+  const card = cardWithoutClosing(summary, opened, running, progress)
+  // Finished without posting at the latest run: what is left is not waiting for you. A newer run opens it again.
+  if (closed && card.group === 'needs' && !running && closed === opened?.latest?.run.id) {
+    const open = card.headline
+    return { ...card, group: 'done', headline: `Finished without posting · ${open}`, next: { label: 'Open', step: 'Understand' } }
+  }
+  return card
+}
+
+function cardWithoutClosing(summary: TargetSummary, opened: OpenedTarget | undefined, running: RunSummary | undefined, progress?: RunProgress): Card {
   const review = opened?.latest?.review
   const qa = review ? !opened!.codeReview || layoutOf(review) === 'cases' : summary.runs[0]?.label === 'QA'
   const verdict = review ? verdictOf(review) : undefined

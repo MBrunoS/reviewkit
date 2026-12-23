@@ -36850,7 +36850,9 @@ function openInEditor(file, line, env3 = process.env) {
 }
 
 // scripts/tui/next/app.tsx
-import { existsSync as existsSync25 } from "node:fs";
+import { existsSync as existsSync25, mkdtempSync as mkdtempSync6, readFileSync as readFileSync28, rmSync as rmSync8, writeFileSync as writeFileSync12 } from "node:fs";
+import { tmpdir as tmpdir5 } from "node:os";
+import { join as join32 } from "node:path";
 
 // scripts/review/agent-guide.ts
 init_args();
@@ -37303,7 +37305,8 @@ init_check_review();
 init_findings();
 init_lifecycle();
 import { spawn as spawn2 } from "node:child_process";
-import { closeSync as closeSync2, existsSync as existsSync20, openSync as openSync2, readFileSync as readFileSync23, statSync as statSync2 } from "node:fs";
+import { closeSync as closeSync2, existsSync as existsSync20, mkdtempSync as mkdtempSync3, openSync as openSync2, readFileSync as readFileSync23, rmSync as rmSync5, statSync as statSync2, writeFileSync as writeFileSync9 } from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
 import { basename as basename4, join as join24 } from "node:path";
 
 // scripts/review/overview.ts
@@ -37885,11 +37888,23 @@ function driveDetached(root, id, log, options = {}) {
     }));
   });
 }
-function sendArgs(request) {
-  return request.kind === "post" ? ["post", request.run, ...request.findingIds] : ["issue", request.run, request.draft];
+function sendArgs(request, bodyFile) {
+  if (request.kind !== "post") return ["issue", request.run, request.draft];
+  return ["post", request.run, ...request.findingIds, ...request.event && request.event !== "comment" ? ["--event", request.event] : [], ...bodyFile ? ["--body-file", bodyFile] : []];
+}
+async function withBodyFile(request, use15) {
+  if (request.kind !== "post" || request.text === void 0) return use15();
+  const dir = mkdtempSync3(join24(tmpdir2(), "reviewkit-text-"));
+  try {
+    const file = join24(dir, "comment.md");
+    writeFileSync9(file, request.text, { mode: 384 });
+    return await use15(file);
+  } finally {
+    rmSync5(dir, { recursive: true, force: true });
+  }
 }
 function previewInChild(root, request, options = {}) {
-  return cliInChild(root, [...sendArgs(request), "--json"], options).then((stdout) => {
+  return withBodyFile(request, (file) => cliInChild(root, [...sendArgs(request, file), "--json"], options)).then((stdout) => {
     const json = JSON.parse(stdout);
     return {
       kind: json.kind,
@@ -37899,7 +37914,8 @@ function previewInChild(root, request, options = {}) {
       files: json.files,
       token: json.token,
       ...json.pr !== void 0 ? { pr: json.pr } : {},
-      ...json.title !== void 0 ? { title: json.title, label: json.label ?? null } : {}
+      ...json.title !== void 0 ? { title: json.title, label: json.label ?? null } : {},
+      ...json.event !== void 0 ? { event: json.event } : {}
     };
   });
 }
@@ -38117,7 +38133,10 @@ function openSource(root = repoRoot()) {
       running: launchedRuns(db).filter((run3) => run3.config?.host === host).map((run3) => ({ id: run3.id, where: basename4(run3.root) }))
     }),
     preview: async (request) => previewInChild(root, { ...request, run: known(request.run).id }),
-    send: async (request, token) => cliInChild(root, [...sendArgs({ ...request, run: known(request.run).id }), "--confirm", token]).then(said),
+    send: async (request, token) => {
+      const own2 = { ...request, run: known(request.run).id };
+      return withBodyFile(own2, (file) => cliInChild(root, [...sendArgs(own2, file), "--confirm", token])).then(said);
+    },
     overview: () => repoOverview(db, repo),
     // Changes when another connection commits, never for this one's own writes: those reload as they happen.
     changeMark: () => String(db.prepare("PRAGMA data_version").get().data_version),
@@ -38947,8 +38966,8 @@ init_depth();
 init_paths();
 init_proc();
 init_self();
-import { existsSync as existsSync23, mkdtempSync as mkdtempSync4, rmSync as rmSync6 } from "node:fs";
-import { tmpdir as tmpdir3 } from "node:os";
+import { existsSync as existsSync23, mkdtempSync as mkdtempSync5, rmSync as rmSync7 } from "node:fs";
+import { tmpdir as tmpdir4 } from "node:os";
 import { join as join28 } from "node:path";
 
 // scripts/review/auth-path.ts
@@ -39388,8 +39407,8 @@ init_repo();
 init_settled();
 init_target();
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { copyFileSync, existsSync as existsSync21, mkdtempSync as mkdtempSync3, rmSync as rmSync5, statSync as statSync3, utimesSync } from "node:fs";
-import { tmpdir as tmpdir2 } from "node:os";
+import { copyFileSync, existsSync as existsSync21, mkdtempSync as mkdtempSync4, rmSync as rmSync6, statSync as statSync3, utimesSync } from "node:fs";
+import { tmpdir as tmpdir3 } from "node:os";
 import { join as join26 } from "node:path";
 var HeadChanged = class extends Error {
 };
@@ -39622,7 +39641,7 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
   let tree;
   if (staged && !privateIndex) tree = run3(["write-tree"]);
   else {
-    const dir = mkdtempSync3(join26(tmpdir2(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
+    const dir = mkdtempSync4(join26(tmpdir3(), privateIndex ? "reviewkit-preview-index-" : "reviewkit-index-"));
     try {
       const index = run3(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
       const copy = join26(dir, "index");
@@ -39635,7 +39654,7 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
       if (!staged) run3(["add", "-A", "--", ":/"], env3);
       tree = run3(["write-tree"], env3);
     } finally {
-      rmSync5(dir, { recursive: true, force: true });
+      rmSync6(dir, { recursive: true, force: true });
     }
   }
   if (tree === run3(["rev-parse", `${parent}^{tree}`])) {
@@ -40200,7 +40219,7 @@ function previewInChild2(root, input, signal, bundle, timeoutMs = PREVIEW_TIMEOU
   let objects;
   let env3;
   try {
-    objects = mkdtempSync4(join28(tmpdir3(), "reviewkit-preview-objects-"));
+    objects = mkdtempSync5(join28(tmpdir4(), "reviewkit-preview-objects-"));
     env3 = previewEnv(root, objects);
   } catch (error) {
     return Promise.reject(error);
@@ -40210,7 +40229,7 @@ function previewInChild2(root, input, signal, bundle, timeoutMs = PREVIEW_TIMEOU
     selfArgs(["internal", "preview-start", JSON.stringify(input)], bundle),
     { cwd: root, env: env3, signal, timeoutMs, maxBuffer: MAX_OUTPUT }
   ).then(({ code, stdout, stderr, error, stopped }) => {
-    rmSync6(objects, { recursive: true, force: true });
+    rmSync7(objects, { recursive: true, force: true });
     if (stopped) throw new Error(`the preview ${stopped}`);
     if (error || code !== 0) throw new Error(firstLine2(stderr, error?.message ?? `the preview exited with ${code}`));
     try {
@@ -40634,7 +40653,15 @@ function stageLine(progress) {
   const name = progress.stages[index].stage;
   return `${name.charAt(0).toUpperCase()}${name.slice(1)} \xB7 stage ${index + 1} of ${total}`;
 }
-function cardOf(summary, opened, running2, progress) {
+function cardOf(summary, opened, running2, progress, closed) {
+  const card = cardWithoutClosing(summary, opened, running2, progress);
+  if (closed && card.group === "needs" && !running2 && closed === opened?.latest?.run.id) {
+    const open = card.headline;
+    return { ...card, group: "done", headline: `Finished without posting \xB7 ${open}`, next: { label: "Open", step: "Understand" } };
+  }
+  return card;
+}
+function cardWithoutClosing(summary, opened, running2, progress) {
   const review = opened?.latest?.review;
   const qa = review ? !opened.codeReview || layoutOf(review) === "cases" : summary.runs[0]?.label === "QA";
   const verdict = review ? verdictOf2(review) : void 0;
@@ -40985,10 +41012,22 @@ function InitScreen({ choices, update, at: at3, onMove, onPick, onClose, width, 
 init_repo();
 init_settings();
 import { randomBytes } from "node:crypto";
-import { mkdirSync as mkdirSync6, readFileSync as readFileSync26, renameSync as renameSync4, unlinkSync, writeFileSync as writeFileSync9 } from "node:fs";
+import { mkdirSync as mkdirSync6, readFileSync as readFileSync26, renameSync as renameSync4, unlinkSync, writeFileSync as writeFileSync10 } from "node:fs";
 import { join as join30 } from "node:path";
+var VERDICTS = ["comment", "approve", "request-changes"];
+var NO_COMPOSE = { event: "comment" };
+function textOf(compose, entries) {
+  if (compose.text === void 0) return void 0;
+  const now2 = selectionKeys(entries);
+  return compose.keys && compose.keys.length === now2.length && compose.keys.every((key, i) => key === now2[i]) ? compose.text : void 0;
+}
+function selectionKeys(entries) {
+  return entries.filter((entry) => entry.kind !== "issue").map((entry) => `${entry.kind}:${entry.key}`).sort();
+}
 function memoryQueue(seed = {}, drawerOpen = false) {
   const entries = new Map(Object.entries(seed));
+  const composed = /* @__PURE__ */ new Map();
+  const closed = /* @__PURE__ */ new Map();
   let drawer = drawerOpen;
   return {
     list: (target) => [...entries.get(target) ?? []],
@@ -41003,6 +41042,19 @@ function memoryQueue(seed = {}, drawerOpen = false) {
     },
     clear(target) {
       entries.delete(target);
+      composed.delete(target);
+      return true;
+    },
+    compose: (target) => composed.get(target) ?? NO_COMPOSE,
+    setCompose(target, compose) {
+      if (compose) composed.set(target, compose);
+      else composed.delete(target);
+      return true;
+    },
+    closed: (target) => closed.get(target),
+    setClosed(target, run3) {
+      if (run3) closed.set(target, run3);
+      else closed.delete(target);
       return true;
     },
     drawer: () => drawer,
@@ -41039,7 +41091,7 @@ function write(saved, damaged, env3) {
   }
   const temporary = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    writeFileSync9(temporary, JSON.stringify(saved, null, 2) + "\n", { flag: "wx", mode: 384 });
+    writeFileSync10(temporary, JSON.stringify(saved, null, 2) + "\n", { flag: "wx", mode: 384 });
     renameSync4(temporary, path);
   } catch (error) {
     try {
@@ -41090,11 +41142,60 @@ function fileQueue(root, env3 = process.env) {
       return false;
     }
   };
+  const composeOf = (saved, target) => {
+    const value = own(own(saved.compose, repo()), target);
+    if (!value || typeof value !== "object" || !VERDICTS.includes(value.event)) return NO_COMPOSE;
+    const keys = Array.isArray(value.keys) && value.keys.every((key2) => typeof key2 === "string") ? value.keys : void 0;
+    return { event: value.event, ...typeof value.text === "string" && value.text.length < 7e4 ? { text: value.text } : {}, ...keys ? { keys } : {} };
+  };
+  const closedOf = (saved, target) => {
+    const value = own(own(saved.closed, repo()), target);
+    return typeof value === "string" && RUN_ID2.test(value) ? value : void 0;
+  };
+  const setMeta = (section, target, value) => {
+    const { saved, damaged } = read(env3);
+    const all = { ...saved[section] && typeof saved[section] === "object" ? saved[section] : {} };
+    const mine = { ...own(all, repo()) };
+    if (value === void 0) delete mine[target];
+    else mine[target] = value;
+    all[repo()] = mine;
+    try {
+      write({ ...saved, [section]: all }, damaged, env3);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const memory = memoryQueue();
+  let unwritable = false;
   return {
     list: list2,
+    compose: (target) => unwritable ? memory.compose(target) : composeOf(read(env3).saved, target),
+    setCompose(target, compose) {
+      if (!unwritable && setMeta("compose", target, compose)) return true;
+      unwritable = true;
+      memory.setCompose(target, compose);
+      return false;
+    },
+    closed: (target) => unwritable ? memory.closed(target) : closedOf(read(env3).saved, target),
+    setClosed(target, run3) {
+      if (!unwritable && setMeta("closed", target, run3)) return true;
+      unwritable = true;
+      memory.setClosed(target, run3);
+      return false;
+    },
     add: (target, entry) => change(target, (entries) => [...entries.filter((e) => !(e.kind === entry.kind && e.key === entry.key)), entry]),
     remove: (target, kind, entryKey) => change(target, (entries) => entries.filter((e) => !(e.kind === kind && e.key === entryKey))),
-    clear: (target) => change(target, () => []),
+    clear: (target) => {
+      if (unwritable) {
+        memory.setCompose(target);
+        memory.setClosed(target);
+      } else {
+        setMeta("compose", target, void 0);
+        setMeta("closed", target, void 0);
+      }
+      return change(target, () => []);
+    },
     drawer: () => fallback ? fallback.drawer() : read(env3).saved.drawer === true,
     setDrawer(open) {
       if (fallback) return fallback.setDrawer(open);
@@ -41353,7 +41454,7 @@ init_repo();
 init_proc();
 init_run_records();
 init_self();
-import { existsSync as existsSync24, mkdirSync as mkdirSync7, readFileSync as readFileSync27, writeFileSync as writeFileSync10 } from "node:fs";
+import { existsSync as existsSync24, mkdirSync as mkdirSync7, readFileSync as readFileSync27, writeFileSync as writeFileSync11 } from "node:fs";
 import { dirname as dirname6, join as join31 } from "node:path";
 var CHECK_TTL_MS = 24 * 60 * 60 * 1e3;
 var CHECK_TIMEOUT_MS = 8e3;
@@ -41411,7 +41512,7 @@ function readCheck(path = checkPath()) {
 function writeCheck(record3, path = checkPath()) {
   try {
     mkdirSync7(dirname6(path), { recursive: true });
-    writeFileSync10(path, JSON.stringify(record3) + "\n");
+    writeFileSync11(path, JSON.stringify(record3) + "\n");
   } catch {
   }
 }
@@ -43394,7 +43495,10 @@ function hardWrap(text3, width) {
   });
 }
 function previewTitle(preview) {
-  return preview.kind === "post" ? `Post on PR #${preview.pr} in ${preview.repository}` : `File an issue in ${preview.repository}`;
+  if (preview.kind === "issue") return `File an issue in ${preview.repository}`;
+  if (preview.event === "approve") return `Approve PR #${preview.pr} in ${preview.repository}${preview.body ? ", with this text" : ""}`;
+  if (preview.event === "request-changes") return `Ask for changes on PR #${preview.pr} in ${preview.repository}`;
+  return `Post on PR #${preview.pr} in ${preview.repository}`;
 }
 var DRAFT = /issues\/([A-Za-z0-9_][\w.-]*\.md)/;
 var KIND_TEXT = { post: "PR comment", issue: "issue", whole: "the whole review" };
@@ -43431,57 +43535,165 @@ function summaryOf2(target, findings) {
   };
 }
 var plural5 = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-function summaryLines(summary, planned) {
+function summaryLines(summary, units, stale, finished) {
   const done = [
     summary.dismissed ? `${summary.dismissed} dismissed` : "",
     summary.filed ? `${summary.filed} filed elsewhere` : "",
     summary.checksTotal ? `${summary.checksDone}/${summary.checksTotal} checks recorded${summary.checksFailed ? ` (${summary.checksFailed} failed)` : ""}` : ""
   ].filter(Boolean);
-  const ready = planned.filter((item) => item.request).length;
   return [
     done.length ? `Decided: ${done.join(" \xB7 ")}` : "Nothing decided yet.",
-    ready ? `${plural5(ready, "item")} ready. Each one asks first.` : planned.length ? "Nothing here can be sent any more." : "Nothing queued: p or f on a finding queues one."
+    finished ? "Finished without posting. d reopens it." : units ? `${plural5(units, "thing")} to send. Each one asks first.` : stale ? "Nothing here can be sent any more." : "Nothing to send. space picks findings for a comment; d finishes without posting."
   ];
 }
-function SendStep({ planned, summary, width, rows, active, onStart, onRemove, onReview, reviewQueued }) {
+function unitsOf(target, planned, compose, entries) {
+  const sendable = planned.filter((item) => item.request);
+  const text3 = textOf(compose, entries);
+  const byRun = /* @__PURE__ */ new Map();
+  for (const item of sendable) {
+    const request = item.request;
+    if (request.kind !== "post") continue;
+    const group = byRun.get(request.run) ?? { ids: [], entries: [], whole: false };
+    group.entries.push(item.entry);
+    if (item.entry.kind === "whole") group.whole = true;
+    else group.ids.push(...request.findingIds);
+    byRun.set(request.run, group);
+  }
+  const latest = target.latest?.run.id;
+  const wholeRun = [...byRun].find(([, group]) => group.whole)?.[0];
+  const newest = [...byRun.keys()].sort((a, b) => Number(runSeq(b)) - Number(runSeq(a)))[0];
+  const needsOwn = compose.event !== "comment" || text3 !== void 0;
+  const primaryRun = wholeRun ?? newest ?? (needsOwn && target.pr > 0 ? latest : void 0);
+  const units = [];
+  const word2 = { comment: "PR comment", approve: "approve", "request-changes": "ask for changes" };
+  if (primaryRun) {
+    const group = byRun.get(primaryRun) ?? { ids: [], entries: [], whole: false };
+    const picked = group.whole || group.ids.length > 0;
+    const request = {
+      kind: "post",
+      run: primaryRun,
+      findingIds: group.whole ? [] : group.ids,
+      ...compose.event !== "comment" ? { event: compose.event } : {},
+      ...text3 !== void 0 ? { text: text3 } : picked ? {} : { text: "" }
+    };
+    const what = group.whole ? "the whole review" : group.ids.length ? plural5(group.ids.length, "finding") : "";
+    units.push({
+      id: `comment:${primaryRun}`,
+      primary: true,
+      request,
+      entries: group.entries,
+      label: `${word2[compose.event]}${what ? ` \xB7 ${what}` : ""}${text3 !== void 0 ? " \xB7 your text" : ""}`
+    });
+    byRun.delete(primaryRun);
+  }
+  for (const [run3, group] of byRun) {
+    units.push({
+      id: `comment:${run3}`,
+      request: { kind: "post", run: run3, findingIds: group.whole ? [] : group.ids },
+      entries: group.entries,
+      label: `PR comment \xB7 run ${runSeq(run3)} \xB7 ${group.whole ? "the whole review" : plural5(group.ids.length, "finding")}`
+    });
+  }
+  for (const item of sendable) if (item.request.kind === "issue") units.push({ id: `issue:${item.entry.key}`, request: item.request, entries: [item.entry], label: item.label });
+  return units;
+}
+function rowsOf(open, planned, prIsPr) {
+  const posts = new Map(planned.filter((item) => item.entry.kind === "post").map((item) => [item.entry.key, item]));
+  const shown3 = /* @__PURE__ */ new Set();
+  const rows = [];
+  if (prIsPr) {
+    for (const finding of open) {
+      const key = keyOf(finding);
+      const item = posts.get(key);
+      shown3.add(key);
+      rows.push({ kind: "finding", finding, on: Boolean(item?.request), ...item ? { item } : {} });
+    }
+  }
+  for (const item of planned) if (!(item.entry.kind === "post" && shown3.has(item.entry.key) && item.request)) rows.push({ kind: "item", item });
+  return rows;
+}
+var VERDICT_TEXT = { comment: "Comment", approve: "Approve", "request-changes": "Request changes" };
+var VERDICT_TONE = { comment: TONE.good, approve: TONE.good, "request-changes": TONE.warn };
+var wordsOf = (text3) => text3.trim() ? text3.trim().split(/\s+/).length : 0;
+function SendStep({ rows, planned, summary, compose, text: text3, units, reviewQueued, finished, pr, width, room, compact, active, onStart, onToggle, onRemove, onEdit, onVerdict, onReview, onFinish }) {
   const [cursor, setCursor] = (0, import_react45.useState)(0);
-  const at3 = Math.min(cursor, Math.max(0, planned.length - 1));
+  const at3 = Math.min(cursor, Math.max(0, rows.length - 1));
+  const row = rows[at3];
   use_input_default((input, key) => {
-    if (key.downArrow || input === "j") return setCursor(Math.min(at3 + 1, planned.length - 1));
+    if (key.downArrow || input === "j") return setCursor(Math.min(at3 + 1, rows.length - 1));
     if (key.upArrow || input === "k") return setCursor(Math.max(at3 - 1, 0));
-    if (key.return) return planned.some((item) => item.request) ? onStart() : void 0;
-    if (input === "x" && planned[at3]) return onRemove(planned[at3]);
+    if (key.return) return units.length ? onStart() : void 0;
+    if (input === " " && row?.kind === "finding") return onToggle(row.finding);
+    if (input === "x" && row) return row.kind === "finding" ? row.item ? onRemove(row.item) : void 0 : onRemove(row.item);
+    if (input === "e") return onEdit();
+    if (input === "v") return onVerdict();
     if (input === "r") return onReview();
+    if (input === "d") return onFinish();
   }, { isActive: active });
-  const first = Math.max(0, Math.min(at3 - Math.floor(rows / 2), Math.max(0, planned.length - rows)));
-  const narrow = width < 52;
-  const [lead, next] = summaryLines(summary, planned);
-  const ready = planned.filter((item) => item.request).length;
+  const shownRows = Math.max(1, room);
+  const first = Math.max(0, Math.min(at3 - Math.floor(shownRows / 2), Math.max(0, rows.length - shownRows)));
+  const narrow = width < 60;
+  const [lead, next] = summaryLines(summary, units.length, planned.filter((item) => !item.request).length, finished);
+  const picked = rows.filter((one) => one.kind === "finding" && one.on).length;
+  const mark = (on) => on ? "[x]" : "[ ]";
   return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { flexDirection: "column", width, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, wrap: "truncate-end", children: lead }),
+    compact ? null : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, wrap: "truncate-end", children: lead }),
     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, wrap: "truncate-end", children: next }),
-    planned.length ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }) : null,
-    planned.slice(first, first + rows).map((item, n) => {
+    compact ? null : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, wrap: "truncate-end", children: pr > 0 ? `Comment on the PR \xB7 ${picked ? plural5(picked, "finding") : "no findings picked"}` : "Queued" }),
+    rows.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: pr > 0 ? "No findings are open." : "Nothing queued." }) : null,
+    rows.slice(first, first + shownRows).map((one, n) => {
       const i = first + n;
-      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-end", backgroundColor: i === at3 && !PLAIN ? C.selectedBg : void 0, color: i === at3 ? C.selectedFg : item.request ? void 0 : MUTED, children: [
-        i === at3 ? "\u203A " : "  ",
+      const on = i === at3;
+      const fg = on ? C.selectedFg : void 0;
+      if (one.kind === "finding") {
+        const label = `${mergedTitle(one.finding)}`;
+        return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-end", backgroundColor: on && !PLAIN ? C.selectedBg : void 0, color: fg, children: [
+          on ? "\u203A " : "  ",
+          mark(one.on),
+          " ",
+          truncate(label, Math.max(8, width - 8))
+        ] }, `f:${keyOf(one.finding)}`);
+      }
+      const item = one.item;
+      return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-end", backgroundColor: on && !PLAIN ? C.selectedBg : void 0, color: on ? C.selectedFg : item.request ? void 0 : MUTED, children: [
+        on ? "\u203A " : "  ",
         item.request ? "\u25C6 " : "\u2717 ",
-        item.why ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: i === at3 ? C.selectedMuted : TONE.warn, children: `${truncate(item.why, Math.max(6, Math.floor(width / 2)))}  ` }) : null,
+        item.why ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: on ? C.selectedMuted : TONE.warn, children: `${truncate(item.why, Math.max(6, Math.floor(width / 2)))}  ` }) : null,
         truncate(item.label, Math.max(8, width - 6))
       ] }, `${item.entry.kind}:${item.entry.key}`);
     }),
-    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+    compact ? null : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Text, { wrap: "truncate-end", children: [
+      "Verdict   ",
+      ["comment", "approve", "request-changes"].map((one) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: one === compose.event ? VERDICT_TONE[one] : MUTED, bold: one === compose.event, children: `${one === compose.event ? "\u25C9" : "\u25CB"} ${VERDICT_TEXT[one]}   ` }, one))
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { wrap: "truncate-end", color: MUTED, children: text3 !== void 0 ? `Text      yours, ${plural5(wordsOf(text3), "word")} \xB7 e changes it` : picked ? "Text      made from the findings \xB7 e edits it in your editor" : "Text      none yet \xB7 e writes some in your editor" }),
+    compact ? null : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { width, height: 1, overflow: "hidden", children: [
+      rows.some((one) => one.kind === "finding") ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "space", label: narrow ? "" : "in / out" }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " })
+      ] }) : null,
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "e", label: narrow ? "" : "edit text" }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "v", label: narrow ? "" : "verdict" }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "r", label: narrow ? reviewQueued ? "\u25C6" : "" : reviewQueued ? "whole report \u2713" : "whole report" })
+    ] }),
     /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { justifyContent: "space-between", width, height: 1, overflow: "hidden", children: [
       /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { flexShrink: 0, children: [
-        planned.length ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "x", label: narrow ? "" : "remove" }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
-        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "r", label: narrow ? reviewQueued ? "\u25C6" : "" : reviewQueued ? "review queued" : "post the whole review" })
+        planned.length ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "x", label: narrow ? "" : "remove" }),
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " })
+        ] }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "d", label: narrow ? "" : finished ? "reopen" : "finish, no post" })
       ] }),
-      ready ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "\u23CE", label: narrow ? `send ${ready} \u2192` : `Review and send ${plural5(ready, "item")} \u2192`, primary: true }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " })
+      units.length ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "\u23CE", label: narrow ? `send ${units.length} \u2192` : `Review and send ${plural5(units.length, "thing")} \u2192`, primary: true }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " })
     ] })
   ] });
 }
-function PreviewView({ preview, position, total, width, height, onSend, onSkip, onCancel }) {
+function PreviewView({ preview, position, total, width, height, onSend, onSkip, onCancel, onEdit }) {
   const [top, setTop] = (0, import_react45.useState)(0);
   const inner = Math.max(10, Math.min(COLUMN, width - 4) - 4);
   const head = [
@@ -43501,11 +43713,12 @@ function PreviewView({ preview, position, total, width, height, onSend, onSkip, 
     if (key.pageUp) return setTop(Math.max(0, at3 - room));
     if (input === "y") return onSend();
     if (input === "n") return onSkip();
+    if (input === "e" && preview.kind === "post") return onEdit?.();
   });
   const column = Math.min(COLUMN, width - 4);
   return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { flexDirection: "column", width, paddingLeft: Math.max(0, Math.floor((width - column) / 2)), children: [
     /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { width: column, justifyContent: "space-between", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: preview.kind === "post" ? "Post exactly this?" : "File exactly this?" }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { bold: true, children: preview.kind === "issue" ? "File exactly this?" : preview.event === "approve" ? "Approve with exactly this?" : preview.event === "request-changes" ? "Ask for changes with exactly this?" : "Post exactly this?" }),
       /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: MUTED, children: `${position} of ${total}${last ? at3 < last ? " \xB7 \u2193 more" : "" : ""}` })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { borderStyle: "round", borderColor: C.borderFocus, width: column, paddingX: 1, flexDirection: "column", height: Math.min(height - 3, head.length + Math.min(body.length, room) + 2), overflow: "hidden", children: [
@@ -43513,7 +43726,11 @@ function PreviewView({ preview, position, total, width, height, onSend, onSkip, 
       body.slice(at3, at3 + room).map((line, i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { color: at3 + i === 0 || at3 + i === body.length - 1 ? MUTED : void 0, children: line || " " }, `b:${at3 + i}`))
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Box_default, { width: column, flexWrap: "wrap", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "y", label: preview.kind === "post" ? "post it" : "file it", primary: true }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "y", label: preview.kind === "issue" ? "file it" : preview.event === "approve" ? "approve and post it" : preview.event === "request-changes" ? "ask for changes" : "post it", primary: true }),
+      preview.kind === "post" && onEdit ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "e", label: "edit text" })
+      ] }) : null,
       /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
       /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { keyName: "n", label: "skip, keep queued" }),
       /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Text, { children: " " }),
@@ -43536,7 +43753,7 @@ var HELP = [
   ["", "c copy \xB7 e editor \xB7 b keep the list open \xB7 \u2191/\u2193 scroll"],
   ["Read", "\u2190/\u2192 prev/next file \xB7 space marks it read \xB7 e editor"],
   ["Test", "\u2190/\u2192 prev/next \xB7 y pass \xB7 x fail \xB7 s skip \xB7 h prepare the app"],
-  ["Send", "x remove \xB7 r whole review \xB7 enter shows each text, y/n"],
+  ["Send", "space in/out of the comment \xB7 e edit its text \xB7 v verdict \xB7 r whole review \xB7 x remove \xB7 d finish without posting \xB7 enter shows each text, y/n (e edits again)"],
   ["", "Nothing is posted or filed before you press y on its text."],
   ["Agent", "a copies the prompt that hands the review to Claude/Codex"],
   ["", "A opens Claude Code or Codex here with it, then comes back"],
@@ -43581,8 +43798,10 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const [now2, setNow] = (0, import_react46.useState)(() => Date.now());
   const [readDone, setReadDone] = (0, import_react46.useState)({});
   const [flow, setFlow] = (0, import_react46.useState)();
+  const [finishAsk, setFinishAsk] = (0, import_react46.useState)();
   const queue = (0, import_react46.useMemo)(() => givenQueue ?? memoryQueue(), [givenQueue]);
   const [queued, setQueued] = (0, import_react46.useState)(0);
+  const [closedTick, setClosedTick] = (0, import_react46.useState)(0);
   const [drawer, setDrawer] = (0, import_react46.useState)(() => queue.drawer());
   const { exit, suspendTerminal } = useApp();
   const timer = (0, import_react46.useRef)(void 0);
@@ -43613,9 +43832,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         } catch {
         }
       }
-      return { card: cardOf(summary, target, running2, progress), lastActive: summary.lastActive };
+      return { card: cardOf(summary, target, running2, progress, queue.closed(summary.target)), lastActive: summary.lastActive };
     }));
-  }, [source, listings]);
+  }, [source, listings, closedTick]);
   const [releaseLine2, setReleaseLine] = (0, import_react46.useState)();
   (0, import_react46.useEffect)(() => {
     let alive = true;
@@ -44056,8 +44275,20 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     const live2 = new Set((opened?.findings ?? []).map(keyOf));
     return entries.filter((entry) => entry.kind === "whole" || live2.has(entry.key));
   }, [opened, entries]);
-  const sendListRows = Math.max(1, height - 12);
   const planned = (0, import_react46.useMemo)(() => opened ? planOf(opened, entries) : [], [opened, entries]);
+  const compose = (0, import_react46.useMemo)(() => opened ? queue.compose(opened.target) : NO_COMPOSE, [queue, opened, queued]);
+  const units = (0, import_react46.useMemo)(() => opened ? unitsOf(opened, planned, compose, entries) : [], [opened, planned, compose, entries]);
+  const openFindings = (0, import_react46.useMemo)(() => findings.filter((one) => findingFate(one) === "open" && one.decision?.status !== "filed"), [findings]);
+  const sendRows = (0, import_react46.useMemo)(() => rowsOf(openFindings, planned, (opened?.pr ?? 0) > 0), [openFindings, planned, opened]);
+  const compactSend = height < 20;
+  const sendRoom = Math.max(1, Math.min(sendRows.length || 1, height - (compactSend ? 13 : 17)));
+  const picksChanged = () => {
+    if (!opened) return;
+    const now3 = queue.compose(opened.target);
+    if (now3.text === void 0) return;
+    queue.setCompose(opened.target, { event: now3.event });
+    say("Your edited text was dropped, because the findings in the comment changed. Edit it again with e.", "warn");
+  };
   const runOf = (id) => {
     try {
       return source.progress(id).run;
@@ -44079,14 +44310,88 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (!opened) return;
     if (entries.some((entry) => entry.kind === "whole")) {
       queue.remove(opened.target, "whole", "whole");
+      picksChanged();
       setQueued((n) => n + 1);
       return say("The whole review is out of the queue.");
     }
     if (!opened.latest) return say("No finished run to post yet.", "warn");
     if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to post on.`, "warn");
     const kept2 = queue.add(opened.target, { kind: "whole", key: "whole", run: opened.latest.run.id, title: "the whole review", at: (/* @__PURE__ */ new Date()).toISOString() });
+    picksChanged();
     setQueued((n) => n + 1);
     say("The whole review is queued as a PR comment.", kept2 ? "good" : "warn");
+  };
+  const togglePick = (finding) => {
+    actions.queue(finding, "post");
+    picksChanged();
+  };
+  const removeQueued = (entry) => {
+    if (!opened) return;
+    queue.remove(opened.target, entry.kind, entry.key);
+    if (entry.kind !== "issue") picksChanged();
+    setQueued((n) => n + 1);
+  };
+  const nextVerdict = () => {
+    if (!opened) return;
+    if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to approve.`, "warn");
+    const next = VERDICTS[(VERDICTS.indexOf(compose.event) + 1) % VERDICTS.length];
+    const kept2 = queue.setCompose(opened.target, { ...compose, event: next });
+    setQueued((n) => n + 1);
+    say(next === "comment" ? "Verdict: comment only." : next === "approve" ? "Verdict: approve. It is asked once more before anything is sent." : "Verdict: request changes. It needs some text.", kept2 ? void 0 : "warn");
+  };
+  const editComment = (after) => {
+    if (!opened || !source.preview) return say("Nothing can be edited here.", "warn");
+    if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to comment on.`, "warn");
+    const primary = units.find((unit) => unit.primary);
+    const written = textOf(compose, entries);
+    const target = opened.target;
+    const run3 = primary?.request.kind === "post" ? primary.request.run : opened.latest?.run.id;
+    if (!run3) return say("No finished run to comment on yet.", "warn");
+    const open2 = (text3) => {
+      const dir = mkdtempSync6(join32(tmpdir5(), "reviewkit-edit-"));
+      const file = join32(dir, "comment.md");
+      writeFileSync12(file, text3, { mode: 384 });
+      let problem;
+      void Promise.resolve(suspendTerminal(() => {
+        mouse?.pause();
+        try {
+          problem = openInEditor(file, 1);
+        } finally {
+          mouse?.resume();
+        }
+      })).then(() => {
+        let edited;
+        try {
+          edited = readFileSync28(file, "utf8");
+        } catch {
+        }
+        if (problem || edited === void 0) return say(problem ?? "The text could not be read back, so nothing changed.", "bad");
+        if (edited === text3) return say("The text is as it was.");
+        const now3 = queue.compose(target);
+        const kept2 = queue.setCompose(target, { event: now3.event, text: edited, keys: selectionKeys(queue.list(target)) });
+        setQueued((n) => n + 1);
+        say(`Your text is kept (${edited.trim() ? `${edited.trim().split(/\s+/).length} words` : "empty"}). It is shown again before anything is sent.`, kept2 ? "good" : "warn");
+        after?.();
+      }).catch((error) => say(`Could not open the editor: ${error.message}`, "bad")).finally(() => rmSync8(dir, { recursive: true, force: true }));
+    };
+    if (written !== void 0) return open2(written);
+    const picked = primary?.request.kind === "post" ? primary.request.findingIds : [];
+    if (!picked.length && !primary?.entries.some((entry) => entry.kind === "whole")) return open2("");
+    if (primary?.request.kind !== "post") return open2("");
+    setBusy(true);
+    source.preview({ kind: "post", run: run3, findingIds: picked }).then((preview) => open2(preview.body)).catch((error) => say(`refused: ${error.message}`, "bad")).finally(() => setBusy(false));
+  };
+  const askFinish = () => {
+    if (!opened) return;
+    const run3 = opened.latest?.run.id;
+    if (!run3) return say("No finished run to finish yet.", "warn");
+    if (queue.closed(opened.target) === run3) {
+      queue.setClosed(opened.target);
+      setClosedTick((n) => n + 1);
+      setQueued((n) => n + 1);
+      return say(`${opened.subject} is open again.`);
+    }
+    setFinishAsk({ pr: opened.pr, target: opened.target, run: run3, subject: opened.subject, open: openFindings.length });
   };
   const lock = (0, import_react46.useRef)(false);
   const gen = (0, import_react46.useRef)(0);
@@ -44098,7 +44403,11 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     say(message, tone);
   };
   const outcome = (sent, skipped) => `Sent ${sent}, kept ${skipped} queued.`;
-  const showPreview = (pr, entries2, at3, sent, skipped) => {
+  const unitNow = (fresh, id) => {
+    const now3 = queue.list(fresh.target);
+    return unitsOf(fresh, planOf(fresh, now3), queue.compose(fresh.target), now3).find((unit) => unit.id === id);
+  };
+  const showPreview = (pr, ids, at3, sent, skipped) => {
     const mine = gen.current;
     let fresh;
     try {
@@ -44107,18 +44416,18 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       return stopFlow(`refused: ${error.message}`, "bad");
     }
     let index = at3;
-    let item;
-    while (index < entries2.length) {
-      item = planOf(fresh, [entries2[index]])[0];
-      if (item?.request) break;
+    let unit;
+    while (index < ids.length) {
+      unit = unitNow(fresh, ids[index]);
+      if (unit) break;
       index++;
     }
-    if (!item?.request || !source.preview) return stopFlow(outcome(sent, skipped), sent ? "good" : void 0);
+    if (!unit || !source.preview) return stopFlow(outcome(sent, skipped), sent ? "good" : void 0);
     lock.current = true;
     setBusy(true);
-    setFlow({ entries: entries2, at: index, sent, skipped, item });
-    source.preview(item.request).then((preview) => {
-      if (gen.current === mine) setFlow({ entries: entries2, at: index, sent, skipped, item, preview });
+    setFlow({ ids, at: index, sent, skipped, unit });
+    source.preview(unit.request).then((preview) => {
+      if (gen.current === mine) setFlow({ ids, at: index, sent, skipped, unit, preview });
     }).catch((error) => {
       if (gen.current === mine) stopFlow(`refused: ${error.message}${sent ? ` ${outcome(sent, skipped)}` : ""}`, "bad");
     }).finally(() => {
@@ -44130,40 +44439,49 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   };
   const startSend = () => {
     if (lock.current || !opened) return;
-    const items = planned.filter((item) => item.request).map((item) => item.entry);
-    if (!items.length) return say("Nothing here can be sent.", "warn");
+    if (!units.length) return say("Nothing here can be sent.", "warn");
     if (!source.preview || !source.send) return say("Nothing can be sent from here.", "warn");
     gen.current++;
-    showPreview(opened.pr, items, 0, 0, 0);
+    showPreview(opened.pr, units.map((unit) => unit.id), 0, 0, 0);
   };
   const sendNow = () => {
-    if (lock.current || !flow?.preview || !opened || !source.send || !flow.item.request) return;
+    if (lock.current || !flow?.preview || !opened || !source.send) return;
     const mine = gen.current;
-    const { entries: entries2, at: at3, sent, skipped, item } = flow;
+    const { ids, at: at3, sent, skipped, unit } = flow;
     const pr = opened.pr;
+    const target = opened.target;
     lock.current = true;
     setBusy(true);
-    source.send(flow.item.request, flow.preview.token).then((lines) => {
-      queue.remove(opened.target, item.entry.kind, item.entry.key);
+    source.send(unit.request, flow.preview.token).then((lines) => {
+      for (const entry of unit.entries) queue.remove(target, entry.kind, entry.key);
+      if (unit.primary) queue.setCompose(target);
       setQueued((n) => n + 1);
       say(lines.join(" \xB7 "), "good");
       reload(pr);
       if (gen.current !== mine) return;
       lock.current = false;
-      showPreview(pr, entries2, at3 + 1, sent + 1, skipped);
+      showPreview(pr, ids, at3 + 1, sent + 1, skipped);
     }).catch((error) => {
       if (gen.current === mine) stopFlow(`not sent: ${error.message}${sent ? ` ${outcome(sent, skipped)}` : ""}`, "bad");
     });
   };
   const skipNow = () => {
     if (lock.current || !flow?.preview || !opened) return;
-    const { entries: entries2, at: at3, sent, skipped } = flow;
-    showPreview(opened.pr, entries2, at3 + 1, sent, skipped + 1);
+    const { ids, at: at3, sent, skipped } = flow;
+    showPreview(opened.pr, ids, at3 + 1, sent, skipped + 1);
   };
   const cancelNow = () => {
     if (!flow) return;
     if (lock.current && flow.preview) return say("It is being sent: wait a moment.", "warn");
     stopFlow(`Stopped. Sent ${flow.sent}, the rest is still queued.`);
+  };
+  const editInPreview = () => {
+    if (lock.current || !flow?.preview || !opened || !flow.unit.primary) return say(flow?.unit.primary === false ? "Only the comment with your verdict can be edited." : "Wait a moment.", "warn");
+    const { ids, at: at3, sent, skipped } = flow;
+    const pr = opened.pr;
+    gen.current++;
+    setFlow(void 0);
+    editComment(() => showPreview(pr, ids, at3, sent, skipped));
   };
   use_input_default((input, key) => {
     if (key.escape || input === "?" || input === "q" || key.return) setHelp(false);
@@ -44176,6 +44494,18 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1));
     if (picked) void startAgent(picked.host, ask.run, ask.pr);
   }, { isActive: agentAsk !== void 0 && !help });
+  use_input_default((input, key) => {
+    const ask = finishAsk;
+    if (!ask) return;
+    setFinishAsk(void 0);
+    if (input !== "y" || key.ctrl || key.meta) return say("Kept open.");
+    const kept2 = queue.setClosed(ask.target, ask.run);
+    setClosedTick((n) => n + 1);
+    setQueued((n) => n + 1);
+    say(`${ask.subject} is finished without posting. It is in Done; the Send step's d reopens it.${kept2 ? "" : " (Not kept past quitting: the config folder can't be written.)"}`, kept2 ? "good" : "warn");
+    setScreen({ name: "inbox" });
+    setListings((n) => n + 1);
+  }, { isActive: finishAsk !== void 0 && !help });
   (0, import_react46.useEffect)(() => {
     if (removeAsk && (screen.name !== "inbox" || selected !== removeAsk.pr)) setRemoveAsk(void 0);
   }, [removeAsk, screen.name, selected]);
@@ -44329,18 +44659,19 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         );
       }
       if (flow) {
-        if (!flow.preview) return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Box_default, { paddingLeft: columnOf(width).left, children: /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: flow.item.request?.kind === "issue" ? "Preparing the issue, and asking GitHub for its label\u2026" : "Preparing the exact text\u2026" }) });
+        if (!flow.preview) return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Box_default, { paddingLeft: columnOf(width).left, children: /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: flow.unit.request.kind === "issue" ? "Preparing the issue, and asking GitHub for its label\u2026" : "Preparing the exact text\u2026" }) });
         return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
           PreviewView,
           {
             preview: flow.preview,
             position: flow.at + 1,
-            total: flow.entries.length,
+            total: flow.ids.length,
             width,
             height: height - 2,
             onSend: sendNow,
             onSkip: skipNow,
-            onCancel: cancelNow
+            onCancel: cancelNow,
+            onEdit: editInPreview
           },
           flow.preview.token
         );
@@ -44355,16 +44686,13 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
           step: screen.step,
           positions: screen.positions,
           readDone: new Set(readDone[opened.target] ?? []),
-          send: /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(SendStep, { planned, summary: summaryOf2(opened, findings), width: columnOf(width).width - 4, rows: sendListRows, active: screen.step === "Send" && !prompting && !busy && !flow && !agentAsk, onStart: startSend, onRemove: (item) => {
-            queue.remove(opened.target, item.entry.kind, item.entry.key);
-            setQueued((n) => n + 1);
-          }, onReview: toggleReview, reviewQueued: entries.some((entry) => entry.kind === "whole") }),
-          sendRows: 3 + (planned.length ? 1 + Math.min(planned.length, sendListRows) : 0),
+          send: /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(SendStep, { rows: sendRows, planned, summary: summaryOf2(opened, findings), compose, text: textOf(compose, entries), units, pr: opened.pr, width: columnOf(width).width - 4, room: sendRoom, compact: compactSend, active: screen.step === "Send" && !prompting && !busy && !flow && !agentAsk && !finishAsk, onStart: startSend, onToggle: togglePick, onRemove: (item) => removeQueued(item.entry), onEdit: () => editComment(), onVerdict: nextVerdict, onReview: toggleReview, onFinish: askFinish, reviewQueued: entries.some((entry) => entry.kind === "whole"), finished: queue.closed(opened.target) === opened.latest?.run.id }),
+          sendRows: (compactSend ? 6 : 10) + sendRoom,
           visited: new Set(screen.visited),
           ...status ? { status: `Running: ${status}` } : {},
           width,
           height: height - 2,
-          active: !commands.asking && !agentAsk,
+          active: !commands.asking && !agentAsk && !finishAsk,
           busy,
           onPrompt: setPrompting,
           queue: reviewQueue,
@@ -44430,15 +44758,19 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   })();
   const review = screen.name === "walk" && opened?.pr === screen.pr ? opened : void 0;
   const reviewTitle = review?.latest?.review?.title;
-  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "init" ? ["\u2191\u2193 choose", "\u23CE pick", "esc back"] : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : agentAsk ? ["c/x choose", "other key cancels"] : removeAsk ? ["y delete", "other key keeps it"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "\u23CE review and send", "x remove", "r whole review", "a agent prompt", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", ...initState === "offer" ? ["i set up"] : [], "/ browse findings", "a agent prompt", "d delete", "s settings", "u usage", "? keys", "q quit"];
-  const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk && !removeAsk;
+  const hints = help ? ["esc close"] : creating ? [] : gear !== void 0 ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "settings" ? settingsHints : screen.name === "usage" ? usageHints : screen.name === "init" ? ["\u2191\u2193 choose", "\u23CE pick", "esc back"] : screen.name === "runs" ? settingsTyping ? ["\u23CE keep it", "esc clear"] : ["\u2191\u2193 choose", "\u23CE stages", "/ filter", "esc back", "? keys", "q quit"] : screen.name === "run" ? ["\u23CE open the report", "x cancel", "r run it", "f finish", "h prepare to test", "esc inbox", "? keys"] : review && flow ? flow.preview ? ["y send", "n skip, keep queued", "\u2191\u2193 scroll", "esc stop"] : ["esc stop"] : agentAsk ? ["c/x choose", "other key cancels"] : finishAsk ? ["y finish", "other key cancels"] : removeAsk ? ["y delete", "other key keeps it"] : review && prompting ? ["\u23CE save", "esc cancel"] : review ? picker ? ["\u2191\u2193 choose", "\u23CE open", "esc close"] : screen.name === "walk" && screen.step === "Findings" ? ["\u2190\u2192 prev / next", "d dismiss", "f issue", "p post", "u undo", "/ all findings", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Read" ? ["\u2190\u2192 prev / next", "space mark read", "e open", "w wrap up", "tab step", "esc inbox", "? keys"] : screen.name === "walk" && screen.step === "Test" ? ["\u2190\u2192 prev / next", "y pass", "x fail", "s skip", "h prepare to test", "w wrap up", "tab step", "esc inbox"] : screen.name === "walk" && screen.step === "Send" ? ["\u2191\u2193 choose", "space pick", "e edit", "v verdict", "\u23CE send", "d finish", "esc inbox"] : screen.name === "walk" && screen.step === "Understand" ? ["\u23CE continue", "/ findings", "o runs", "a agent prompt", "tab step", "esc inbox", "? keys", "q quit"] : ["tab step", "/ findings", "esc inbox", "? keys", "q quit"] : ["\u2191\u2193 choose", "\u23CE open", "n new review", ...initState === "offer" ? ["i set up"] : [], "/ browse findings", "a agent prompt", "d delete", "s settings", "u usage", "? keys", "q quit"];
+  const tooling = !creating && !prompting && !commands.asking && !flow && !settingsTyping && !picker && !agentAsk && !removeAsk && !finishAsk;
   const waiting = reviewQueue.length;
   const chips = screen.name === "inbox" && !help && !creating && gear === void 0 ? [{ keyName: "n", label: "New review", primary: true }] : review && !help && !picker && !flow ? [
     ...findings.length ? [{ keyName: "/", label: `Findings ${findings.length}` }] : [],
     ...review && review.runs.length > 1 ? [{ keyName: "o", label: `Runs ${review.runs.length}` }] : [],
     { keyName: "w", label: waiting ? `Wrap up \xB7 ${waiting} queued` : "Wrap up" }
   ] : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Frame, { width, height: screenHeight, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : screen.name === "init" && repo ? { crumb: `${repo} \u203A ${screen.update ? "Update the setup" : "Set up"}` } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" || screen.name === "init" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : removeAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(Text, { children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(MouseContext, { value: mouse, children: /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Frame, { width, height: screenHeight, ...review ? { crumb: `${review.subject}${reviewTitle ? ` \xB7 ${reviewTitle}` : ""}` } : screen.name === "run" ? { crumb: `${shown3?.run.subject ?? "run"} \xB7 ${shown3 && settled(shown3) ? "run" : "running"}` } : creating ? { crumb: "New review" } : screen.name === "init" && repo ? { crumb: `${repo} \u203A ${screen.update ? "Update the setup" : "Set up"}` } : repo ? { crumb: repo } : {}, chips, ...tooling ? { tools: { onGear: () => screen.name === "settings" || screen.name === "usage" || screen.name === "init" ? say("esc goes back first.") : gear === void 0 ? openGear() : setGear(void 0), onHelp: () => setHelp(!help) } } : {}, hints, toast, ...commands.prompt ? { prompt: commands.prompt } : finishAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(Text, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { bold: true, children: `Finish ${finishAsk.subject} without posting?` }),
+    ` ${finishAsk.open ? `${finishAsk.open} open finding${finishAsk.open === 1 ? "" : "s"} stay readable. ` : ""}It moves to Done. `,
+    /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: "y finish \xB7 other key cancels" })
+  ] }) } : removeAsk ? { prompt: /* @__PURE__ */ (0, import_jsx_runtime23.jsxs)(Text, { children: [
     /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { bold: true, children: `Delete ${removeAsk.subject}` }),
     ` and its ${removeAsk.runs === 1 ? "run" : `${removeAsk.runs} runs`}? Findings, reports and decisions go too. `,
     /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(Text, { color: MUTED, children: "y delete \xB7 other key keeps it" })
@@ -44458,15 +44790,15 @@ function safeProgress(source, id) {
 
 // scripts/tui/next/init-source.ts
 init_config();
-import { existsSync as existsSync26, mkdirSync as mkdirSync8, readFileSync as readFileSync28, realpathSync as realpathSync5, renameSync as renameSync5, rmSync as rmSync7, writeFileSync as writeFileSync11 } from "node:fs";
-import { join as join32 } from "node:path";
+import { existsSync as existsSync26, mkdirSync as mkdirSync8, readFileSync as readFileSync29, realpathSync as realpathSync5, renameSync as renameSync5, rmSync as rmSync9, writeFileSync as writeFileSync13 } from "node:fs";
+import { join as join33 } from "node:path";
 init_repo();
 init_settings();
-var initOfferPath = (env3 = process.env) => join32(configDir(env3), "init-offer.json");
+var initOfferPath = (env3 = process.env) => join33(configDir(env3), "init-offer.json");
 function read2(env3) {
   let text3;
   try {
-    text3 = readFileSync28(initOfferPath(env3), "utf8");
+    text3 = readFileSync29(initOfferPath(env3), "utf8");
   } catch (error) {
     if (error.code === "ENOENT") return { hidden: {}, damaged: false };
     throw error;
@@ -44497,7 +44829,7 @@ function openInit(root, env3 = process.env) {
     }
   })())(repoKey(root));
   let sessionHidden = false;
-  const files = () => [CONFIG_PATH, PROJECT_NOTES_PATH].filter((path) => existsSync26(join32(root, path)));
+  const files = () => [CONFIG_PATH, PROJECT_NOTES_PATH].filter((path) => existsSync26(join33(root, path)));
   return {
     files,
     state: () => files().length ? "ready" : sessionHidden || Object.hasOwn(hiddenIn(env3), repo()) ? "hidden" : "offer",
@@ -44509,12 +44841,12 @@ function openInit(root, env3 = process.env) {
         const { hidden, damaged } = read2(env3);
         mkdirSync8(configDir(env3), { recursive: true });
         if (damaged) renameSync5(path, `${path}.damaged`);
-        writeFileSync11(temporary, JSON.stringify({ hidden: { ...hidden, [repo()]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n", { mode: 384 });
+        writeFileSync13(temporary, JSON.stringify({ hidden: { ...hidden, [repo()]: (/* @__PURE__ */ new Date()).toISOString() } }, null, 2) + "\n", { mode: 384 });
         renameSync5(temporary, path);
         return true;
       } catch {
         try {
-          rmSync7(temporary, { force: true });
+          rmSync9(temporary, { force: true });
         } catch {
         }
         return false;

@@ -26893,6 +26893,7 @@ __export(post_exports, {
   BODY_MAX: () => BODY_MAX,
   IN_FLIGHT_MS: () => IN_FLIGHT_MS,
   ISSUE_LABEL: () => ISSUE_LABEL,
+  REVIEW_EVENTS: () => REVIEW_EVENTS,
   confirmIssue: () => confirmIssue,
   confirmPost: () => confirmPost,
   confirmToken: () => confirmToken,
@@ -27011,7 +27012,9 @@ function recordedChecks(db, run3, state) {
     ""
   ].join("\n");
 }
-function postPreview(db, run3, findingIds, lookup = ghPrUrl) {
+function postPreview(db, run3, findingIds, lookup = ghPrUrl, options = {}) {
+  const event = options.event ?? "comment";
+  if (!REVIEW_EVENTS.includes(event)) throw new Refused(`not a verdict: ${String(event)} (comment, approve or request-changes)`);
   if (run3.pr <= 0) throw new Refused(`run ${run3.id} reviewed ${run3.target.split("-")[0] === "uncommitted" ? "uncommitted work" : `a ${run3.target.split("-")[0]}`}; there's no PR to post on`);
   const state = assertActionable(db, run3, "post");
   const { text: text4, review, recordedIn } = reportOf(db, run3, state);
@@ -27019,6 +27022,7 @@ function postPreview(db, run3, findingIds, lookup = ghPrUrl) {
   const codeFindings = profileOf(run3).codeFindings;
   let body;
   let shown2;
+  let own = false;
   if (chosen.length) {
     if (!review) throw new Refused(`run ${run3.id}'s review predates complete reviews: post the whole report (reviewkit post ${run3.id})`);
     if (!review.findings.length) throw new Refused(`run ${run3.id} has no findings to post on their own: post the whole report (reviewkit post ${run3.id})`);
@@ -27028,18 +27032,32 @@ function postPreview(db, run3, findingIds, lookup = ghPrUrl) {
     if (missing.length) throw new Refused(`run ${run3.id} has no finding ${ids(missing)}; its findings are ${ids([...byId.keys()])}`);
     body = [`## ReviewKit: ${subjectLabel(review.subject)}, run ${run3.id}${review.title ? `: ${plain6(review.title)}` : ""}`, "", chosen.map((id) => findingText(byId.get(id))).join("\n\n"), ""].join("\n");
     shown2 = chosen;
+  } else if (options.text !== void 0) {
+    body = "";
+    shown2 = [];
   } else {
     const report = text4.split("\n").filter((line) => !line.startsWith("Usage: ")).join("\n").trimEnd();
     body = `${report}
 ${resolvedSection(db, { ...run3, state })}${recordedIn ? "" : recordedChecks(db, run3, state)}`;
     shown2 = !codeFindings ? [] : review ? review.findings.map((finding) => finding.findingId) : [...new Set([...findingsOf(db, run3.key), ...runFindings(db, run3.key)].map((finding) => finding.findingId))];
   }
+  if (options.text !== void 0) {
+    own = true;
+    body = options.text;
+    const byTitle = new Map((review?.findings ?? []).map((finding) => [finding.findingId, finding.title]));
+    shown2 = shown2.filter((id) => {
+      const title = byTitle.get(id);
+      return !title || safeText(body).includes(safeText(title));
+    });
+  }
   body = safeText(body);
+  if (own) body = body.replace(/\s+$/, "");
+  if (own && !body.trim() && event !== "approve") throw new Refused(`a ${event === "comment" ? "comment" : "review that asks for changes"} needs some text: write it, or approve without one`);
   if (body.length > BODY_MAX) throw new Refused(`the comment would be ${body.length} characters, over GitHub's ${BODY_MAX}: post findings on their own (reviewkit post ${run3.id} <finding-id>\u2026)`);
   const where = whereOf(db, run3, review, lookup);
   const done = decided(db, run3);
   const files = shown2.filter((id) => !done.has(id));
-  const token = confirmToken("post", [where.host, where.repository, String(run3.pr), body, files.join(",")]);
+  const token = confirmToken("post", [where.host, where.repository, String(run3.pr), body, files.join(","), ...event === "comment" ? [] : [event]]);
   return {
     kind: "post",
     run: run3.id,
@@ -27048,8 +27066,9 @@ ${resolvedSection(db, { ...run3, state })}${recordedIn ? "" : recordedChecks(db,
     findingIds: chosen,
     body,
     files,
+    event,
     token,
-    command: `reviewkit post ${run3.id}${chosen.map((id) => ` ${id}`).join("")} --confirm ${token}`
+    command: `reviewkit post ${run3.id}${chosen.map((id) => ` ${id}`).join("")}${event === "comment" ? "" : ` --event ${event}`}${own ? " --body-file <file>" : ""} --confirm ${token}`
   };
 }
 function surelyRefused(error) {
@@ -27062,7 +27081,7 @@ function findSent(api, sending, since) {
   const from = new Date(Date.parse(since) - 5 * 6e4).toISOString();
   const items = JSON.parse(api(sending.host, [sending.listSince(from)]));
   if (!Array.isArray(items)) throw new Error("GitHub answered with something other than a list");
-  const found = items.find((item) => item && typeof item === "object" && sending.isIt(item));
+  const found = items.find((item) => item && typeof item === "object" && sending.isIt(item, from));
   return found ? sending.urlOf(found) ?? sending.place : null;
 }
 function refuseSent(db, kind, token, place) {
@@ -27132,30 +27151,39 @@ function fileSent(db, run3, findingIds, reason, who2) {
     return { filed: [], warning: `sent, but ${ids(findingIds)} weren't recorded as filed: ${error.message}` };
   }
 }
-function confirmPost(db, run3, findingIds, token, who2, api = ghApi, lookup = ghPrUrl) {
+function confirmPost(db, run3, findingIds, token, who2, api = ghApi, lookup = ghPrUrl, options = {}) {
   refuseSent(db, "post", token, `PR #${run3.pr}`);
-  const preview = postPreview(db, run3, findingIds, lookup);
+  const preview = postPreview(db, run3, findingIds, lookup, options);
   if (token !== preview.token) {
     throw new Refused(`the comment, where it goes or what it records changed since that token was printed, or the token is wrong: run \`reviewkit post ${run3.id}${preview.findingIds.map((id) => ` ${id}`).join("")}\` again and confirm what it shows`);
   }
   const repo = `repos/${preview.repository}`;
-  const sending = {
+  const place = `PR #${run3.pr} in ${preview.repository}`;
+  const asComment = {
     kind: "post",
     host: preview.host,
-    place: `PR #${run3.pr} in ${preview.repository}`,
+    place,
     endpoint: `${repo}/issues/${run3.pr}/comments`,
     payload: { body: preview.body },
     listSince: (since) => `${repo}/issues/${run3.pr}/comments?since=${encodeURIComponent(since)}&per_page=100`,
     isIt: (item) => sameText(item.body, preview.body),
     urlOf: (item) => httpUrl(item.html_url) ?? (typeof item.id === "number" ? `https://${preview.host}/${preview.repository}/pull/${run3.pr}#issuecomment-${item.id}` : null)
   };
-  const detail = { token, findingIds: preview.findingIds };
-  const claimed2 = claim2(db, run3, sending, null, detail, who2, api);
+  const asReview = preview.event === "comment" ? asComment : {
+    ...asComment,
+    endpoint: `${repo}/pulls/${run3.pr}/reviews`,
+    payload: { event: preview.event === "approve" ? "APPROVE" : "REQUEST_CHANGES", ...preview.body ? { body: preview.body } : {} },
+    listSince: () => `${repo}/pulls/${run3.pr}/reviews?per_page=100`,
+    isIt: (item, since) => item.state === REVIEW_STATE[preview.event] && sameText(item.body ?? "", preview.body) && typeof item.submitted_at === "string" && Date.parse(item.submitted_at) >= Date.parse(since),
+    urlOf: (item) => httpUrl(item.html_url)
+  };
+  const detail = { token, findingIds: preview.findingIds, ...preview.event === "comment" ? {} : { event: preview.event } };
+  const claimed2 = claim2(db, run3, asReview, null, detail, who2, api);
   if ("already" in claimed2) {
     const sent = fileSent(db, run3, preview.files, claimed2.url ? `PR comment ${claimed2.url}` : "PR comment", who2);
     return { url: claimed2.url, filed: sent.filed, warning: [claimed2.already, sent.warning].filter(Boolean).join("; ") };
   }
-  const url = send(db, claimed2.claimed, api, sending, detail);
+  const url = send(db, claimed2.claimed, api, asReview, detail);
   return { url, ...fileSent(db, run3, preview.files, url ? `PR comment ${url}` : "PR comment", who2) };
 }
 function linkedFindings(review, name) {
@@ -27320,17 +27348,33 @@ function postMain({ positionals, values: values2 }) {
   const json = values2.json === true;
   if (values2.decline === true && (token !== void 0 || findingIds.length)) usageError(`${POST_USAGE}
 --decline declines the whole report's post, without --confirm or finding ids`);
+  const event = values2.event === void 0 ? void 0 : String(values2.event);
+  if (event !== void 0 && !REVIEW_EVENTS.includes(event)) usageError(`${POST_USAGE}
+--event is comment, approve or request-changes`);
+  if (values2.decline === true && (event !== void 0 || values2["body-file"] !== void 0)) usageError(`${POST_USAGE}
+--decline goes without --event or --body-file`);
+  let text4;
+  if (values2["body-file"] !== void 0) {
+    const file = String(values2["body-file"]);
+    try {
+      text4 = readFileSync39(file, "utf8");
+    } catch (error) {
+      usageError(`${POST_USAGE}
+--body-file ${file}: ${error.message}`);
+    }
+  }
+  const options = { ...event ? { event } : {}, ...text4 !== void 0 ? { text: text4 } : {} };
   const { db, run: run3 } = openRun(id);
   try {
     if (values2.decline === true) return console.log(declineSend(db, run3, "post", void 0, actionOrigin()));
     if (token !== void 0) {
-      const sent = confirmPost(db, run3, findingIds, token, actionOrigin());
+      const sent = confirmPost(db, run3, findingIds, token, actionOrigin(), ghApi, ghPrUrl, options);
       return printSent(sent, json, `run ${run3.id}: posted on PR #${run3.pr}`);
     }
-    const preview = postPreview(db, run3, findingIds);
+    const preview = postPreview(db, run3, findingIds, ghPrUrl, options);
     if (json) return console.log(JSON.stringify(preview, null, 2));
     console.log([
-      `reviewkit post ${run3.id}${preview.findingIds.map((f2) => ` ${f2}`).join("")} would post this comment on PR #${run3.pr} in ${preview.repository}:`,
+      `reviewkit post ${run3.id}${preview.findingIds.map((f2) => ` ${f2}`).join("")} would ${preview.event === "approve" ? "approve PR" : preview.event === "request-changes" ? "ask for changes on PR" : "post this comment on PR"} #${run3.pr} in ${preview.repository}${preview.event === "comment" ? "" : " with this text"}:`,
       ...between(preview.body, preview.token),
       ...preview.files.length ? [`Posting records ${ids(preview.files)} as filed (PR comment).`] : [],
       `To post exactly this, run: ${preview.command}`
@@ -27383,7 +27427,7 @@ function issueMain({ positionals, values: values2 }) {
     db.close();
   }
 }
-var ghApi, BODY_MAX, ISSUE_LABEL, ghPrUrl, SEGMENT, keyOf2, decided, plain6, ids, IN_FLIGHT_MS, sameText, httpUrl, DRAFT_NAME, FILED, draftsDir, declined, POST_USAGE, ISSUE_USAGE, between;
+var ghApi, BODY_MAX, ISSUE_LABEL, ghPrUrl, SEGMENT, keyOf2, decided, plain6, ids, REVIEW_EVENTS, IN_FLIGHT_MS, sameText, httpUrl, REVIEW_STATE, DRAFT_NAME, FILED, draftsDir, declined, POST_USAGE, ISSUE_USAGE, between;
 var init_post = __esm({
   "scripts/review/post.ts"() {
     "use strict";
@@ -27414,14 +27458,16 @@ var init_post = __esm({
     decided = (db, run3) => new Map(db.prepare("SELECT finding_id, status FROM finding_status WHERE run = ? AND kind = 'decision'").all(run3.key).map((row) => [row.finding_id, row.status]));
     plain6 = (text4) => escapeInline(text4, { collapse: true, trim: true });
     ids = (list2) => list2.join(", ");
+    REVIEW_EVENTS = ["comment", "approve", "request-changes"];
     IN_FLIGHT_MS = 12e4;
     sameText = (a2, b3) => typeof a2 === "string" && a2.replace(/\r\n?/g, "\n").trimEnd() === b3.replace(/\r\n?/g, "\n").trimEnd();
     httpUrl = (value2) => typeof value2 === "string" && /^https?:\/\/\S+$/.test(value2) ? value2 : null;
+    REVIEW_STATE = { approve: "APPROVED", "request-changes": "CHANGES_REQUESTED" };
     DRAFT_NAME = /^[A-Za-z0-9_][\w.-]*\.md$/;
     FILED = /^Filed: (https?:\/\/\S+)/m;
     draftsDir = (run3) => join45(run3.root, run3.workspace, "issues");
     declined = (db, run3, kind) => actionsOf(db, run3, [kind]).filter((action) => action.detail.status === "declined");
-    POST_USAGE = "usage: reviewkit post <run> [<finding-id>\u2026] [--confirm <token> | --decline] [--json]";
+    POST_USAGE = "usage: reviewkit post <run> [<finding-id>\u2026] [--event comment|approve|request-changes] [--body-file <file>] [--confirm <token> | --decline] [--json]";
     ISSUE_USAGE = "usage: reviewkit issue <run> [<draft>] [--confirm <token> | --decline] [--json]";
     between = (body, token) => [beginMarker(token), body.trimEnd(), endMarker(token)];
   }
@@ -31834,11 +31880,11 @@ var init_cli = __esm({
         load: () => Promise.resolve().then(() => (init_manual(), manual_exports))
       },
       post: {
-        usage: "post <run> [<finding-id>\u2026] [--confirm <token> | --decline] [--json]",
-        summary: "show the review, or chosen findings, as the PR comment it would post; --confirm <token> posts exactly that, --decline drops a requested post",
+        usage: "post <run> [<finding-id>\u2026] [--event comment|approve|request-changes] [--body-file <file>] [--confirm <token> | --decline] [--json]",
+        summary: "show the review, or chosen findings, as the PR comment it would post (--event approve or request-changes submits a review; --body-file posts your own text); --confirm <token> posts exactly that, --decline drops a requested post",
         audience: "user",
         row: SEND_ROW,
-        options: { confirm: value, decline: flag, json: flag },
+        options: { confirm: value, decline: flag, json: flag, event: value, "body-file": value },
         load: async () => ({ main: (await Promise.resolve().then(() => (init_post(), post_exports))).postMain })
       },
       issue: {

@@ -12,6 +12,11 @@
  * What is sent is cleaned with safeText, the TUI's own cleaning, so the text a
  * person approves in a terminal is the text GitHub gets.
  *
+ * A post can carry the person's own text (`--body-file`, what the TUI's editor
+ * wrote) in place of the generated one, and a verdict (`--event approve |
+ * request-changes | comment`): the first two are submitted as a GitHub review
+ * on the PR, a plain `comment` stays a PR comment. The token covers both.
+ *
  * Each send is claimed in `run_actions` before it is sent (status `pending`),
  * so two confirmations can't both send, and gets its URL once GitHub answers.
  * A send GitHub surely refused (a 4xx, gh missing or logged out) deletes its
@@ -210,6 +215,18 @@ function recordedChecks(db: Db, run: Run, state: Run['state']): string {
 
 const ids = (list: readonly string[]) => list.join(', ')
 
+/** How a post lands on the PR: a comment, or a review that approves or asks for changes. */
+export const REVIEW_EVENTS = ['comment', 'approve', 'request-changes'] as const
+export type ReviewEvent = (typeof REVIEW_EVENTS)[number]
+
+/** What a post may carry besides the findings it names. */
+export interface PostOptions {
+  /** Default `comment`. */
+  event?: ReviewEvent
+  /** The person's own text, sent in place of the generated one (empty is allowed only for `approve`). */
+  text?: string
+}
+
 /** What `post` would send, and the token that sends exactly that. */
 export interface PostPreview {
   kind: 'post'
@@ -222,6 +239,8 @@ export interface PostPreview {
   body: string
   /** The findings a confirmed post records as filed (`PR comment <url>`): those it shows that you haven't decided on. */
   files: string[]
+  /** How it lands on the PR. */
+  event: ReviewEvent
   token: string
   /** The command that sends exactly this. */
   command: string
@@ -231,9 +250,13 @@ export interface PostPreview {
  * The comment `post` would put on the run's PR. With no finding ids, the
  * whole report as `report --show` prints it, without its `Usage:` line, then
  * the findings it resolves (`finding resolved`) and the manual check results
- * recorded since. With ids, those findings, as the TUI copies them.
+ * recorded since. With ids, those findings, as the TUI copies them. With
+ * `options.text`, that text instead of either; the findings named then are
+ * recorded as filed only when the text still carries their title.
  */
-export function postPreview(db: Db, run: Run, findingIds: readonly string[], lookup: PrLookup = ghPrUrl): PostPreview {
+export function postPreview(db: Db, run: Run, findingIds: readonly string[], lookup: PrLookup = ghPrUrl, options: PostOptions = {}): PostPreview {
+  const event = options.event ?? 'comment'
+  if (!REVIEW_EVENTS.includes(event)) throw new Refused(`not a verdict: ${String(event)} (comment, approve or request-changes)`)
   if (run.pr <= 0) throw new Refused(`run ${run.id} reviewed ${run.target.split('-')[0] === 'uncommitted' ? 'uncommitted work' : `a ${run.target.split('-')[0]}`}; there's no PR to post on`)
   const state = assertActionable(db, run, 'post')
   const { text, review, recordedIn } = reportOf(db, run, state)
@@ -241,6 +264,7 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
   const codeFindings = profileOf(run).codeFindings
   let body: string
   let shown: string[]
+  let own = false
   if (chosen.length) {
     if (!review) throw new Refused(`run ${run.id}'s review predates complete reviews: post the whole report (reviewkit post ${run.id})`)
     if (!review.findings.length) throw new Refused(`run ${run.id} has no findings to post on their own: post the whole report (reviewkit post ${run.id})`)
@@ -250,6 +274,9 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
     if (missing.length) throw new Refused(`run ${run.id} has no finding ${ids(missing)}; its findings are ${ids([...byId.keys()])}`)
     body = [`## ReviewKit: ${subjectLabel(review.subject)}, run ${run.id}${review.title ? `: ${plain(review.title)}` : ''}`, '', chosen.map((id) => findingText(byId.get(id)!)).join('\n\n'), ''].join('\n')
     shown = chosen
+  } else if (options.text !== undefined) {
+    body = ''
+    shown = []
   } else {
     // The Usage line is for the reviewer: it isn't posted.
     const report = text.split('\n').filter((line) => !line.startsWith('Usage: ')).join('\n').trimEnd()
@@ -257,17 +284,26 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
     shown = !codeFindings ? [] : review ? review.findings.map((finding) => finding.findingId)
       : [...new Set([...findingsOf(db, run.key), ...runFindings(db, run.key)].map((finding) => finding.findingId))]
   }
+  if (options.text !== undefined) {
+    own = true
+    body = options.text
+    const byTitle = new Map((review?.findings ?? []).map((finding) => [finding.findingId, finding.title]))
+    // A finding whose title the person cut out of the text isn't said to be filed.
+    shown = shown.filter((id) => { const title = byTitle.get(id); return !title || safeText(body).includes(safeText(title)) })
+  }
   body = safeText(body)
+  if (own) body = body.replace(/\s+$/, '')
+  if (own && !body.trim() && event !== 'approve') throw new Refused(`a ${event === 'comment' ? 'comment' : 'review that asks for changes'} needs some text: write it, or approve without one`)
   if (body.length > BODY_MAX) throw new Refused(`the comment would be ${body.length} characters, over GitHub's ${BODY_MAX}: post findings on their own (reviewkit post ${run.id} <finding-id>…)`)
   const where = whereOf(db, run, review, lookup)
   const done = decided(db, run)
   const files = shown.filter((id) => !done.has(id))
-  // What it records is part of what was approved: a decision undone since the preview changes the token.
-  const token = confirmToken('post', [where.host, where.repository, String(run.pr), body, files.join(',')])
+  // What it records is part of what was approved: a decision undone since the preview changes the token. A verdict other than a comment is part of it too.
+  const token = confirmToken('post', [where.host, where.repository, String(run.pr), body, files.join(','), ...(event === 'comment' ? [] : [event])])
   return {
     kind: 'post', run: run.id, pr: run.pr, ...where, findingIds: chosen, body,
-    files, token,
-    command: `reviewkit post ${run.id}${chosen.map((id) => ` ${id}`).join('')} --confirm ${token}`,
+    files, event, token,
+    command: `reviewkit post ${run.id}${chosen.map((id) => ` ${id}`).join('')}${event === 'comment' ? '' : ` --event ${event}`}${own ? ' --body-file <file>' : ''} --confirm ${token}`,
   }
 }
 
@@ -285,8 +321,8 @@ interface Sending {
   payload: Record<string, unknown>
   /** The endpoint that lists what was created since an ISO time, newest last or first. */
   listSince: (since: string) => string
-  /** Whether an item GitHub lists is this send. */
-  isIt: (item: Record<string, unknown>) => boolean
+  /** Whether an item GitHub lists is this send; `since` is the ISO time its search starts from. */
+  isIt: (item: Record<string, unknown>, since: string) => boolean
   /** The URL of what was created, from GitHub's answer for it. */
   urlOf: (item: Record<string, unknown>) => string | null
 }
@@ -313,7 +349,7 @@ function findSent(api: GhApi, sending: Sending, since: string): string | null {
   const from = new Date(Date.parse(since) - 5 * 60_000).toISOString()
   const items = JSON.parse(api(sending.host, [sending.listSince(from)])) as unknown
   if (!Array.isArray(items)) throw new Error('GitHub answered with something other than a list')
-  const found = items.find((item) => item && typeof item === 'object' && sending.isIt(item as Record<string, unknown>)) as Record<string, unknown> | undefined
+  const found = items.find((item) => item && typeof item === 'object' && sending.isIt(item as Record<string, unknown>, from)) as Record<string, unknown> | undefined
   return found ? sending.urlOf(found) ?? sending.place : null
 }
 
@@ -414,28 +450,42 @@ function fileSent(db: Db, run: Run, findingIds: string[], reason: string, who: A
 
 export interface Sent { url: string | null; filed: string[]; warning?: string }
 
+/** The state GitHub gives a review of each verdict. */
+const REVIEW_STATE = { approve: 'APPROVED', 'request-changes': 'CHANGES_REQUESTED' } as const
+
 /** Post exactly what `postPreview` shows now, when it still gives `token`. */
-export function confirmPost(db: Db, run: Run, findingIds: readonly string[], token: string, who: ActionOrigin, api: GhApi = ghApi, lookup: PrLookup = ghPrUrl): Sent {
+export function confirmPost(db: Db, run: Run, findingIds: readonly string[], token: string, who: ActionOrigin, api: GhApi = ghApi, lookup: PrLookup = ghPrUrl, options: PostOptions = {}): Sent {
   refuseSent(db, 'post', token, `PR #${run.pr}`)
-  const preview = postPreview(db, run, findingIds, lookup)
+  const preview = postPreview(db, run, findingIds, lookup, options)
   if (token !== preview.token) {
     throw new Refused(`the comment, where it goes or what it records changed since that token was printed, or the token is wrong: run \`reviewkit post ${run.id}${preview.findingIds.map((id) => ` ${id}`).join('')}\` again and confirm what it shows`)
   }
   const repo = `repos/${preview.repository}`
-  const sending: Sending = {
-    kind: 'post', host: preview.host, place: `PR #${run.pr} in ${preview.repository}`,
+  const place = `PR #${run.pr} in ${preview.repository}`
+  const asComment: Sending = {
+    kind: 'post', host: preview.host, place,
     endpoint: `${repo}/issues/${run.pr}/comments`, payload: { body: preview.body },
     listSince: (since) => `${repo}/issues/${run.pr}/comments?since=${encodeURIComponent(since)}&per_page=100`,
     isIt: (item) => sameText(item.body, preview.body),
     urlOf: (item) => httpUrl(item.html_url) ?? (typeof item.id === 'number' ? `https://${preview.host}/${preview.repository}/pull/${run.pr}#issuecomment-${item.id}` : null),
   }
-  const detail = { token, findingIds: preview.findingIds }
-  const claimed = claim(db, run, sending, null, detail, who, api)
+  // A verdict is a review on the PR, which GitHub lists without a "since": a review counts as this send only if it was submitted after the claim.
+  const asReview: Sending = preview.event === 'comment' ? asComment : {
+    ...asComment,
+    endpoint: `${repo}/pulls/${run.pr}/reviews`,
+    payload: { event: preview.event === 'approve' ? 'APPROVE' : 'REQUEST_CHANGES', ...(preview.body ? { body: preview.body } : {}) },
+    listSince: () => `${repo}/pulls/${run.pr}/reviews?per_page=100`,
+    isIt: (item, since) => item.state === REVIEW_STATE[preview.event as keyof typeof REVIEW_STATE] && sameText(item.body ?? '', preview.body)
+      && typeof item.submitted_at === 'string' && Date.parse(item.submitted_at) >= Date.parse(since),
+    urlOf: (item) => httpUrl(item.html_url),
+  }
+  const detail = { token, findingIds: preview.findingIds, ...(preview.event === 'comment' ? {} : { event: preview.event }) }
+  const claimed = claim(db, run, asReview, null, detail, who, api)
   if ('already' in claimed) {
     const sent = fileSent(db, run, preview.files, claimed.url ? `PR comment ${claimed.url}` : 'PR comment', who)
     return { url: claimed.url, filed: sent.filed, warning: [claimed.already, sent.warning].filter(Boolean).join('; ') }
   }
-  const url = send(db, claimed.claimed, api, sending, detail)
+  const url = send(db, claimed.claimed, api, asReview, detail)
   return { url, ...fileSent(db, run, preview.files, url ? `PR comment ${url}` : 'PR comment', who) }
 }
 
@@ -615,7 +665,7 @@ export function confirmIssue(db: Db, run: Run, name: string, token: string, who:
   return { url, filed: sent.filed, ...(warnings.length ? { warning: warnings.join('; ') } : {}) }
 }
 
-const POST_USAGE = 'usage: reviewkit post <run> [<finding-id>…] [--confirm <token> | --decline] [--json]'
+const POST_USAGE = 'usage: reviewkit post <run> [<finding-id>…] [--event comment|approve|request-changes] [--body-file <file>] [--confirm <token> | --decline] [--json]'
 const ISSUE_USAGE = 'usage: reviewkit issue <run> [<draft>] [--confirm <token> | --decline] [--json]'
 
 /** The exact text between markers that carry its token (`beginMarker`, `endMarker`). */
@@ -636,7 +686,7 @@ function printSent(sent: Sent, json: boolean, what: string): void {
   if (sent.warning) console.error(`reviewkit: ${sent.warning}`)
 }
 
-/** `reviewkit post <run> [<finding-id>…] [--confirm <token> | --decline] [--json]`. */
+/** `reviewkit post <run> [<finding-id>…] [--event …] [--body-file <file>] [--confirm <token> | --decline] [--json]`. */
 export function postMain({ positionals, values }: Args): void {
   const [id, ...findingIds] = positionals
   if (!id) usageError(POST_USAGE)
@@ -644,17 +694,26 @@ export function postMain({ positionals, values }: Args): void {
   if (values.confirm !== undefined && !token) usageError(`${POST_USAGE}\n--confirm needs the token a preview printed`)
   const json = values.json === true
   if (values.decline === true && (token !== undefined || findingIds.length)) usageError(`${POST_USAGE}\n--decline declines the whole report's post, without --confirm or finding ids`)
+  const event = values.event === undefined ? undefined : String(values.event)
+  if (event !== undefined && !(REVIEW_EVENTS as readonly string[]).includes(event)) usageError(`${POST_USAGE}\n--event is comment, approve or request-changes`)
+  if (values.decline === true && (event !== undefined || values['body-file'] !== undefined)) usageError(`${POST_USAGE}\n--decline goes without --event or --body-file`)
+  let text: string | undefined
+  if (values['body-file'] !== undefined) {
+    const file = String(values['body-file'])
+    try { text = readFileSync(file, 'utf8') } catch (error) { usageError(`${POST_USAGE}\n--body-file ${file}: ${(error as Error).message}`) }
+  }
+  const options: PostOptions = { ...(event ? { event: event as ReviewEvent } : {}), ...(text !== undefined ? { text } : {}) }
   const { db, run } = openRun(id)
   try {
     if (values.decline === true) return console.log(declineSend(db, run, 'post', undefined, actionOrigin()))
     if (token !== undefined) {
-      const sent = confirmPost(db, run, findingIds, token, actionOrigin())
+      const sent = confirmPost(db, run, findingIds, token, actionOrigin(), ghApi, ghPrUrl, options)
       return printSent(sent, json, `run ${run.id}: posted on PR #${run.pr}`)
     }
-    const preview = postPreview(db, run, findingIds)
+    const preview = postPreview(db, run, findingIds, ghPrUrl, options)
     if (json) return console.log(JSON.stringify(preview, null, 2))
     console.log([
-      `reviewkit post ${run.id}${preview.findingIds.map((f) => ` ${f}`).join('')} would post this comment on PR #${run.pr} in ${preview.repository}:`,
+      `reviewkit post ${run.id}${preview.findingIds.map((f) => ` ${f}`).join('')} would ${preview.event === 'approve' ? 'approve PR' : preview.event === 'request-changes' ? 'ask for changes on PR' : 'post this comment on PR'} #${run.pr} in ${preview.repository}${preview.event === 'comment' ? '' : ' with this text'}:`,
       ...between(preview.body, preview.token),
       ...(preview.files.length ? [`Posting records ${ids(preview.files)} as filed (PR comment).`] : []),
       `To post exactly this, run: ${preview.command}`,

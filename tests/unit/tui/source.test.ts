@@ -299,6 +299,27 @@ describe('the TUI data source', () => {
     }
   })
 
+  it('previews and sends your own text with a verdict through --body-file and --event, as one review on the PR', async () => {
+    const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
+    mkdirSync(join(dir, 'tools'))
+    writeFileSync(join(dir, 'tools', 'gh'), `#!/bin/sh\ncat > "${join(dir, 'gh.stdin')}"\necho "$@" > "${join(dir, 'gh.args')}"\necho '{"html_url":"https://github.com/example/tasks/pull/7#pullrequestreview-4"}'\n`, { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${join(dir, 'tools')}:${path}`
+    const source = openSource(root)
+    try {
+      const request: SendRequest = { kind: 'post', run: run.id, findingIds: [], event: 'approve', text: 'Looks good to me.\n' }
+      const preview = await source.preview!(request)
+      expect(preview).toMatchObject({ kind: 'post', pr: 7, body: 'Looks good to me.', event: 'approve', files: [] })
+      const lines = await source.send!(request, preview.token)
+      expect(lines[0]).toBe(`run ${run.id}: posted on PR #7: https://github.com/example/tasks/pull/7#pullrequestreview-4`)
+      expect(JSON.parse(readFileSync(join(dir, 'gh.stdin'), 'utf8'))).toEqual({ event: 'APPROVE', body: 'Looks good to me.' })
+      expect(readFileSync(join(dir, 'gh.args'), 'utf8')).toContain('repos/example/tasks/pulls/7/reviews')
+    } finally {
+      process.env.PATH = path
+      source.close()
+    }
+  })
+
   it('previews a post as `post --json` does, sends it only with that token, and passes on the refusal, as the TUI (#158)', async () => {
     const run = seedRun(process.env.REVIEWKIT_STATE_DB!, root, codeReview())
     const db = openDb(process.env.REVIEWKIT_STATE_DB!)
@@ -313,7 +334,7 @@ describe('the TUI data source', () => {
     try {
       const request: SendRequest = { kind: 'post', run: run.id, findingIds: [BLOCKER] }
       const preview = await source.preview!(request)
-      expect(preview).toEqual({ kind: 'post', run: run.id, pr: 7, repository: 'example/tasks', body: expected.body, files: [BLOCKER], token: expected.token })
+      expect(preview).toEqual({ kind: 'post', run: run.id, pr: 7, repository: 'example/tasks', body: expected.body, files: [BLOCKER], event: 'comment', token: expected.token })
       await expect(source.send!(request, '0000000000')).rejects.toThrow(/^the comment, where it goes or what it records changed since that token was printed/)
       expect(await source.send!(request, preview.token)).toEqual([`run ${run.id}: posted on PR #7: https://github.com/example/tasks/pull/7#issuecomment-3`, `recorded ${BLOCKER} as filed`])
       expect(JSON.parse(readFileSync(join(dir, 'gh.stdin'), 'utf8'))).toEqual({ body: expected.body })
