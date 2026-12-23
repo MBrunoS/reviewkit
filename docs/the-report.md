@@ -49,7 +49,7 @@ Wherever a finding is shown, copied or posted (the TUI, `c`, `reviewkit post`, `
 
 ### Posting
 
-`reviewkit post <run>` (in the TUI, the Send step) prints the PR comment it would post and a token; `--confirm <token>` posts exactly that text, once. `reviewkit post <run> <finding-id>…` (in the TUI, `p` queues one for Send) posts chosen findings. The comment is the report without its `Usage:` line, plus **Resolved since run …** (earlier findings this run no longer raises). The token hashes the text, so any change (a new result, a decision) invalidates it, and a used token is refused. Posting records the findings as filed. `reviewkit issue <run> <draft> --confirm <token>` files a draft the same way. Nothing reaches GitHub without that token.
+`reviewkit post <run>` (in the TUI, the Send step) prints the PR comment it would post and a token; `--confirm <token>` posts exactly that text, once. `reviewkit post <run> <finding-id>…` (in the TUI, `p` queues one for Send) posts chosen findings. `--body-file <file>` posts your own text instead (the TUI's `e` writes it), and `--event approve` or `--event request-changes` submits a GitHub review with it rather than a plain comment (the verdict is part of the token). The comment is the report without its `Usage:` line, plus **Resolved since run …** (earlier findings this run no longer raises). The token hashes the text, so any change (a new result, a decision) invalidates it, and a used token is refused. Posting records the findings as filed. `reviewkit issue <run> <draft> --confirm <token>` files a draft the same way. Nothing reaches GitHub without that token.
 
 ## What happens to a finding
 

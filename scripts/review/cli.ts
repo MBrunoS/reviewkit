@@ -250,11 +250,11 @@ export const COMMANDS: Record<string, Command | CommandGroup> = {
     load: () => import('./manual'),
   },
   post: {
-    usage: 'post <run> [<finding-id>…] [--confirm <token> | --decline] [--json]',
-    summary: 'show the review, or chosen findings, as the PR comment it would post; --confirm <token> posts exactly that, --decline drops a requested post',
+    usage: 'post <run> [<finding-id>…] [--event comment|approve|request-changes] [--body-file <file>] [--confirm <token> | --decline] [--json]',
+    summary: 'show the review, or chosen findings, as the PR comment it would post (--event approve or request-changes submits a review; --body-file posts your own text); --confirm <token> posts exactly that, --decline drops a requested post',
     audience: 'user',
     row: SEND_ROW,
-    options: { confirm: value, decline: flag, json: flag },
+    options: { confirm: value, decline: flag, json: flag, event: value, 'body-file': value },
     load: async () => ({ main: (await import('./post')).postMain }),
   },
   issue: {
