@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { main as exportMain } from '../../../scripts/review/adapters'
 import { main as checkReportMain, lengthWarning } from '../../../scripts/review/check-report'
 import { checkRunReview, reviewProblems, type Review } from '../../../scripts/review/check-review'
-import { STORED_LEVELS } from '../../../scripts/review/depth'
+import { LEVELS } from '../../../scripts/review/depth'
 import { closeoutLines } from '../../../scripts/review/delivery'
 import { addFinding } from '../../../scripts/review/findings'
 import { renderReport, renderReview } from '../../../scripts/review/report'
@@ -68,22 +68,22 @@ function texts() {
 }
 
 /**
- * Saved reviews: each fixture under reviews-v0.7, reviews-v0.8 and reviews-v0.9 at every stored level (and none),
+ * Saved reviews: each fixture under reviews at every level (and none),
  * through everything that reads a review.json: its checks, the Markdown view, closeout and the adapters.
  * A level the schema refuses for a fixture records the refusal. The Lite
  * fixture also comes with a fast-approval verdict, which only a Lite review may carry.
  */
 function savedView(ref: (text: string) => string, dir: string): Record<string, unknown> {
   const view: Record<string, unknown> = {}
-  const sources: [string, string, Review][] = ['reviews-v0.7', 'reviews-v0.8', 'reviews-v0.9'].flatMap((folder) =>
+  const sources: [string, string, Review][] = ['reviews'].flatMap((folder) =>
     readdirSync(join(fixtures, folder)).filter((name) => name.endsWith('.json')).sort().map((file) =>
       [folder, file, JSON.parse(readFileSync(join(fixtures, folder, file), 'utf8')) as Review] as [string, string, Review]))
   const lite = structuredClone(sources.find(([, file]) => file === 'lite.json')![2])
   lite.verdict.fastApproval = { outcome: 'ready', reasons: [] }
-  sources.push(['reviews-v0.7', 'lite.json with a fast approval', lite])
+  sources.push(['reviews', 'lite.json with a fast approval', lite])
   for (const [folder, name, original] of sources) {
     const file = name.replace(/ .*/, '')
-    for (const level of [...STORED_LEVELS, undefined]) {
+    for (const level of [...LEVELS, undefined]) {
       const review = structuredClone(original)
       if (level === undefined) delete review.level
       else review.level = level
@@ -161,7 +161,7 @@ function runView(ref: (text: string) => string, dir: string): Record<string, unk
   const head = git('rev-parse', 'HEAD')
   opened.dbPath = join(dir, 'state.db')
   opened.repoKey = repo
-  const testingCase = JSON.parse(readFileSync(join(fixtures, 'reviews-v0.8', 'testing.json'), 'utf8')) as Review
+  const testingCase = JSON.parse(readFileSync(join(fixtures, 'reviews', 'testing.json'), 'utf8')) as Review
   const view: Record<string, unknown> = {}
   const runs = new Map<string, { id: string; ws: string }>()
   const withDb = <T>(read: (db: Db, repoId: number) => T): T => {
@@ -174,7 +174,7 @@ function runView(ref: (text: string) => string, dir: string): Record<string, unk
   }
   let pr = 0
   for (const [configName, config] of [['default', baseConfig], ['scoped', scopedConfig]] as const) {
-    for (const level of STORED_LEVELS) {
+    for (const level of LEVELS) {
       for (const variant of ['findings', 'trivial', 'testing'] as const) {
         pr++
         const testing = variant === 'testing'

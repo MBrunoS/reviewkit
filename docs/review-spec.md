@@ -1,13 +1,13 @@
 # The Review Spec (`review.json`)
 
-A review describes one pull request, commit, range, stack of pull requests or uncommitted change at one reviewed commit. The contract is [review.schema.json](../spec/review.schema.json) (stable `$id` on `raw.githubusercontent.com/MBrunoS/reviewkit/main/spec/`; it validates every supported version offline); an [example](../tests/fixtures/review.json) is in the tests. `reviewkit check review ./review.json` checks the schema and cross-field rules; pass a run ID to also check the run's files and findings. The current version is 0.9. Additive changes bump the minor version and breaking ones the major, so consumers should pick the schema for the declared version and tolerate unknown fields. A run's draft and final share a review ID; prefer the final. A push makes a review stale: compare its head with the PR's before acting on it.
+A review describes one pull request, commit, range, stack of pull requests or uncommitted change at one reviewed commit. The contract is [review.schema.json](../spec/review.schema.json) (stable `$id` on `raw.githubusercontent.com/MBrunoS/reviewkit/main/spec/`; it validates offline); an [example](../tests/fixtures/reviews/pr.json) is in the tests. `reviewkit check review ./review.json` checks the schema and cross-field rules; pass a run ID to also check the run's files and findings. The spec is at version 1.0 (`specVersion: "1.0"`), the only version the schema, `check review` and `render` read: a review with any other `specVersion` is refused. From here, additive changes bump the minor version and breaking ones the major, so consumers should check the declared version and tolerate unknown fields. A run's draft and final share a review ID; prefer the final. A push makes a review stale: compare its head with the PR's before acting on it.
 
 ## Fields
 
 | Field | Meaning |
 | --- | --- |
 | `specVersion`, `reviewId`, `phase` | The format version; the run ID (`42-2`, `commit-<sha12>-1`); `draft` or `final` |
-| `purpose` | `codeReview`, or `testing` for QA (v0.8+) |
+| `purpose` | `codeReview`, or `testing` for QA |
 | `subject` | Repository, base and head SHA, `kind` (`pullRequest`, `commit`, `range`, `stack`, `uncommitted`) and the PR number |
 | `level`, `mode`, `supersedes` | `lite`, `standard` or `deep`; the run mode; the review an incremental one builds on |
 | `verdict` | Whether a Blocker exists, counts by category, highest risk, tool, version, models. Disputed findings aren't counted |
@@ -18,7 +18,7 @@ A review describes one pull request, commit, range, stack of pull requests or un
 | `manualChecks` | ID, title, risk, starting state, steps, expected and broken results, and a `result` (pending/pass/fail/skip, notes, checkedBy) |
 | `presentation` | Everything else the report needs (header, stage notes, settled points…), so rendering needs no database |
 
-The JSON is the delivery source; `report.md` is generated from it. Every Blocker and Should fix has title, what, reason and fix. `reviewkit render ./review.json` renders it; v0.1–v0.6 exports stay valid but can't be rendered standalone (`reviewkit report <run> --show` has their saved reports).
+The JSON is the delivery source; `report.md` is generated from it. Every Blocker and Should fix has title, what, reason and fix. `reviewkit render ./review.json` renders it.
 
 ## Project inputs
 
@@ -36,9 +36,9 @@ reviewkit export 42-2 --inline-review --publish    # external writes are explici
 
 **SARIF 2.1.0:** Blocker is error, Should fix warning, the rest note. **GitHub check:** verdict, counts and reading guide, always **neutral**; publishing needs `checks:write`. **Inline review:** a **pending** PR review for you to submit; findings it can't place on the current diff are refused. It never approves or requests changes. Publishing needs a checkout of the same repository and `gh` with write access.
 
-## Testing reviews (v0.8, v0.9)
+## Testing reviews
 
-A [QA](running-the-app.md#qa-mode) run writes `purpose: "testing"`: a new version, because a v0.7 consumer would read its empty findings as a clean code review. v0.9 differs from v0.8 only in the Markdown view, and each renders its own layout.
+A [QA](running-the-app.md#qa-mode) run writes `purpose: "testing"`, so a consumer that reads only `findings` can't mistake its empty list for a clean code review.
 
 | Field | Contract |
 | --- | --- |

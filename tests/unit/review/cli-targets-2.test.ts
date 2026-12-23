@@ -254,7 +254,7 @@ describe('a Lite review, through the bundle', () => {
     step('report', '7-1')
     step('check', 'review', '7-1')
     const review = JSON.parse(artifact('7-1', 'review.json'))
-    expect(review).toMatchObject({ specVersion: '0.7', level: 'lite', verification: { notRun: 'Lite' } })
+    expect(review).toMatchObject({ specVersion: '1.0', level: 'lite', verification: { notRun: 'Lite' } })
     expect(review.coverage.skipped).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'].map((stage) => ({ stage, reason: 'Lite' })))
     const report = artifact('7-1', 'report.md')
     expect(report).toContain('Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.')

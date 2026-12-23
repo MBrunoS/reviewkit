@@ -17641,7 +17641,7 @@ var init_review_schema = __esm({
   "spec/review.schema.json"() {
     review_schema_default = {
       $schema: "http://json-schema.org/draft-07/schema#",
-      title: "ReviewKit review v0.1\u2013v0.9",
+      title: "ReviewKit review v1",
       type: "object",
       required: [
         "specVersion",
@@ -17651,131 +17651,26 @@ var init_review_schema = __esm({
         "mode",
         "verdict",
         "findings",
-        "provenance"
+        "provenance",
+        "purpose",
+        "level",
+        "verification",
+        "coverage",
+        "title",
+        "summary",
+        "changes",
+        "readingGuide",
+        "manualChecks",
+        "presentation"
       ],
       allOf: [
         {
           if: {
-            properties: {
-              specVersion: {
-                const: "0.2"
-              }
+            not: {
+              required: [
+                "scope"
+              ]
             }
-          },
-          then: {
-            required: [
-              "scope"
-            ]
-          }
-        },
-        {
-          if: {
-            properties: {
-              specVersion: {
-                enum: [
-                  "0.3",
-                  "0.4",
-                  "0.5",
-                  "0.6",
-                  "0.7",
-                  "0.8",
-                  "0.9"
-                ]
-              }
-            }
-          },
-          then: {
-            required: [
-              "verification"
-            ]
-          }
-        },
-        {
-          if: {
-            properties: {
-              specVersion: {
-                enum: [
-                  "0.5",
-                  "0.6",
-                  "0.7",
-                  "0.8",
-                  "0.9"
-                ]
-              }
-            }
-          },
-          then: {
-            required: [
-              "level",
-              "coverage"
-            ],
-            properties: {
-              coverage: {
-                type: "object",
-                required: [
-                  "skipped"
-                ]
-              }
-            }
-          }
-        },
-        {
-          if: {
-            properties: {
-              specVersion: {
-                enum: [
-                  "0.6",
-                  "0.7",
-                  "0.8",
-                  "0.9"
-                ]
-              }
-            }
-          },
-          then: {
-            properties: {
-              subject: {
-                type: "object",
-                required: [
-                  "kind"
-                ]
-              }
-            }
-          },
-          else: {
-            properties: {
-              subject: {
-                type: "object",
-                required: [
-                  "pullRequest"
-                ],
-                not: {
-                  required: [
-                    "kind"
-                  ]
-                }
-              }
-            }
-          }
-        },
-        {
-          if: {
-            anyOf: [
-              {
-                properties: {
-                  specVersion: {
-                    const: "0.1"
-                  }
-                }
-              },
-              {
-                not: {
-                  required: [
-                    "scope"
-                  ]
-                }
-              }
-            ]
           },
           then: {
             properties: {
@@ -17789,84 +17684,30 @@ var init_review_schema = __esm({
           }
         },
         {
-          if: {
-            properties: {
-              specVersion: {
-                enum: [
-                  "0.7",
-                  "0.8",
-                  "0.9"
-                ]
-              }
-            }
-          },
-          then: {
-            required: [
-              "title",
-              "summary",
-              "changes",
-              "readingGuide",
-              "manualChecks",
-              "presentation"
-            ],
-            properties: {
-              findings: {
-                type: "array",
-                items: {
-                  type: "object",
-                  if: {
-                    properties: {
-                      category: {
-                        enum: [
-                          "Blocker",
-                          "Should fix"
-                        ]
-                      }
+          properties: {
+            findings: {
+              type: "array",
+              items: {
+                type: "object",
+                if: {
+                  properties: {
+                    category: {
+                      enum: [
+                        "Blocker",
+                        "Should fix"
+                      ]
                     }
-                  },
-                  then: {
-                    required: [
-                      "title",
-                      "what",
-                      "reason",
-                      "fix"
-                    ]
                   }
-                }
-              }
-            }
-          }
-        },
-        {
-          if: {
-            properties: {
-              specVersion: {
-                enum: [
-                  "0.8",
-                  "0.9"
-                ]
-              }
-            }
-          },
-          then: {
-            required: [
-              "purpose"
-            ]
-          },
-          else: {
-            not: {
-              anyOf: [
-                {
-                  required: [
-                    "purpose"
-                  ]
                 },
-                {
+                then: {
                   required: [
-                    "testing"
+                    "title",
+                    "what",
+                    "reason",
+                    "fix"
                   ]
                 }
-              ]
+              }
             }
           }
         },
@@ -17917,33 +17758,21 @@ var init_review_schema = __esm({
       ],
       properties: {
         specVersion: {
-          enum: [
-            "0.1",
-            "0.2",
-            "0.3",
-            "0.4",
-            "0.5",
-            "0.6",
-            "0.7",
-            "0.8",
-            "0.9"
-          ]
+          const: "1.0"
         },
         purpose: {
-          description: "v0.8 and v0.9. What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
+          description: "What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
           enum: [
             "codeReview",
             "testing"
           ]
         },
         level: {
-          description: "v0.5. The review level the run used. quick appears only on runs from before Lite, and ultra only on runs from before it was removed.",
+          description: "The review level the run used.",
           enum: [
             "lite",
             "standard",
-            "deep",
-            "ultra",
-            "quick"
+            "deep"
           ]
         },
         reviewId: {
@@ -17976,6 +17805,7 @@ var init_review_schema = __esm({
           type: "object",
           required: [
             "repository",
+            "kind",
             "base",
             "head"
           ],
@@ -18000,7 +17830,7 @@ var init_review_schema = __esm({
           },
           properties: {
             kind: {
-              description: "v0.6. What the review looked at: a pull request, one commit, a commit range, a stack of pull requests, or uncommitted work. Earlier versions review pull requests only.",
+              description: "What the review looked at: a pull request, one commit, a commit range, a stack of pull requests, or uncommitted work.",
               enum: [
                 "pullRequest",
                 "commit",
@@ -18242,7 +18072,8 @@ var init_review_schema = __esm({
           type: "object",
           required: [
             "complete",
-            "unchecked"
+            "unchecked",
+            "skipped"
           ],
           properties: {
             complete: {
@@ -18282,7 +18113,7 @@ var init_review_schema = __esm({
               }
             },
             skipped: {
-              description: "v0.5. Stages the run did not run, with the reason the report header gives.",
+              description: "Stages the run did not run, with the reason the report header gives.",
               type: "array",
               items: {
                 type: "object",
@@ -18472,7 +18303,7 @@ var init_review_schema = __esm({
           }
         },
         testing: {
-          description: "v0.8 and v0.9 testing reviews: the plan's cases and what probing them on the running app showed.",
+          description: "Testing reviews: the plan's cases and what probing them on the running app showed.",
           type: "object",
           additionalProperties: false,
           required: [
@@ -20927,7 +20758,7 @@ function citationsOf(run3) {
   return { localHead: run3.head, refuseLinks: kind === "uncommitted" || !isPublished(run3.root, run3.head) };
 }
 function codeReportProblems({ report, exported, ws, values, run: run3, ...opts }) {
-  const problems = exported && exported.specVersion === "0.7" && report !== renderReview(exported) ? ["report.md differs from the rendered view of review.json"] : [];
+  const problems = exported && report !== renderReview(exported) ? ["report.md differs from the rendered view of review.json"] : [];
   return problems.concat(values.trivial ? report.trim() ? fastApprovalMarkdownProblems(report, opts.fastApproval) : ["report.md is empty"] : markdownProblems(ws, report, { final: values.final === true, ...opts, ...citationsOf(run3) }));
 }
 var DELETED_FILES, VERIFICATION_WORKSPACE_REFERENCES, PLAN_ID, GITHUB_LINK, GITHUB_ORIGIN, LOCAL_LOCATION, atCommit, REMOVED_VERDICTS, isGap, isTrivialReport;
@@ -24625,7 +24456,6 @@ function reviewOfRun(db, run3) {
   const review = existsSync13(file) ? JSON.parse(readFileSync13(file, "utf8")) : reviewRecordOf(db, run3.key)?.review;
   const problems = reviewProblems(review);
   if (problems.length) throw new Error(problems.join("\n"));
-  if (!completeSpec(review.specVersion)) throw new Error(`delivery needs a v0.7 or later review; older exports need their saved report (reviewkit report ${run3.id} --show)`);
   return review;
 }
 function countLine(counts) {
@@ -24729,7 +24559,7 @@ function completeReview(record3) {
   const content = prose.trivial ? { summary: [], changes: [], changesLabel: "Explained by" } : parseSummary(prose.summary ?? "", review.subject);
   return {
     ...review,
-    specVersion: "0.7",
+    specVersion: SPEC_VERSION,
     title: title2,
     summary: content.summary,
     changes: content.changes,
@@ -24768,6 +24598,7 @@ var unescape, cells, plain2, SCOPE_TEXT;
 var init_review_content = __esm({
   "scripts/review/review-content.ts"() {
     "use strict";
+    init_check_review();
     init_markdown();
     unescape = (value) => value.replace(/\\([\\`*_\[\]])/g, "$1").replace(/&(amp|lt|gt);/g, (_, entity) => ({ amp: "&", lt: "<", gt: ">" })[entity]);
     cells = (row) => row.split(/(?<!\\)\|/).slice(1, -1).map((cell) => cell.trim());
@@ -25126,15 +24957,14 @@ function settledNote({ what, thread, nonFinding }) {
   return thread ? `- Already raised in review: ${plain3(what)} \xB7 [review thread](${thread})` : `- Not a problem here, per non-findings entry \u201C${plain3(nonFinding ?? "")}\u201D: ${plain3(what)}`;
 }
 function renderRecord(record3) {
-  if (record3.review && completeSpec(record3.review.specVersion)) return renderReview(record3.review);
-  return "prose" in record3 ? render2(record3) : record3.markdown;
+  return "markdown" in record3 ? record3.markdown : record3.review ? renderReview(record3.review) : void 0;
 }
 function renderReview(review) {
   return reviewReportProfile(review).view.render(review);
 }
 function renderCodeReview(review) {
-  if (!completeSpec(review.specVersion) || !review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
-    throw new Error("standalone rendering needs a complete v0.7 review; older exports need their saved report");
+  if (!review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
+    throw new Error("standalone rendering needs a complete review");
   }
   const { presentation, readingGuide } = review;
   const details = Object.fromEntries(review.findings.map((finding) => [finding.findingId, {
@@ -25256,7 +25086,8 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title2, prose, fina
   const budgetRow = budgetRowOf(db, run3.key);
   const budgetTokens = tokensOf(db, run3);
   const review = {
-    specVersion: "0.6",
+    specVersion: SPEC_VERSION,
+    purpose: "codeReview",
     reviewId: run3.id,
     ...run3.incremental && run3.previous ? { supersedes: run3.previous } : {},
     phase: values.final ? "final" : "draft",
@@ -25492,7 +25323,6 @@ function testingHeading(review) {
   return `# ${TESTING_NAME}: ${subjectLabel(review.subject)}, ${plain4(review.title ?? "")}`;
 }
 function renderTestingReview(review) {
-  if (review.specVersion === "0.8") return renderTestingReviewV08(review);
   const all = byRisk(cases(review));
   const manual = checks(review);
   const presentation = review.presentation;
@@ -25537,49 +25367,6 @@ ${byHand.map((item) => line(item, `${OUTCOME_WORDS[outcome(item)]}${detail(item)
 ${untested.map((item) => line(item, detail(item) ? plain4(detail(item)) : "no reason was recorded")).join("\n")}` : void 0,
     `## What it should do
 ${(review.summary ?? []).map((line2) => `- ${line2}`).join("\n")}`,
-    presentation.stageNotes.filter(Boolean).length ? `## Coverage
-${presentation.stageNotes.filter(Boolean).join("\n\n")}` : void 0,
-    presentation.notes,
-    presentation.usage
-  ];
-  return sections.filter(Boolean).join("\n\n") + "\n";
-}
-function renderTestingReviewV08(review) {
-  const all = byRisk(cases(review));
-  const manual = checks(review);
-  const presentation = review.presentation;
-  const failed = all.filter((item) => outcomeOf(item, manual) === "failed");
-  const failedChecks2 = byRisk(manual.filter((check2) => check2.result?.status === "fail" && !all.some((item) => item.manualCheck === check2.id)));
-  const how = (item) => item.probe !== "notProbed" ? "Probe on the local app" : item.manualCheck ? `By hand (${item.manualCheck})` : "Not tested";
-  const result = (item) => {
-    const check2 = item.manualCheck ? manual.find((c) => c.id === item.manualCheck) : void 0;
-    const detail = item.evidence ?? (check2?.result?.notes || "");
-    return `${OUTCOME_WORDS[outcomeOf(item, manual)]}${detail.trim() ? `: ${plain4(detail)}` : ""}`;
-  };
-  const pending = pendingChecks(manual);
-  const sections = [
-    `${testingHeading(review)}
-**${testingOutcome(review)}**`,
-    checksLine(review),
-    NOT_A_CODE_REVIEW,
-    presentation.header,
-    failed.length || failedChecks2.length ? `## Failed
-${[
-      ...failed.map((item) => `- **[${item.risk}] ${plain4(item.title)}**
-  **Scenario:** ${plain4(item.scenario)}
-  **What happened:** ${result(item).replace(/^Failed: /, "")}`),
-      ...failedChecks2.map((check2) => `- **[${check2.risk}] ${check2.id}: ${plain4(check2.title)}** (checked by hand)
-  **Expected:** ${plain4(check2.expected)}
-  **What happened:** ${plain4(check2.result?.notes || "failed")}`)
-    ].join("\n")}` : void 0,
-    `## What it should do
-${(review.summary ?? []).map((line) => `- ${line}`).join("\n")}`,
-    `## Cases
-| Risk | Case | How | Result |
-| --- | --- | --- | --- |
-${all.map((item) => `| ${item.risk} | **${plain4(item.title)}**: ${plain4(item.scenario)} | ${how(item)} | ${result(item)} |`).join("\n")}`,
-    manual.length ? `## Check by hand
-[Manual testing checklist](checklist.md): ${manual.length} ${manual.length === 1 ? "check" : "checks"}, ${pending.length} pending or skipped.` : void 0,
     presentation.stageNotes.filter(Boolean).length ? `## Coverage
 ${presentation.stageNotes.filter(Boolean).join("\n\n")}` : void 0,
     presentation.notes,
@@ -25688,7 +25475,7 @@ function renderTestingRun(db, run3, ws, { subject, title: title2, prose, final, 
   const budgetRow = budgetRowOf(db, run3.key);
   const budgetTokens = tokensOf(db, run3);
   const review = {
-    specVersion: "0.9",
+    specVersion: SPEC_VERSION,
     purpose: "testing",
     reviewId: run3.id,
     phase: final ? "final" : "draft",
@@ -25946,7 +25733,6 @@ var init_profiles = __esm({
       nearby: ["meta.json", "plan.md", "explain.md", "execute.md"],
       report: ["meta.json", "intent.md", "plan.md", "explain.md", "audit.md", "execute.md", "nearby.md", "signals.md", MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
       handoff: ["meta.json", "intent.md", "review.json", "report.md", "report-prose.json", "checklist.md", "plan.md", "explain.md", "audit.md", "execute.md", "project.md", "app-preparation.json", "preparation-choice.json"],
-      // report.md stays an input for drafts made before v0.7, which have no complete review.json.
       finish: ["meta.json", "review.json", "report.md", "report-prose.json", "checklist.md"]
     });
     STAGE_LIMITS = {
@@ -26126,7 +25912,7 @@ import { existsSync as existsSync15, lstatSync, readFileSync as readFileSync15 }
 import { join as join17 } from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2 } from "node:util";
 function subjectLabel({ kind, pullRequest, base, head }) {
-  switch (kind ?? "pullRequest") {
+  switch (kind) {
     case "pullRequest":
       return `PR #${pullRequest}`;
     case "commit":
@@ -26139,8 +25925,8 @@ function subjectLabel({ kind, pullRequest, base, head }) {
       return `uncommitted changes on ${short(base)}`;
   }
 }
-function verdictOf(findings, includeDisputed = false) {
-  const active = includeDisputed ? findings : findings.filter((finding) => finding.verification?.outcome !== "disputed");
+function verdictOf(findings) {
+  const active = findings.filter((finding) => finding.verification?.outcome !== "disputed");
   const counts = { Blocker: 0, "Should fix": 0, "Test improvement": 0, "Follow-up": 0 };
   for (const finding of active) counts[finding.category]++;
   return {
@@ -26153,7 +25939,7 @@ function reviewProblems(input) {
   validate2 ??= new import_ajv.default({ allErrors: true }).compile(review_schema_default);
   if (!validate2(input)) return (validate2.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message}`);
   const { findings, subject, verdict } = input;
-  const expected = verdictOf(findings, !currentSpec(input.specVersion));
+  const expected = verdictOf(findings);
   const profile = reviewReportProfile(input);
   const problems = profile.view.reviewProblems(input);
   if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk || CATEGORIES.some((category) => verdict.counts[category] !== expected.counts[category])) {
@@ -26162,7 +25948,7 @@ function reviewProblems(input) {
   if (verdict.fastApproval) {
     const { outcome, reasons } = verdict.fastApproval;
     const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason));
-    if (!["0.6", "0.7", "0.8", "0.9"].includes(input.specVersion) || !profile.fastApproval || subject.kind !== "pullRequest") {
+    if (!profile.fastApproval || subject.kind !== "pullRequest") {
       problems.push("verdict.fastApproval requires a Lite pull request review");
     }
     if (!isDeepStrictEqual2(ordered, reasons) || outcome === "ready" !== (reasons.length === 0) || reasons.includes("blocker") !== findings.some(({ category }) => category === "Blocker") || reasons.includes("should-fix") !== findings.some(({ category }) => category === "Should fix") || outcome === "ready" && (input.coverage?.unchecked.length || input.coverage?.complete === false)) {
@@ -26171,12 +25957,11 @@ function reviewProblems(input) {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push("finding ids must be unique");
   if (input.coverage) {
-    if (!["0.4", "0.5", "0.6", "0.7", "0.8", "0.9"].includes(input.specVersion)) problems.push("coverage requires specVersion 0.4 or later");
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push("coverage.complete must be false exactly when required work went unchecked");
     }
   }
-  if (currentSpec(input.specVersion) && input.verification) {
+  if (input.verification) {
     const { model, notRun, excluded } = input.verification;
     const allFindings = input.verification.scope === "all";
     if (allFindings) problems.push("verification scope all is no longer supported");
@@ -26205,7 +25990,7 @@ function reviewProblems(input) {
   if (input.confirmedBy && (input.phase !== "final" || input.mode !== "interactive")) {
     problems.push("confirmedBy requires a final interactive review");
   }
-  if (input.scope && input.specVersion !== "0.1") {
+  if (input.scope) {
     const { expectedPaths, outsidePaths } = input.scope;
     if (!expectedPaths.length || !expectedPaths.every(pathPattern) || outsidePaths.some((path) => expectedPaths.some((pattern2) => matchesPath(path, pattern2)))) {
       problems.push("scope must contain valid expected paths and changed paths outside them");
@@ -26215,13 +26000,13 @@ function reviewProblems(input) {
     }
   }
   for (const f of findings) {
-    if (completeSpec(input.specVersion) && ["Blocker", "Should fix"].includes(f.category)) {
+    if (["Blocker", "Should fix"].includes(f.category)) {
       for (const key of ["title", "what", "reason", "fix"]) if (!f[key]?.trim()) problems.push(`${f.findingId}: ${key} must contain meaningful text`);
     }
     if (!("path" in f)) continue;
     if (f.category === "Blocker" && f.evidence.kind === "claim") problems.push(`${f.findingId}: a Blocker needs proof`);
     const verification = f.verification;
-    if (currentSpec(input.specVersion) && verification) {
+    if (verification) {
       if (f.category !== "Should fix") problems.push(`${f.findingId}: only Should fix findings can have verification`);
       if (f.evidence.kind !== "claim") problems.push(`${f.findingId}: only claim evidence can have verification`);
       if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`);
@@ -26238,7 +26023,6 @@ function reviewProblems(input) {
   return problems;
 }
 function codeReviewProblems(input) {
-  if (!completeSpec(input.specVersion)) return [];
   const { findings, subject, verdict } = input;
   const problems = [];
   const guide = input.readingGuide;
@@ -26252,7 +26036,7 @@ function codeReviewProblems(input) {
   }
   problems.push(...manualCheckProblems(input.manualChecks));
   if (new Set(input.manualChecks.map((check2) => check2.id)).size !== input.manualChecks.length) problems.push("manual check ids must be unique");
-  if (!input.presentation.trivial && (!input.summary.length || !input.changes.length)) problems.push("regular v0.7 reviews need summary bullets and changes");
+  if (!input.presentation.trivial && (!input.summary.length || !input.changes.length)) problems.push("regular reviews need summary bullets and changes");
   if (input.presentation.localHead !== void 0 && input.presentation.localHead !== subject.head) problems.push("presentation.localHead must match subject.head");
   if (input.presentation.trivial && findings.length) problems.push("a trivial review cannot have findings");
   if (input.presentation.trivial && !isTrivialReport(input.presentation.trivial)) problems.push("presentation.trivial must be a single Trivial line");
@@ -26267,7 +26051,7 @@ function codeReviewProblems(input) {
 }
 function runReviewProblems(db, run3, review, final = false) {
   const problems = [];
-  const kind = review.subject.kind ?? "pullRequest";
+  const kind = review.subject.kind;
   if (review.reviewId !== run3.id || kind !== SUBJECT_KINDS[kindOf(run3.target)] || kind === "pullRequest" && review.subject.pullRequest !== run3.pr || review.subject.head !== run3.head || review.subject.base !== run3.base) {
     problems.push("review.json belongs to a different run");
   }
@@ -26309,7 +26093,7 @@ function runReviewProblems(db, run3, review, final = false) {
     if (existsSync15(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync15(path, "utf8"), expectedApproval));
   }
   const savedFindings = review.findings.filter((f) => "path" in f);
-  if (completeSpec(review.specVersion) && existsSync15(join17(ws, "report.md")) && readFileSync15(join17(ws, "report.md"), "utf8") !== renderReview(review)) {
+  if (existsSync15(join17(ws, "report.md")) && readFileSync15(join17(ws, "report.md"), "utf8") !== renderReview(review)) {
     problems.push("report.md is not the rendered view of review.json");
   }
   const current = findingsOf(db, run3.key);
@@ -26324,7 +26108,7 @@ function checkRunReview(db, run3, final = false) {
   const problems = reviewProblems(review);
   return problems.length ? problems : runReviewProblems(db, run3, review, final);
 }
-var import_ajv, SUBJECT_KINDS, currentSpec, completeSpec, validate2;
+var import_ajv, SUBJECT_KINDS, SPEC_VERSION, validate2;
 var init_check_review = __esm({
   "scripts/review/check-review.ts"() {
     "use strict";
@@ -26345,8 +26129,7 @@ var init_check_review = __esm({
     init_manual_checklist();
     init_profiles();
     SUBJECT_KINDS = { pr: "pullRequest", commit: "commit", range: "range", stack: "stack", uncommitted: "uncommitted" };
-    currentSpec = (version) => ["0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"].includes(version);
-    completeSpec = (version) => version === "0.7" || version === "0.8" || version === "0.9";
+    SPEC_VERSION = "1.0";
   }
 });
 
@@ -36890,7 +36673,7 @@ function assertActionable(db, run3, what) {
 function reportOf(db, run3, state) {
   if (state === "finished") {
     const record3 = reviewRecordOf(db, run3.key);
-    const stored = record3?.review && completeSpec(record3.review.specVersion) ? record3.review : void 0;
+    const stored = record3?.review;
     const review = stored && recordedInto(db, run3, stored);
     const text3 = review ? renderReview(review) : record3 && renderRecord(record3);
     if (text3 === void 0) throw new Refused(`no finished report stored for run ${run3.id}`);
@@ -36898,7 +36681,7 @@ function reportOf(db, run3, state) {
   }
   const ws = join20(run3.root, run3.workspace);
   const legacy = join20(ws, "report.md");
-  if (existsSync17(join20(ws, "review.json")) && !(olderExport(join20(ws, "review.json")) && existsSync17(legacy))) {
+  if (existsSync17(join20(ws, "review.json"))) {
     let review;
     try {
       review = reviewOfRun(db, { ...run3, state });
@@ -36916,14 +36699,6 @@ function runReportText(db, run3) {
 }
 function recordedInto(db, run3, review) {
   return review.manualChecks?.length ? { ...review, manualChecks: withRecorded(db, run3, review.manualChecks) } : review;
-}
-function olderExport(file) {
-  try {
-    const version = JSON.parse(readFileSync18(file, "utf8")).specVersion;
-    return version === void 0 || typeof version === "string" && !completeSpec(version);
-  } catch {
-    return false;
-  }
 }
 
 // scripts/review/agent-guide.ts

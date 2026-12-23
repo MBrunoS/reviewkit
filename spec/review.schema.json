@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "ReviewKit review v0.1\u2013v0.9",
+  "title": "ReviewKit review v1",
   "type": "object",
   "required": [
     "specVersion",
@@ -10,131 +10,26 @@
     "mode",
     "verdict",
     "findings",
-    "provenance"
+    "provenance",
+    "purpose",
+    "level",
+    "verification",
+    "coverage",
+    "title",
+    "summary",
+    "changes",
+    "readingGuide",
+    "manualChecks",
+    "presentation"
   ],
   "allOf": [
     {
       "if": {
-        "properties": {
-          "specVersion": {
-            "const": "0.2"
-          }
+        "not": {
+          "required": [
+            "scope"
+          ]
         }
-      },
-      "then": {
-        "required": [
-          "scope"
-        ]
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "specVersion": {
-            "enum": [
-              "0.3",
-              "0.4",
-              "0.5",
-              "0.6",
-              "0.7",
-              "0.8",
-              "0.9"
-            ]
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "verification"
-        ]
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "specVersion": {
-            "enum": [
-              "0.5",
-              "0.6",
-              "0.7",
-              "0.8",
-              "0.9"
-            ]
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "level",
-          "coverage"
-        ],
-        "properties": {
-          "coverage": {
-            "type": "object",
-            "required": [
-              "skipped"
-            ]
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "specVersion": {
-            "enum": [
-              "0.6",
-              "0.7",
-              "0.8",
-              "0.9"
-            ]
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "subject": {
-            "type": "object",
-            "required": [
-              "kind"
-            ]
-          }
-        }
-      },
-      "else": {
-        "properties": {
-          "subject": {
-            "type": "object",
-            "required": [
-              "pullRequest"
-            ],
-            "not": {
-              "required": [
-                "kind"
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "anyOf": [
-          {
-            "properties": {
-              "specVersion": {
-                "const": "0.1"
-              }
-            }
-          },
-          {
-            "not": {
-              "required": [
-                "scope"
-              ]
-            }
-          }
-        ]
       },
       "then": {
         "properties": {
@@ -148,84 +43,30 @@
       }
     },
     {
-      "if": {
-        "properties": {
-          "specVersion": {
-            "enum": [
-              "0.7",
-              "0.8",
-              "0.9"
-            ]
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "title",
-          "summary",
-          "changes",
-          "readingGuide",
-          "manualChecks",
-          "presentation"
-        ],
-        "properties": {
-          "findings": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "if": {
-                "properties": {
-                  "category": {
-                    "enum": [
-                      "Blocker",
-                      "Should fix"
-                    ]
-                  }
+      "properties": {
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "if": {
+              "properties": {
+                "category": {
+                  "enum": [
+                    "Blocker",
+                    "Should fix"
+                  ]
                 }
-              },
-              "then": {
-                "required": [
-                  "title",
-                  "what",
-                  "reason",
-                  "fix"
-                ]
               }
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "specVersion": {
-            "enum": [
-              "0.8",
-              "0.9"
-            ]
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "purpose"
-        ]
-      },
-      "else": {
-        "not": {
-          "anyOf": [
-            {
-              "required": [
-                "purpose"
-              ]
             },
-            {
+            "then": {
               "required": [
-                "testing"
+                "title",
+                "what",
+                "reason",
+                "fix"
               ]
             }
-          ]
+          }
         }
       }
     },
@@ -276,33 +117,21 @@
   ],
   "properties": {
     "specVersion": {
-      "enum": [
-        "0.1",
-        "0.2",
-        "0.3",
-        "0.4",
-        "0.5",
-        "0.6",
-        "0.7",
-        "0.8",
-        "0.9"
-      ]
+      "const": "1.0"
     },
     "purpose": {
-      "description": "v0.8 and v0.9. What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
+      "description": "What the review is for: codeReview, or testing for a review that tests the change and looks for no code findings.",
       "enum": [
         "codeReview",
         "testing"
       ]
     },
     "level": {
-      "description": "v0.5. The review level the run used. quick appears only on runs from before Lite, and ultra only on runs from before it was removed.",
+      "description": "The review level the run used.",
       "enum": [
         "lite",
         "standard",
-        "deep",
-        "ultra",
-        "quick"
+        "deep"
       ]
     },
     "reviewId": {
@@ -335,6 +164,7 @@
       "type": "object",
       "required": [
         "repository",
+        "kind",
         "base",
         "head"
       ],
@@ -359,7 +189,7 @@
       },
       "properties": {
         "kind": {
-          "description": "v0.6. What the review looked at: a pull request, one commit, a commit range, a stack of pull requests, or uncommitted work. Earlier versions review pull requests only.",
+          "description": "What the review looked at: a pull request, one commit, a commit range, a stack of pull requests, or uncommitted work.",
           "enum": [
             "pullRequest",
             "commit",
@@ -601,7 +431,8 @@
       "type": "object",
       "required": [
         "complete",
-        "unchecked"
+        "unchecked",
+        "skipped"
       ],
       "properties": {
         "complete": {
@@ -641,7 +472,7 @@
           }
         },
         "skipped": {
-          "description": "v0.5. Stages the run did not run, with the reason the report header gives.",
+          "description": "Stages the run did not run, with the reason the report header gives.",
           "type": "array",
           "items": {
             "type": "object",
@@ -831,7 +662,7 @@
       }
     },
     "testing": {
-      "description": "v0.8 and v0.9 testing reviews: the plan's cases and what probing them on the running app showed.",
+      "description": "Testing reviews: the plan's cases and what probing them on the running app showed.",
       "type": "object",
       "additionalProperties": false,
       "required": [

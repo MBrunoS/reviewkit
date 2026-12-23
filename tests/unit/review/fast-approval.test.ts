@@ -84,11 +84,13 @@ it('checks the exact generated line and its position without reserving legacy pr
 
 it('rejects inconsistent standalone structured verdicts', () => {
   const review: Review = {
-    specVersion: '0.6', reviewId: '7-1', phase: 'draft', mode: 'interactive', level: 'lite',
+    specVersion: '1.0', purpose: 'codeReview', reviewId: '7-1', phase: 'draft', mode: 'interactive', level: 'lite',
     subject: { repository: 'example/project', kind: 'pullRequest', pullRequest: 7, base: 'a'.repeat(40), head: 'b'.repeat(40) },
     verdict: { ...verdictOf([]), producedBy: { tool: 'reviewkit', version: '0.2.0' }, fastApproval: { outcome: 'ready', reasons: [] } },
     findings: [], provenance: {}, verification: { checked: 0, refuted: 0, notRun: 'Lite' },
     coverage: { complete: true, unchecked: [], skipped: [] },
+    title: 'Save tasks', summary: [], changes: [], readingGuide: [], manualChecks: [],
+    presentation: { stageNotes: [], scopeUnknown: false, trivial: 'Trivial: wording only.' },
   }
   expect(reviewProblems(review)).toEqual([])
   expect(reviewProblems({ ...review, level: 'standard' })).toContain('verdict.fastApproval requires a Lite pull request review')
@@ -96,6 +98,7 @@ it('rejects inconsistent standalone structured verdicts', () => {
     findingId: '00000000-0000-0000-0000-000000000001', category: 'Should fix', risk: 'M',
     path: 'src/task.ts', startLine: 10, endLine: 10,
     quote: 'return task', rule: 'retry-limit', evidence: { kind: 'claim', text: 'A timeout drops the task.' },
+    title: 'Timeout drops the task', what: 'A timeout drops the task.', reason: 'The task is lost.', fix: 'Retry before giving up.',
   }
   expect(reviewProblems({
     ...review, findings: [finding], verdict: { ...review.verdict, ...verdictOf([finding]) },

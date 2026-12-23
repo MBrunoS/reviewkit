@@ -26,7 +26,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { usageError, type Args } from './args'
 import { actionOrigin, beginMarker, endMarker, actionsOf, actionWithToken, deleteAction, recordAction, updateActionDetail, type ActionOrigin, type RunAction } from './actions'
-import { completeSpec, subjectLabel, type Review } from './check-review'
+import { subjectLabel, type Review } from './check-review'
 import { transaction, type Db } from './db'
 import { reviewOfRun } from './delivery'
 import { findingText } from './finding-text'
@@ -143,12 +143,12 @@ function assertActionable(db: Db, run: Run, what: string): Run['state'] {
 /**
  * The run's report as Markdown, and its complete review when it has one: a
  * finished run's stored review (what `report --show` prints), else the
- * workspace's review.json, else a pre-v0.7 draft's report.md.
+ * workspace's review.json, else a draft's report.md.
  */
 function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review?: Review; recordedIn?: boolean } {
   if (state === 'finished') {
     const record = reviewRecordOf(db, run.key)
-    const stored = record?.review && completeSpec(record.review.specVersion) ? record.review : undefined
+    const stored = record?.review
     // A result recorded since the report is rendered into it: its verdict never says "nothing blocks" over a check that failed since.
     const review = stored && recordedInto(db, run, stored)
     const text = review ? renderReview(review) : record && renderRecord(record)
@@ -157,7 +157,7 @@ function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review
   }
   const ws = join(run.root, run.workspace)
   const legacy = join(ws, 'report.md')
-  if (existsSync(join(ws, 'review.json')) && !(olderExport(join(ws, 'review.json')) && existsSync(legacy))) {
+  if (existsSync(join(ws, 'review.json'))) {
     let review: Review
     try {
       review = reviewOfRun(db, { ...run, state })
@@ -183,16 +183,6 @@ export function runReportText(db: Db, run: Run): string {
 /** `review` with the manual check results recorded since its report in place of its own (`withRecorded`). */
 function recordedInto(db: Db, run: Run, review: Review): Review {
   return review.manualChecks?.length ? { ...review, manualChecks: withRecorded(db, run, review.manualChecks) } : review
-}
-
-/** Whether review.json is an export from before complete reviews (v0.7): its draft is report.md, as the finish skill posts it. */
-function olderExport(file: string): boolean {
-  try {
-    const version = (JSON.parse(readFileSync(file, 'utf8')) as { specVersion?: unknown }).specVersion
-    return version === undefined || (typeof version === 'string' && !completeSpec(version as Review['specVersion']))
-  } catch {
-    return false
-  }
 }
 
 const decided = (db: Db, run: Run): Map<string, string> => new Map((db.prepare("SELECT finding_id, status FROM finding_status WHERE run = ? AND kind = 'decision'")
@@ -554,7 +544,7 @@ export function issuePreview(db: Db, run: Run, name: string, api: GhApi = ghApi,
   const { title, body } = parseDraft(run, name, text)
   if (body.length > BODY_MAX) throw new Refused(`issues/${name} is ${body.length} characters, over GitHub's ${BODY_MAX}`)
   // Filing needs the review only for the findings that link to the draft and where it goes: a report
-  // that can't be rendered (an older export) doesn't stop it.
+  // that can't be rendered doesn't stop it.
   let review: Review | undefined
   try {
     review = reportOf(db, run, state).review

@@ -218,7 +218,6 @@ const inputs = (): PerStage<readonly string[]> => ({
   nearby: ['meta.json', 'plan.md', 'explain.md', 'execute.md'],
   report: ['meta.json', 'intent.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'nearby.md', 'signals.md', MECHANICAL_FILE, COMMENTS_FILE, NON_FINDINGS_FILE],
   handoff: ['meta.json', 'intent.md', 'review.json', 'report.md', 'report-prose.json', 'checklist.md', 'plan.md', 'explain.md', 'audit.md', 'execute.md', 'project.md', 'app-preparation.json', 'preparation-choice.json'],
-  // report.md stays an input for drafts made before v0.7, which have no complete review.json.
   finish: ['meta.json', 'review.json', 'report.md', 'report-prose.json', 'checklist.md'],
 })
 const STAGE_LIMITS: Partial<PerStage<readonly LimitKey[]>> = {

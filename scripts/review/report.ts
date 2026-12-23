@@ -5,7 +5,7 @@ import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
 import { git } from './proc'
 import { copiedTextProblem, gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, citationsOf, subjectFromIntent, titleOf } from './check-report'
-import { codeReviewProblems, completeSpec, hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
+import { codeReviewProblems, hasStructuredReview, reviewProblems, SPEC_VERSION, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
 import { codeReportProblems } from './check-report'
 import { checkOf } from './adapters'
 import { codeCloseout } from './delivery'
@@ -291,7 +291,7 @@ export function exclusionNote(exclude: RunExclusions | undefined): string | unde
   return `${count} ${count === 1 ? 'file' : 'files'} excluded from the diffs (${plain(exclude.patterns.join(', '))}).`
 }
 
-function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }: RenderableReview): string {
+export function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }: RenderableReview): string {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') +
       (exclusions ? ` ${exclusions}` : '') +
@@ -305,7 +305,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const verdict = blocking ? 'recommend requesting changes'
     : failed.length ? `**${failedText(failed.length)}**; ${asks ? `**${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'no asks'}`
     : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
-  // Part of the v0.7/v0.8 render contract: saved report.md files are compared to this text, so its plurals stay as they are.
+  // Part of the render contract: saved report.md files are compared to this text, so its plurals stay as they are.
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined
@@ -421,21 +421,18 @@ function settledNote({ what, thread, nonFinding }: SettledNote): string {
 }
 
 export function renderRecord(record: ReviewRecord): string | undefined {
-  if (record.review && completeSpec(record.review.specVersion)) return renderReview(record.review)
-  return 'prose' in record
-    ? render(record)
-    : record.markdown
+  return 'markdown' in record ? record.markdown : record.review ? renderReview(record.review) : undefined
 }
 
-/** v0.7 is a complete, database-free source for the Markdown view. The review's report profile picks the view: a QA run's is testing-report.ts's. */
+/** A review is a complete, database-free source for the Markdown view. The review's report profile picks the view: a QA run's is testing-report.ts's. */
 export function renderReview(review: Review): string {
   return reviewReportProfile(review).view.render(review)
 }
 
 /** A code review's Markdown view of a complete review.json. */
 function renderCodeReview(review: Review): string {
-  if (!completeSpec(review.specVersion) || !review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
-    throw new Error('standalone rendering needs a complete v0.7 review; older exports need their saved report')
+  if (!review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
+    throw new Error('standalone rendering needs a complete review')
   }
   const { presentation, readingGuide } = review
   const details = Object.fromEntries(review.findings.map((finding) => [finding.findingId, {
@@ -624,7 +621,8 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
   const budgetRow = budgetRowOf(db, run.key)
   const budgetTokens = tokensOf(db, run)
   const review: Review = {
-    specVersion: '0.6',
+    specVersion: SPEC_VERSION,
+    purpose: 'codeReview',
     reviewId: run.id,
     ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
     phase: values.final ? 'final' : 'draft',

@@ -385,16 +385,6 @@ describe('structured reports', () => {
     step('check', 'review', id)
   })
 
-  it('uses legacy verdict rules for disputed findings in v0.1 and v0.2', () => {
-    const example = join(clone, 'tests', 'fixtures', 'review-v0.2-disputed.json')
-    step('check', 'review', example)
-    const review = JSON.parse(readFileSync(example, 'utf8'))
-    writeFileSync(join(repo, 'v0.1.json'), JSON.stringify({ ...review, specVersion: '0.1', scope: undefined }))
-    step('check', 'review', 'v0.1.json')
-    writeFileSync(join(repo, 'v0.3.json'), JSON.stringify({ ...review, specVersion: '0.3', verification: { checked: 1, refuted: 1 } }))
-    expect(run('check', 'review', 'v0.3.json').stderr).toContain('verdict does not agree with findings')
-  })
-
   it('reports model overlap when every configured verifier produced the claim', () => {
     const head = taskCommit(12)
     const { id } = seed({ base: head, head, level: 'deep' })
@@ -594,13 +584,13 @@ describe('structured reports', () => {
     expect(artifact(id, 'report.md')).not.toContain('0 checked')
   })
 
-  it('rejects v0.3 verification on proven blockers and claims without known producers', () => {
-    const legacy = JSON.parse(readFileSync(join(clone, 'tests', 'fixtures', 'review-v0.2-disputed.json'), 'utf8'))
+  it('rejects verification on proven blockers and claims without known producers', () => {
+    const example = JSON.parse(readFileSync(join(clone, 'tests', 'fixtures', 'reviews', 'pr.json'), 'utf8'))
     const report = {
-      ...legacy, specVersion: '0.3', verification: { checked: 1, refuted: 1 },
-      verdict: { ...legacy.verdict, counts: { ...legacy.verdict.counts, 'Should fix': 0 }, risk: 'L' },
+      ...example, verification: { checked: 1, refuted: 1, model: 'sonnet' },
+      verdict: { ...example.verdict, counts: { ...example.verdict.counts, 'Should fix': 0 }, risk: 'L' },
     }
-    const [claim] = report.findings
+    const claim = { ...example.findings[0], verification: { model: 'sonnet', outcome: 'disputed' } }
     const proven = { ...claim, category: 'Blocker', evidence: { kind: 'proof', text: 'A retry creates a duplicate.' } }
     for (const [candidate, message] of [
       [{ ...proven, sourceModels: ['opus'] }, 'only Should fix findings can have verification'],
@@ -652,7 +642,7 @@ describe('structured reports', () => {
   })
 
   it('validates the public fixture without needing a run', () => {
-    const example = join(clone, 'tests', 'fixtures', 'review.json')
+    const example = join(clone, 'tests', 'fixtures', 'reviews', 'pr.json')
     expect(run('check', 'review', example).status).toBe(0)
     const review = JSON.parse(readFileSync(example, 'utf8'))
     const [first] = review.findings
@@ -660,7 +650,7 @@ describe('structured reports', () => {
       ['verdict does not agree with findings', { verdict: { ...review.verdict, blocking: true } }],
       ['finding ids must be unique', {
         findings: [first, { ...first }],
-        verdict: { ...review.verdict, counts: { ...review.verdict.counts, 'Follow-up': 2 } },
+        verdict: { ...review.verdict, counts: { ...review.verdict.counts, 'Should fix': 2 } },
       }],
       ['line range is reversed', { findings: [{ ...first, startLine: first.endLine + 1 }] }],
       ['red-green evidence must pin the review base and head', {

@@ -390,7 +390,7 @@ export function lengthWarning({ lengthTarget }: Pick<ReportProfile, 'lengthTarge
 
 /** A code review's report.md problems for `check report`: the trivial line, or the full report checks, and drift from review.json. */
 export function codeReportProblems({ report, exported, ws, values, run, ...opts }: ReportCheck): string[] {
-  const problems = exported && exported.specVersion === '0.7' && report !== renderReview(exported) ? ['report.md differs from the rendered view of review.json'] : []
+  const problems = exported && report !== renderReview(exported) ? ['report.md differs from the rendered view of review.json'] : []
   return problems.concat(values.trivial
     ? report.trim() ? fastApprovalMarkdownProblems(report, opts.fastApproval) : ['report.md is empty']
     : markdownProblems(ws, report, { final: values.final === true, ...opts, ...citationsOf(run) }))

@@ -40,18 +40,18 @@ export type CodeFinding = Omit<Finding, 'evidence'> & FindingText & {
 type ScopeFinding = NonNullable<ReturnType<typeof scopeFinding>> & FindingText
 
 export interface Review extends Partial<ReviewContent> {
-  specVersion: '0.1' | '0.2' | '0.3' | '0.4' | '0.5' | '0.6' | '0.7' | '0.8' | '0.9'
-  /** v0.8: what the review is for: `codeReview`, or the name of the purpose that isn't one (profiles.ts), such as `testing` (#59). spec/review.schema.json lists them. */
-  purpose?: 'codeReview' | RecordedPurpose
-  /** v0.8 testing reviews: the plan's cases and what probing them showed. */
+  specVersion: typeof SPEC_VERSION
+  /** What the review is for: `codeReview`, or the name of the purpose that isn't one (profiles.ts), such as `testing` (#59). spec/review.schema.json lists them. */
+  purpose: 'codeReview' | RecordedPurpose
+  /** Testing reviews: the plan's cases and what probing them showed. */
   testing?: { cases: TestingCase[] }
   reviewId: string
   supersedes?: string
   phase: 'draft' | 'final'
   mode: 'interactive' | 'headless'
   confirmedBy?: string
-  /** v0.6 adds `kind`; `pullRequest` is present exactly when the subject is a pull request. */
-  subject: { repository: string; origin?: string; kind?: SubjectKind; pullRequest?: number; base: string; head: string }
+  /** `pullRequest` is present exactly when the subject is a pull request. */
+  subject: { repository: string; origin?: string; kind: SubjectKind; pullRequest?: number; base: string; head: string }
   verdict: ReturnType<typeof verdictOf> & {
     fastApproval?: FastApproval
     producedBy: { tool: string; version: string; models?: Record<string, string> }
@@ -69,27 +69,27 @@ export interface Review extends Partial<ReviewContent> {
     excluded?: { unknownAttribution: number; modelOverlap?: number }
   }
   scope?: Scope
-  /** v0.5: the level the run used. */
+  /** The level the run used. */
   level?: StoredLevel
-  /** v0.4: what the review did not check, and whether its required work completed. */
+  /** What the review did not check, and whether its required work completed. */
   coverage?: Coverage
 }
 
 export interface Coverage {
   complete: boolean
   unchecked: { stage: string; what: string; reason: 'limit' | 'budget' | 'blocked' | 'headless'; required: boolean }[]
-  /** v0.5: stages the run did not run, and why. */
+  /** Stages the run did not run, and why. */
   skipped?: { stage: string; reason: string }[]
   budget?: { tokens: number; used: number | null; decision: 'continue' | 'finish' | null }
 }
 
-/** What a review looked at (v0.6). Earlier versions review pull requests only. */
+/** What a review looked at. */
 export type SubjectKind = 'pullRequest' | 'commit' | 'range' | 'stack' | 'uncommitted'
 export const SUBJECT_KINDS: Record<TargetKind, SubjectKind> = { pr: 'pullRequest', commit: 'commit', range: 'range', stack: 'stack', uncommitted: 'uncommitted' }
 
 /** How a report's heading names its subject: "PR #42", "commit 0123456789ab", … */
 export function subjectLabel({ kind, pullRequest, base, head }: Review['subject']): string {
-  switch (kind ?? 'pullRequest') {
+  switch (kind) {
     case 'pullRequest': return `PR #${pullRequest}`
     case 'commit': return `commit ${short(head)}`
     case 'range': return `range ${short(base)}..${short(head)}`
@@ -98,16 +98,12 @@ export function subjectLabel({ kind, pullRequest, base, head }: Review['subject'
   }
 }
 
-/** v0.3 and later exclude disputed findings from the verdict and carry verification. */
-const currentSpec = (version: Review['specVersion']) => ['0.3', '0.4', '0.5', '0.6', '0.7', '0.8', '0.9'].includes(version)
-/** v0.7 and later carry complete content: the delivery source. */
-export const completeSpec = (version: Review['specVersion']) => version === '0.7' || version === '0.8' || version === '0.9'
+/** The version of the review format: the `specVersion` every review.json carries (docs/review-spec.md). */
+export const SPEC_VERSION = '1.0'
 
-export function verdictOf(
-  findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[],
-  includeDisputed = false,
-) {
-  const active = includeDisputed ? findings : findings.filter((finding) => finding.verification?.outcome !== 'disputed')
+/** The verdict leaves out disputed findings. */
+export function verdictOf(findings: (Pick<Finding, 'category' | 'risk'> & Pick<CodeFinding, 'verification'>)[]) {
+  const active = findings.filter((finding) => finding.verification?.outcome !== 'disputed')
   const counts = { Blocker: 0, 'Should fix': 0, 'Test improvement': 0, 'Follow-up': 0 }
   for (const finding of active) counts[finding.category]++
   return {
@@ -123,7 +119,7 @@ export function reviewProblems(input: unknown): string[] {
   validate ??= new Ajv({ allErrors: true }).compile<Review>(schema)
   if (!validate(input)) return (validate.errors ?? []).map((e) => `${e.instancePath || '/'} ${e.message}`)
   const { findings, subject, verdict } = input
-  const expected = verdictOf(findings, !currentSpec(input.specVersion))
+  const expected = verdictOf(findings)
   const profile = reviewReportProfile(input)
   const problems: string[] = profile.view.reviewProblems(input)
   if (verdict.blocking !== expected.blocking || verdict.risk !== expected.risk ||
@@ -133,7 +129,7 @@ export function reviewProblems(input: unknown): string[] {
   if (verdict.fastApproval) {
     const { outcome, reasons } = verdict.fastApproval
     const ordered = FAST_APPROVAL_REASONS.filter((reason) => reasons.includes(reason))
-    if (!['0.6', '0.7', '0.8', '0.9'].includes(input.specVersion) || !profile.fastApproval || subject.kind !== 'pullRequest') {
+    if (!profile.fastApproval || subject.kind !== 'pullRequest') {
       problems.push('verdict.fastApproval requires a Lite pull request review')
     }
     if (!isDeepStrictEqual(ordered, reasons) ||
@@ -146,12 +142,11 @@ export function reviewProblems(input: unknown): string[] {
   }
   if (new Set(findings.map((f) => f.findingId)).size !== findings.length) problems.push('finding ids must be unique')
   if (input.coverage) {
-    if (!['0.4', '0.5', '0.6', '0.7', '0.8', '0.9'].includes(input.specVersion)) problems.push('coverage requires specVersion 0.4 or later')
     if (input.coverage.complete !== !input.coverage.unchecked.some((item) => item.required)) {
       problems.push('coverage.complete must be false exactly when required work went unchecked')
     }
   }
-  if (currentSpec(input.specVersion) && input.verification) {
+  if (input.verification) {
     const { model, notRun, excluded } = input.verification
     const allFindings = input.verification.scope === 'all'
     if (allFindings) problems.push('verification scope all is no longer supported')
@@ -185,7 +180,7 @@ export function reviewProblems(input: unknown): string[] {
   if (input.confirmedBy && (input.phase !== 'final' || input.mode !== 'interactive')) {
     problems.push('confirmedBy requires a final interactive review')
   }
-  if (input.scope && input.specVersion !== '0.1') {
+  if (input.scope) {
     const { expectedPaths, outsidePaths } = input.scope
     if (!expectedPaths.length || !expectedPaths.every(pathPattern) ||
         outsidePaths.some((path) => expectedPaths.some((pattern) => matchesPath(path, pattern)))) {
@@ -196,13 +191,13 @@ export function reviewProblems(input: unknown): string[] {
     }
   }
   for (const f of findings) {
-    if (completeSpec(input.specVersion) && ['Blocker', 'Should fix'].includes(f.category)) {
+    if (['Blocker', 'Should fix'].includes(f.category)) {
       for (const key of ['title', 'what', 'reason', 'fix'] as const) if (!f[key]?.trim()) problems.push(`${f.findingId}: ${key} must contain meaningful text`)
     }
     if (!('path' in f)) continue
     if (f.category === 'Blocker' && f.evidence.kind === 'claim') problems.push(`${f.findingId}: a Blocker needs proof`)
     const verification = f.verification
-    if (currentSpec(input.specVersion) && verification) {
+    if (verification) {
       if (f.category !== 'Should fix') problems.push(`${f.findingId}: only Should fix findings can have verification`)
       if (f.evidence.kind !== 'claim') problems.push(`${f.findingId}: only claim evidence can have verification`)
       if (!knownSourceModels(f.sourceModels)) problems.push(`${f.findingId}: verification requires known source models`)
@@ -219,9 +214,8 @@ export function reviewProblems(input: unknown): string[] {
   return problems
 }
 
-/** The cross-field rules a code review's review.json meets beyond its schema: those of a complete (v0.7 or later) one. */
+/** The cross-field rules a code review's review.json meets beyond its schema. */
 export function codeReviewProblems(input: Review): string[] {
-  if (!completeSpec(input.specVersion)) return []
   const { findings, subject, verdict } = input
   const problems: string[] = []
   const guide = input.readingGuide!
@@ -235,7 +229,7 @@ export function codeReviewProblems(input: Review): string[] {
   }
   problems.push(...manualCheckProblems(input.manualChecks))
   if (new Set(input.manualChecks!.map((check) => check.id)).size !== input.manualChecks!.length) problems.push('manual check ids must be unique')
-  if (!input.presentation!.trivial && (!input.summary!.length || !input.changes!.length)) problems.push('regular v0.7 reviews need summary bullets and changes')
+  if (!input.presentation!.trivial && (!input.summary!.length || !input.changes!.length)) problems.push('regular reviews need summary bullets and changes')
   if (input.presentation!.localHead !== undefined && input.presentation!.localHead !== subject.head) problems.push('presentation.localHead must match subject.head')
   if (input.presentation!.trivial && findings.length) problems.push('a trivial review cannot have findings')
   if (input.presentation!.trivial && !isTrivialReport(input.presentation!.trivial!)) problems.push('presentation.trivial must be a single Trivial line')
@@ -250,7 +244,7 @@ export function codeReviewProblems(input: Review): string[] {
 /** Where review.json departs from its run. */
 function runReviewProblems(db: Db, run: Run, review: Review, final = false): string[] {
   const problems: string[] = []
-  const kind = review.subject.kind ?? 'pullRequest'
+  const kind = review.subject.kind
   if (review.reviewId !== run.id || kind !== SUBJECT_KINDS[kindOf(run.target)] ||
       (kind === 'pullRequest' && review.subject.pullRequest !== run.pr) ||
       review.subject.head !== run.head || review.subject.base !== run.base) {
@@ -296,7 +290,7 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     if (existsSync(path)) problems.push(...fastApprovalMarkdownProblems(readFileSync(path, 'utf8'), expectedApproval))
   }
   const savedFindings = review.findings.filter((f) => 'path' in f)
-  if (completeSpec(review.specVersion) && existsSync(join(ws, 'report.md')) && readFileSync(join(ws, 'report.md'), 'utf8') !== renderReview(review)) {
+  if (existsSync(join(ws, 'report.md')) && readFileSync(join(ws, 'report.md'), 'utf8') !== renderReview(review)) {
     problems.push('report.md is not the rendered view of review.json')
   }
   const current = findingsOf(db, run.key)

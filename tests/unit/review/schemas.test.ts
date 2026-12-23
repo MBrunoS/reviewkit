@@ -1,7 +1,7 @@
 import Ajv from 'ajv'
 import reviewSchema from '../../../spec/review.schema.json'
 import statsSchema from '../../../spec/stats.schema.json'
-import legacyReview from '../../fixtures/review.json'
+import review from '../../fixtures/reviews/pr.json'
 
 // Ajv's strict mode logs a warning (strictTypes) for a keyword whose type it can't infer.
 // The CLI compiles these schemas on every command, so a warning shows up every time.
@@ -29,18 +29,20 @@ describe('JSON schemas', () => {
     expect(error).not.toHaveBeenCalled()
   })
 
-  it('carries a review subject kind from v0.6, with a PR number only for a pull request', async () => {
+  it('carries a review subject kind, with a PR number only for a pull request', async () => {
     const { reviewProblems } = await import('../../../scripts/review/check-review')
-    const base = { ...legacyReview, specVersion: '0.6', verification: { checked: 0, refuted: 0, notRun: 'off' }, level: 'standard', coverage: { complete: true, unchecked: [], skipped: [] } }
-    const subject = (over: object) => ({ ...base, subject: { ...legacyReview.subject, ...over } })
+    const subject = (over: object) => ({ ...review, subject: { ...review.subject, ...over } })
     const commit = subject({ kind: 'commit', pullRequest: undefined })
     expect(reviewProblems(JSON.parse(JSON.stringify({ ...commit, reviewId: 'commit-0123456789ab-1', supersedes: undefined })))).toEqual([])
-    expect(reviewProblems(subject({ kind: 'pullRequest' }))).toEqual([])
+    expect(reviewProblems(review)).toEqual([])
     expect(reviewProblems(subject({ kind: 'commit' }))).not.toEqual([])
     expect(reviewProblems(JSON.parse(JSON.stringify(subject({ kind: 'pullRequest', pullRequest: undefined }))))).not.toEqual([])
-    expect(reviewProblems(base)).not.toEqual([])
-    // Before v0.6 a subject is always a pull request, with no kind.
-    expect(reviewProblems(legacyReview)).toEqual([])
-    expect(reviewProblems({ ...legacyReview, subject: { ...legacyReview.subject, kind: 'pullRequest' } })).not.toEqual([])
+    expect(reviewProblems(JSON.parse(JSON.stringify(subject({ kind: undefined }))))).not.toEqual([])
+  })
+
+  it('reads one version of the spec, 1.0', async () => {
+    const { reviewProblems } = await import('../../../scripts/review/check-review')
+    expect(review.specVersion).toBe('1.0')
+    for (const specVersion of ['0.9', '0.7', '0.1', '1', '2.0']) expect(reviewProblems({ ...review, specVersion }).join('\n')).toContain('specVersion')
   })
 })
