@@ -207,12 +207,13 @@ export function fixtureSource(given: FixtureRun[], { undecidable = [], refusals 
       previewed.push(request)
       const run = runs.find((r) => r.id === request.run)
       if (!run) throw new Error(`no run ${request.run}`)
-      const body = request.kind === 'post'
+      const body = request.kind === 'post' && request.text !== undefined ? request.text
+        : request.kind === 'post'
         ? `## Review of PR #${prOf(run)}\n\n${(request.findingIds.length ? request.findingIds : run.review.findings.map((f) => f.findingId)).map((id) => `- ${id}`).join('\n')}\n`
         : `Steps for ${request.draft}.\n`
       return {
         kind: request.kind, run: run.id, repository: 'example/tasks', body, files: request.kind === 'post' ? request.findingIds : [], token: `tok-${previewed.length}`,
-        ...(request.kind === 'post' ? { pr: prOf(run) } : { title: `Issue from ${request.draft}`, label: null }),
+        ...(request.kind === 'post' ? { pr: prOf(run), event: request.event ?? 'comment' } : { title: `Issue from ${request.draft}`, label: null }),
       }
     },
     async send(request, token) {

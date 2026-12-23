@@ -5,7 +5,8 @@
  * `finding file|dismiss` (decideFindings). Never report.md.
  */
 import { spawn } from 'node:child_process'
-import { closeSync, existsSync, openSync, readFileSync, statSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { assess, budgetRowOf, OPTIONAL_WORK, tokensOf } from '../review/budget'
 import { reviewProblems } from '../review/check-review'
@@ -210,7 +211,13 @@ export interface PlanLoad { limit: number; running: { id: string; where: string 
 
 /** Text the review screen sends to GitHub (#158): the whole report or chosen findings as a PR comment (`post`), or an issue draft (`issue`). */
 export type SendRequest =
-  | { kind: 'post'; run: string; findingIds: string[] }
+  | {
+    kind: 'post'; run: string; findingIds: string[]
+    /** `approve` or `request-changes` submit a review on the PR; the default is a plain comment. */
+    event?: 'comment' | 'approve' | 'request-changes'
+    /** The text you wrote, sent in place of the generated one (`--body-file`). */
+    text?: string
+  }
   | { kind: 'issue'; run: string; draft: string }
 
 /** What `post|issue … --json` prints before sending: the exact text, the token that sends exactly it, and where it goes. */
@@ -226,6 +233,8 @@ export interface SendPreview {
   body: string
   /** The findings sending it records as filed. */
   files: string[]
+  /** A post's verdict. */
+  event?: 'comment' | 'approve' | 'request-changes'
   token: string
 }
 
@@ -727,17 +736,36 @@ export function driveDetached(root: string, id: string, log: string, options: Dr
 }
 
 /** The arguments of `post|issue` for a request: what to type after `reviewkit`. */
-export function sendArgs(request: SendRequest): string[] {
-  return request.kind === 'post' ? ['post', request.run, ...request.findingIds] : ['issue', request.run, request.draft]
+export function sendArgs(request: SendRequest, bodyFile?: string): string[] {
+  if (request.kind !== 'post') return ['issue', request.run, request.draft]
+  return ['post', request.run, ...request.findingIds, ...(request.event && request.event !== 'comment' ? ['--event', request.event] : []), ...(bodyFile ? ['--body-file', bodyFile] : [])]
+}
+
+/**
+ * Run `use` with the file your own text is passed in (`--body-file`): a folder
+ * of its own that only you can read, gone when `use` is done. Without text
+ * there is no file.
+ */
+export async function withBodyFile<T>(request: SendRequest, use: (bodyFile?: string) => Promise<T>): Promise<T> {
+  if (request.kind !== 'post' || request.text === undefined) return use()
+  const dir = mkdtempSync(join(tmpdir(), 'reviewkit-text-'))
+  try {
+    const file = join(dir, 'comment.md')
+    writeFileSync(file, request.text, { mode: 0o600 })
+    return await use(file)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 /** `post|issue … --json` in a child: the exact text it would send, and its token. */
 export function previewInChild(root: string, request: SendRequest, options: { bundle?: string; timeoutMs?: number } = {}): Promise<SendPreview> {
-  return cliInChild(root, [...sendArgs(request), '--json'], options).then((stdout) => {
+  return withBodyFile(request, (file) => cliInChild(root, [...sendArgs(request, file), '--json'], options)).then((stdout) => {
     const json = JSON.parse(stdout) as SendPreview
     return {
       kind: json.kind, run: json.run, repository: json.repository, body: json.body, files: json.files, token: json.token,
       ...(json.pr !== undefined ? { pr: json.pr } : {}), ...(json.title !== undefined ? { title: json.title, label: json.label ?? null } : {}),
+      ...(json.event !== undefined ? { event: json.event } : {}),
     }
   })
 }
@@ -955,7 +983,7 @@ export function openSource(root = repoRoot()): ReviewSource {
       running: launchedRuns(db).filter((run) => run.config?.host === host).map((run) => ({ id: run.id, where: basename(run.root) })),
     }),
     preview: async (request) => previewInChild(root, { ...request, run: known(request.run).id }),
-    send: async (request, token) => cliInChild(root, [...sendArgs({ ...request, run: known(request.run).id }), '--confirm', token]).then(said),
+    send: async (request, token) => { const own = { ...request, run: known(request.run).id }; return withBodyFile(own, (file) => cliInChild(root, [...sendArgs(own, file), '--confirm', token])).then(said) },
     overview: () => repoOverview(db, repo),
     // Changes when another connection commits, never for this one's own writes: those reload as they happen.
     changeMark: () => String((db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version),

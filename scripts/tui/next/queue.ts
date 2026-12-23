@@ -33,12 +33,49 @@ export interface QueueEntry {
   at: string
 }
 
+/** How a comment lands on the PR: a comment, or a review that approves or asks for changes (post.ts's ReviewEvent). */
+export type Verdict = 'comment' | 'approve' | 'request-changes'
+export const VERDICTS: readonly Verdict[] = ['comment', 'approve', 'request-changes']
+
+/**
+ * What the Send step has set for the one comment a target's queued findings
+ * become: its verdict, and the text you wrote in your editor in place of the
+ * generated one. `keys` are the queued items the text was written for: when
+ * the selection changes, the text no longer fits and is dropped (textOf).
+ */
+export interface Compose {
+  event: Verdict
+  text?: string
+  keys?: string[]
+}
+
+export const NO_COMPOSE: Compose = { event: 'comment' }
+
+/** The edited text, only while the selection it was written for is the one queued now. */
+export function textOf(compose: Compose, entries: readonly QueueEntry[]): string | undefined {
+  if (compose.text === undefined) return undefined
+  const now = selectionKeys(entries)
+  return compose.keys && compose.keys.length === now.length && compose.keys.every((key, i) => key === now[i]) ? compose.text : undefined
+}
+
+/** The queued items that make up the comment, in a fixed order: findings by key, and the whole report. */
+export function selectionKeys(entries: readonly QueueEntry[]): string[] {
+  return entries.filter((entry) => entry.kind !== 'issue').map((entry) => `${entry.kind}:${entry.key}`).sort()
+}
+
 export interface Queue {
   list(target: string): QueueEntry[]
   /** False when it could not be kept (the config folder can't be written): it then lasts only until the TUI quits. */
   add(target: string, entry: QueueEntry): boolean
   remove(target: string, kind: QueueKind, key: string): boolean
   clear(target: string): boolean
+  /** The verdict and edited text of a target's comment. */
+  compose(target: string): Compose
+  /** Keep a target's compose settings (no argument: forget them). */
+  setCompose(target: string, compose?: Compose): boolean
+  /** The run a target's review was finished at without posting, when it was: a newer run reopens it. */
+  closed(target: string): string | undefined
+  setClosed(target: string, run?: string): boolean
   /** Whether the findings list stays open beside the card: the one thing about the screen that is remembered. */
   drawer(): boolean
   setDrawer(open: boolean): void
@@ -47,6 +84,8 @@ export interface Queue {
 /** A queue that keeps nothing past the process (tests, and where the config folder can't be written). */
 export function memoryQueue(seed: Record<string, QueueEntry[]> = {}, drawerOpen = false): Queue {
   const entries = new Map<string, QueueEntry[]>(Object.entries(seed))
+  const composed = new Map<string, Compose>()
+  const closed = new Map<string, string>()
   let drawer = drawerOpen
   return {
     list: (target) => [...(entries.get(target) ?? [])],
@@ -56,13 +95,24 @@ export function memoryQueue(seed: Record<string, QueueEntry[]> = {}, drawerOpen 
       return true
     },
     remove(target, kind, key) { entries.set(target, (entries.get(target) ?? []).filter((e) => !(e.kind === kind && e.key === key))); return true },
-    clear(target) { entries.delete(target); return true },
+    clear(target) { entries.delete(target); composed.delete(target); closed.delete(target); return true },
+    compose: (target) => composed.get(target) ?? NO_COMPOSE,
+    setCompose(target, compose) { if (compose) composed.set(target, compose); else composed.delete(target); return true },
+    closed: (target) => closed.get(target),
+    setClosed(target, run) { if (run) closed.set(target, run); else closed.delete(target); return true },
     drawer: () => drawer,
     setDrawer(open) { drawer = open },
   }
 }
 
-interface Saved { queue?: Record<string, Record<string, unknown>>; drawer?: boolean }
+interface Saved {
+  queue?: Record<string, Record<string, unknown>>
+  /** By repository, then target: the verdict and edited text of the comment. */
+  compose?: Record<string, Record<string, unknown>>
+  /** By repository, then target: the run a review was finished at without posting. */
+  closed?: Record<string, Record<string, unknown>>
+  drawer?: boolean
+}
 
 export const queuePath = (env: NodeJS.ProcessEnv = process.env): string => join(configDir(env), 'tui-queue.json')
 
@@ -139,11 +189,64 @@ export function fileQueue(root: string, env: NodeJS.ProcessEnv = process.env): Q
       return false
     }
   }
+  /** One target's compose settings or closed run, as the file may hold them (anyone can write it). */
+  const composeOf = (saved: Saved, target: string): Compose => {
+    const value = own(own(saved.compose, repo()), target) as Partial<Compose> | undefined
+    if (!value || typeof value !== 'object' || !VERDICTS.includes(value.event as Verdict)) return NO_COMPOSE
+    const keys = Array.isArray(value.keys) && value.keys.every((key) => typeof key === 'string') ? value.keys : undefined
+    return { event: value.event as Verdict, ...(typeof value.text === 'string' && value.text.length < 70_000 ? { text: value.text } : {}), ...(keys ? { keys } : {}) }
+  }
+  const closedOf = (saved: Saved, target: string): string | undefined => {
+    const value = own(own(saved.closed, repo()), target)
+    return typeof value === 'string' && RUN_ID.test(value) ? value : undefined
+  }
+  /** Set or remove one target's value in a section of the file; in memory when the file can't be written. */
+  const setMeta = (section: 'compose' | 'closed', target: string, value: Compose | string | undefined): boolean => {
+    const { saved, damaged } = read(env)
+    const all = { ...(saved[section] && typeof saved[section] === 'object' ? saved[section] : {}) }
+    const mine = { ...(own(all, repo()) as object | undefined) } as Record<string, unknown>
+    if (value === undefined) delete mine[target]; else mine[target] = value
+    all[repo()] = mine
+    try { write({ ...saved, [section]: all }, damaged, env); return true } catch { return false }
+  }
+  const memory = memoryQueue()
+  /** Whether a compose/closed write failed once: from then on they are kept in memory, starting from what the file held. */
+  let unwritable = false
+  const fallBack = () => {
+    if (unwritable) return
+    unwritable = true
+    const { saved } = read(env)
+    const targets = new Set([...Object.keys(own(saved.compose, repo()) ?? {}), ...Object.keys(own(saved.closed, repo()) ?? {})])
+    for (const target of targets) {
+      const compose = composeOf(saved, target)
+      if (compose !== NO_COMPOSE) memory.setCompose(target, compose)
+      const run = closedOf(saved, target)
+      if (run) memory.setClosed(target, run)
+    }
+  }
   return {
     list,
+    compose: (target) => (unwritable ? memory.compose(target) : composeOf(read(env).saved, target)),
+    setCompose(target, compose) {
+      if (!unwritable && setMeta('compose', target, compose)) return true
+      fallBack()
+      memory.setCompose(target, compose)
+      return false
+    },
+    closed: (target) => (unwritable ? memory.closed(target) : closedOf(read(env).saved, target)),
+    setClosed(target, run) {
+      if (!unwritable && setMeta('closed', target, run)) return true
+      fallBack()
+      memory.setClosed(target, run)
+      return false
+    },
     add: (target, entry) => change(target, (entries) => [...entries.filter((e) => !(e.kind === entry.kind && e.key === entry.key)), entry]),
     remove: (target, kind, entryKey) => change(target, (entries) => entries.filter((e) => !(e.kind === kind && e.key === entryKey))),
-    clear: (target) => change(target, () => []),
+    clear: (target) => {
+      if (!unwritable && !(setMeta('compose', target, undefined) && setMeta('closed', target, undefined))) fallBack()
+      if (unwritable) { memory.setCompose(target); memory.setClosed(target) }
+      return change(target, () => [])
+    },
     drawer: () => fallback ? fallback.drawer() : read(env).saved.drawer === true,
     setDrawer(open) {
       if (fallback) return fallback.setDrawer(open)
