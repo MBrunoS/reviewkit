@@ -26,7 +26,7 @@ const going = (over: Partial<RunSummary> = {}): RunSummary => ({
 /** A progress read: `done` stages finished, the next one running (unless `idle`). */
 function progressOf(run: RunSummary, done: number, over: Partial<RunProgress> = {}): RunProgress {
   return {
-    run, state: run.state, mode: 'interactive', activity: 'analyzing', createdAt: run.createdAt, finishedAt: run.finishedAt,
+    run, state: run.state, activity: 'analyzing', createdAt: run.createdAt, finishedAt: run.finishedAt,
     stages: STAGES.map((stage, i) => ({ stage, state: i < done ? 'done' : i === done ? 'running' : 'pending', waitingOn: [], ready: false, startedAt: '2026-11-20T09:41:00.000Z', ...(i < done ? { endedAt: '2026-11-20T09:42:00.000Z' } : {}) })),
     budget: { tokens: 400_000, used: 120_000, measured: false, recorded: 120_000, state: 'within', decision: null, checkpoint: false, optionalPending: [] },
     revert: { state: 'waiting', text: 'starts after the audit' },

@@ -1,12 +1,12 @@
 {
-  "specVersion": "0.7",
-  "reviewId": "7-1",
-  "phase": "final",
+  "specVersion": "1.0",
+  "purpose": "codeReview",
+  "reviewId": "commit-aaaaaaaaaaaa-1",
+  "phase": "draft",
   "mode": "interactive",
   "subject": {
     "repository": "example/tasks",
-    "kind": "pullRequest",
-    "pullRequest": 7,
+    "kind": "commit",
     "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   },
@@ -90,34 +90,10 @@
       ]
     }
   ],
-  "manualChecks": [
-    {
-      "id": "M1",
-      "title": "Offline retry",
-      "risk": "H",
-      "kind": "web",
-      "startingState": "Editor with an unsaved task.",
-      "steps": [
-        "Save a task."
-      ],
-      "expected": "One task appears.",
-      "breakCondition": {
-        "steps": [
-          "Disconnect the network and save again."
-        ],
-        "expected": "Error shown; no duplicate task."
-      },
-      "result": {
-        "status": "pass",
-        "notes": "Retried twice; one task appeared.",
-        "checkedBy": "Reviewer"
-      }
-    }
-  ],
+  "manualChecks": [],
   "presentation": {
     "stageNotes": [],
     "scopeUnknown": false,
-    "notes": "## Checked by hand\nThe reviewer checked offline retries; one task appeared."
-  },
-  "confirmedBy": "Reviewer"
+    "localHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
 }

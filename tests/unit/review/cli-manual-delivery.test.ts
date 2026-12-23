@@ -99,15 +99,6 @@ describe('reviewer focus and manual testing (#114)', () => {
     expect(git('worktree', 'list')).not.toContain(result.path)
   })
 
-  it('refuses preparation for headless runs before creating a worktree', () => {
-    const head = taskCommit(12)
-    const r = seed({ base: head, mergeBase: head, head, mode: 'headless' })
-    const result = run('prepare', r.id, '--install')
-    expect(result.status).not.toBe(0)
-    expect(result.stderr).toContain('headless Phase A')
-    expect(existsSync(join(tmp, `reviewkit-app-${r.id}`))).toBe(false)
-  })
-
   it('requires structured checks instead of a flat manual list', () => {
     const head = taskCommit(12)
     const r = seed({ base: head, mergeBase: head, head })
@@ -179,11 +170,11 @@ describe('manual-testing cleanup and guide checks (#114 review)', () => {
 })
 
 describe('complete review JSON and adapters (#115)', () => {
-  const fixtureFile = join(clone, 'tests/fixtures/reviews-v0.7/pr.json')
+  const fixtureFile = join(clone, 'tests/fixtures/reviews/pr.json')
 
   it('renders each complete fixture without creating a state database', () => {
     for (const name of ['pr', 'commit', 'lite', 'final-handoff']) {
-      const file = join(clone, `tests/fixtures/reviews-v0.7/${name}.json`)
+      const file = join(clone, `tests/fixtures/reviews/${name}.json`)
       const result = run('render', file)
       expect(result.status, result.stderr).toBe(0)
       expect(result.stdout).toBe(readFileSync(file.replace('.json', '.md'), 'utf8'))
@@ -206,7 +197,7 @@ describe('complete review JSON and adapters (#115)', () => {
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12), details: { [saved.findingId]: { ...details, title: 'Save twice' } } }))
     step('report', r.id)
     const exported = JSON.parse(artifact(r.id, 'review.json'))
-    expect(exported.specVersion).toBe('0.7')
+    expect(exported.specVersion).toBe('1.0')
     expect(exported.findings[0]).toMatchObject({ title: 'Save twice', ...details })
     const original = artifact(r.id, 'review.json')
     write(r.id, 'review.json', JSON.stringify({ ...exported, title: 'Changed after rendering' }))
@@ -263,8 +254,7 @@ if (args.includes('POST')) {
 })
 
 describe('delivery refusals (#115 review)', () => {
-  const fixtureFile = join(clone, 'tests/fixtures/reviews-v0.7/pr.json')
-  const legacyFile = join(clone, 'tests/fixtures/review.json')
+  const fixtureFile = join(clone, 'tests/fixtures/reviews/pr.json')
   const stubGh = (state: string, diffRange: string) => {
     git('remote', 'add', 'origin', 'https://github.com/example/tasks.git')
     mkdirSync(join(repo, 'tools'), { recursive: true })
@@ -304,18 +294,12 @@ else process.stdout.write(JSON.stringify({ state: ${JSON.stringify(state)}, head
     refused(/src\/task\.ts:12 is outside the reviewed diff/, 'export', fixtureFile, '--inline-review', '--publish')
   })
 
-  it('refuses to render, close out or export a legacy export instead of inventing content', () => {
-    refused(/standalone rendering needs a complete v0\.7 review/, 'render', legacyFile)
-    refused(/delivery needs a v0\.7 or later review; older exports need their saved report$/m, 'closeout', legacyFile)
-    refused(/delivery needs a v0\.7 or later review; older exports need their saved report$/m, 'export', legacyFile, '--sarif')
-  })
-
-  it('refuses to close out or export a run whose saved review predates v0.7, and names its saved report', () => {
-    const { id, key } = seed()
-    const { db } = openState()
-    try { saveReviewRecord(db, key, { review: JSON.parse(readFileSync(legacyFile, 'utf8')), markdown: '# Review\n' }) } finally { db.close() }
-    const expected = `delivery needs a v0.7 or later review; older exports need their saved report (reviewkit report ${id} --show)`
-    refused(expected, 'closeout', id)
-    refused(expected, 'export', id, '--sarif')
+  it('refuses a review from another version of the spec', () => {
+    const old = JSON.parse(readFileSync(fixtureFile, 'utf8'))
+    old.specVersion = '0.7'
+    writeFileSync(join(repo, 'old.json'), JSON.stringify(old))
+    refused(/specVersion/, 'render', 'old.json')
+    refused(/specVersion/, 'closeout', 'old.json')
+    refused(/specVersion/, 'export', 'old.json', '--sarif')
   })
 })

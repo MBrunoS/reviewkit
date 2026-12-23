@@ -1,5 +1,5 @@
 /** Complete interchange content. Markdown prose is an authoring input, never the delivery source. */
-import type { Review } from './check-review'
+import { SPEC_VERSION, type Review } from './check-review'
 import type { RenderableReview } from './run-records'
 import type { ReadingEntry } from './reading-guide'
 import type { ManualCheck } from './manual-checklist'
@@ -100,7 +100,7 @@ export function completeReview(record: RenderableReview): Review {
   const { review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide } = record
   const content = prose.trivial ? { summary: [], changes: [], changesLabel: 'Explained by' } : parseSummary(prose.summary ?? '', review.subject)
   return {
-    ...review, specVersion: '0.7', title, summary: content.summary, changes: content.changes,
+    ...review, specVersion: SPEC_VERSION, title, summary: content.summary, changes: content.changes,
     readingGuide: (readingGuide ?? []).map((entry) => ({ ...entry, ...(prose.focusReasons?.[entry.path] ? { why: prose.focusReasons[entry.path] } : {}) })),
     manualChecks: (prose.manualChecks ?? []).map((check) => ({ ...check, result: check.result ?? { status: 'pending', notes: '' } })),
     findings: review.findings.map((finding) => {

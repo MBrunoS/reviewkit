@@ -124,7 +124,7 @@ describe('evidence and budgets, through the bundle', () => {
     write(r.id, 'report-prose.json', JSON.stringify({ summary: summary(sourceLink(head, 12), 12) }))
     expect(run('report', r.id).status).toBe(0)
     const review = JSON.parse(artifact(r.id, 'review.json'))
-    expect(review.specVersion).toBe('0.7')
+    expect(review.specVersion).toBe('1.0')
     expect(review.level).toBeDefined()
     expect(review.coverage).toEqual({
       complete: false,
@@ -581,7 +581,7 @@ describe('commit and range targets, through the bundle (#57)', () => {
     git('update-ref', 'refs/remotes/origin/main', head)
     step('check', 'report', id)
     const review = JSON.parse(readFileSync(join(at(id), 'review.json'), 'utf8'))
-    expect(review).toMatchObject({ specVersion: '0.7', reviewId: id, subject: { repository: 'example/tasks', kind: 'commit', base: parent, head } })
+    expect(review).toMatchObject({ specVersion: '1.0', reviewId: id, subject: { repository: 'example/tasks', kind: 'commit', base: parent, head } })
     expect(review.subject).not.toHaveProperty('pullRequest')
     expect(readFileSync(join(at(id), 'report.md'), 'utf8')).toMatch(new RegExp(`^# Review: commit ${head.slice(0, 12)}, Save task`))
     // Nothing needs the reviewer: the submission finishes the run, final report and all (#153).

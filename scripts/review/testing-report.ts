@@ -3,16 +3,16 @@
  * the running app showed, and the checks left for a person. A testing run's
  * report profile selects it (`TESTING_REPORT`, #122), as a code review's selects
  * report.ts. Apart from `renderTestingRun`, which writes a run's report, it is
- * pure: a complete v0.8 or v0.9 testing review in, Markdown or closeout lines out. It
+ * pure: a complete testing review in, Markdown or closeout lines out. It
  * never prints a code-review verdict: a testing review looks for no findings,
  * so "nothing blocks" would be a claim it can't make (NOT_A_CODE_REVIEW says so instead).
  */
 import versionInfo from '../../package.json'
 import type { Review } from './check-review'
-import { reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf } from './check-review'
+import { reviewProblems, SPEC_VERSION, SUBJECT_KINDS, subjectLabel, verdictOf } from './check-review'
 import { citationsOf, copiedTextProblem, GITHUB_ORIGIN } from './check-report'
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
-import { isStoredLevel } from './depth'
+import { isReviewLevel } from './depth'
 import { uncheckedOf } from './evidence'
 import { uncheckedNote } from './unchecked-note'
 import { findingsOf } from './findings'
@@ -84,12 +84,10 @@ export function testingHeading(review: Review): string {
 }
 
 /**
- * The QA report: the only Markdown view of a testing review. v0.9 puts what the
- * person must do first and keeps each case to a line; a v0.8 review keeps the
- * layout it was saved with, so its report.md still matches (`renderTestingReviewV08`).
+ * The QA report: the only Markdown view of a testing review. It puts what the
+ * person must do first and keeps each case to a line.
  */
 export function renderTestingReview(review: Review): string {
-  if (review.specVersion === '0.8') return renderTestingReviewV08(review)
   const all = byRisk(cases(review))
   const manual = checks(review)
   const presentation = review.presentation!
@@ -124,40 +122,6 @@ export function renderTestingReview(review: Review): string {
     byHand.length ? `## Checked by hand\n${byHand.map((item) => line(item, `${OUTCOME_WORDS[outcome(item)]}${detail(item) ? `. ${plain(detail(item))}` : ''}`)).join('\n')}` : undefined,
     untested.length ? `## Not tested\n${untested.map((item) => line(item, detail(item) ? plain(detail(item)) : 'no reason was recorded')).join('\n')}` : undefined,
     `## What it should do\n${(review.summary ?? []).map((line) => `- ${line}`).join('\n')}`,
-    presentation.stageNotes.filter(Boolean).length ? `## Coverage\n${presentation.stageNotes.filter(Boolean).join('\n\n')}` : undefined,
-    presentation.notes,
-    presentation.usage,
-  ]
-  return sections.filter(Boolean).join('\n\n') + '\n'
-}
-
-/** The v0.8 QA report, as saved reviews were rendered: its Markdown is compared byte for byte. */
-export function renderTestingReviewV08(review: Review): string {
-  const all = byRisk(cases(review))
-  const manual = checks(review)
-  const presentation = review.presentation!
-  const failed = all.filter((item) => outcomeOf(item, manual) === 'failed')
-  const failedChecks = byRisk(manual.filter((check) => check.result?.status === 'fail' && !all.some((item) => item.manualCheck === check.id)))
-  const how = (item: TestingCase) => item.probe !== 'notProbed' ? 'Probe on the local app' : item.manualCheck ? `By hand (${item.manualCheck})` : 'Not tested'
-  const result = (item: TestingCase) => {
-    const check = item.manualCheck ? manual.find((c) => c.id === item.manualCheck) : undefined
-    const detail = item.evidence ?? (check?.result?.notes || '')
-    return `${OUTCOME_WORDS[outcomeOf(item, manual)]}${detail.trim() ? `: ${plain(detail)}` : ''}`
-  }
-  const pending = pendingChecks(manual)
-  const sections = [
-    `${testingHeading(review)}\n**${testingOutcome(review)}**`,
-    checksLine(review),
-    NOT_A_CODE_REVIEW,
-    presentation.header,
-    failed.length || failedChecks.length ? `## Failed\n${[
-      ...failed.map((item) => `- **[${item.risk}] ${plain(item.title)}**\n  **Scenario:** ${plain(item.scenario)}\n  **What happened:** ${result(item).replace(/^Failed: /, '')}`),
-      ...failedChecks.map((check) => `- **[${check.risk}] ${check.id}: ${plain(check.title)}** (checked by hand)\n  **Expected:** ${plain(check.expected)}\n  **What happened:** ${plain(check.result?.notes || 'failed')}`),
-    ].join('\n')}` : undefined,
-    `## What it should do\n${(review.summary ?? []).map((line) => `- ${line}`).join('\n')}`,
-    `## Cases\n| Risk | Case | How | Result |\n| --- | --- | --- | --- |\n${all.map((item) =>
-      `| ${item.risk} | **${plain(item.title)}**: ${plain(item.scenario)} | ${how(item)} | ${result(item)} |`).join('\n')}`,
-    manual.length ? `## Check by hand\n[Manual testing checklist](checklist.md): ${manual.length} ${manual.length === 1 ? 'check' : 'checks'}, ${pending.length} pending or skipped.` : undefined,
     presentation.stageNotes.filter(Boolean).length ? `## Coverage\n${presentation.stageNotes.filter(Boolean).join('\n\n')}` : undefined,
     presentation.notes,
     presentation.usage,
@@ -203,7 +167,7 @@ export function testingCheckOf(review: Review) {
   }
 }
 
-/** The cross-field rules a v0.8 or v0.9 testing review must meet beyond its schema. */
+/** The cross-field rules a testing review must meet beyond its schema. */
 export function testingReviewProblems(review: Review): string[] {
   const problems: string[] = []
   const all = cases(review)
@@ -243,7 +207,7 @@ export function testingReportProblems(report: string, review: Review): string[] 
 const TESTING_ONLY_FIELDS: (keyof Prose)[] = ['details', 'focusReasons', 'settled', 'explainerDisagreements', 'trivial', 'liteChecks']
 
 /**
- * A testing run's report (#59): a v0.8 or v0.9 review with its cases and manual
+ * A testing run's report (#59): a review with its cases and manual
  * checks, and no findings. Called inside renderReport's transaction. A testing
  * run sends nothing to a verifier, so its verifier input is an empty batch.
  */
@@ -273,18 +237,16 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
   const { origin, repository } = subject
   const saved = reviewRecordOf(db, run.key)
   const citations = citationsOf(run)
-  const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
+  const local = citations.refuseLinks || (saved?.localHead === run.head) ? { localHead: run.head } : {}
   const unchecked = uncheckedOf(db, run.key)
   const stages = stagesOf(db, run.key)
   const budgetRow = budgetRowOf(db, run.key)
   const budgetTokens = tokensOf(db, run)
   const review: Review = {
-    specVersion: '0.9',
+    specVersion: SPEC_VERSION,
     purpose: 'testing',
     reviewId: run.id,
     phase: final ? 'final' : 'draft',
-    mode: final && (run.mode === 'interactive' || prose.confirmedBy?.trim()) ? 'interactive' : run.mode,
-    confirmedBy: run.mode === 'headless' && !final ? undefined : prose.confirmedBy,
     subject: {
       repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
       ...(origin === GITHUB_ORIGIN ? {} : { origin }),
@@ -293,7 +255,7 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
     findings: [],
     verification: { checked: 0, refuted: 0 },
     provenance: prose.provenance ?? {},
-    ...(isStoredLevel(run.level) ? { level: run.level } : {}),
+    ...(isReviewLevel(run.level) ? { level: run.level } : {}),
     coverage: {
       complete: !unchecked.some((item) => item.required),
       unchecked,

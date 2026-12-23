@@ -43,7 +43,7 @@
       }
     },
     "nonFindingSuggestions": {
-      "description": "Entries to suggest for the project's .reviewkit/org/non-findings.md: the same point (rule and normalized quote, or evidence without a path) dismissed as contradicted or decided on two or more PRs of one repository. Added after version 1 shipped.",
+      "description": "Entries to suggest for the project's .reviewkit/org/non-findings.md: the same point (rule and normalized quote, or evidence without a path) dismissed as contradicted or decided on two or more PRs of one repository.",
       "type": "array",
       "items": {
         "type": "object",
@@ -76,7 +76,7 @@
       }
     },
     "stageYield": {
-      "description": "Findings, outcomes and input tokens per review level and stage, over runs with usage and finding statuses. Added after version 1 shipped.",
+      "description": "Findings, outcomes and input tokens per review level and stage, over runs with usage and finding statuses.",
       "type": "object",
       "required": ["runs", "levels"],
       "properties": {
@@ -107,7 +107,7 @@
       }
     },
     "lite": {
-      "description": "Routing and what Lite missed: reviews by level, routed and overridden apart; Lite reviews followed by a full, deeper review of the same target; and that review's findings on lines Lite covered, where a Blocker or Should fix is a Lite miss. Runs started before routing was recorded are left out. Added after version 1 shipped.",
+      "description": "Routing and what Lite missed: reviews by level, routed and overridden apart; Lite reviews followed by a full, deeper review of the same target; and that review's findings on lines Lite covered, where a Blocker or Should fix is a Lite miss. Runs started before routing was recorded are left out.",
       "type": "object",
       "required": ["runs", "routed", "overridden", "liteRuns", "escalations"],
       "properties": {
@@ -233,7 +233,7 @@
         "resolved": { "$ref": "#/$defs/count" },
         "unknown": { "$ref": "#/$defs/count" },
         "dismissedByKind": {
-          "description": "dismissed, split by kind; unknown counts dismissals recorded before kinds. Added after version 1 shipped.",
+          "description": "dismissed, split by kind; unknown counts dismissals recorded before kinds.",
           "type": "object",
           "required": ["contradicted", "decided", "not-worth-it", "unknown"],
           "properties": {
@@ -261,31 +261,30 @@
         "disputed": { "$ref": "#/$defs/count" },
         "inputTokens": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
         "acceptedPer1kInputTokens": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }] },
-        "uniqueFindings": { "$ref": "#/$defs/count", "description": "Findings whose only recorded stage is this one; in a level's total, findings with exactly one stage. Added after version 1 shipped (#149), so older documents may lack it." },
-        "uniqueAccepted": { "$ref": "#/$defs/count", "description": "Of uniqueFindings, those accepted. Added after version 1 shipped (#149)." },
-        "blockers": { "$ref": "#/$defs/count", "description": "Findings in the Blocker category. Added after version 1 shipped (#149)." },
-        "shouldFix": { "$ref": "#/$defs/count", "description": "Findings in the Should fix category. Added after version 1 shipped (#149)." },
-        "elapsedMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's wall time summed over the runs that recorded it; in a total, every stage's. Added after version 1 shipped (#149)." },
-        "timeMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's time over all its attempts where the run recorded them, else its last attempt's; on the setup row, run start's; summed over the runs that recorded it; in a total, every row's. Added after version 1 shipped (#152)." },
-        "setupMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "On the setup row and in a total: run start's time summed over the runs that recorded it; null elsewhere. Added after version 1 shipped (#152)." },
-        "scriptMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "Script work recorded under the stage (render, checks, closeout's usage read under finish) summed over the runs that recorded it; in a total, all script work, the budget checkpoint's usage reads between stages included. Added after version 1 shipped (#152)." },
+        "uniqueFindings": { "$ref": "#/$defs/count", "description": "Findings whose only recorded stage is this one; in a level's total, findings with exactly one stage." },
+        "uniqueAccepted": { "$ref": "#/$defs/count", "description": "Of uniqueFindings, those accepted." },
+        "blockers": { "$ref": "#/$defs/count", "description": "Findings in the Blocker category." },
+        "shouldFix": { "$ref": "#/$defs/count", "description": "Findings in the Should fix category." },
+        "elapsedMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's wall time summed over the runs that recorded it; in a total, every stage's." },
+        "timeMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "The stage's time over all its attempts where the run recorded them, else its last attempt's; on the setup row, run start's; summed over the runs that recorded it; in a total, every row's." },
+        "setupMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "On the setup row and in a total: run start's time summed over the runs that recorded it; null elsewhere." },
+        "scriptMs": { "oneOf": [{ "type": "number", "minimum": 0 }, { "type": "null" }], "description": "Script work recorded under the stage (render, checks, closeout's usage read under finish) summed over the runs that recorded it; in a total, all script work, the budget checkpoint's usage reads between stages included." },
         "skipped": {
           "type": "object",
-          "description": "Skips by kind of reason; kinds with none are left out. A stage the level never has is not counted. Added after version 1 shipped (#149).",
+          "description": "Skips by kind of reason; kinds with none are left out. A stage the level never has is not counted.",
           "additionalProperties": false,
           "properties": {
             "on-demand": { "$ref": "#/$defs/count" },
             "no-leads": { "$ref": "#/$defs/count" },
             "budget": { "$ref": "#/$defs/count" },
             "settings": { "$ref": "#/$defs/count" },
-            "headless": { "$ref": "#/$defs/count" },
             "trivial": { "$ref": "#/$defs/count" },
             "other": { "$ref": "#/$defs/count" }
           }
         },
         "outputs": {
           "type": "object",
-          "description": "On the plan and audit rows only: what they produced, summed over the measured runs that recorded it; runs is how many recorded any. Added after version 1 shipped (#149).",
+          "description": "On the plan and audit rows only: what they produced, summed over the measured runs that recorded it; runs is how many recorded any.",
           "required": ["runs"],
           "additionalProperties": false,
           "properties": {
@@ -312,9 +311,9 @@
         "startedAt": { "$ref": "#/$defs/nullableString" },
         "endedAt": { "$ref": "#/$defs/nullableString" },
         "elapsedMs": { "$ref": "#/$defs/ms" },
-        "attempts": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "The stage's recorded attempts, retries and failures included; null for runs before attempts were recorded. Added after version 1 shipped (#152)." },
-        "attemptsMs": { "$ref": "#/$defs/ms", "description": "Every recorded attempt's time summed. Added after version 1 shipped (#152)." },
-        "scriptMs": { "$ref": "#/$defs/ms", "description": "Script work recorded under the stage (submit's render and checks, closeout's usage read under finish); null when none was recorded. Added after version 1 shipped (#152)." }
+        "attempts": { "oneOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }], "description": "The stage's recorded attempts, retries and failures included; null for runs before attempts were recorded." },
+        "attemptsMs": { "$ref": "#/$defs/ms", "description": "Every recorded attempt's time summed." },
+        "scriptMs": { "$ref": "#/$defs/ms", "description": "Script work recorded under the stage (submit's render and checks, closeout's usage read under finish); null when none was recorded." }
       }
     },
     "timedSpan": {
@@ -372,7 +371,7 @@
     "run": {
       "type": "object",
       "required": [
-        "repository", "id", "pr", "base", "mergeBase", "head", "level", "mode", "incremental", "previous",
+        "repository", "id", "pr", "base", "mergeBase", "head", "level", "incremental", "previous",
         "scope", "version", "settings", "startedAt", "finishedAt", "timing", "stages", "usage", "gaps", "estimate", "findings", "outcomes"
       ],
       "properties": {
@@ -388,7 +387,6 @@
         "mergeBase": { "type": "string" },
         "head": { "type": "string" },
         "level": { "type": "string" },
-        "mode": { "enum": ["interactive", "headless"] },
         "incremental": { "type": "boolean" },
         "previous": { "$ref": "#/$defs/nullableString" },
         "scope": {
@@ -459,8 +457,8 @@
             "handoffMs": { "$ref": "#/$defs/ms" },
             "beforeFinishMs": { "$ref": "#/$defs/ms" },
             "finishMs": { "$ref": "#/$defs/ms" },
-            "setupMs": { "$ref": "#/$defs/ms", "description": "run start's time, from its arguments to activation; null when not recorded. Added after version 1 shipped (#152)." },
-            "scriptMs": { "$ref": "#/$defs/ms", "description": "All script work the run recorded summed: render, checks, and host-log reads for usage at the budget checkpoint (between stages) and closeout; null when none was recorded. Added after version 1 shipped (#152)." },
+            "setupMs": { "$ref": "#/$defs/ms", "description": "run start's time, from its arguments to activation; null when not recorded." },
+            "scriptMs": { "$ref": "#/$defs/ms", "description": "All script work the run recorded summed: render, checks, and host-log reads for usage at the budget checkpoint (between stages) and closeout; null when none was recorded." },
             "missing": { "type": "array", "items": { "type": "string" } }
           }
         },
@@ -582,19 +580,19 @@
           ]
         },
         "routing": {
-          "description": "How the level was chosen. Null for runs started before it was recorded. Added after version 1 shipped.",
+          "description": "How the level was chosen. Null for runs started before it was recorded.",
           "oneOf": [{ "$ref": "#/$defs/routing" }, { "type": "null" }]
         },
         "liteSuggestion": {
-          "description": "A Lite run's report line when it suggested a deeper level, else null. Added after version 1 shipped.",
+          "description": "A Lite run's report line when it suggested a deeper level, else null.",
           "$ref": "#/$defs/nullableString"
         },
         "fastApproval": {
-          "description": "A Lite run's recorded fast-approval outcome, else null. Added after version 1 shipped.",
+          "description": "A Lite run's recorded fast-approval outcome, else null.",
           "enum": ["ready", "closer-look", null]
         },
         "escalates": {
-          "description": "The Lite run this full, deeper run followed, and this run's findings on lines that Lite's diff covered. Null when it followed none. Added after version 1 shipped.",
+          "description": "The Lite run this full, deeper run followed, and this run's findings on lines that Lite's diff covered. Null when it followed none.",
           "oneOf": [
             {
               "type": "object",
@@ -612,7 +610,7 @@
           ]
         },
         "timings": {
-          "description": "Where the run's time went (#152): setup with its steps, each revert check with its passes, mutation, prepare, every stage attempt, script work and headless sessions. Null for runs before it was recorded. Added after version 1 shipped, so older documents may lack it.",
+          "description": "Where the run's time went (#152): setup with its steps, each revert check with its passes, mutation, prepare, every stage attempt, script work and headless sessions. Null for runs before it was recorded.",
           "oneOf": [
             {
               "type": "object",
@@ -641,7 +639,7 @@
           ]
         },
         "stageOutputs": {
-          "description": "What plan and audit produced, counted from their outputs when each was done (#149). Empty for runs before it was recorded. Added after version 1 shipped, so older documents may lack it.",
+          "description": "What plan and audit produced, counted from their outputs when each was done (#149). Empty for runs before it was recorded.",
           "type": "object",
           "additionalProperties": false,
           "properties": {

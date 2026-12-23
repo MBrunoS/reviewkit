@@ -178,9 +178,9 @@ ${commands}
     expect(agentEnv().present).toEqual([...claudeAuth.filter((key) => key !== 'CLAUDE_CODE_OAUTH_TOKEN'), ...shellSecrets, 'REVIEWKIT_HEADLESS_RUN'])
     expect(existsSync(join(repo, '.review', 'pr-7', 'runs', '1', 'agent.log'))).toBe(true)
     const status = JSON.parse(run('status', '7-1', '--json').stdout)
-    expect(status.runs).toEqual([expect.objectContaining({ run: '7-1', mode: 'interactive', finishedAt: expect.any(String), next: expect.objectContaining({ done: true }) })])
+    expect(status.runs).toEqual([expect.objectContaining({ run: '7-1', finishedAt: expect.any(String), next: expect.objectContaining({ done: true }) })])
     // A review, not an advisory draft: the person's own, with execute left to them. The launcher recorded the hand-off done (#185).
-    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ mode: 'interactive', phase: 'final' })
+    expect(JSON.parse(artifact('7-1', 'review.json'))).toMatchObject({ phase: 'final' })
     const skipped = JSON.parse(artifact('7-1', 'review.json')).coverage.skipped as { stage: string }[]
     expect(skipped.map(({ stage }) => stage)).toContain('execute')
     expect(skipped.map(({ stage }) => stage)).not.toContain('handoff')
@@ -360,10 +360,12 @@ test('saves a task', () => {
     const closed = seed({ pr: 8, head })
     const expired = seed({ pr: 8, head: 'older-head' })
     const unfinished = seed({ pr: 8, head: 'unfinished-head' })
-    const active = seed({ pr: 9, head, mode: 'headless' })
+    const active = seed({ pr: 9, head })
     const { db, repoId } = openState()
     try {
       const finish = db.prepare("UPDATE runs SET state = 'finished', finished_at = ? WHERE key = ?")
+      // A launcher holds this run, so the retention sweep leaves it alone.
+      db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() + 3_600_000, active.key)
       finish.run(new Date().toISOString(), closed.key)
       finish.run('2020-01-01T00:00:00.000Z', expired.key)
       db.prepare("UPDATE runs SET state = 'abandoned' WHERE key = ?").run(unfinished.key)

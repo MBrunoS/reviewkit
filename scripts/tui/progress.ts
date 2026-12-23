@@ -70,11 +70,10 @@ export interface RunProgress {
   run: RunSummary
   /** `interrupted` too when a headless run's lease ran out, as `status` reports it. */
   state: RunState
-  mode: 'interactive' | 'headless'
-  /** Active only: analyzing (a stage running), ready (one may begin), waiting (for a person), draft (a headless draft). */
-  activity?: 'analyzing' | 'ready' | 'waiting' | 'draft'
+  /** Active only: analyzing (a stage running), ready (one may begin), waiting (for a person). */
+  activity?: 'analyzing' | 'ready' | 'waiting'
   waitingFor?: string
-  /** What it waits for, in words ("the headless draft is ready to finish"), when the CLI recorded it (#153). */
+  /** What it waits for, in words ("the budget is spent: continue past it, or stop optional work"), when the CLI recorded it (#153). */
   waitingReason?: string
   /**
    * Active and interactive, with no session holding it and no stage ever
@@ -234,7 +233,6 @@ function stateLine(progress: RunProgress, now: number): { text: string; tone: To
       // Stopped at its budget checkpoint (#161): its launcher left it for you, and R answers it.
       if (progress.waitingFor === 'budget') return { text: `Waiting for you: budget spent, optional work left; ${progress.run.drive === 'budget' ? 'r answers it, ' : ''}x cancels it · ${elapsed}`, tone: 'warn' }
       if (progress.unclaimed) return { text: `Not started: nothing runs this review · ${elapsed}`, tone: 'warn' }
-      if (progress.activity === 'draft') return { text: `Headless draft ready: f finishes it · ${elapsed}`, tone: 'accent' }
       // Delivered (#153): closeout is all that's left, and it waits for you, never shown as running.
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed} · waiting for you: ${progress.waitingReason ?? 'closeout'}`, tone: 'warn' }
       if (progress.activity === 'waiting') return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ''}; x cancels it · ${elapsed}`, tone: 'warn' }

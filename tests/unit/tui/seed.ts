@@ -5,7 +5,8 @@ import { repoKey } from '../../../scripts/review/repo'
 import type { Stage, StageAction } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb } from '../../../scripts/review/db'
-import { saveReviewRecord, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { getRun, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { holdRun, saveReview } from '../review/record'
 import { stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 import type { Review } from '../../../scripts/tui/model'
 
@@ -43,7 +44,7 @@ export function seedRun(dbFile: string, root: string, review: Review, { finish =
     stageStep(db, run.key, 'done', 'report')
     stageStep(db, run.key, 'skip', 'handoff', 'off')
     stageStep(db, run.key, 'begin', 'finish')
-    saveReviewRecord(db, run.key, { review: { ...review, reviewId: run.id } })
+    saveReview(db, run.key, { review: { ...review, reviewId: run.id } })
     stageStep(db, run.key, 'done', 'finish')
     return run
   } finally {
@@ -59,16 +60,15 @@ export interface ActiveRunOptions {
   /** The soft input-token budget, or none. */
   tokens?: number | null
   revertCheck?: boolean
-  mode?: Run['mode']
   skip?: Partial<Record<Stage, string>>
-  /** The session that holds the run, as the headless launcher's run start records it. */
+  /** The session that holds the run, as a launcher's claim records it. */
   session?: string
   /** The PR it reviews: 7 unless given. */
   pr?: number
 }
 
 /** A run of PR 7 still going, with a pinned config as `run start` records one; `step` then moves its stages. */
-export function seedActive(dbFile: string, root: string, { head = 'h9', level = 'standard', testing = false, tokens = null, revertCheck = true, mode = 'interactive', skip = {}, session, pr = 7 }: ActiveRunOptions = {}): Run {
+export function seedActive(dbFile: string, root: string, { head = 'h9', level = 'standard', testing = false, tokens = null, revertCheck = true, skip = {}, session, pr = 7 }: ActiveRunOptions = {}): Run {
   const db = openDb(dbFile)
   try {
     const repo = ensureRepo(db, repoKey(root))
@@ -76,12 +76,13 @@ export function seedActive(dbFile: string, root: string, { head = 'h9', level = 
       schema: 1, version: 'test', host: 'claude', diffBytes: 1200, subagents: true,
       stages: { nearby: true, execute: true, handoff: true, revertCheck, verifyFindings: true },
       models: DEFAULT_SETTINGS.models,
-      budget: { tokens, limits: DEFAULT_SETTINGS.budget.limits, headless: 'skip-optional' },
+      budget: { tokens, limits: DEFAULT_SETTINGS.budget.limits },
       ...(testing ? { purpose: 'testing' as const } : {}),
     }
-    const started = startRun(db, { repo, pr, root, base: 'b', mergeBase: 'b', head, level, incremental: false, previous: null, skip, config, mode, ...(session ? { coordinatorSession: session } : {}) })
+    const started = startRun(db, { repo, pr, root, base: 'b', mergeBase: 'b', head, level, incremental: false, previous: null, skip, config })
     if (!('started' in started)) throw new Error('expected a new run')
-    return started.started
+    if (session) holdRun(db, started.started.key, session)
+    return session ? getRun(db, repo, started.started.id)! : started.started
   } finally {
     db.close()
   }

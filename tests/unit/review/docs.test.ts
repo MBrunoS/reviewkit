@@ -12,7 +12,7 @@ import { renderReview } from '../../../scripts/review/report'
 import { REGION_CAP, REGION_GAP, REGION_LINES } from '../../../scripts/review/routing-signals'
 import { PREREQUISITES, STAGES } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
-import fixture from '../../fixtures/reviews-v0.7/pr.json'
+import fixture from '../../fixtures/reviews/pr.json'
 
 const root = join(__dirname, '../../..')
 const read = (path: string) => readFileSync(join(root, path), 'utf8')

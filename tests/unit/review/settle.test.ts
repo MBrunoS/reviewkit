@@ -10,7 +10,8 @@ import { AUTO_FINISH_REASON, closeoutLeft, describeSettled, settleDelivery, stal
 import { DEFAULT_UNFINISHED_DAYS, mergeSettings, unfinishedDays } from '../../../scripts/review/settings'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, runDetails, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
-import { publishHeadlessReview, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { holdRun } from './record'
+import { stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { lastFinished } from '../../../scripts/review/history'
 import { failedChecksText, openTasks, POST_WAIT, tasksText } from '../../../scripts/review/finish-refusal'
 import { actionsOf, recordAction } from '../../../scripts/review/actions'
@@ -56,15 +57,16 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-type Options = Partial<StartRun> & { prose?: Record<string, unknown>; report?: boolean; handoff?: 'skip' | 'pending' | 'done'; drafts?: number; post?: boolean }
+type Options = Partial<StartRun> & { prose?: Record<string, unknown>; report?: boolean; handoff?: 'skip' | 'pending' | 'done'; drafts?: number; post?: boolean; coordinatorSession?: string }
 
 /** A run up to its report, as a session leaves it once it has delivered the report. */
-function delivered({ prose = { trivial: 'Trivial: sets the value to 1.' }, report = true, handoff = 'skip', drafts = 0, post = false, ...over }: Options = {}): Run {
+function delivered({ prose = { trivial: 'Trivial: sets the value to 1.' }, report = true, handoff = 'skip', drafts = 0, post = false, coordinatorSession: session, ...over }: Options = {}): Run {
   pr++
   const config = post ? { post: true } as unknown as RunConfig : undefined
   const result = startRun(db, { repo, pr, root: repoDir, base, mergeBase: base, head, level: 'standard', incremental: false, previous: null, skip: { nearby: 'off', execute: 'off' }, ...(config ? { config } : {}), ...over })
   if (!('started' in result)) throw new Error('expected a new run')
   const run = result.started
+  if (session) holdRun(db, run.key, session)
   const ws = join(repoDir, run.workspace)
   mkdirSync(ws, { recursive: true })
   writeFileSync(join(ws, 'intent.md'), `# PR #${pr}: Set the value\nhttps://github.com/example/values/pull/${pr} — by @test\n`)
@@ -74,8 +76,7 @@ function delivered({ prose = { trivial: 'Trivial: sets the value to 1.' }, repor
     mkdirSync(join(ws, 'issues'))
     for (let i = 1; i <= drafts; i++) writeFileSync(join(ws, 'issues', `draft-${i}.md`), `Follow-up ${i}\n\nSomething older than the PR.\n`)
   }
-  const session = over.coordinatorSession
-  if (over.waitingFor) return run
+  if (over.waitingFor) return session ? getRun(db, repo, run.id)! : run
   for (const stage of ['plan', 'explain', 'audit'] as const) {
     stageStep(db, run.key, 'begin', stage, undefined, { session })
     stageStep(db, run.key, 'done', stage, undefined, { session })
@@ -291,21 +292,9 @@ describe('the sweep', () => {
     expect(staleReason(db, now(busy))).toBeUndefined()
   })
 
-  it('finishes a stale headless draft without a person, as no baseline, and leaves a launcher’s claim alone (#158)', () => {
-    const draft = delivered({ mode: 'headless', coordinatorSession: SESSION })
-    publishHeadlessReview(db, draft.key, () => undefined, SESSION)
-    expect(now(draft)).toMatchObject({ waitingFor: 'reviewer', waitingReason: 'the headless draft is ready to finish' })
-    // A draft waits for a person to read it: not finished on the next sweep.
-    expect(sweep()).toEqual([])
-    expect(finishRefusal(db, now(draft))).toBeUndefined()
-    expect(sweep({ now: later(DEFAULT_UNFINISHED_DAYS) })).toMatchObject([{ run: { id: draft.id }, outcome: 'finished', reason: expect.stringMatching(/^finished as stale/) }])
-    expect(now(draft).state).toBe('finished')
-    const review = JSON.parse(readFileSync(join(repoDir, draft.workspace, 'review.json'), 'utf8'))
-    expect(review).toMatchObject({ phase: 'final', mode: 'headless' })
-    expect(review).not.toHaveProperty('confirmedBy')
-    // No one confirmed it: the next review of the PR doesn't build on it.
-    expect(lastFinished(db, repo, draft.pr)).toBeUndefined()
-    const leased = delivered({ mode: 'headless', coordinatorSession: SESSION })
+  it('leaves a launcher’s claim alone (#158)', () => {
+    const leased = delivered({ coordinatorSession: SESSION })
+    db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() + 3_600_000, leased.key)
     expect(sweep({ now: later(30) })).toEqual([])
     expect(now(leased).state).toBe('active')
   })

@@ -31,7 +31,7 @@ type Doctor = { state: 'idle' } | { state: 'running' } | { state: 'done'; result
 
 const DESCRIPTION: Record<string, string> = {
   Stages: 'Optional stages on top of the level. space switches one.',
-  Budget: 'Token budgets per level, and what a headless review does once one is spent.',
+  Budget: 'Token budgets per level, and how much optional work a stage may do.',
   Models: 'The model each part of a review runs on, per agent.',
   General: 'Subagents, the Lite verdict, and how long finished runs are kept.',
   'In force': 'Your settings, and what they mean in this repository.',

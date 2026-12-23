@@ -10,6 +10,7 @@ import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, reviewRecordOf, stagesOf, type Run } from '../../../scripts/review/run-records'
 import { Refused, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { recordCheckResult } from '../../../scripts/review/manual'
+import { holdRun } from './record'
 import { openTasks } from '../../../scripts/review/finish-refusal'
 import { lastFinished, saveUsageCollection, usageCollectionOf } from '../../../scripts/review/history'
 import type { UsageCollection } from '../../../scripts/review/usage'
@@ -51,18 +52,18 @@ afterEach(() => {
 })
 
 /** A run whose report is drafted and done, at the point a session stops after delivering it. */
-function delivered({ prose = { trivial: 'Trivial: sets the value to 1.' } as Record<string, unknown>, report = true, handoff = 'skip' as 'skip' | 'pending', ...over }: Partial<StartRun> & { prose?: Record<string, unknown>; report?: boolean; handoff?: 'skip' | 'pending' } = {}): Run {
+function delivered({ prose = { trivial: 'Trivial: sets the value to 1.' } as Record<string, unknown>, report = true, handoff = 'skip' as 'skip' | 'pending', coordinatorSession: session, ...startOptions }: Partial<StartRun> & { coordinatorSession?: string; prose?: Record<string, unknown>; report?: boolean; handoff?: 'skip' | 'pending' } = {}): Run {
   pr++
-  const result = startRun(db, { repo, pr, root: repoDir, base, mergeBase: base, head, level: 'standard', incremental: false, previous: null, skip: { nearby: 'off', execute: 'off' }, ...over })
+  const result = startRun(db, { repo, pr, root: repoDir, base, mergeBase: base, head, level: 'standard', incremental: false, previous: null, skip: { nearby: 'off', execute: 'off' }, ...startOptions })
   if (!('started' in result)) throw new Error('expected a new run')
   const run = result.started
+  if (session) holdRun(db, run.key, session)
   const ws = join(repoDir, run.workspace)
   mkdirSync(ws, { recursive: true })
   writeFileSync(join(ws, 'intent.md'), `# PR #${pr}: Set the value\nhttps://github.com/example/values/pull/${pr} — by @test\n`)
   writeFileSync(join(ws, 'plan.md'), '# Plan\n\n## Cases\n- Setting works.\n')
   writeFileSync(join(ws, 'report-prose.json'), JSON.stringify(prose))
-  const session = over.coordinatorSession
-  if (over.waitingFor) return run
+  if (startOptions.waitingFor) return session ? getRun(db, repo, run.id)! : run
   for (const stage of ['plan', 'explain', 'audit'] as const) {
     stageStep(db, run.key, 'begin', stage, undefined, { session })
     stageStep(db, run.key, 'done', stage, undefined, { session })
@@ -145,7 +146,7 @@ describe('run finish', () => {
     // A lease that ran out means the launcher stopped: nothing will publish, so waiting is the wrong advice.
     const lapsed = delivered()
     db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, lapsed.key)
-    expect(refusalOf(lapsed)).toBe(`run ${lapsed.id}'s launcher stopped before it ${lapsed.mode === 'headless' ? 'published its draft' : 'released its report'}, so the run was interrupted; cancel it with \`reviewkit run cancel ${lapsed.id}\``)
+    expect(refusalOf(lapsed)).toBe(`run ${lapsed.id}'s launcher stopped before it released its report, so the run was interrupted; cancel it with \`reviewkit run cancel ${lapsed.id}\``)
     const cancelled = delivered()
     db.prepare("UPDATE runs SET state = 'abandoned', disposition = 'cancelled' WHERE key = ?").run(cancelled.key)
     expect(refusalOf(cancelled)).toBe(`run ${cancelled.id} is abandoned (cancelled); only an active run can be finished`)

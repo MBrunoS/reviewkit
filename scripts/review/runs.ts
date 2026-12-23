@@ -175,10 +175,10 @@ export function overriddenSettings(plan: StagePlan, settings: StageSettings): ('
  * comma-separated list, with `REVIEWKIT_HEADLESS_RUN` naming this run). At
  * Standard, explain and plan share one. Undefined otherwise.
  */
-export function pinnedStages(run: { id: string; mode: string; config?: { driver?: string } | null }): Stage[] | undefined {
+export function pinnedStages(run: { id: string; config?: { driver?: string } | null }): Stage[] | undefined {
   const list = process.env.REVIEWKIT_HEADLESS_STAGE
-  // A headless run, or one `run drive` launches (#161).
-  if ((run.mode !== 'headless' && run.config?.driver === undefined) || process.env.REVIEWKIT_HEADLESS_RUN !== run.id || !list) return undefined
+  // Only a run `run drive` launches (#161).
+  if (run.config?.driver === undefined || process.env.REVIEWKIT_HEADLESS_RUN !== run.id || !list) return undefined
   const stages = list.split(',').map((s) => s.trim())
   return stages.every(isStage) ? stages : undefined
 }

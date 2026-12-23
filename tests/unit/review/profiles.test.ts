@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { STORED_LEVELS } from '../../../scripts/review/depth'
+import { LEVELS } from '../../../scripts/review/depth'
 import { countsAsReview, levelTraits, LITE_NOTE, PURPOSES, profileOf, resolveProfile, reviewHistorySql, reviewReportProfile, runReportProfile, STANDARD_NEARBY, STANDARD_NOTE } from '../../../scripts/review/profiles'
 import { CODE_REVIEW_REPORT } from '../../../scripts/review/report'
 import { overriddenSettings, plannedSkips, STAGES } from '../../../scripts/review/runs'
@@ -13,7 +13,7 @@ import type { Run } from '../../../scripts/review/run-records'
 const root = resolve(__dirname, '../../..')
 const settings = mergeSettings({})
 const config = { schema: 1 as const, version: '0', host: null, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
-const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null, config }
+const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, state: 'active', createdAt: '', finishedAt: null, config }
 /** An automatically routed Lite PR review records fast-approval input; at other levels the same config gets none. */
 const fastApproval = {
   routing: { source: 'automatic' as const, automatic: 'lite' as const, reason: '1 separate diff locations' },
@@ -38,7 +38,7 @@ function profileView(): { instructions: string[]; specs: Record<string, unknown>
   const instructions: string[] = []
   const specs: Record<string, unknown> = {}
   for (const [purpose, runConfig] of Object.entries(CONFIGS)) {
-    for (const level of STORED_LEVELS) {
+    for (const level of LEVELS) {
       for (const stage of STAGES.filter((name) => name !== 'finish')) {
         const spec = stageSpec({ ...run, level, config: runConfig }, stage, 'claude', settings, root)
         specs[`${purpose} ${level} ${stage}`] = {
@@ -65,7 +65,7 @@ function profileView(): { instructions: string[]; specs: Record<string, unknown>
     mkdirSync(join(dir, 'ws'))
     writeFileSync(join(dir, 'ws', 'audit.md'), '# Audit\n\n## Untested high-risk cases\nnone\n')
     for (const [purpose, runConfig] of Object.entries(CONFIGS).slice(0, 2)) {
-      for (const level of STORED_LEVELS) onDemand[`${purpose} ${level}`] = executeOnDemand({ ...run, level, config: runConfig, root: dir, workspace: 'ws' }, 'execute')
+      for (const level of LEVELS) onDemand[`${purpose} ${level}`] = executeOnDemand({ ...run, level, config: runConfig, root: dir, workspace: 'ws' }, 'execute')
     }
   } finally { rmSync(dir, { recursive: true, force: true }) }
   return { instructions, specs, executeOnDemand: onDemand }
@@ -86,7 +86,7 @@ it('gives every purpose and level the same stage specs as before profiles', asyn
 describe('profiles', () => {
   it('has one profile per purpose and level, each naming a skill and inputs for every stage', () => {
     for (const purpose of PURPOSES) {
-      for (const level of STORED_LEVELS) {
+      for (const level of LEVELS) {
         const profile = resolveProfile(purpose, level)
         expect(profile).toMatchObject({ purpose, level })
         expect(resolveProfile(purpose, level)).toBe(profile)
@@ -130,7 +130,7 @@ describe('profiles', () => {
 
 describe('report profiles', () => {
   it('gives a QA run the testing report and a code review the code review report, at every level', () => {
-    for (const level of STORED_LEVELS) {
+    for (const level of LEVELS) {
       expect(resolveProfile('testing', level).report.view).toBe(TESTING_REPORT)
       expect(resolveProfile('review', level).report.view).toBe(CODE_REVIEW_REPORT)
       expect(resolveProfile('testing', level).report.sections).toEqual([])
@@ -142,11 +142,9 @@ describe('report profiles', () => {
     const report = (level: string) => resolveProfile('review', level).report
     expect(report('lite')).toMatchObject({ leftOut: LITE_NOTE, verifierOff: 'Lite', fastApproval: true, suggestsDeep: false, verificationScope: 'claims' })
     expect(report('standard')).toMatchObject({ scopeNote: STANDARD_NOTE, suggestsDeep: true, verificationScope: 'demoted-blockers', lengthTarget: 50, fastApproval: false })
-    for (const level of ['deep', 'quick']) {
-      expect(report(level)).toMatchObject({ suggestsDeep: false, fastApproval: false, verificationScope: 'claims' })
-      expect(report(level)).not.toHaveProperty('leftOut')
-      expect(report(level)).not.toHaveProperty('lengthTarget')
-    }
+    expect(report('deep')).toMatchObject({ suggestsDeep: false, fastApproval: false, verificationScope: 'claims' })
+    expect(report('deep')).not.toHaveProperty('leftOut')
+    expect(report('deep')).not.toHaveProperty('lengthTarget')
     // A QA report has no findings to shorten.
     expect(resolveProfile('testing', 'standard').report).not.toHaveProperty('lengthTarget')
   })
@@ -189,8 +187,7 @@ describe('the stages a run has', () => {
     expect(has('review', 'standard')).toEqual(['plan', 'explain', 'audit', 'execute', 'report', 'handoff', 'finish'])
     expect(has('review', 'deep')).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'])
     expect(has('review', 'deep')).toEqual(STAGES)
-    expect(has('review', 'quick')).toEqual(['plan', 'explain', 'audit', 'report', 'handoff', 'finish'])
-    for (const level of STORED_LEVELS) expect(has('testing', level)).toEqual(['plan', 'execute', 'report', 'handoff', 'finish'])
+    for (const level of LEVELS) expect(has('testing', level)).toEqual(['plan', 'execute', 'report', 'handoff', 'finish'])
   })
   it('skips the rest from the start, with the profile\'s reason, and the settings\' only where the profile follows them', () => {
     expect(plannedSkips(resolveProfile('review', 'standard'), { ...all, execute: off })).toEqual({ nearby: STANDARD_NEARBY, execute: 'off' })
@@ -204,7 +201,7 @@ describe('the stages a run has', () => {
 
 describe('history', () => {
   it('counts a code review as review history and a QA run as none, at every level', () => {
-    for (const level of STORED_LEVELS) {
+    for (const level of LEVELS) {
       expect(resolveProfile('review', level).history.countsAsReview).toBe(true)
       expect(resolveProfile('testing', level).history.countsAsReview).toBe(false)
     }
@@ -228,12 +225,12 @@ describe('history', () => {
 
 describe('level traits', () => {
   it('puts what each level does in one place, and gives a level no run can have none of it', () => {
-    expect(STORED_LEVELS.filter((level) => levelTraits(level).recordsCoverage)).toEqual(['lite'])
-    expect(STORED_LEVELS.filter((level) => levelTraits(level).escalates)).toEqual(['standard', 'deep'])
-    expect(STORED_LEVELS.filter((level) => levelTraits(level).perStageSessions)).toEqual(['lite', 'standard', 'quick'])
-    expect(STORED_LEVELS.filter((level) => levelTraits(level).noRevertCheck)).toEqual(['lite'])
-    expect(STORED_LEVELS.map((level) => levelTraits(level).explainer.role)).toEqual(['explain', 'explain', 'explainDeep', 'explain'])
+    expect(LEVELS.filter((level) => levelTraits(level).recordsCoverage)).toEqual(['lite'])
+    expect(LEVELS.filter((level) => levelTraits(level).escalates)).toEqual(['standard', 'deep'])
+    expect(LEVELS.filter((level) => levelTraits(level).perStageSessions)).toEqual(['lite', 'standard'])
+    expect(LEVELS.filter((level) => levelTraits(level).noRevertCheck)).toEqual(['lite'])
+    expect(LEVELS.map((level) => levelTraits(level).explainer.role)).toEqual(['explain', 'explain', 'explainDeep'])
     expect(levelTraits('huge')).toMatchObject({ recordsCoverage: false, escalates: false, perStageSessions: false, sharedSession: [] })
-    for (const level of STORED_LEVELS) expect(profileOf({ level }).escalates).toBe(levelTraits(level).escalates)
+    for (const level of LEVELS) expect(profileOf({ level }).escalates).toBe(levelTraits(level).escalates)
   })
 })

@@ -13,7 +13,10 @@ import type { Run } from '../../../scripts/review/run-records'
 const root = resolve(__dirname, '../../..')
 // Finish has no stage spec (#158): no session closes a run out.
 const SPEC_STAGES = STAGES.filter((stage) => stage !== 'finish')
-const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo with spaces', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null }
+/** What a driven run's pinned config holds: its driver, and the settings it was started with. */
+const drivenConfig = () => ({ driver: 'claude', subagents: true, stages: mergeSettings({}).stages, models: mergeSettings({}).models }) as unknown as Run['config']
+
+const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo with spaces', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, state: 'active', createdAt: '', finishedAt: null }
 
 it('all stage contracts resolve to shipped skills and share the same pinned workspace and CLI', () => {
   for (const host of ['claude', 'codex'] as const) {
@@ -29,7 +32,7 @@ it('all stage contracts resolve to shipped skills and share the same pinned work
 })
 
 it('points headless workers at the absolute CLI, never at whichever reviewkit PATH finds first', () => {
-  const headless: Run = { ...run, mode: 'headless' }
+  const headless: Run = { ...run, config: drivenConfig() }
   for (const host of ['claude', 'codex'] as const) {
     for (const stage of ['plan', 'audit', 'report'] as const) {
       const spec = stageSpec(headless, stage, host, mergeSettings({}), root)
@@ -65,7 +68,6 @@ it('routes by level: Standard inline, Deep in subagents, with the reason for eac
   for (const stage of ['explain', 'nearby'] as const) {
     for (const host of ['claude', 'codex'] as const) {
       const spec = (over: Partial<Run>, settings = mergeSettings({})) => stageSpec({ ...run, ...over }, stage, host, settings, root)
-      expect(spec({ level: 'quick' }).execution.mode).toBe('inline')
       expect(spec({}).execution).toEqual({ mode: 'inline', model: 'inherit', reason: 'Standard runs explain inline, before plan' })
       for (const level of ['deep']) {
         expect(spec({ level }).execution.mode).toBe('subagent')
@@ -80,7 +82,7 @@ it('routes by level: Standard inline, Deep in subagents, with the reason for eac
 })
 
 it('runs explain and nearby inline under headless Codex, which cannot spawn agents, and says why', () => {
-  const headless: Run = { ...run, level: 'deep', mode: 'headless' }
+  const headless: Run = { ...run, level: 'deep', config: drivenConfig() }
   for (const stage of ['explain', 'nearby'] as const) {
     expect(stageSpec(headless, stage, 'codex', mergeSettings({}), root).execution).toEqual({ mode: 'inline', model: 'inherit', reason: expect.stringMatching(/headless codex exec cannot spawn agents/) })
     expect(stageSpec(headless, stage, 'claude', mergeSettings({}), root).execution.mode).toBe('subagent')
@@ -124,7 +126,7 @@ it("lists the baseline's open and dismissed findings for an incremental run once
 it('gives each stage its own investigation limits from the run, and the evidence commands', () => {
   const settings = mergeSettings({ budget: { limits: { additionalFiles: 9 } } })
   const limits = { additionalFiles: 3, leads: 1, probes: 4, checks: 2 }
-  const pinned: Run = { ...run, config: { schema: 1, version: '0', host: 'claude', diffBytes: 1, subagents: true, stages: settings.stages, models: settings.models, budget: { tokens: 500_000, limits, headless: 'skip-optional' } } }
+  const pinned: Run = { ...run, config: { schema: 1, version: '0', host: 'claude', diffBytes: 1, subagents: true, stages: settings.stages, models: settings.models, budget: { tokens: 500_000, limits } } }
   const spec = (stage: (typeof STAGES)[number], r = pinned) => stageSpec(r, stage, 'claude', settings, root)
   expect(spec('plan').budget).toMatchObject({ limits: { additionalFiles: 3 }, tokens: 500_000, enforcement: expect.stringMatching(/soft/) })
   expect(spec('nearby').budget.limits).toEqual({ leads: 1 })
@@ -206,10 +208,11 @@ it('targets Standard explanation at what signals flag, and says whether the para
   expect(stageSpec(run, 'plan', 'claude', mergeSettings({}), root)).not.toHaveProperty('explainScope')
 })
 
-it('tells a headless stage that work only running PR code could do is never required', () => {
-  const text = (mode: string) => stageSpec({ ...run, mode } as typeof run, 'audit', 'codex', mergeSettings({}), root).instructions.join(' ')
-  expect(text('headless')).toContain('as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft')
-  expect(text('interactive')).not.toContain('reason "headless"')
+it('tells a driven stage that work only running PR code could do is never required', () => {
+  const driven = { ...run, config: drivenConfig() }
+  const text = (of: Run) => stageSpec(of, 'audit', 'codex', mergeSettings({}), root).instructions.join(' ')
+  expect(text(driven)).toContain('as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft')
+  expect(text(run)).not.toContain('reason "headless"')
 })
 
 it("gives Standard's stages its scope, a Needs Deep line for more, and an output budget; Deep gets neither", () => {
@@ -301,17 +304,16 @@ it('tells the audit of uncommitted work that the revert check is off, and names 
   })
 })
 
-it('gives the audit the revert check\'s command, or why it is off: settings, a headless run', () => {
+it('gives the audit the revert check\'s command, or why it is off: settings', () => {
   const off = mergeSettings({ stages: { revertCheck: false } })
   expect(stageSpec(run, 'audit', 'claude', off, root).revertCheck).toEqual({ run: false, reason: 'turned off in your reviewkit settings' })
   // A run's pinned choice wins over today's settings.
   const pinnedOn: Run = { ...run, config: { stages: { revertCheck: true } } as Run['config'] }
   expect(stageSpec(pinnedOn, 'audit', 'claude', off, root).revertCheck).toMatchObject({ run: true })
-  expect(stageSpec({ ...run, mode: 'headless' }, 'audit', 'claude', mergeSettings({}), root).revertCheck).toEqual({ run: false, reason: 'headless review does not run PR code' })
 })
 
 it('tells a driven run\'s audit where the launcher left the revert check\'s result, and never gives it the command (#185)', () => {
-  const driven: Run = { ...run, config: { driver: 'claude', stages: { revertCheck: true } } as Run['config'] }
+  const driven: Run = { ...run, config: drivenConfig() }
   expect(stageSpec(driven, 'audit', 'claude', mergeSettings({}), root).revertCheck).toEqual({
     run: false, reason: expect.stringMatching(/^ReviewKit is responsible for it: read result/), result: join(run.root, run.workspace, 'revert-check.md'),
   })
@@ -321,9 +323,7 @@ it('tells a driven run\'s audit where the launcher left the revert check\'s resu
     .toEqual({ run: false, reason: 'turned off in your reviewkit settings' })
   const text = stageSpec(driven, 'audit', 'claude', mergeSettings({}), root).instructions.join(' ')
   expect(text).toContain('ReviewKit is responsible for the revert check')
-  expect(text).not.toContain('Headless Phase A')
   expect(text).not.toContain('including tests and the revert check')
-  expect(stageSpec({ ...run, mode: 'headless' }, 'audit', 'claude', mergeSettings({}), root).instructions.join(' ')).toContain('including tests and the revert check')
 })
 
 it('gives only the report, Lite\'s pass included, what review threads and non-findings settle (#74, #71)', () => {

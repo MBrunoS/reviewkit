@@ -1,5 +1,5 @@
 // History, settings and doctor (#124) rendered with ink-testing-library at 100×30 and 60×20,
-// over the reviews-v0.8 fixture runs: the run list with its status columns, the settings in
+// over the reviews fixture runs: the run list with its status columns, the settings in
 // force, the doctor's checks, `?` on every screen, and the keys between the screens. Then
 // the setup source against the CLI: the same settings `reviewkit settings` prints, the same
 // checks `reviewkit doctor --json` prints, and nothing written. The doctor child runs dist/.

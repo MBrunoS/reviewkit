@@ -48,10 +48,8 @@ describe('verificationCandidate', () => {
 describe('inVerificationScope', () => {
   it('verifies every claim at Deep, and only demoted Blockers at Standard', () => {
     const scope = (level: string) => resolveProfile('review', level).report.verificationScope
-    for (const level of ['deep', 'quick']) {
-      expect(inVerificationScope(scope(level), undefined)).toBe(true)
-      expect(inVerificationScope(scope(level), { raisedAs: 'Blocker' })).toBe(true)
-    }
+    expect(inVerificationScope(scope('deep'), undefined)).toBe(true)
+    expect(inVerificationScope(scope('deep'), { raisedAs: 'Blocker' })).toBe(true)
     expect(inVerificationScope(scope('standard'), undefined)).toBe(false)
     expect(inVerificationScope(scope('standard'), {})).toBe(false)
     expect(inVerificationScope(scope('standard'), { raisedAs: 'Blocker' })).toBe(true)

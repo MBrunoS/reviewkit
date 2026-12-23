@@ -5,7 +5,7 @@
  * retention, deletion and purge.
  */
 import { levelTraits, reviewHistorySql } from './profiles'
-import { isStoredLevel, type UsageSample } from './depth'
+import { isReviewLevel, type UsageSample } from './depth'
 import type { ReviewEstimate, StageSample } from './estimate'
 import type { UsageCollection } from './usage'
 import { allRows, transaction, type Db } from './db'
@@ -13,31 +13,12 @@ import { toRun, type Run, type RunConfig, type RunRow } from './run-records'
 
 /**
  * The finished run a `--since-last` run builds on: the PR's newest finished
- * run. A headless run finished without a person's confirmation (its final
- * review keeps `mode: headless`, #158) is no baseline: no one confirmed it.
- * The caller checks that its merge base still matches and its head is an
+ * run. The caller checks that its merge base still matches and its head is an
  * ancestor of the new head.
  */
 export function lastFinished(db: Db, repo: number, pr: number): Run | undefined {
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr) as RunRow | undefined
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr) as RunRow | undefined
   return row && toRun(row)
-}
-
-/**
- * SQL true for a run that is not an unconfirmed headless draft: a headless run
- * finished without a person's confirmation keeps `mode: headless` in its final
- * review (#158). Such a run is no baseline and its finding statuses feed no
- * ledger, since no one confirmed what it found or missed. Before #158 a
- * headless run finished only once a person confirmed it: one without a stored
- * review counts as confirmed. `alias` names the runs table.
- */
-export function confirmedSql(alias = 'runs'): string {
-  return `NOT (${alias}.mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = ${alias}.key), '$.review.mode') IS 'headless')`
-}
-
-/** Whether a finished run is a headless draft no person confirmed (confirmedSql). */
-export function unconfirmedDraft(db: Db, key: number): boolean {
-  return !db.prepare(`SELECT 1 FROM runs WHERE key = ? AND ${confirmedSql()}`).get(key)
 }
 
 export function usageCollectionOf(db: Db, run: number): UsageCollection | undefined {
@@ -92,7 +73,7 @@ export function stageHistory(db: Db, repo: number): StageSample[] {
     const config = JSON.parse(row.config_json) as RunConfig
     const kind = `${row.pr}:${row.incremental}`
     if (seen.has(kind) || record.schema !== 1 || !record.summary?.rows.length || record.phase === 'draft' ||
-        !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue
+        !isReviewLevel(row.level) || !Number.isFinite(config.diffBytes)) continue
     seen.add(kind)
     const level = row.level
     samples.push({
@@ -225,7 +206,6 @@ export function purgeRepo(db: Db, repo: number, history: boolean): void {
       db.prepare('DELETE FROM review_queue WHERE repo = ?').run(repo)
     } else {
       db.prepare("DELETE FROM runs WHERE repo = ? AND state <> 'finished'").run(repo)
-      db.prepare('DELETE FROM review_queue WHERE repo = ? AND completed = 0').run(repo)
     }
   })
 }

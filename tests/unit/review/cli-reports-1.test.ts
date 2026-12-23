@@ -275,7 +275,7 @@ describe('structured reports', () => {
     step('check', 'review', '7-1')
     const first = JSON.parse(artifact('7-1', 'review.json'))
     expect(first).toMatchObject({
-      specVersion: '0.7', level: 'standard', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
+      specVersion: '1.0', level: 'standard', scope: { expectedPaths: ['src/**'], outsidePaths: ['plan.md'] },
       verdict: { blocking: false, counts: { Blocker: 0, 'Should fix': 1 } },
       findings: [
         { rule: 'scope:expected-paths', category: 'Should fix', evidence: { kind: 'proof' } },
@@ -535,10 +535,9 @@ esac`)
     const review = JSON.parse(artifact(r.id, 'review.json'))
     const exportPath = join(repo, r.workspace, 'review.json')
 
-    write(r.id, 'review.json', JSON.stringify({ ...review, specVersion: '0.2', scope: undefined }))
+    write(r.id, 'review.json', JSON.stringify({ ...review, scope: undefined }))
     const missing = run('check', 'review', exportPath)
     expect(missing.status).toBe(1)
-    expect(missing.stderr).toContain("required property 'scope'")
 
     write(r.id, 'review.json', JSON.stringify({ ...review, scope: { ...review.scope, outsidePaths: [] } }))
     const inconsistent = run('check', 'review', exportPath)
@@ -556,42 +555,6 @@ esac`)
     const wrongRun = run('check', 'review', r.id)
     expect(wrongRun.status).toBe(1)
     expect(wrongRun.stderr).toContain('review.json scope differs from the recorded run')
-  })
-
-  it('keeps a finding and its existing v0.1 export valid on reopen', () => {
-    const head = taskCommit(12)
-    const r = seed({ base: head, head })
-    intent(r.id)
-    const added = addFinding(r.id)
-    expect(added.status, added.stderr).toBe(0)
-    const saved = JSON.parse(added.stdout)
-    write(r.id, 'report-prose.json', JSON.stringify({
-      summary: summary(sourceLink(head, 12), 12), details: { [saved.findingId]: details },
-    }))
-    step('report', r.id)
-    const legacy = JSON.stringify({
-      ...JSON.parse(artifact(r.id, 'review.json')), specVersion: '0.1', verification: undefined, coverage: undefined,
-      subject: { ...JSON.parse(artifact(r.id, 'review.json')).subject, kind: undefined },
-    })
-    write(r.id, 'review.json', legacy)
-    expect(JSON.parse(legacy)).toMatchObject({
-      specVersion: '0.1', findings: [{ findingId: saved.findingId }],
-    })
-    const { db } = openState()
-    try {
-      recordArtifacts(db, r, ['review.json'])
-    } finally {
-      db.close()
-    }
-
-    step('check', 'review', r.id)
-    expect(artifact(r.id, 'review.json')).toBe(legacy)
-    const reopened = openState()
-    try {
-      expect(findingsFor(reopened.db, reopened.repoId, r.id)).toEqual([saved])
-    } finally {
-      reopened.db.close()
-    }
   })
 
   it('renders and validates a draft and final export from the same pinned findings', () => {

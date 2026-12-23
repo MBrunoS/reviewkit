@@ -19,6 +19,7 @@ import { HANDOFF_HELD, standing, withRevertCheck } from '../../../scripts/review
 import { waitingLineOf } from '../../../scripts/review/delivery'
 import { closeoutLeft, guardHandoff, leftUndone } from '../../../scripts/review/finish-refusal'
 import { getRun, launched, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { holdRun } from './record'
 import { BUDGET_WAIT, claimDrive, handOffDrive, Refused, releaseDrive, releaseHeadlessClaim, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 import { checkpoint, continueBudget, finishBudget, type Measure } from '../../../scripts/review/budget'
 
@@ -31,7 +32,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
 const run = (): Run => ({
   key: 1, repo: 1, id: '42-1', pr: 42, seq: 1, root: dir, workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h',
-  level: 'standard', incremental: false, mode: 'headless', previous: null, state: 'active', coordinatorSession: 's',
+  level: 'standard', incremental: false, previous: null, state: 'active', coordinatorSession: 's', config: { driver: 'claude' },
 } as Run)
 
 it('launches headless Claude with user settings but without the advisor tool (#86)', () => {
@@ -138,11 +139,13 @@ describe('one agent session per stage (#91)', () => {
   const SESSION = '0b6c8f1e-1d1e-4f43-9d0a-3c7f1b2a9e10'
   const start = (level = 'standard'): Run => {
     const result = startRun(db, {
-      repo, pr: 42, root: dir, base: 'b', mergeBase: 'b', head: 'h', level, incremental: false, previous: null, mode: 'headless',
-      coordinatorSession: SESSION, skip: { nearby: 'off in settings', handoff: 'headless' },
+      repo, pr: 42, root: dir, base: 'b', mergeBase: 'b', head: 'h', level, incremental: false, previous: null,
+      skip: { nearby: 'off in settings', handoff: 'headless' },
     })
     if (!('started' in result)) throw new Error('expected a new run')
-    const run = result.started
+    holdRun(db, result.started.key, SESSION)
+    db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() + 3_600_000, result.started.key)
+    const run = getRun(db, repo, result.started.id)!
     const ws = join(run.root, run.workspace)
     mkdirSync(ws, { recursive: true })
     writeFileSync(join(ws, 'meta.json'), JSON.stringify({ run: run.id, head: 'h', base: 'b', diffBytes: 10 }))
@@ -232,31 +235,6 @@ describe('one agent session per stage (#91)', () => {
     const { launched, launch } = agent(run)
     expect(await runStages(db, repo, run, 'claude', launch)).toBeUndefined()
     expect(launched).toEqual([['audit'], ['report']])
-  })
-
-  it('applies the headless budget policy before naming a stage, so a stage it skips gets no session', async () => {
-    const result = startRun(db, {
-      repo, pr: 42, root: dir, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, mode: 'headless',
-      coordinatorSession: SESSION, skip: { nearby: 'off in settings', handoff: 'headless' },
-      config: { schema: 1, version: '0', host: 'claude', diffBytes: 1, subagents: true, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
-        budget: { tokens: 1000, limits: DEFAULT_SETTINGS.budget.limits, headless: 'skip-optional' } },
-    })
-    if (!('started' in result)) throw new Error('expected a new run')
-    const run = result.started
-    mkdirSync(join(run.root, run.workspace), { recursive: true })
-    writeFileSync(join(run.root, run.workspace, 'meta.json'), JSON.stringify({ run: run.id, head: 'h', base: 'b', diffBytes: 10 }))
-    // The audit leaves an untested case, so execute would run; the budget is spent by then.
-    let used = 0
-    const { launched, launch } = agent(run)
-    const counted = async (stages?: Stage[]) => {
-      const error = await launch(stages)
-      if (stages?.includes('audit')) writeFileSync(join(run.root, run.workspace, 'audit.md'), '## Untested high-risk cases\n\n- a retry\n')
-      used += 600
-      return error
-    }
-    expect(await runStages(db, repo, run, 'claude', counted, undefined, () => ({ used, gaps: [] }))).toBeUndefined()
-    expect(launched).toEqual([['explain', 'plan'], ['audit'], ['report']])
-    expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: expect.stringContaining('review budget spent') })
   })
 
   it('runs Lite as one stage session and keeps Deep in one session for the whole review', async () => {
@@ -367,7 +345,7 @@ describe('one agent session per stage (#91)', () => {
   })
 
   it('refuses another stage in a pinned session, but lets a trivial plan skip stages', () => {
-    const r = { id: '42-1', mode: 'headless' as const }
+    const r = { id: '42-1', config: { driver: 'claude' } as never }
     vi.stubEnv('REVIEWKIT_HEADLESS_RUN', '42-1')
     vi.stubEnv('REVIEWKIT_HEADLESS_STAGE', 'plan')
     expect(() => guardPinned(r, 'plan', 'begin')).not.toThrow()
@@ -375,8 +353,8 @@ describe('one agent session per stage (#91)', () => {
     expect(() => guardPinned(r, 'audit', 'done')).toThrow(/runs only plan/)
     expect(() => guardPinned(r, 'audit', 'skip')).not.toThrow()
     // Another run, or an interactive one, isn't pinned.
-    expect(() => guardPinned({ id: '42-2', mode: 'headless' }, 'audit', 'begin')).not.toThrow()
-    expect(() => guardPinned({ id: '42-1', mode: 'interactive' }, 'audit', 'begin')).not.toThrow()
+    expect(() => guardPinned({ id: '42-2', config: { driver: 'claude' } as never }, 'audit', 'begin')).not.toThrow()
+    expect(() => guardPinned({ id: '42-1' }, 'audit', 'begin')).not.toThrow()
     // Standard's shared session runs both of its stages, and still no other.
     vi.stubEnv('REVIEWKIT_HEADLESS_STAGE', 'explain,plan')
     expect(() => guardPinned(r, 'explain', 'done')).not.toThrow()
@@ -425,8 +403,8 @@ describe('run drive (#161)', () => {
   const setUp = (extra: { waitingFor?: 'confirmation'; level?: string; head?: string; tokens?: number; skip?: Partial<Record<Stage, string>> } = {}): Run => {
     const result = startRun(db, {
       repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: extra.head ?? 'h', level: extra.level ?? 'standard',
-      incremental: false, previous: null, mode: 'interactive',
-      config: extra.tokens === undefined ? config : { ...config, budget: { tokens: extra.tokens, limits: DEFAULT_SETTINGS.budget.limits, headless: 'skip-optional' } },
+      incremental: false, previous: null,
+      config: extra.tokens === undefined ? config : { ...config, budget: { tokens: extra.tokens, limits: DEFAULT_SETTINGS.budget.limits } },
       skip: extra.skip ?? { nearby: 'off in settings' }, ...(extra.waitingFor ? { waitingFor: extra.waitingFor } : {}),
     })
     if (!('started' in result)) throw new Error('expected a new run')
@@ -442,7 +420,7 @@ describe('run drive (#161)', () => {
     const run = setUp()
     expect(launched(run)).toBe(false)
     const claimed = claimDrive(db, repo, run.id, 'codex', 'drive-1')
-    expect(claimed).toMatchObject({ mode: 'interactive', state: 'active', coordinatorSession: 'drive-1' })
+    expect(claimed).toMatchObject({ state: 'active', coordinatorSession: 'drive-1' })
     expect(claimed.headlessLeaseUntil).toBeGreaterThan(Date.now())
     expect(claimed.config).toMatchObject({ driver: 'codex', host: 'codex' })
     // A run set up for one host and driven with another follows the driver (the verifier and explainers read config.host).
@@ -474,7 +452,7 @@ describe('run drive (#161)', () => {
     expect(where.claimable).toEqual([])
     expect(where.held).toEqual(expect.arrayContaining([{ stage: 'handoff', reason: HANDOFF_HELD }]))
     // A run nobody drives still hands its hand-off out.
-    expect(standing({ state: 'active', mode: 'interactive' }, stagesOf(db, run.key)).claimable).toEqual(['handoff'])
+    expect(standing({ state: 'active' }, stagesOf(db, run.key)).claimable).toEqual(['handoff'])
     // The same rule for `stage`, in a session or not: after the report not even a skip.
     for (const action of ['begin', 'done', 'fail', 'skip'] as const) {
       expect(() => guardHandoff(db, getRun(db, repo, run.id)!, action)).toThrow(/its launcher records the hand-off once the report is done/)
@@ -552,17 +530,14 @@ describe('run drive (#161)', () => {
     expect(state(run, 'handoff')).toMatchObject({ state: 'skipped', reason: 'turned off in your reviewkit settings' })
   })
 
-  it('refuses a headless draft, a run with its report, an unconfirmed estimate without --confirm, and a run nobody can drive', () => {
-    const headless = startRun(db, { repo, pr: 9, root: dir, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, mode: 'headless', coordinatorSession: 's', config, skip: {} })
-    if (!('started' in headless)) throw new Error('expected a new run')
-    expect(() => claimDrive(db, repo, headless.started.id, 'claude', 'd')).toThrow(/headless draft from an older ReviewKit: cancel it with `reviewkit run cancel 9-1`/)
+  it('refuses a run with its report, an unconfirmed estimate without --confirm, and a run nobody can drive', () => {
     expect(() => claimDrive(db, repo, 'commit-0123456789ab-9', 'claude', 'd')).toThrow(/no run/)
 
     // QA needs execute, which runs at Standard in v1 (#185): refused at Deep, driven at Standard.
-    const qa = startRun(db, { repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h2', level: 'deep', incremental: false, previous: null, mode: 'interactive', config: { ...config, purpose: 'testing' }, skip: {} })
+    const qa = startRun(db, { repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h2', level: 'deep', incremental: false, previous: null, config: { ...config, purpose: 'testing' }, skip: {} })
     if (!('started' in qa)) throw new Error('expected a new run')
     expect(() => claimDrive(db, repo, qa.started.id, 'claude', 'd')).toThrow(/QA run at Deep: it needs execute, which runs at Standard in v1/)
-    const qaStandard = startRun(db, { repo, pr: -1, target: 'commit-0123456789ac', root: dir, base: 'b', mergeBase: 'b', head: 'h3', level: 'standard', incremental: false, previous: null, mode: 'interactive', config: { ...config, purpose: 'testing' }, skip: {} })
+    const qaStandard = startRun(db, { repo, pr: -1, target: 'commit-0123456789ac', root: dir, base: 'b', mergeBase: 'b', head: 'h3', level: 'standard', incremental: false, previous: null, config: { ...config, purpose: 'testing' }, skip: {} })
     if (!('started' in qaStandard)) throw new Error('expected a new run')
     expect(claimDrive(db, repo, qaStandard.started.id, 'claude', 'd2')).toMatchObject({ state: 'active' })
     expect(state(qaStandard.started, 'execute').state).toBe('pending')
@@ -592,7 +567,7 @@ describe('run drive (#161)', () => {
     const released = releaseDrive(db, run.key, 'd')
     expect(released.headlessLeaseUntil).toBeUndefined()
     expect(released.coordinatorSession).toBeUndefined()
-    expect(released).toMatchObject({ state: 'active', mode: 'interactive' })
+    expect(released).toMatchObject({ state: 'active' })
   })
 
   it('runs every session under its own claim and interrupts a run that never reaches its report, with what the agent said last', async () => {
@@ -641,7 +616,6 @@ describe('run drive (#161)', () => {
     expect(result).toMatchObject({ run: run.id, report: join(run.root, run.workspace, 'report.md') })
     const after = getRun(db, repo, run.id)!
     expect(after.headlessLeaseUntil).toBeUndefined()
-    expect(after.mode).toBe('interactive')
     expect(state(run, 'report').state).toBe('done')
     // Finish is never a launched session's: settling does it. This fixture's report can't render
     // a final review, so the delivered run waits for the person, saying why.
@@ -696,7 +670,7 @@ describe('run drive (#161)', () => {
     db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?').run(Date.now() - 1, expired.key)
     expect(state(expired, 'handoff').state).toBe('pending')
     expect(await drive(expired)).toMatchObject({ run: expired.id, status: 'waiting' })
-    expect(getRun(db, repo, expired.id)).toMatchObject({ state: 'active', mode: 'interactive' })
+    expect(getRun(db, repo, expired.id)).toMatchObject({ state: 'active' })
     expect(getRun(db, repo, expired.id)!.headlessLeaseUntil).toBeUndefined()
     // It skipped runStages, and still recorded the hand-off (#185).
     expect(state(expired, 'handoff').state).toBe('done')
@@ -755,7 +729,7 @@ describe('run drive (#161)', () => {
     expect(agent.sessions).toEqual([['explain', 'plan']])
     expect(state(run, 'nearby').state).toBe('pending')
     const parked = getRun(db, repo, run.id)!
-    expect(parked).toMatchObject({ state: 'active', mode: 'interactive', waitingFor: 'budget', waitingReason: BUDGET_WAIT })
+    expect(parked).toMatchObject({ state: 'active', waitingFor: 'budget', waitingReason: BUDGET_WAIT })
     expect(parked.headlessLeaseUntil).toBeUndefined()
     expect(parked.coordinatorSession).toBeUndefined()
 
@@ -853,7 +827,7 @@ describe("the launcher's revert check (#185)", () => {
   const setUp = (level = 'standard'): Run => {
     const result = startRun(db, {
       repo, pr: -1, target: 'commit-0123456789ab', root: dir, base: 'b', mergeBase: 'b', head: 'h', level,
-      incremental: false, previous: null, mode: 'interactive', config, skip: { nearby: 'off in settings' },
+      incremental: false, previous: null, config, skip: { nearby: 'off in settings' },
     })
     if (!('started' in result)) throw new Error('expected a new run')
     const run = result.started
@@ -1176,7 +1150,7 @@ describe('execute in a driven run (#185, step 4)', () => {
   const setUp = (level = 'standard', head = 'h', runConfig: RunConfig = config): Run => {
     const result = startRun(db, {
       repo, pr: -1, target: `commit-${head.padEnd(12, '0')}`, root: dir, base: 'b', mergeBase: 'b', head, level,
-      incremental: false, previous: null, mode: 'interactive', config: runConfig, skip: { nearby: 'off in settings' },
+      incremental: false, previous: null, config: runConfig, skip: { nearby: 'off in settings' },
     })
     if (!('started' in result)) throw new Error('expected a new run')
     const started = result.started
@@ -1290,7 +1264,7 @@ describe('execute in a driven run (#185, step 4)', () => {
 })
 
 describe("an execute session's launch (#185, step 4)", () => {
-  const driven = (): Run => ({ ...run(), mode: 'interactive', config: { driver: 'claude', host: 'claude' } } as unknown as Run)
+  const driven = (): Run => ({ ...run(), config: { driver: 'claude', host: 'claude' } } as unknown as Run)
 
   it("runs Claude with any command allowed, no Bash guard and Claude's own sandbox off, only for execute", () => {
     const execute = agentLaunch(driven(), 'claude', join(dir, 'state.db'), ['execute'])

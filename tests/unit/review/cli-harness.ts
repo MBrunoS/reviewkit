@@ -7,6 +7,7 @@ import { findingsOf } from '../../../scripts/review/findings'
 import { repoKey } from '../../../scripts/review/repo'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun } from '../../../scripts/review/run-records'
+import { holdRun } from './record'
 import { startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 
 // Runs the committed bundle, not the sources: in one bundle every module shares
@@ -65,13 +66,14 @@ export const findingsFor = (db: Db, repoId: number, id: string) => {
   return run ? findingsOf(db, run.key) : []
 }
 
-export const seed = (over: Partial<StartRun> = {}) => {
+export const seed = ({ coordinatorSession, ...over }: Partial<StartRun> & { coordinatorSession?: string } = {}) => {
   const { db, repoId } = openState()
   try {
     const result = startRun(db, { repo: repoId, pr: 7, root: repo, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {}, ...over })
     if (!('started' in result)) throw new Error('expected a new run')
     mkdirSync(join(repo, result.started.workspace), { recursive: true })
-    return result.started
+    if (coordinatorSession) holdRun(db, result.started.key, coordinatorSession)
+    return coordinatorSession ? getRun(db, repoId, result.started.id)! : result.started
   } finally {
     db.close()
   }

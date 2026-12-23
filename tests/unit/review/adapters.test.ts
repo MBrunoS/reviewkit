@@ -2,7 +2,7 @@ import { sarifOf, checkOf, inlineReviewOf, inlineProblems } from '../../../scrip
 import { closeoutLines, verdictLine } from '../../../scripts/review/delivery'
 import { verdictOf } from '../../../scripts/tui/model'
 import { renderReview } from '../../../scripts/review/report'
-import fixture from '../../fixtures/reviews-v0.7/pr.json'
+import fixture from '../../fixtures/reviews/pr.json'
 import type { CodeFinding, Review } from '../../../scripts/review/check-review'
 
 const review = (): Review => structuredClone(fixture) as Review

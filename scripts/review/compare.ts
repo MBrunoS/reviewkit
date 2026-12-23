@@ -119,7 +119,7 @@ function describeRun({ run, review, stages, spans, usage: stored, estimate }: Ru
     : stored ?? null
   return {
     id: run.id, pr: run.pr > 0 ? run.pr : null, target: run.target, base: run.base, mergeBase: run.mergeBase, head: run.head, level: run.level,
-    scope: run.scope ?? null, incremental: run.incremental, previous: run.previous, mode: run.mode,
+    scope: run.scope ?? null, incremental: run.incremental, previous: run.previous,
     phase: review?.phase ?? (run.state === 'finished' ? 'final' : 'draft'),
     version: run.config?.version ?? review?.verdict.producedBy.version ?? null, config: run.config ?? null,
     stages: stages.map(({ stage, state, reason, model }) => ({ stage, state, reason, model })),
@@ -131,7 +131,7 @@ function describeRun({ run, review, stages, spans, usage: stored, estimate }: Ru
 
 type RunDetails = ReturnType<typeof describeRun>
 function differences(before: RunDetails, after: RunDetails): string[] {
-  const fields = ['pr', 'base', 'mergeBase', 'head', 'scope', 'incremental', 'previous', 'level', 'mode', 'phase', 'version'] as const
+  const fields = ['pr', 'base', 'mergeBase', 'head', 'scope', 'incremental', 'previous', 'level', 'phase', 'version'] as const
   const warnings = fields.filter((key) => !isDeepStrictEqual(before[key], after[key])).map((key) => `Different ${key}.`)
   if (!before.config || !after.config) warnings.push('Run settings or version may be unavailable.')
   else {
@@ -233,7 +233,7 @@ export function main({ positionals, values }: Args): void {
       lines.push(`Rates per million tokens: ${JSON.stringify(rates.models)}`)
     }
     for (const run of [before, after]) {
-      lines.push('', `${run.id} · ${run.pr === null ? describeTarget(run.target) : `PR #${run.pr}`} · ${run.level} ${run.incremental ? `incremental from ${run.previous ?? 'unknown'}` : 'full'} · ${run.mode} ${run.phase} · ReviewKit ${run.version ?? 'unknown'}`)
+      lines.push('', `${run.id} · ${run.pr === null ? describeTarget(run.target) : `PR #${run.pr}`} · ${run.level} ${run.incremental ? `incremental from ${run.previous ?? 'unknown'}` : 'full'} · ${run.phase} · ReviewKit ${run.version ?? 'unknown'}`)
       lines.push(`  base ${run.base} · merge base ${run.mergeBase} · head ${run.head}`)
       lines.push(`  Run settings: ${run.config ? JSON.stringify(run.config) : 'unavailable'}`)
       lines.push(`  Expected scope: ${run.scope ? JSON.stringify(run.scope.expectedPaths) : 'unavailable'}`)

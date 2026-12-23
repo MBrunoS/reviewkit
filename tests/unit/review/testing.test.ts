@@ -24,8 +24,8 @@ import {
   NEEDS_RUNNING_THE_APP, NOT_A_CODE_REVIEW, TESTING_FLAG, TESTING_NAME, TESTING_SKIP_REASON, testingOptionProblem,
 } from '../../../scripts/review/testing'
 import { renderTestingReview, testingReportProblems } from '../../../scripts/review/testing-report'
-import draftFixture from '../../fixtures/reviews-v0.8/testing.json'
-import finalFixture from '../../fixtures/reviews-v0.8/testing-final.json'
+import draftFixture from '../../fixtures/reviews/testing.json'
+import finalFixture from '../../fixtures/reviews/testing-final.json'
 
 const root = resolve(__dirname, '../../..')
 const fixtures = join(root, 'tests', 'fixtures')
@@ -100,7 +100,7 @@ describe('sequencing', () => {
 })
 
 describe('stage specs', () => {
-  const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null }
+  const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, state: 'active', createdAt: '', finishedAt: null }
   const testing: Run = { ...run, config: testingConfig as Run['config'] }
   const names = (spec: { inputs: string[] }) => spec.inputs.map((path) => path.split('/').pop())
 
@@ -265,19 +265,18 @@ describe('history stays code-review only', () => {
   })
 })
 
-describe('the testing review contract (v0.8)', () => {
+describe('the testing review contract', () => {
   it('validates the fixtures and renders them byte-for-byte', () => {
-    // v0.8 keeps the layout it was saved with; v0.9 puts what the person must do first.
-    for (const folder of ['reviews-v0.8', 'reviews-v0.9']) for (const name of ['testing', 'testing-final']) {
-      const review = JSON.parse(readFileSync(join(fixtures, folder, `${name}.json`), 'utf8'))
+    for (const name of ['testing', 'testing-final']) {
+      const review = JSON.parse(readFileSync(join(fixtures, 'reviews', `${name}.json`), 'utf8'))
       expect(reviewProblems(review)).toEqual([])
-      expect(renderReview(review)).toBe(readFileSync(join(fixtures, folder, `${name}.md`), 'utf8'))
+      expect(renderReview(review)).toBe(readFileSync(join(fixtures, 'reviews', `${name}.md`), 'utf8'))
       expect(testingReportProblems(renderReview(review), review)).toEqual([])
     }
   })
 
-  it('lays a v0.9 report out as what to do, what was tried and what was not tested, with every case named', () => {
-    const review = JSON.parse(readFileSync(join(fixtures, 'reviews-v0.9', 'testing.json'), 'utf8'))
+  it('lays the report out as what to do, what was tried and what was not tested, with every case named', () => {
+    const review = JSON.parse(readFileSync(join(fixtures, 'reviews', 'testing.json'), 'utf8'))
     const report = renderReview(review)
     for (const item of review.testing.cases) expect(report, item.title).toContain(item.title)
     const order = ['## Failed', '## Needs you', '## What was tried', '## Not tested', '## What it should do']
@@ -288,22 +287,21 @@ describe('the testing review contract (v0.8)', () => {
     expect(report).toContain('Not tested\n- **[M] Retry is logged**: no reason was recorded')
   })
 
-  it('still reads every older record', () => {
-    for (const file of ['review.json', 'review-v0.2-disputed.json']) {
-      expect(reviewProblems(JSON.parse(readFileSync(join(fixtures, file), 'utf8')))).toEqual([])
-    }
-    for (const file of readdirSync(join(fixtures, 'reviews-v0.7')).filter((name) => name.endsWith('.json'))) {
-      const review = JSON.parse(readFileSync(join(fixtures, 'reviews-v0.7', file), 'utf8'))
+  it('validates and renders every saved code review', () => {
+    for (const file of readdirSync(join(fixtures, 'reviews')).filter((name) => name.endsWith('.json') && !name.startsWith('testing'))) {
+      const review = JSON.parse(readFileSync(join(fixtures, 'reviews', file), 'utf8'))
       expect(reviewProblems(review)).toEqual([])
-      expect(renderReview(review)).toBe(readFileSync(join(fixtures, 'reviews-v0.7', file.replace('.json', '.md')), 'utf8'))
+      if (existsSync(join(fixtures, 'reviews', file.replace('.json', '.md')))) {
+        expect(renderReview(review)).toBe(readFileSync(join(fixtures, 'reviews', file.replace('.json', '.md')), 'utf8'))
+      }
     }
   })
 
-  it('refuses findings, a purpose before v0.8, and probed cases without evidence', () => {
+  it('refuses findings, a missing purpose, and probed cases without evidence', () => {
     const withFinding = draft()
-    withFinding.findings = (JSON.parse(readFileSync(join(fixtures, 'reviews-v0.7', 'pr.json'), 'utf8')) as Review).findings
+    withFinding.findings = (JSON.parse(readFileSync(join(fixtures, 'reviews', 'pr.json'), 'utf8')) as Review).findings
     expect(reviewProblems(withFinding).join('\n')).toMatch(/findings/)
-    expect(reviewProblems({ ...draft(), specVersion: '0.7' }).length).toBeGreaterThan(0)
+    expect(reviewProblems({ ...draft(), specVersion: '0.9' } as never).length).toBeGreaterThan(0)
     expect(reviewProblems({ ...draft(), purpose: undefined }).join('\n')).toMatch(/purpose/)
     const noEvidence = draft()
     delete noEvidence.testing!.cases[0].evidence
@@ -348,7 +346,7 @@ describe('the testing review contract (v0.8)', () => {
     const { testingCheckOf } = await import('../../../scripts/review/testing-report')
     const check = testingCheckOf(draft())
     expect(check).toMatchObject({ name: `ReviewKit ${TESTING_NAME}`, conclusion: 'neutral', head_sha: 'a'.repeat(40) })
-    expect(check.name).not.toBe(checkOf(JSON.parse(readFileSync(join(fixtures, 'reviews-v0.7', 'pr.json'), 'utf8'))).name)
+    expect(check.name).not.toBe(checkOf(JSON.parse(readFileSync(join(fixtures, 'reviews', 'pr.json'), 'utf8'))).name)
     expect(check.output.title).toBe("6 cases · 1 failed · 1 worked · 1 couldn't tell · 2 left for a person · 1 not tested")
     expect(check.output.summary).toContain(NOT_A_CODE_REVIEW)
     expect(check.output.summary).toContain('M1: Offline retry')
@@ -516,7 +514,7 @@ describe('the CLI', () => {
     const rendered = invoke(['report', run.id])
     expect(rendered.status, rendered.stderr).toBe(0)
     const review = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
-    expect(review).toMatchObject({ specVersion: '0.9', purpose: 'testing', findings: [], level: 'standard' })
+    expect(review).toMatchObject({ specVersion: '1.0', purpose: 'testing', findings: [], level: 'standard' })
     expect(review.coverage.skipped.map((row: { stage: string }) => row.stage)).toEqual(['explain', 'audit', 'nearby'])
     expect(readFileSync(join(ws, 'report.md'), 'utf8')).toBe(renderReview(review))
     expect(existsSync(join(ws, 'checklist.md'))).toBe(true)

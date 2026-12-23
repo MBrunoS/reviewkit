@@ -25,7 +25,7 @@ import { parseRunId } from './runs'
 import { openRepoDb, targetNumber, transaction, type Db } from './db'
 import { getRun, runsOf, stagesOf, type Run } from './run-records'
 import { recordUsage, runEstimateOf, saveUsageCollection, usageCollectionOf, usageHistory, usageOf } from './history'
-import { isStoredLevel, type InputEstimate, type StoredLevel } from './depth'
+import { isReviewLevel, type InputEstimate, type ReviewLevel } from './depth'
 import { knownModel } from './verification'
 import { addTokens, inputOf, noTokens, readLogs, type Tokens } from './logs'
 import { attribute, stemOf, type Stem, type UsageRow, type UsageSummary } from './attribution'
@@ -74,9 +74,7 @@ export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): 
     if (summary.sessions.codex && !summary.sessions.guardian) {
       gaps.push('No Codex guardian auto-review log was matched; if commands were approved through it, that usage is absent.')
     }
-    if (run.mode === 'interactive' || finish?.startedAt) {
-      gaps.push('Collection may omit calls after the closeout snapshot.')
-    }
+    gaps.push('Collection may omit calls after the closeout snapshot.')
   }
   // A host that changed its log format shows here, not as silent zeros (logs.ts):
   // counted in the review's own logs, or in all of them when none held it.
@@ -99,7 +97,7 @@ export function recordCollection(
     saveUsageCollection(db, run.key, candidate)
     const next = candidate.summary
     const bytes = run.config?.diffBytes ?? diffBytes
-    if (trainEstimate && next && !run.incremental && bytes !== undefined && isStoredLevel(run.level)) {
+    if (trainEstimate && next && !run.incremental && bytes !== undefined && isReviewLevel(run.level)) {
       recordUsage(db, run.key, { level: run.level, diffBytes: bytes, inputTokens: inputOf(next.total.tokens) })
     }
     return candidate
@@ -163,7 +161,7 @@ export function main({ positionals, values }: Args): void {
   }
   // meta.json is gone after the trim; the recorded sample still has the run's level and size.
   const workspace = run
-    ? readJson<{ depth?: { level: StoredLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(join(run.root, run.workspace, 'meta.json'))
+    ? readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(join(run.root, run.workspace, 'meta.json'))
     : undefined
   const live = run ? collectUsage(db, run) : undefined
   const stored = run ? usageCollectionOf(db, run.key) : undefined

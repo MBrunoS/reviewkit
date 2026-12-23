@@ -254,7 +254,7 @@ describe('a Lite review, through the bundle', () => {
     step('report', '7-1')
     step('check', 'review', '7-1')
     const review = JSON.parse(artifact('7-1', 'review.json'))
-    expect(review).toMatchObject({ specVersion: '0.7', level: 'lite', verification: { notRun: 'Lite' } })
+    expect(review).toMatchObject({ specVersion: '1.0', level: 'lite', verification: { notRun: 'Lite' } })
     expect(review.coverage.skipped).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'].map((stage) => ({ stage, reason: 'Lite' })))
     const report = artifact('7-1', 'report.md')
     expect(report).toContain('Lite review: one pass, with no revert check, verification, nearby, execute or hand-off.')
@@ -423,15 +423,15 @@ describe('a Lite review, through the bundle', () => {
     expect(json(run('finding', 'status', '7-2', '--json'))).toMatchObject({ findings: [{ findingId: earlier.findingId, status: 'still there' }], resolved: [] })
   })
 
-  it('takes --quick as Lite with a note, and picks Deep for a risk path', () => {
+  it('takes a level flag, refuses --quick, and picks Deep for a risk path', () => {
     taskCommit(10)
     const setPr = mockPr()
     const head = taskCommit(12)
     setPr(head, 'Save the task.')
-    const quick = run('run', 'start', '7', '--quick')
-    expect(quick.status, quick.stderr).toBe(0)
-    expect(quick.stderr).toContain('--quick is deprecated and now runs a Lite review; use --lite.')
-    expect(quick.stdout).toContain('Review level: lite (--lite override')
+    const lite = run('run', 'start', '7', '--lite')
+    expect(lite.status, lite.stderr).toBe(0)
+    expect(lite.stdout).toContain('Review level: lite (--lite override')
+    expect(run('run', 'start', '7', '--quick', '--replace').stderr).toContain("Unknown option '--quick'")
     expect(run('run', 'start', '7', '--lite', '--deep', '--replace').stderr).toContain('choose one of --lite, --standard, --deep')
 
     mkdirSync(join(repo, 'src', 'auth'), { recursive: true })

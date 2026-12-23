@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assess, budgetNote, checkpoint, continueBudget, finishBudget, type Measure } from '../../../scripts/review/budget'
+import { assess, budgetNote, checkpoint, continueBudget, finishBudget, type Decision, type Measure } from '../../../scripts/review/budget'
 import { uncheckedOf } from '../../../scripts/review/evidence'
 import { claim } from '../../../scripts/review/work'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
@@ -11,31 +11,24 @@ import { Refused, stageStep, startRun, type StartRun } from '../../../scripts/re
 
 const pending = (...stages: string[]) => (['plan', 'explain', 'audit', 'execute', 'nearby', 'report', 'handoff', 'finish'] as const)
   .map((stage) => ({ stage, state: stages.includes(stage) ? 'pending' : 'done' }))
-const base = { decision: null, mode: 'interactive' as const, policy: 'skip-optional' as const, stages: pending('execute', 'nearby', 'report') }
+const base = { decision: null as Decision | null, stages: pending('execute', 'nearby', 'report') }
 
 describe('assess', () => {
   it('has nothing to check without a token budget, and never blocks on missing measurements', () => {
-    expect(assess({ ...base, tokens: null, used: 5 }).status).toMatchObject({ state: 'none', decisionRequired: false })
-    expect(assess({ ...base, tokens: 100, used: null }).status).toMatchObject({ state: 'unmeasured', decisionRequired: false })
-    expect(assess({ ...base, tokens: 100, used: 99 }).status).toMatchObject({ state: 'within', decisionRequired: false })
+    expect(assess({ ...base, tokens: null, used: 5 })).toMatchObject({ state: 'none', decisionRequired: false })
+    expect(assess({ ...base, tokens: 100, used: null })).toMatchObject({ state: 'unmeasured', decisionRequired: false })
+    expect(assess({ ...base, tokens: 100, used: 99 })).toMatchObject({ state: 'within', decisionRequired: false })
   })
 
-  it('asks an interactive reviewer once, only while optional work remains', () => {
+  it('asks the reviewer once, only while optional work remains', () => {
     const spent = assess({ ...base, tokens: 100, used: 100 })
-    expect(spent).toMatchObject({ action: null, status: { state: 'spent', decisionRequired: true, optionalPending: ['execute', 'nearby'] } })
-    expect(assess({ ...base, tokens: 100, used: 150, decision: 'finish' }).status.decisionRequired).toBe(false)
-    expect(assess({ ...base, tokens: 100, used: 150, stages: pending('report') }).status).toMatchObject({ state: 'spent', decisionRequired: false })
-  })
-
-  it('applies the headless policy without asking', () => {
-    const headless = { ...base, mode: 'headless' as const, tokens: 100, used: 120 }
-    expect(assess(headless)).toMatchObject({ action: 'skip-optional', status: { decisionRequired: false } })
-    expect(assess({ ...headless, policy: 'continue' }).action).toBe('continue')
-    expect(assess({ ...headless, decision: 'finish' }).action).toBeNull()
+    expect(spent).toMatchObject({ state: 'spent', decisionRequired: true, optionalPending: ['execute', 'nearby'] })
+    expect(assess({ ...base, tokens: 100, used: 150, decision: 'finish' }).decisionRequired).toBe(false)
+    expect(assess({ ...base, tokens: 100, used: 150, stages: pending('report') })).toMatchObject({ state: 'spent', decisionRequired: false })
   })
 
   it('says which limits are enforceable', () => {
-    expect(assess({ ...base, tokens: 1, used: 0 }).status.enforcement).toMatch(/soft.*can overshoot.*no hard token or money cap/)
+    expect(assess({ ...base, tokens: 1, used: 0 }).enforcement).toMatch(/soft.*can overshoot.*no hard token or money cap/)
   })
 })
 
@@ -53,9 +46,9 @@ describe('budget checkpoints', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  const config = (tokens: number | null, headless: 'skip-optional' | 'continue' = 'skip-optional'): RunConfig => ({
+  const config = (tokens: number | null): RunConfig => ({
     schema: 1, version: '0', host: 'claude', diffBytes: 1, subagents: true, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models,
-    budget: { tokens, limits: DEFAULT_SETTINGS.budget.limits, headless },
+    budget: { tokens, limits: DEFAULT_SETTINGS.budget.limits },
   })
   const start = (over: Partial<StartRun> = {}): Run => {
     const result = startRun(db, { repo, pr: 42, root: dir, base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, skip: {}, config: config(1000), ...over })
@@ -77,33 +70,7 @@ describe('budget checkpoints', () => {
     expect(budgetNote(db, run)).toBe('')
   })
 
-  it('skips optional work in a headless run whose budget is spent, and says so in the report', () => {
-    const run = start({ mode: 'headless' })
-    throughAudit(run)
-    const status = checkpoint(db, run, used(1500))
-    expect(status).toMatchObject({ state: 'spent', decision: 'finish', decisionRequired: false, optionalPending: [] })
-    expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'review budget spent (~2k of 1k input tokens)' })
-    expect(state(run, 'nearby')?.state).toBe('skipped')
-    expect(state(run, 'report')?.state).toBe('pending')
-    // The structured export must say which investigation the budget curtailed, not only the Markdown.
-    expect(uncheckedOf(db, run.key)).toEqual([
-      { stage: 'execute', what: 'no high-risk case was probed on the running app: review budget spent (~2k of 1k input tokens)', reason: 'budget', required: false },
-      { stage: 'nearby', what: 'nearby leads were not investigated: review budget spent (~2k of 1k input tokens)', reason: 'budget', required: false },
-    ])
-    checkpoint(db, run, used(1600))
-    expect(uncheckedOf(db, run.key)).toHaveLength(2)
-    expect(budgetNote(db, run)).toMatch(/^Review budget: ~2k of 1k input tokens \(soft limit, checked between stages\); optional work stopped$/)
-  })
-
-  it('lets a headless policy continue past the budget, recording the overrun', () => {
-    const run = start({ mode: 'headless', config: config(1000, 'continue') })
-    throughAudit(run)
-    expect(checkpoint(db, run, used(1500)).decision).toBe('continue')
-    expect(state(run, 'execute')?.state).toBe('pending')
-    expect(budgetNote(db, run)).toMatch(/continued past it$/)
-  })
-
-  it('waits for an interactive decision, then follows it', () => {
+  it('waits for the reviewer\'s decision, then follows it', () => {
     const run = start()
     throughAudit(run)
     expect(checkpoint(db, run, used(400)).decisionRequired).toBe(false)
@@ -119,6 +86,15 @@ describe('budget checkpoints', () => {
     expect(finishBudget(db, run, 3100)).toMatchObject({ decision: 'finish', decisionRequired: false, optionalPending: [] })
     expect(state(run, 'nearby')).toMatchObject({ state: 'skipped', reason: 'reviewer finished at the review budget (~3k of 3k input tokens)' })
     expect(checkpoint(db, run, used(3200)).decisionRequired).toBe(false)
+  })
+
+  it('says in the report that the reviewer stopped optional work at the budget', () => {
+    const run = start()
+    throughAudit(run)
+    finishBudget(db, run, 1500)
+    expect(state(run, 'execute')).toMatchObject({ state: 'skipped', reason: 'reviewer finished at the review budget (~2k of 1k input tokens)' })
+    expect(state(run, 'report')?.state).toBe('pending')
+    expect(budgetNote(db, run)).toMatch(/^Review budget: ~2k of 1k input tokens \(soft limit, checked between stages\); optional work stopped$/)
   })
 
   it('records the stages a reviewer stops as unchecked work too', () => {
@@ -142,10 +118,10 @@ describe('budget checkpoints', () => {
   })
 
   it('never skips a stage that has already begun', () => {
-    const run = start({ mode: 'headless' })
+    const run = start()
     throughAudit(run)
     stageStep(db, run.key, 'begin', 'execute')
-    checkpoint(db, run, used(5000))
+    finishBudget(db, run, 5000)
     expect(state(run, 'execute')?.state).toBe('running')
     expect(state(run, 'nearby')?.state).toBe('skipped')
   })

@@ -26,7 +26,6 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
   "head": "f20aeb8b6d37355d69e6883eef559d8d65064cff",
   "level": "standard",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": {
     "expectedPaths": [
@@ -89,8 +88,7 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],
@@ -466,7 +464,6 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   "head": "f20aeb8b6d37355d69e6883eef559d8d65064cff",
   "level": "standard",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -524,8 +521,7 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],

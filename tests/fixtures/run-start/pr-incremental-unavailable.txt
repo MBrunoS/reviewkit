@@ -41,7 +41,6 @@ The last completed review (run 7-1) has no saved report. Reviewing from the PR m
   "head": "e8ed4fd7285f6938462deaad9cc1772a5de1c7c0",
   "level": "lite",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -99,8 +98,7 @@ The last completed review (run 7-1) has no saved report. Reviewing from the PR m
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],

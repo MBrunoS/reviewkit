@@ -26,7 +26,6 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-1, 
   "head": "31eedb85d8401c487ab24c69b125a85632b83221",
   "level": "lite",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -84,8 +83,7 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-1, 
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],
@@ -423,7 +421,6 @@ uncommitted changes (snapshot 9eb47ec941c9) → run uncommitted-9eb47ec941c9-1, 
   "head": "9eb47ec941c9c24b34b47760437433d1b76a84eb",
   "level": "standard",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -481,8 +478,7 @@ uncommitted changes (snapshot 9eb47ec941c9) → run uncommitted-9eb47ec941c9-1, 
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],
@@ -834,7 +830,6 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-2, 
   "head": "31eedb85d8401c487ab24c69b125a85632b83221",
   "level": "lite",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -892,8 +887,7 @@ uncommitted changes (snapshot 31eedb85d840) → run uncommitted-31eedb85d840-2, 
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],

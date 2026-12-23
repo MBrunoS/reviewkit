@@ -29,7 +29,7 @@ afterEach(() => {
 
 const config: RunConfig = {
   schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1200, subagents: true,
-  stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models, budget: { tokens: 500_000, limits: DEFAULT_SETTINGS.budget.limits, headless: DEFAULT_SETTINGS.budget.headless },
+  stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models, budget: { tokens: 500_000, limits: DEFAULT_SETTINGS.budget.limits },
 }
 
 const start = (over: Partial<StartRun> = {}): Run => {
@@ -112,7 +112,7 @@ describe('repoOverview', () => {
     const failed = start({ pr: 8 })
     db.prepare("UPDATE runs SET state = 'interrupted', disposition = 'failed' WHERE key = ?").run(failed.key)
     const lapsed = start({ pr: 9 })
-    db.prepare("UPDATE runs SET mode = 'headless', headless_lease_until = ? WHERE key = ?").run(Date.now() - 1000, lapsed.key)
+    db.prepare("UPDATE runs SET headless_lease_until = ? WHERE key = ?").run(Date.now() - 1000, lapsed.key)
     const preparing = start({ pr: 10 })
     db.prepare("UPDATE runs SET state = 'preparing' WHERE key = ?").run(preparing.key)
     finish(start({ pr: 11, config: { ...config, purpose: 'testing' } }))

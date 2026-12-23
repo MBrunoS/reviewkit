@@ -200,7 +200,7 @@ describe('the TUI data source', () => {
     const db = openDb(file)
     db.prepare("UPDATE runs SET pr = 8, state = 'abandoned', disposition = 'cancelled' WHERE key = ?").run(cancelled.key)
     db.close()
-    const interrupted = seedActive(file, root, { head: 'h9', mode: 'headless' })
+    const interrupted = seedActive(file, root, { head: 'h9' })
     const again = openDb(file)
     again.prepare("UPDATE runs SET pr = 9, state = 'interrupted', disposition = 'interrupted' WHERE key = ?").run(interrupted.key)
     again.close()
@@ -554,7 +554,7 @@ describe('a run nothing runs yet, as the source reads it (#161)', () => {
 })
 
 describe("a driven run's revert check, as the source reads it (#185)", () => {
-  /** A Standard run `run drive` took and ran to its report, then finished, as a driven run before #185 left it. */
+  /** A Standard run `run drive` took and ran to its report, then finished. */
   const driven = async () => {
     const { claimDrive, stageStep } = await import('../../../scripts/review/run-lifecycle')
     const run = seedActive(process.env.REVIEWKIT_STATE_DB!, root, { skip: { nearby: 'off' } })
@@ -565,39 +565,20 @@ describe("a driven run's revert check, as the source reads it (#185)", () => {
       stageStep(db, run.key, 'begin', stage, undefined, { session: 'drive-1' })
       stageStep(db, run.key, 'done', stage, undefined, { session: 'drive-1' })
     }
-    // Before #185 the claim skipped the hand-off too; now the launcher records it done.
-    stageStep(db, run.key, 'skip', 'handoff', 'a review ReviewKit runs does not run PR code yet', { session: 'drive-1' })
+    stageStep(db, run.key, 'skip', 'handoff', 'not under test', { session: 'drive-1' })
     db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, headless_lease_until = NULL, coordinator_session = NULL WHERE key = ?").run(new Date().toISOString(), run.key)
     mkdirSync(join(root, run.workspace), { recursive: true })
     return { db, run: claimed }
   }
 
-  it('still shows an old driven run\'s reason, from its execute and hand-off, when the launcher left no result', async () => {
+  it('shows the launcher\'s result, or its record of why it ran none', async () => {
     const { db, run } = await driven()
     try {
       const read = () => progressOf(db, getRun(db, run.repo, run.id)!, null, true).revert
-      expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code yet' })
-      // Either row says it: an old run whose execute was skipped for another reason still shows it from its hand-off.
-      db.prepare("UPDATE stages SET reason = 'no leads' WHERE run = ? AND stage = 'execute'").run(run.key)
-      expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code yet' })
-      // A result in the workspace wins: the launcher ran it.
       writeFileSync(join(root, run.workspace, 'revert-check.json'), JSON.stringify({ base: 'b', head: 'h9', applicable: true, summary: { 'detects-change': 2 } }))
       expect(read()).toEqual({ state: 'done', text: '2 detects-change' })
-      // Or the launcher's record of why it ran none.
       writeFileSync(join(root, run.workspace, 'revert-check.json'), JSON.stringify({ base: 'b', head: 'h9', applicable: false, skipped: true, reason: 'a review ReviewKit runs does not run PR code in CI' }))
       expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code in CI' })
-    } finally { db.close() }
-  })
-
-  it('shows it for an old driven run still active, delivered and waiting for the person, but not for a new one before its audit', async () => {
-    const { db, run } = await driven()
-    try {
-      db.prepare("UPDATE runs SET state = 'active', finished_at = NULL, waiting_for = 'finish' WHERE key = ?").run(run.key)
-      const read = () => progressOf(db, getRun(db, run.repo, run.id)!, null, true).revert
-      expect(read()).toEqual({ state: 'off', text: 'a review ReviewKit runs does not run PR code yet' })
-      // A run claimed after the change records the same reason on execute, but its audit waits for the check.
-      db.prepare("UPDATE stages SET state = 'pending', ended_at = NULL WHERE run = ? AND stage = 'audit'").run(run.key)
-      expect(read()).toEqual({ state: 'waiting', text: 'starts before the audit' })
     } finally { db.close() }
   })
 

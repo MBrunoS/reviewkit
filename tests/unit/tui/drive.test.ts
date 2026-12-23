@@ -68,10 +68,6 @@ describe('which runs R can run (#161)', () => {
     sql('UPDATE runs SET headless_lease_until = ? WHERE key = ?', Date.now() - 1, held.key)
     expect(listed(held.id)).toMatchObject({ state: 'interrupted', drive: 'resume' })
 
-    const headless = seedActive(dbFile, root, { head: 'h3', mode: 'headless' })
-    expect(listed(headless.id).drive).toBeUndefined()
-    expect(driveRefusal(listed(headless.id))).toMatch(/headless draft from an older ReviewKit: cancel it with `reviewkit run cancel /)
-
     // QA runs execute, which runs at Standard in v1 (#185): a Standard QA run is driven, a Deep one is not.
     const qa = seedActive(dbFile, root, { head: 'h4', testing: true })
     expect(listed(qa.id).drive).toBe('start')

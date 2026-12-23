@@ -81,11 +81,10 @@ export interface RunExclusions {
   files: string[]
 }
 
-/** A run's budget as settled at start: the token budget for its level, its investigation limits and headless policy. */
+/** A run's budget as settled at start: the token budget for its level, and its investigation limits. */
 export interface RunBudget {
   tokens: number | null
   limits: UserSettings['budget']['limits']
-  headless: UserSettings['budget']['headless']
 }
 
 /** The finished review and the inputs the current renderer uses to rebuild its Markdown. */
@@ -105,15 +104,13 @@ export interface RenderableReview {
   readingGuide?: import('./reading-guide').ReadingEntry[]
 }
 
-export type ReviewRecord = RenderableReview | {
-  // Older versions only kept the rendered Markdown and structured review on disk.
-  review?: Review
-  markdown?: string
-}
+export type ReviewRecord = RenderableReview
 
+/** A run's stored review. A record with no review in it (a Markdown-only one from before spec 1.0) reads as none: it can't be rendered. */
 export function reviewRecordOf(db: Db, key: number): ReviewRecord | undefined {
   const row = db.prepare('SELECT record FROM review_records WHERE run = ?').get(key) as { record: string } | undefined
-  return row && JSON.parse(row.record) as ReviewRecord
+  const record = row && JSON.parse(row.record) as Partial<ReviewRecord>
+  return record?.review ? record as ReviewRecord : undefined
 }
 
 export function saveReviewRecord(db: Db, key: number, record: ReviewRecord): void {
@@ -153,12 +150,11 @@ export interface Run {
   head: string
   level: string
   incremental: boolean
-  mode: 'interactive' | 'headless'
-  /** Present until the launcher validates and publishes Phase A. */
+  /** Present while a launcher drives the run, until it releases it. */
   headlessLeaseUntil?: number
   coordinatorSession?: string
   waitingFor?: WaitingFor
-  /** What the run waits for, in a few words ("the headless draft is ready to finish"). Absent for a wait recorded without one, or before #153. */
+  /** What the run waits for, in a few words ("the budget is spent: continue past it, or stop optional work"). Absent for a wait recorded without one, or before #153. */
   waitingReason?: string
   /** When the wait began. Absent for a wait recorded before #153. */
   waitingSince?: string
@@ -190,7 +186,6 @@ export interface RunRow {
   head: string
   level: string
   incremental: number
-  mode: Run['mode']
   headless_lease_until: number | null
   coordinator_session: string | null
   waiting_for: WaitingFor | null
@@ -223,7 +218,6 @@ export const toRun = (r: RunRow): Run => ({
   head: r.head,
   level: r.level,
   incremental: r.incremental === 1,
-  mode: r.mode,
   ...(r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until }),
   coordinatorSession: r.coordinator_session ?? undefined,
   waitingFor: r.waiting_for ?? undefined,
@@ -301,19 +295,18 @@ export function lastActivityAt(db: Db, key: number): string {
 }
 
 /**
- * Whether ReviewKit launches this run's agent sessions (#161): a headless
- * draft, or an interactive run `run drive` drives. Nobody is in those
- * sessions, so they run no PR code, ask nothing, stop at the report and never
- * finish. Whether the review is an advisory draft is `mode`'s, not this.
+ * Whether ReviewKit launches this run's agent sessions (#161): a run `run
+ * drive` drives. Nobody is in those sessions, so they ask nothing, stop at
+ * the report and never finish.
  */
-export const launched = (run: Pick<Run, 'mode' | 'config'>): boolean => run.mode === 'headless' || run.config?.driver !== undefined
+export const launched = (run: Pick<Run, 'config'>): boolean => run.config?.driver !== undefined
 
 /**
- * Whether the run's hand-off is its launcher's (#185): an interactive run `run drive` drives
+ * Whether the run's hand-off is its launcher's (#185): a run `run drive` drives
  * (it has a driver) gets no hand-off session; `handOffDrive` records it after the report.
  * The person's own review, never driven, is unaffected.
  */
-export const launcherHandoff = (run: Partial<Pick<Run, 'mode' | 'config'>>): boolean => run.mode === 'interactive' && run.config?.driver !== undefined
+export const launcherHandoff = (run: Partial<Pick<Run, 'config'>>): boolean => run.config?.driver !== undefined
 
 /** Why no session claims, begins, completes or fails a driven run's hand-off (#185). */
 export const HANDOFF_HELD = 'a review ReviewKit runs has no hand-off session: its launcher records the hand-off once the report is done'
@@ -344,7 +337,7 @@ export function artifactsOf(db: Db, run: number): { path: string; sha256: string
 }
 
 /**
- * How a run reads now: an active headless run whose lease ran out is
+ * How a run reads now: an active driven run whose lease ran out is
  * interrupted, and a stopped (abandoned or interrupted) run says how it
  * stopped. `disposition` is undefined for a run still going or finished, and
  * for a stopped run that predates dispositions.
@@ -356,13 +349,11 @@ export function runOutcome(run: Pick<Run, 'state' | 'headlessLeaseUntil' | 'disp
   return { state, expired, disposition: expired ? 'interrupted' : stopped ? run.disposition : undefined }
 }
 
-/** A run as `status` and `next` report it: interrupted once a headless lease ran out, what an active run is doing, and how a stopped one stopped. */
+/** A run as `status` and `next` report it: interrupted once a launcher's lease ran out, what an active run is doing, and how a stopped one stopped. */
 export function runDetails(db: Db, run: Run, stages: ReturnType<typeof stagesOf>) {
   const { state, expired, disposition } = runOutcome(run)
-  const draft = run.mode === 'headless' && run.headlessLeaseUntil === undefined && !run.coordinatorSession
-    && reportDone(db, run.key)
   const stopped = state === 'abandoned' || state === 'interrupted'
-  const activity = state !== 'active' ? undefined : draft ? 'draft' : run.waitingFor ? 'waiting'
+  const activity = state !== 'active' ? undefined : run.waitingFor ? 'waiting'
     : stages.some((row) => row.state === 'running') ? 'analyzing' : 'ready'
   return {
     state, activity, coordinatorSession: run.coordinatorSession, waitingFor: state === 'active' ? run.waitingFor : undefined,

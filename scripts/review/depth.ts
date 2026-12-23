@@ -6,25 +6,19 @@ import { REGION_CAP, type ChangeSignals } from './routing-signals'
 /** The levels a new review runs at. Each does different work, not only with a different model. */
 export const LEVELS = ['lite', 'standard', 'deep'] as const
 export type ReviewLevel = (typeof LEVELS)[number]
-/** Levels a recorded run may carry: Quick runs from before Lite stay as history. */
-export const STORED_LEVELS = [...LEVELS, 'quick'] as const
-export type StoredLevel = (typeof STORED_LEVELS)[number]
-export const isStoredLevel = (level: string): level is StoredLevel => (STORED_LEVELS as readonly string[]).includes(level)
+export const isReviewLevel = (level: string): level is ReviewLevel => (LEVELS as readonly string[]).includes(level)
 
-/** The level flags `run start` accepts. `--quick` is a deprecated alias for `--lite`. */
-export const LEVEL_FLAGS = ['lite', 'standard', 'deep', 'quick'] as const
-export const QUICK_DEPRECATION = 'warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.'
+/** The level flags `run start` accepts. */
+export const LEVEL_FLAGS = LEVELS
 
 /**
  * The level override the flags ask for, or undefined for automatic routing.
- * More than one flag is a usage error; `--quick` maps to Lite.
+ * More than one flag is a usage error.
  */
-export function levelOverride(values: Record<string, unknown>, warn: (message: string) => void = console.error): { level?: ReviewLevel; error?: string } {
+export function levelOverride(values: Record<string, unknown>): { level?: ReviewLevel; error?: string } {
   const set = LEVEL_FLAGS.filter((flag) => values[flag] === true)
-  if (set.length > 1) return { error: `choose one of ${LEVEL_FLAGS.filter((f) => f !== 'quick').map((f) => `--${f}`).join(', ')}` }
-  if (!set.length) return {}
-  if (set[0] === 'quick') warn(QUICK_DEPRECATION)
-  return { level: set[0] === 'quick' ? 'lite' : set[0] }
+  if (set.length > 1) return { error: `choose one of ${LEVEL_FLAGS.map((f) => `--${f}`).join(', ')}` }
+  return set.length ? { level: set[0] } : {}
 }
 
 /**
@@ -173,7 +167,7 @@ export interface InputEstimate {
 }
 
 export interface UsageSample {
-  level: StoredLevel
+  level: ReviewLevel
   diffBytes: number
   inputTokens: number
 }
@@ -189,7 +183,7 @@ const median = (xs: number[]) => {
   return sorted[Math.floor(sorted.length / 2)]
 }
 
-export const levelName = (level: StoredLevel) => level[0].toUpperCase() + level.slice(1)
+export const levelName = (level: ReviewLevel) => level[0].toUpperCase() + level.slice(1)
 
 export const formatBytes = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`)
 
@@ -202,7 +196,7 @@ export function sizeNote(diffBytes: number, history: UsageSample[]): string | nu
 }
 
 /** How a review's input compares with past reviews at the same level: "1.8× your usual Deep review here". */
-export function compareToUsual(inputTokens: number, level: StoredLevel, history: UsageSample[]): { times: number; text: string } | null {
+export function compareToUsual(inputTokens: number, level: ReviewLevel, history: UsageSample[]): { times: number; text: string } | null {
   const same = history.filter((sample) => sample.level === level).map((sample) => sample.inputTokens)
   if (!same.length) return null
   const times = inputTokens / median(same)

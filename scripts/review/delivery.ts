@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { usageError, type Args } from './args'
-import { checkRunReview, completeSpec, reviewProblems, subjectLabel, type Review } from './check-review'
+import { checkRunReview, reviewProblems, subjectLabel, type Review } from './check-review'
 import { reviewReportProfile } from './profiles'
 import { renderReview } from './report'
 import { openTasks, tasksText } from './finish-refusal'
@@ -19,7 +19,6 @@ export function readReview(target: string): { review: Review; reportPath?: strin
     const review = JSON.parse(readFileSync(file, 'utf8'))
     const problems = reviewProblems(review)
     if (problems.length) throw new Error(problems.join('\n'))
-    if (!completeSpec(review.specVersion)) throw new Error('delivery needs a v0.7 or later review; older exports need their saved report')
     return { review, reportPath: join(dirname(file), 'report.md') }
   }
   const { db, run } = openRun(target)
@@ -38,7 +37,6 @@ export function reviewOfRun(db: Db, run: Run): Review {
   const review = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : reviewRecordOf(db, run.key)?.review
   const problems = reviewProblems(review)
   if (problems.length) throw new Error(problems.join('\n'))
-  if (!completeSpec(review.specVersion)) throw new Error(`delivery needs a v0.7 or later review; older exports need their saved report (reviewkit report ${run.id} --show)`)
   return review
 }
 
@@ -46,7 +44,7 @@ const singleLine = (text: string) => text.replace(/[\r\n\t]+/g, ' ').trim()
 /**
  * The verdict's counts in the singular where it's one ("1 blocker"). Only for
  * output that is never compared with a re-render (closeout, adapters): report.md's
- * heading keeps the v0.7 wording.
+ * heading keeps its own wording.
  */
 function countLine(counts: Review['verdict']['counts']): string {
   const n = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`

@@ -15,13 +15,13 @@ import { Refused } from './run-lifecycle'
 
 /**
  * Finish isn't a session's stage (#158): `reviewkit run finish`, the TUI's f,
- * delivery and the stale sweep close runs out. A headless launch never acts
+ * delivery and the stale sweep close runs out. A launched session never acts
  * on it. `stage begin finish` runs this; work never claims finish. Throws
  * `Refused`.
  */
 export function guardFinish(run: Run, _action: StageAction): void {
   if (launched(run) && process.env.REVIEWKIT_HEADLESS_RUN === run.id) {
-    throw new Refused(`a launched session stops after the report; \`reviewkit run finish ${run.id}\` finishes the ${run.mode === 'headless' ? 'draft' : 'review'}`)
+    throw new Refused(`a launched session stops after the report; \`reviewkit run finish ${run.id}\` finishes the review`)
   }
 }
 
@@ -52,12 +52,12 @@ export function finishRefusal(db: Db, run: Run): string | undefined {
  * done report, or with a stage still running. Undefined once it is. Read-only.
  */
 export function deliveryBlocker(db: Db, run: Run): string | undefined {
-  const resume = run.mode === 'interactive' && launched(run) ? `resume it with \`reviewkit run drive ${run.id}\`, or cancel it`
+  const resume = launched(run) ? `resume it with \`reviewkit run drive ${run.id}\`, or cancel it`
     : `cancel it with \`reviewkit run cancel ${run.id}\``
   if (run.state === 'finished') return `run ${run.id} is already finished`
   if (run.state !== 'active') return `run ${run.id} is ${run.disposition ? `${run.state} (${run.disposition})` : run.state}; only an active run can be finished`
-  const output = run.mode === 'headless' ? 'published its draft' : 'released its report'
-  if (leaseExpired(run)) return `run ${run.id}'s launcher stopped before it ${output}, so the run was interrupted; ${resume}`
+  const output = 'released its report'
+  if (leaseExpired(run)) return `run ${run.id}'s launcher stopped before it released its report, so the run was interrupted; ${resume}`
   if (run.headlessLeaseUntil !== undefined) return `ReviewKit's launcher still holds run ${run.id}; wait for it to finish, or cancel the run`
   if (run.waitingFor === 'confirmation') return `run ${run.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run.id}\` cancels it`
   if (run.waitingFor === 'budget') return `run ${run.id} stopped at its budget checkpoint and has no report yet: answer it with \`reviewkit budget ${run.id} --continue <tokens>\` or \`--finish\`, then \`reviewkit run drive ${run.id}\` (R in the TUI), or cancel it`
@@ -88,14 +88,13 @@ export function leftUndone(db: Db, run: Run): string | undefined {
 export const POST_WAIT = 'post requested'
 
 /**
- * Whether closeout is all that's left of `run` (#153): an active interactive
+ * Whether closeout is all that's left of `run` (#153): an active
  * run, no headless claim, not waiting for its estimate, its report done, its
  * hand-off done or skipped, finish still pending, and nothing running.
- * Read-only: settling and the TUI decide "delivered" by it alike. A headless
- * draft isn't delivered this way: a person finishes it, or the sweep does.
+ * Read-only: settling and the TUI decide "delivered" by it alike.
  */
 export function closeoutLeft(db: Db, run: Run): boolean {
-  if (run.mode !== 'interactive' || deliveryBlocker(db, run)) return false
+  if (deliveryBlocker(db, run)) return false
   const stages = stagesOf(db, run.key)
   const state = (name: string) => stages.find(({ stage }) => stage === name)?.state
   const handoff = state('handoff')

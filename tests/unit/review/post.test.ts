@@ -271,31 +271,6 @@ describe('reviewkit post', () => {
     expect(() => postPreview(db, dotted, [], nowhere)).toThrow("names a repository that isn't `owner/name`: ../..")
   })
 
-  it('posts an older JSON export as its report.md, and files its drafts', () => {
-    const run = finished(codeReview(), { finish: false })
-    for (const stage of ['plan', 'explain', 'audit'] as const) {
-      stageStep(db, run.key, 'begin', stage)
-      stageStep(db, run.key, 'done', stage)
-    }
-    stageStep(db, run.key, 'skip', 'execute', 'off')
-    stageStep(db, run.key, 'skip', 'nearby', 'off')
-    stageStep(db, run.key, 'begin', 'report')
-    stageStep(db, run.key, 'done', 'report')
-    const ws = join(root, run.workspace)
-    mkdirSync(ws, { recursive: true })
-    writeFileSync(join(ws, 'review.json'), JSON.stringify({ specVersion: '0.6', findings: [] }))
-    writeFileSync(join(ws, 'report.md'), '**1 should fix**\n\nUsage: 3k tokens\n')
-    const lookup: PrLookup = () => 'https://github.com/example/tasks/pull/7'
-    const preview = postPreview(db, run, [], lookup)
-    expect(preview).toMatchObject({ repository: 'example/tasks', body: '**1 should fix**\n' })
-    mkdirSync(join(ws, 'issues'), { recursive: true })
-    writeFileSync(join(ws, 'issues', 'one.md'), '# One\n\nBody.\n')
-    expect(issuePreview(db, run, 'one.md', stub().api, lookup)).toMatchObject({ title: 'One', repository: 'example/tasks', files: [] })
-    // A broken complete review is still refused, not swapped for report.md.
-    writeFileSync(join(ws, 'review.json'), JSON.stringify({ specVersion: '0.8' }))
-    expect(() => postPreview(db, run, [], lookup)).toThrow(/review.json can't be sent/)
-  })
-
   it('refuses a run that is no PR, has no report yet, is held by a headless launcher, or was cancelled', () => {
     const run = finished()
     expect(() => postPreview(db, { ...run, pr: -1, target: 'commit-0123456789ab' }, [])).toThrow("reviewed a commit; there's no PR to post on")

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { findingCounts, type Mark, type Review } from '../../../scripts/tui/model'
 import type { Decision, MergedFinding, OpenedRun, HandoffOptions, HandoffStatus, ReviewSource, RunCommand, RunSummary, SendRequest, TargetSummary } from '../../../scripts/tui/source'
 
-const fixtures = join(__dirname, '..', '..', 'fixtures', 'reviews-v0.8')
+const fixtures = join(__dirname, '..', '..', 'fixtures', 'reviews')
 export const codeReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'code-review.json'), 'utf8'))
 export const qaReview = (): Review => JSON.parse(readFileSync(join(fixtures, 'testing-final.json'), 'utf8'))
 /**

@@ -250,7 +250,7 @@ export function traceOf(slices: ReviewSlice[], root?: string, cwd?: string): Tra
  * A run's trace: the logs `reviewkit usage` attributes to it. `null` when none
  * did. `cwd`: where a call whose log doesn't say ran.
  */
-export function readTrace(streams: LogStream[], pr: Stem, root?: string, run?: Pick<Run, 'id' | 'mode' | 'config' | 'createdAt'>, cwd?: string): Trace | null {
+export function readTrace(streams: LogStream[], pr: Stem, root?: string, run?: Pick<Run, 'id' | 'config' | 'createdAt'>, cwd?: string): Trace | null {
   const review = reviewSlices(streams, pr, run?.createdAt, run)
   return review ? traceOf(review.slices, root, cwd) : null
 }

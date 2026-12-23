@@ -25,7 +25,6 @@ warning: fetched head f7897821af76a87d4b55dd972e46eafd7b5c7619 differs from GitH
   "head": "f7897821af76a87d4b55dd972e46eafd7b5c7619",
   "level": "lite",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -83,8 +82,7 @@ warning: fetched head f7897821af76a87d4b55dd972e46eafd7b5c7619 differs from GitH
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],
@@ -409,7 +407,6 @@ warning: base branch gone is gone; diffing against base
   "head": "f7897821af76a87d4b55dd972e46eafd7b5c7619",
   "level": "standard",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -467,8 +464,7 @@ warning: base branch gone is gone; diffing against base
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],

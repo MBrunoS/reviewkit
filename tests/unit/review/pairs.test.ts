@@ -10,7 +10,8 @@ import { saveUsageCollection } from '../../../scripts/review/history'
 import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecycle'
 import { pairsText, runPairs } from '../../../scripts/review/pairs'
 import { stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
-import { saveReviewRecord, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { saveReview } from './record'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { NEARBY_NO_LEADS } from '../../../scripts/review/skip-reasons'
 import { statsExport, tokens as formatTokens } from '../../../scripts/review/stats-export'
@@ -57,7 +58,7 @@ const usage = (rows: [string, number][]): UsageCollection => {
 function review(over: Partial<StartRun>, findings: [FindingInput, FindingStage[]][], used: [string, number][] | null, skips: Partial<Record<Stage, string>> = {}): { run: Run; ids: string[] } {
   const run = start(over)
   const added = findings.map(([finding]) => addFinding(db, repo, run.id, finding))
-  saveReviewRecord(db, run.key, {
+  saveReview(db, run.key, {
     review: {
       verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } },
       findings: added.map(({ evidence, ...f }, i) => ({ ...f, evidence: { kind: 'claim', text: evidence }, sourceStages: findings[i][1] })),

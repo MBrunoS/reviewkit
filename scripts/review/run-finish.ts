@@ -4,8 +4,8 @@
  *   reviewkit run finish <run>
  *
  * A run only becomes `finished` when its `finish` stage is done. No session
- * closes a run out any more (#158): delivery finishes an interactive review
- * at once, and a person finishes a headless draft here, or with the TUI's f.
+ * closes a run out any more (#158): delivery finishes a review
+ * at once.
  * This records the finding statuses, the usage the host logs still show and
  * the final report, then marks finish done through the same stage steps a
  * session used.

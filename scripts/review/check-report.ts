@@ -390,7 +390,7 @@ export function lengthWarning({ lengthTarget }: Pick<ReportProfile, 'lengthTarge
 
 /** A code review's report.md problems for `check report`: the trivial line, or the full report checks, and drift from review.json. */
 export function codeReportProblems({ report, exported, ws, values, run, ...opts }: ReportCheck): string[] {
-  const problems = exported && exported.specVersion === '0.7' && report !== renderReview(exported) ? ['report.md differs from the rendered view of review.json'] : []
+  const problems = exported && report !== renderReview(exported) ? ['report.md differs from the rendered view of review.json'] : []
   return problems.concat(values.trivial
     ? report.trim() ? fastApprovalMarkdownProblems(report, opts.fastApproval) : ['report.md is empty']
     : markdownProblems(ws, report, { final: values.final === true, ...opts, ...citationsOf(run) }))
@@ -418,7 +418,7 @@ export function main({ positionals, values }: Args): void {
   let fastApproval: FastApproval | undefined
   if (fastApprovalInput(run)) {
     const record = reviewRecordOf(db, run.key)
-    const prose = record && 'prose' in record ? record.prose : undefined
+    const prose = record?.prose
     const findings = findingsOf(db, run.key).map(({ findingId, category, rule }) => ({
       category, rule, removedBehaviour: prose?.details?.[findingId]?.removedBehaviour,
     }))
@@ -427,10 +427,10 @@ export function main({ positionals, values }: Args): void {
     fastApproval = fastApprovalForRun(run, prose, findings, uncheckedOf(db, run.key).length > 0)
   }
   const saved = reviewRecordOf(db, run.key)
-  const guide = saved && 'prose' in saved && saved.readingGuide ? {
+  const guide = saved?.readingGuide ? {
     entries: saved.readingGuide, location: guideLocation(saved.review.subject, saved.localHead !== undefined || saved.review.subject.kind === 'uncommitted'), why: saved.prose.focusReasons,
   } : undefined
-  const manualChecks = saved && 'prose' in saved ? saved.prose.manualChecks : undefined
+  const manualChecks = saved?.prose.manualChecks
   const manualProblems = manualChecks?.length ? existsSync(join(ws, 'checklist.md'))
     ? checklistProblems(readFileSync(join(ws, 'checklist.md'), 'utf8'), manualChecks) : ['missing checklist.md for the report’s manual checks'] : []
   db.close()

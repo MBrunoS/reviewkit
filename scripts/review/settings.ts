@@ -82,8 +82,6 @@ export interface Budget {
   tokens: Partial<Record<BudgetLevel, number | null>>
   /** Limits for every level, then `limits.<level>` overrides for one level. `limitsFor` resolves them. */
   limits: InvestigationLimits & Partial<ContextLimits> & Partial<Record<BudgetLevel, LevelLimits | null>>
-  /** What a headless review does once its token budget is spent. Interactive reviews ask the reviewer. */
-  headless: 'skip-optional' | 'continue'
 }
 
 export interface ContextLimits {
@@ -99,7 +97,6 @@ export const DEFAULT_CONTEXT_LIMITS: ContextLimits = {
   intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40, commentsChars: 12_000,
 }
 
-export const HEADLESS_BUDGET_POLICIES = ['skip-optional', 'continue'] as const
 
 export interface UserSettings {
   retention: Retention
@@ -144,7 +141,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   budget: {
     tokens: { lite: 200_000 },
     limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
-    headless: 'skip-optional',
   },
   subagents: true,
   liteFastApproval: false,
@@ -198,7 +194,7 @@ export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(confi
 
 export type SettingsPatch = {
   retention?: { [Key in keyof Retention]: number | null }
-  budget?: { tokens?: Partial<Record<BudgetLevel | 'quick', number | null>>; limits?: Partial<Budget['limits']> & { quick?: LevelLimits }; headless?: Budget['headless'] }
+  budget?: { tokens?: Partial<Record<BudgetLevel, number | null>>; limits?: Partial<Budget['limits']> }
   subagents?: boolean; liteFastApproval?: boolean; planReviews?: number | null; rates?: string | null; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -268,16 +264,6 @@ const isLevel = (key: string): key is BudgetLevel => (LEVELS as readonly string[
 const limitCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 /**
- * `quick` keys from before Lite load as `lite`. When a file names both, `lite`
- * wins, so the order of keys never matters.
- */
-function withQuickAsLite(value: Record<string, unknown>): [string, unknown][] {
-  const entries = Object.entries(value)
-  return Object.hasOwn(value, 'lite') ? entries.filter(([key]) => key !== 'quick')
-    : entries.map(([key, v]) => [key === 'quick' ? 'lite' : key, v])
-}
-
-/**
  * Settings load over the defaults, so clearing a default by deleting it would
  * bring the default back on the next load. A cleared default stays as `null`;
  * anything else is deleted.
@@ -290,10 +276,8 @@ function clear(target: object, key: string, defaults: object | null | undefined)
 function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: boolean): void {
   const defaults = DEFAULT_SETTINGS.budget
   for (const [key, value] of Object.entries(partial)) {
-    if (key === 'headless' && HEADLESS_BUDGET_POLICIES.includes(value as Budget['headless'])) {
-      budget.headless = value as Budget['headless']
-    } else if (key === 'tokens' && isObject(value)) {
-      for (const [level, tokens] of withQuickAsLite(value)) {
+    if (key === 'tokens' && isObject(value)) {
+      for (const [level, tokens] of Object.entries(value)) {
         if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`)
         } else if (tokens === null) clear(budget.tokens, level, defaults.tokens)
@@ -301,7 +285,7 @@ function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: b
         else if (strict) throw new Error(`budget.tokens.${level} must be a positive integer or null`)
       }
     } else if (key === 'limits' && isObject(value)) {
-      for (const [limit, count] of withQuickAsLite(value)) {
+      for (const [limit, count] of Object.entries(value)) {
         // Zero is a valid limit: no optional investigation of that kind.
         if ((LIMIT_KEYS as readonly string[]).includes(limit) && limitCount(count)) {
           budget.limits[limit as (typeof LIMIT_KEYS)[number]] = count
@@ -414,11 +398,6 @@ export function effectiveStages(settings: UserSettings, projectRunsApp: boolean)
   }
 }
 
-/** A patch's `quick` key is a request about Lite. */
-function asLite<T extends Record<string, unknown>>(value: T | undefined): Record<string, unknown> | undefined {
-  return value && Object.fromEntries(withQuickAsLite(value))
-}
-
 /** A patch to one level's limits changes only the limits it names. */
 function mergeLimits(current: Budget['limits'], patch: Record<string, unknown> | undefined): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...current }
@@ -450,8 +429,8 @@ export function applySettingsPatch(patch: SettingsPatch, env: NodeJS.ProcessEnv 
     retention: { ...current.retention, ...patch.retention },
     budget: {
       ...current.budget, ...patch.budget,
-      tokens: { ...current.budget.tokens, ...asLite(patch.budget?.tokens) },
-      limits: mergeLimits(current.budget.limits, asLite(patch.budget?.limits)),
+      tokens: { ...current.budget.tokens, ...patch.budget?.tokens },
+      limits: mergeLimits(current.budget.limits, patch.budget?.limits),
     },
     stages: { ...current.stages, ...patch.stages },
     models: { claude: { ...current.models.claude, ...patch.models?.claude }, codex: { ...current.models.codex, ...patch.models?.codex } },

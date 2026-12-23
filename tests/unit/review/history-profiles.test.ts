@@ -5,7 +5,7 @@
 // The database is tests/fixtures/profiles/history.sql. It was seeded by `seed()` below on main's
 // code before the profiles took over the filtering, so it holds runs exactly as main stores them:
 // code reviews and QA runs at every level, a run from before purposes and settings were recorded
-// (no config), a Quick run, Lite escalation and fast approval, findings with decisions and
+// (no config), a first Lite run, Lite escalation and fast approval, findings with decisions and
 // resolutions, usage, estimates and receipts.
 //
 // The expected output is tests/fixtures/profiles/history.json, also written on main. To reseed
@@ -155,11 +155,11 @@ function seed(db: Db): void {
   advance(start({ repo: repoA, pr: 3, head: sha('8'), level: 'standard', skip: { nearby: 'Standard: runs at Deep' }, config: baseConfig() }), 'audit')
   advance(start({ repo: repoA, pr: 3, head: sha('9'), level: 'standard', skip: QA_SKIPS, config: baseConfig({ purpose: 'testing' }) }), 'execute')
 
-  // PR 4: a Quick run from before settings were recorded, and a Deep review after it.
-  const quick = start({ repo: repoA, pr: 4, head: sha('a'), level: 'quick', skip: { nearby: 'Quick', execute: 'Quick' } })
-  addFinding(db, repoA, quick.id, finding())
-  finish(quick)
-  usage(quick, 'quick', 500, 150_000)
+  // PR 4: a Lite run from before settings were recorded, and a Deep review after it.
+  const lite4 = start({ repo: repoA, pr: 4, head: sha('a'), level: 'lite', skip: LITE_SKIPS })
+  addFinding(db, repoA, lite4.id, finding())
+  finish(lite4)
+  usage(lite4, 'lite', 500, 150_000)
   const deep4 = start({ repo: repoA, pr: 4, head: sha('c'), level: 'deep', config: baseConfig() })
   finish(deep4)
   usage(deep4, 'deep', 9_000, 1_600_000)
@@ -170,7 +170,7 @@ function seed(db: Db): void {
   finish(start({ repo: repoA, pr: local, target: 'local-cccccccccc', head: sha('c'), level: 'standard', skip: QA_SKIPS, config: baseConfig({ purpose: 'testing' }) }))
 
   // Repository B: a headless Standard review, and a QA run that is the PR's newest.
-  const headless = start({ repo: repoB, pr: 7, head: sha('d'), level: 'standard', mode: 'headless', skip: { nearby: 'Standard: runs at Deep', execute: 'headless review does not run PR code', handoff: 'headless Phase A' }, config: baseConfig() })
+  const headless = start({ repo: repoB, pr: 7, head: sha('d'), level: 'standard', skip: { nearby: 'Standard: runs at Deep', execute: 'headless review does not run PR code', handoff: 'headless Phase A' }, config: baseConfig() })
   addFinding(db, repoB, headless.id, finding({ category: 'Blocker', risk: 'H' }))
   db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE key = ?').run(headless.key)
   finish(headless)
@@ -251,7 +251,7 @@ function queries(db: Db): Record<string, unknown> {
       perRun: Object.fromEntries(finished.map((run) => [run.id + (run.pr < 0 ? ` (${run.target})` : ` (PR ${run.pr})`), {
         ledger: ledger(db, run), baseline: baselineFindings(db, run), status: runStatus(db, run),
       }])),
-      estimates: Object.fromEntries(['lite', 'standard', 'deep', 'quick'].map((level) => [level, estimateReview({
+      estimates: Object.fromEntries(['lite', 'standard', 'deep'].map((level) => [level, estimateReview({
         level: level as never, incremental: false, diffBytes: 5_000, explainInline: false, skip: {},
         history: usageHistory(db, repo), stageHistory: stageHistory(db, repo), now: new Date(NOW),
       })])),

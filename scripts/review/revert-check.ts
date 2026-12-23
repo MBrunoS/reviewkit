@@ -160,11 +160,6 @@ export function main({ positionals, values }: Args): void {
     db.close()
     runIdentity = { key: run.key, id: run.id, createdAt: run.createdAt }
     cfg = projectConfigOf(run)
-    // A run ReviewKit drives gets its check from the launcher (headless.ts, #185); its agents can't call this.
-    if (run.mode === 'headless') {
-      console.error('reviewkit revert-check: headless Phase A does not execute PR code')
-      process.exit(1)
-    }
     if (kindOf(run.target) === 'uncommitted') {
       console.error(`reviewkit revert-check: off: ${UNCOMMITTED_REVERT}`)
       process.exit(1)

@@ -18,7 +18,6 @@ import { plannedSkips, type Stage, type StagePlan } from './runs'
 import type { EffectiveStage } from './settings'
 import { sharedPaths, type SharedPath, type SharedPathRules } from './shared-paths'
 import { discoverWorkspaces, workspaceFiles, workspaceUnit, type WorkspaceMap } from './workspaces'
-import { HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A } from './skip-reasons'
 
 /** The workspace maps at head and, when a candidate is gone at head, at base. */
 export interface TouchedWorkspaces {
@@ -93,21 +92,14 @@ export function routeRun(input: {
 
 /**
  * The stages skipped from the start: the stages the run's profile doesn't have, and those the settings
- * turn off when the profile follows them. A headless run never executes PR
- * code and stops before hand-off.
+ * turn off when the profile follows them.
  */
 export function startSkips(input: {
   /** The run's profile: the stages it has (profiles.ts). */
   plan: StagePlan
   effective: Record<'nearby' | 'execute' | 'handoff', EffectiveStage>
-  headless: boolean | undefined
 }): Partial<Record<Stage, string>> {
-  const skip = plannedSkips(input.plan, input.effective)
-  if (input.headless) {
-    skip.execute = HEADLESS_NO_PR_CODE
-    skip.handoff = HEADLESS_PHASE_A
-  }
-  return skip
+  return plannedSkips(input.plan, input.effective)
 }
 
 /**

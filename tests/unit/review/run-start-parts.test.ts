@@ -130,7 +130,7 @@ describe('diff', () => {
   describe('chooseBaseline', () => {
     const last = { id: '7-1', mergeBase: A, head: B }
     const choose = (over: Partial<Parameters<typeof chooseBaseline>[0]> = {}) =>
-      chooseBaseline({ last, hasReport: true, mergeBase: A, head: C, isAncestor: () => true, level: undefined, headless: false, ...over })
+      chooseBaseline({ last, hasReport: true, mergeBase: A, head: C, isAncestor: () => true, level: undefined, ...over })
 
     it('builds on the last review when its report is there, the merge base is the same and its head is in history', () => {
       expect(choose()).toEqual({ filesGone: false, compatible: last, relevel: false, previous: last })
@@ -140,9 +140,8 @@ describe('diff', () => {
       expect(choose({ last: undefined })).toEqual({ filesGone: false, compatible: undefined, relevel: false, previous: undefined })
     })
 
-    it('reviews a reviewed head in full when a level is asked for, except headless', () => {
+    it('reviews a reviewed head in full when a level is asked for', () => {
       expect(choose({ head: B, level: 'deep' })).toEqual({ filesGone: false, compatible: last, relevel: true, previous: undefined })
-      expect(choose({ head: B, level: 'deep', headless: true })).toMatchObject({ relevel: false, previous: last })
       expect(choose({ head: B })).toMatchObject({ relevel: false, previous: last })
     })
   })
@@ -165,14 +164,11 @@ describe('routing', () => {
     expect(route({ defaultLevel: 'standard', override: 'deep' }).depth.level).toBe('deep')
   })
 
-  it("skips the stages a run's profile doesn't have, and what a headless run never does", () => {
+  it("skips the stages a run's profile doesn't have, and what the settings turn off", () => {
     const effective = { nearby: { run: true }, execute: { run: false, reason: 'off' }, handoff: { run: true } }
-    expect(startSkips({ plan: resolveProfile('review', 'standard'), effective, headless: false })).toEqual({ nearby: expect.any(String), execute: 'off' })
-    expect(startSkips({ plan: resolveProfile('testing', 'standard'), effective, headless: false })).toEqual({ explain: TESTING_SKIP_REASON, audit: TESTING_SKIP_REASON, nearby: TESTING_SKIP_REASON })
-    expect(Object.keys(startSkips({ plan: resolveProfile('review', 'lite'), effective, headless: false }))).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'])
-    expect(startSkips({ plan: resolveProfile('review', 'deep'), effective, headless: true })).toEqual({
-      execute: 'headless review does not run PR code', handoff: 'headless Phase A',
-    })
+    expect(startSkips({ plan: resolveProfile('review', 'standard'), effective })).toEqual({ nearby: expect.any(String), execute: 'off' })
+    expect(startSkips({ plan: resolveProfile('testing', 'standard'), effective })).toEqual({ explain: TESTING_SKIP_REASON, audit: TESTING_SKIP_REASON, nearby: TESTING_SKIP_REASON })
+    expect(Object.keys(startSkips({ plan: resolveProfile('review', 'lite'), effective }))).toEqual(['plan', 'explain', 'audit', 'execute', 'nearby', 'handoff'])
   })
 
   it('places a deleted path by the base map, and sorts units and shared paths', () => {

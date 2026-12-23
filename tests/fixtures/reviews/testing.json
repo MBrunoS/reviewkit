@@ -1,8 +1,8 @@
 {
-  "specVersion": "0.8",
+  "specVersion": "1.0",
   "purpose": "testing",
   "reviewId": "7-1",
-  "phase": "final",
+  "phase": "draft",
   "mode": "interactive",
   "subject": {
     "repository": "example/tasks",
@@ -84,9 +84,8 @@
         "expected": "Still one task; the error stays visible."
       },
       "result": {
-        "status": "fail",
-        "notes": "Two tasks appeared after reconnecting.",
-        "checkedBy": "Tester"
+        "status": "pending",
+        "notes": ""
       }
     },
     {
@@ -103,9 +102,8 @@
         "notApplicable": "Static text with no condition to break."
       },
       "result": {
-        "status": "pass",
-        "notes": "Banner says Saved.",
-        "checkedBy": "Tester"
+        "status": "pending",
+        "notes": ""
       }
     }
   ],
@@ -113,7 +111,8 @@
     "stageNotes": [
       "Not checked: Probe the archive filter with a second tenant (execute, limit)"
     ],
-    "scopeUnknown": false
+    "scopeUnknown": false,
+    "header": "**Hand-off:** pending, 2 checks for the reviewer"
   },
   "testing": {
     "cases": [
@@ -165,6 +164,5 @@
         "probe": "notProbed"
       }
     ]
-  },
-  "confirmedBy": "Tester"
+  }
 }

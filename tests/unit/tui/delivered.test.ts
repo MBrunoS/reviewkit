@@ -11,7 +11,7 @@ const stage = (name: StageProgress['stage'], state: StageProgress['state'], star
 function progress(over: Partial<RunProgress> = {}): RunProgress {
   return {
     run: { id: '7-1', state: 'active', subject: 'PR #7', pr: 7, target: 'pr-7', level: 'standard', codeFindings: true, createdAt: T(0), finishedAt: null, findings: 0, head: 'abc', deliveredAt: T(20) },
-    state: 'active', mode: 'interactive', activity: 'ready', createdAt: T(0), finishedAt: null,
+    state: 'active', activity: 'ready', createdAt: T(0), finishedAt: null,
     stages: [stage('plan', 'done', 0, 5), stage('report', 'done', 10, 20), stage('handoff', 'skipped'), { ...stage('finish', 'pending'), ready: true }],
     budget: { tokens: null, used: null, measured: false, recorded: null, state: 'none', decision: null, checkpoint: false, optionalPending: [] },
     revert: { state: 'off', text: 'off' },

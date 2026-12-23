@@ -60,30 +60,6 @@ const input = (over: Partial<FindingInput> = {}): FindingInput => ({
 })
 
 describe('finding lifecycle', () => {
-  it('leaves an unconfirmed headless draft out of the ledger, so a finding it missed stays open (#158)', () => {
-    const confirmed = start()
-    const raised = addFinding(db, repo, confirmed.id, input())
-    reportDone(confirmed)
-    finish(confirmed)
-
-    // A headless draft at a new head misses the finding and is finished with no one confirming it.
-    const draft = start({ head: 'h2', base: 'h1', incremental: true, previous: confirmed.id, mode: 'headless' })
-    db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE key = ?').run(draft.key)
-    reportDone(draft)
-    saveReviewRecord(db, draft.key, { markdown: '', review: { phase: 'final', mode: 'headless', findings: [] } } as never)
-    finish(draft)
-    expect(runStatus(db, getRun(db, repo, draft.id)!).resolved).toEqual([expect.objectContaining({ findingId: raised.findingId })])
-
-    const next = start({ head: 'h3', base: 'h1', incremental: true, previous: confirmed.id })
-    expect(baselineFindings(db, next).open).toEqual([expect.objectContaining({ findingId: raised.findingId, status: 'new', run: confirmed.id })])
-    expect(resolvedFindings(db, next).since).toEqual({ id: confirmed.id, head: 'h1' })
-    expect(findingStats(db, repo).byRule).toEqual([expect.objectContaining({ rule: 'retry', findings: 1, resolved: 0 })])
-
-    // Once a person confirms the same draft, it counts.
-    saveReviewRecord(db, draft.key, { markdown: '', review: { phase: 'final', mode: 'interactive', confirmedBy: 'test', findings: [] } } as never)
-    expect(baselineFindings(db, next).open).toEqual([])
-  })
-
   it('derives new, still there and resolved against the baseline and keeps filed and dismissed', () => {
     const first = start()
     const filed = addFinding(db, repo, first.id, input())

@@ -1,5 +1,5 @@
 import { verdictOf, type Review } from '../../../scripts/review/check-review'
-import { deepReasons, deepSuggestion, exclusionNote, focusReasonsFor, inlineNote, isNoneNote, localHeadNote, renderRecord } from '../../../scripts/review/report'
+import { deepReasons, deepSuggestion, exclusionNote, focusReasonsFor, inlineNote, isNoneNote, localHeadNote, render } from '../../../scripts/review/report'
 import { reportProblems } from '../../../scripts/review/check-report'
 import { SCOPE_UNKNOWN } from '../../../scripts/review/scope'
 import type { RenderableReview } from '../../../scripts/review/run-records'
@@ -13,8 +13,8 @@ const findings: Review['findings'] = [{
 function record(overrides: Partial<RenderableReview> = {}): RenderableReview {
   return {
     review: {
-      specVersion: '0.3', reviewId: '42-1', phase: 'final', mode: 'interactive',
-      subject: { repository: 'example/tasks', pullRequest: 42, base: 'b'.repeat(40), head: 'a'.repeat(40) },
+      specVersion: '1.0', purpose: 'codeReview', reviewId: '42-1', phase: 'final',
+      subject: { repository: 'example/tasks', kind: 'pullRequest', pullRequest: 42, base: 'b'.repeat(40), head: 'a'.repeat(40) },
       verdict: { ...verdictOf(findings), producedBy: { tool: 'reviewkit', version: '0.2.0' } },
       findings, provenance: {},
     },
@@ -28,6 +28,9 @@ function record(overrides: Partial<RenderableReview> = {}): RenderableReview {
     ...overrides,
   }
 }
+
+// The authored view of a record: what a report is checked as before it is completed and stored.
+const renderRecord = render
 
 it('renders a stored final review with its pinned finding', () => {
   expect(renderRecord(record())).toMatchInlineSnapshot(`
@@ -61,16 +64,16 @@ it('shows recommendations and removed behaviour before actionable findings', () 
   expect(renderRecord(record({ stageNotes: [removed, ...saved.stageNotes, deeper] }))).toContain(`${removed}\n\n${deeper}\n\n## Should fix`)
 })
 
-it('shows headless review caveats before actionable findings', () => {
+it('shows review caveats before actionable findings', () => {
   const saved = record()
   const incomplete = 'Incomplete: required work was not done (migration rollback)'
   const unchecked = 'Not checked: migration rollback (audit, blocked)'
   const report = renderRecord(record({
-    review: { ...saved.review, mode: 'headless', phase: 'draft' },
+    review: { ...saved.review, phase: 'draft' },
     scopeUnknown: true,
     stageNotes: [SCOPE_UNKNOWN, ...saved.stageNotes, incomplete, unchecked],
   }))
-  expect(report).toContain(`Headless Phase A · Advisory AI review\n\n${SCOPE_UNKNOWN}\n\n${incomplete}\n\n${unchecked}\n\n## Should fix`)
+  expect(report).toContain(`${SCOPE_UNKNOWN}\n\n${incomplete}\n\n${unchecked}\n\n## Should fix`)
   expect(report).toContain('## Review coverage\n\nSkipped: execute (off)\n\n## What this PR does')
 })
 
@@ -163,7 +166,7 @@ describe('inlineNote', () => {
 it('cites uncommitted work as local snapshot locations, never GitHub links to the snapshot', () => {
   const { review } = record()
   const rendered = renderRecord(record({
-    review: { ...review, specVersion: '0.6', subject: { repository: 'example/tasks', kind: 'uncommitted', base: 'b'.repeat(40), head: 'c'.repeat(40) } },
+    review: { ...review, specVersion: '1.0', subject: { repository: 'example/tasks', kind: 'uncommitted', base: 'b'.repeat(40), head: 'c'.repeat(40) } },
     stageNotes: [localHeadNote('uncommitted', 'c'.repeat(40))],
     prose: { ...record().prose, summary: "- Save tasks on submission.\n\n## How it's built\n| Change | Where | Why |\n|---|---|---|\n| Save | `src/task.ts:12` | Intent |" },
   }))!
@@ -177,12 +180,12 @@ it('cites a commit GitHub does not have yet as local locations', () => {
   const { review } = record()
   const subject = { repository: 'example/tasks', kind: 'commit' as const, base: 'b'.repeat(40), head: 'd'.repeat(40) }
   const rendered = renderRecord(record({
-    review: { ...review, specVersion: '0.6', subject }, localHead: 'd'.repeat(40), stageNotes: [localHeadNote('commit', 'd'.repeat(40))],
+    review: { ...review, specVersion: '1.0', subject }, localHead: 'd'.repeat(40), stageNotes: [localHeadNote('commit', 'd'.repeat(40))],
   }))!
   expect(rendered).toContain('**Evidence:** `src/task.ts:12` ·')
   expect(rendered).toContain('Locations are at dddddddddddd, which was not on GitHub when this report was first rendered')
   // Once pushed, the same subject links to GitHub.
-  expect(renderRecord(record({ review: { ...review, specVersion: '0.6', subject } }))).toContain(`/blob/${'d'.repeat(40)}/src/task.ts#L12`)
+  expect(renderRecord(record({ review: { ...review, specVersion: '1.0', subject } }))).toContain(`/blob/${'d'.repeat(40)}/src/task.ts#L12`)
 })
 
 describe('focusReasonsFor', () => {

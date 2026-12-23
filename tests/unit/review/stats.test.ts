@@ -9,7 +9,8 @@ import { recordDecision, recordLifecycle } from '../../../scripts/review/lifecyc
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF } from '../../../scripts/review/skip-reasons'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
-import { saveReviewRecord, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { saveReview } from './record'
 import { stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { saveUsageCollection } from '../../../scripts/review/history'
 import { parseSince } from '../../../scripts/review/stats'
@@ -33,7 +34,7 @@ afterEach(() => {
 
 const config: RunConfig = {
   schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1200, subagents: true,
-  stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models, budget: { tokens: 500_000, limits: DEFAULT_SETTINGS.budget.limits, headless: DEFAULT_SETTINGS.budget.headless },
+  stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models, budget: { tokens: 500_000, limits: DEFAULT_SETTINGS.budget.limits },
 }
 
 const start = (over: Partial<StartRun> = {}): Run => {
@@ -120,17 +121,6 @@ describe('stats export', () => {
     expect(stages.find(({ stage }) => stage === 'execute')).toMatchObject({ state: 'skipped', reason: 'off', elapsed_ms: '' })
     expect(table(statsCsv(doc, 'findings'))).toMatchObject([{ run: old.id, status: 'unknown', decision: '', models: '' }])
     expect(doc.findingOutcomes).toMatchObject({ runs: { tracked: 0, untracked: 1 }, byRule: [{ rule: 'retry', unknown: 1, findings: 0 }] })
-  })
-
-  it('treats a review kept only as Markdown as having unknown findings', () => {
-    const old = start()
-    finish(old, { track: false })
-    saveReviewRecord(db, old.key, { markdown: '# Review\n' })
-    const doc = statsExport(db, { repo })
-    expect(doc.runs[0].findings).toBeNull()
-    expect(statsProblems(doc)).toEqual([])
-    expect(table(statsCsv(doc, 'runs'))[0]).toMatchObject({ findings: '', blocker: '' })
-    expect(statsCsv(doc, 'findings')).toBe(`${CSV_COLUMNS.findings.join(',')}\n`)
   })
 
   it('exports settings, usage by stage and model, and an incremental run’s finding outcomes', () => {
@@ -260,7 +250,7 @@ describe('stats export', () => {
 
   it('measures findings and accepted findings per 1k input tokens by level and stage', () => {
     /** A stored review whose findings record the stages that raised them. */
-    const record = (run: Run, findings: [Finding, FindingStage[] | undefined, ('confirmed' | 'disputed')?][]) => saveReviewRecord(db, run.key, {
+    const record = (run: Run, findings: [Finding, FindingStage[] | undefined, ('confirmed' | 'disputed')?][]) => saveReview(db, run.key, {
       review: {
         verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } },
         findings: findings.map(([{ evidence, ...f }, stages, outcome]) => ({
@@ -365,7 +355,7 @@ describe('stats export', () => {
     const deep = (pr: number, nearby: string) => {
       const run = start({ pr, level: 'deep', config })
       const blocker = addFinding(db, repo, run.id, input({ category: 'Blocker', quote: `b${pr}()` }))
-      saveReviewRecord(db, run.key, {
+      saveReview(db, run.key, {
         review: {
           verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } },
           findings: [{ ...blocker, evidence: { kind: 'claim', text: blocker.evidence }, sourceStages: ['execute'] }],
@@ -379,7 +369,7 @@ describe('stats export', () => {
     deep(2, 'review budget spent (~2k of 1k input tokens)')
     const standard = start({ pr: 3, level: 'standard', config, skip: { nearby: 'Standard: runs at Deep and Ultra' } })
     measured(standard)
-    walk(standard, { execute: EXECUTE_NOT_NEEDED, nearby: 'Standard: runs at Deep and Ultra', handoff: 'headless Phase A' })
+    walk(standard, { execute: EXECUTE_NOT_NEEDED, nearby: 'Standard: runs at Deep and Ultra', handoff: 'turned off' })
 
     const levels = new Map(statsExport(db, { repo }).stageYield!.levels.map(({ level, stages, total }) => [level, { total, row: (s: string) => stages.find((r) => r.stage === s) }]))
     const atDeep = levels.get('deep')!
@@ -390,10 +380,10 @@ describe('stats export', () => {
     expect(atDeep.total).toMatchObject({ uniqueFindings: 2, uniqueAccepted: 2, blockers: 2, skipped: { 'no-leads': 1, budget: 1, settings: 2 } })
     const atStandard = levels.get('standard')!
     expect(atStandard.row('execute')).toMatchObject({ skipped: { 'on-demand': 1 } })
-    expect(atStandard.row('handoff')).toMatchObject({ skipped: { headless: 1 } })
+    expect(atStandard.row('handoff')).toMatchObject({ skipped: { settings: 1 } })
     // Standard never has nearby: no row, and nothing counted.
     expect(atStandard.row('nearby')).toBeUndefined()
-    expect(atStandard.total.skipped).toEqual({ 'on-demand': 1, headless: 1 })
+    expect(atStandard.total.skipped).toEqual({ 'on-demand': 1, settings: 1 })
   })
 
   it('exports what plan and audit produced, and sums it on their yield rows', () => {
@@ -436,7 +426,7 @@ describe('stats export', () => {
     const run = start({ config })
     const kept = addFinding(db, repo, run.id, input())
     const noise = addFinding(db, repo, run.id, input({ rule: 'noise', quote: 'let x' }))
-    const review = (findings: Finding[]) => saveReviewRecord(db, run.key, {
+    const review = (findings: Finding[]) => saveReview(db, run.key, {
       review: {
         verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } },
         findings: findings.map(({ evidence, ...f }) => ({ ...f, evidence: { kind: 'claim', text: evidence }, sourceStages: ['audit'] })),
@@ -488,7 +478,7 @@ describe('stats export', () => {
     const b = addFinding(db, repo, run.id, input({ rule: 'naming', quote: 'let x' }))
     const c = addFinding(db, repo, run.id, input({ rule: 'naming', quote: 'let y' }))
     const models: Record<string, string[]> = { [a.findingId]: ['claude/opus', 'codex/gpt'], [b.findingId]: ['claude/opus'], [c.findingId]: [] }
-    saveReviewRecord(db, run.key, {
+    saveReview(db, run.key, {
       review: {
         verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } },
         findings: [a, b, c].map(({ evidence, ...f }) => ({ ...f, evidence: { kind: 'claim', text: evidence }, sourceModels: models[f.findingId] })),
@@ -557,7 +547,7 @@ describe('stats export', () => {
     const covered: [number, number][] = [[3, 4]]
     const lite = start({ level: 'lite', config: { ...config, routing: routed, coverage: [{ path: 'src/task.ts', lines: covered }] } })
     finish(lite)
-    saveReviewRecord(db, lite.key, {
+    saveReview(db, lite.key, {
       review: { verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' } }, findings: [] } as unknown as Review,
       title: 'Save task', prose: { header: 'The retry path changed shape; rerun with --standard.' }, stageNotes: [], scopeUnknown: false,
     })
@@ -613,7 +603,7 @@ describe('stats export', () => {
     const older = '2026-11-20T10:00:00.000Z'
     const lite = (outcome: FastApproval, started: Partial<StartRun> = {}) => {
       const run = start({ level: 'lite', config: { ...config, fastApproval, routing }, ...started })
-      saveReviewRecord(db, run.key, {
+      saveReview(db, run.key, {
         review: { verdict: { producedBy: { tool: 'reviewkit', version: '0.2.0' }, fastApproval: outcome }, findings: [] } as unknown as Review,
         title: 'Save task', prose: {}, stageNotes: [], scopeUnknown: false,
       })

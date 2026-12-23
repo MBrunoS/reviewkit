@@ -7,7 +7,7 @@
  */
 import { labelOf } from './model'
 import { LEVELS, levelName } from '../review/depth'
-import { DEFAULT_PLAN_REVIEWS, DEFAULT_UNFINISHED_DAYS, HEADLESS_BUDGET_POLICIES, type Host, type ModelRole, type SettingsPatch, type UserSettings } from '../review/settings'
+import { DEFAULT_PLAN_REVIEWS, DEFAULT_UNFINISHED_DAYS, type Host, type ModelRole, type SettingsPatch, type UserSettings } from '../review/settings'
 
 export const SECTIONS = ['Stages', 'Budget', 'Models', 'General'] as const
 export type Section = (typeof SECTIONS)[number]
@@ -56,7 +56,6 @@ export function fields(): Field[] {
   return [
     ...stages,
     ...tokens,
-    { path: 'budget.headless', section: 'Budget', label: 'Headless when spent', kind: 'enum', options: HEADLESS_BUDGET_POLICIES, help: 'What a headless review does once its budget is spent: skip the optional stages, or go on. An interactive review asks you.' },
     ...models,
     { path: 'subagents', section: 'General', label: 'Subagents', kind: 'bool', help: 'Lets explain, nearby and verification run in subagents on their own models.' },
     { path: 'liteFastApproval', section: 'General', label: 'Lite fast approval', kind: 'bool', help: 'Shows the opt-in verdict on a PR routed to Lite automatically.' },

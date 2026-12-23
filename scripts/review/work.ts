@@ -35,7 +35,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { hasStructuredReview } from './check-review'
 import { needsDeep, renderReport } from './report'
 import { copiedTextProblem } from './check-report'
 import { hostArg, sessionArg, usageError, type Args } from './args'
@@ -87,7 +86,7 @@ export interface WorkResult {
   /** Ready stages that could not be claimed, and why. */
   unavailable?: { stage: Stage; reason: string }[]
   waitingFor?: string
-  /** What the run waits for, in words, when the CLI recorded it ("the headless draft is ready to finish"). */
+  /** What the run waits for, in words, when the CLI recorded it ("the budget is spent: continue past it, or stop optional work"). */
   waitingReason?: string
   /** The submission finished the run: delivered, and nothing needed the reviewer (#153). */
   finishedOnDelivery?: true
@@ -128,7 +127,7 @@ export { HANDOFF_HELD }
  * pending stages a plain claim takes; finish, a driven run's hand-off and
  * failed stages are `held`.
  */
-export function standing(run: Pick<Run, 'state'> & Partial<Pick<Run, 'mode' | 'config'>>, stages: StageRow[]): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
+export function standing(run: Pick<Run, 'state'> & Partial<Pick<Run, 'config'>>, stages: StageRow[]): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
   const next = nextStages(run.state, stages)
   const row = (stage: Stage) => stages.find((s) => s.stage === stage)!
   const held: Held[] = next.ready.flatMap((stage): Held[] =>
@@ -232,7 +231,7 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
   if (!first) throw new Refused(`run ${id} was removed`)
   const stop = closed(db, first, session)
   if (stop) return stop
-  // The stage boundary: a headless run applies its budget policy here, an interactive one asks.
+  // The stage boundary: a spent budget asks the reviewer.
   const { budget, withBudget } = budgetOf(db, first, measure)
   if (budget.decisionRequired) {
     const { running } = standing(first, stagesOf(db, first.key))
@@ -384,7 +383,6 @@ function resend(db: Db, repo: number, run: Run, attempt: string, host: Host, ses
  */
 function renderForSubmit(db: Db, repo: number, run: Run, host: Host, session: string | undefined, attempt: string): string | undefined {
   checkStep(db, run.key, 'done', 'report', { session, attempt })
-  if (!hasStructuredReview(db, run)) return undefined
   try {
     renderReport(db, repo, run.id)
   } catch (error) {
@@ -590,12 +588,11 @@ export function submit({ positionals, values }: Args): void {
       }
       // Delivered, with only closeout left: finish it when nobody is needed, else wait for the reviewer (#153).
       // A launched session never settles: its launcher does, once it has dropped its claim (#161).
-      const settled = (stage === 'report' || stage === 'handoff') && run.mode === 'interactive' && !launched(run) ? settleDelivery(db, repo, id) : undefined
+      const settled = (stage === 'report' || stage === 'handoff') && !launched(run) ? settleDelivery(db, repo, id) : undefined
       if (settled) {
         print({ run: run.id, ...done, ...delivery(settled, host) })
         return
       }
-      // Headless Phase A ends at the report; the launcher validates the draft.
       const after = pinned ? getRun(db, repo, id) : undefined
       const following = pinned && after ? pinnedNext(db, after, pinned) : undefined
       const ready = following && standing(after!, stagesOf(db, after!.key)).ready.includes(following)

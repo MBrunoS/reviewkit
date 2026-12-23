@@ -903,7 +903,7 @@ export async function drive({ positionals, values }: Args): Promise<void> {
     if (unattended) throw new Error(unattended)
     // On a terminal, ask once per repository before a review runs its PR code (#185). Elsewhere the check records why it didn't run.
     const run = getRun(db, repo, id)
-    askPrCode(root, run !== undefined && run.mode === 'interactive' && (run.state === 'active' || run.state === 'interrupted') && runsPrCode(db, run))
+    askPrCode(root, run !== undefined && (run.state === 'active' || run.state === 'interrupted') && runsPrCode(db, run))
     try {
       const result = await driveRun(db, repo, database, id, host, signal, { confirm: values.confirm === true, takeOver: values['take-over'] === true })
       const said = result.status === 'waiting' ? 'delivered, waiting for you' : result.status === 'budget' ? 'budget spent, waiting for your decision' : result.status

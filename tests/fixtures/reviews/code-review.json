@@ -1,5 +1,6 @@
 {
-  "specVersion": "0.8",
+  "specVersion": "1.0",
+  "purpose": "codeReview",
   "reviewId": "7-1",
   "phase": "final",
   "mode": "interactive",
@@ -266,6 +267,5 @@
   "presentation": {
     "stageNotes": [],
     "scopeUnknown": false
-  },
-  "purpose": "codeReview"
+  }
 }

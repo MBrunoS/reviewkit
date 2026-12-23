@@ -25,8 +25,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { NEEDS_DEEP_FILES, spec } from './stage-spec'
 import { checkpoint, describeBudget } from './budget'
-import { fastApprovalInput } from './fast-approval'
-import { checkRunReview, hasStructuredReview } from './check-review'
+import { checkRunReview } from './check-review'
 import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
@@ -39,7 +38,7 @@ export { guardFinish }
 import { copiedTextProblem } from './check-report'
 import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, STAGES, type Stage, type StageAction } from './runs'
 import { openRepoDb, targetNumber, type Db } from './db'
-import { runDetails, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, workspaceFrom, type Run } from './run-records'
+import { runDetails, hashArtifacts, recordArtifactHashes, reviewRecordOf, runsOf, stagesOf, workspaceFrom, type Run } from './run-records'
 import { checkStep, coordinatorWait, Refused, stageStep } from './run-lifecycle'
 import { finishedRuns } from './history'
 import { knownModel } from './verification'
@@ -103,7 +102,7 @@ export function main({ positionals, values }: Args): void {
  * can't claim a later one and exit with it running. Skips stay open: a
  * trivial plan skips the analysis stages. Throws `Refused`.
  */
-export function guardPinned(run: Pick<Run, 'id' | 'mode'>, stage: Stage, action: StageAction): void {
+export function guardPinned(run: Pick<Run, 'id' | 'config'>, stage: Stage, action: StageAction): void {
   const pinned = pinnedStages(run)
   if (pinned && action !== 'skip' && !pinned.includes(stage)) {
     const own = pinned.join(' and ')
@@ -156,23 +155,13 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
     beforeDone(current) {
       recordArtifactHashes(db, current, hashes)
       if (stage !== 'report' && stage !== 'finish') return
-      // Runs begun before structured rendering can still finish their Markdown report.
-      if (!hasStructuredReview(db, current)) {
-        if (fastApprovalInput(current)) throw new Refused('an opt-in Lite verdict requires a structured report')
-        recordArtifacts(db, current, ['report.md'])
-        if (stage === 'finish') {
-          saveReviewRecord(db, current.key, { markdown: readFileSync(join(ws, 'report.md'), 'utf8') })
-          recordLifecycle(db, current)
-        }
-        return
-      }
       try {
         const problems = checkRunReview(db, current, stage === 'finish')
         if (problems.length) throw new Refused(problems.join('\n'))
         if (stage === 'finish') {
           const saved = reviewRecordOf(db, current.key)
           const review = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
-          if (!saved || !('prose' in saved) || !isDeepStrictEqual(saved.review, review) ||
+          if (!saved || !isDeepStrictEqual(saved.review, review) ||
               renderRecord(saved) !== readFileSync(join(ws, 'report.md'), 'utf8')) {
             throw new Refused('stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final')
           }
@@ -193,7 +182,7 @@ export function next({ positionals, values }: Args): void {
   if (positionals.length !== 1) usageError('usage: reviewkit next <run> [--json]')
   const { db, run } = openRun(positionals[0])
   try {
-    // The stage boundary: a headless run applies its budget policy here, an interactive one asks.
+    // The stage boundary: a spent budget asks the reviewer.
     const stages = stagesOf(db, run.key)
     const details = runDetails(db, run, stages)
     const { state } = details
@@ -277,7 +266,6 @@ function runsOfPr({ positionals, values }: Args): void {
       base: run.base,
       level: run.level,
       ...(profileOf(run).recordedPurpose ? { purpose: profileOf(run).recordedPurpose } : {}),
-      mode: run.mode,
       incremental: run.incremental,
       previous: run.previous,
       workspace: workspaceFrom(run, root),
@@ -306,8 +294,7 @@ function runsOfPr({ positionals, values }: Args): void {
   }
   for (const [i, r] of rows.entries()) {
     const label = profileOf(runs[i]).label
-    const next = r.activity === 'draft' ? ' · headless draft'
-      : r.waitingFor ? ` · waiting for ${r.waitingFor}${r.waitingReason ? ` (${r.waitingReason})` : ''}`
+    const next = r.waitingFor ? ` · waiting for ${r.waitingFor}${r.waitingReason ? ` (${r.waitingReason})` : ''}`
       : r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
     console.log(`run ${r.run}  ${r.state}  ${r.level}${label ? ` ${label}` : ''}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)

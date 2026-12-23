@@ -82,7 +82,6 @@ export function environmentOf(run: Pick<Run, 'root' | 'workspace'>): string | un
  * Read-only, so the TUI can say why not.
  */
 export function handoffRefusal(db: Db, run: Run): string | undefined {
-  if (run.mode !== 'interactive') return `run ${run.id} is a headless draft from an older ReviewKit: nothing prepares an app for it`
   const delivered = run.state === 'finished' || (run.state === 'active' && closeoutLeft(db, run))
   if (!delivered) return `run ${run.id} is ${run.state === 'active' ? 'still being reviewed' : run.state}: the app is prepared for a review whose report is delivered`
   if (run.headlessLeaseUntil !== undefined) return `ReviewKit's launcher still holds run ${run.id}`

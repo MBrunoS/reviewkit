@@ -5,7 +5,7 @@ import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
 import { git } from './proc'
 import { copiedTextProblem, gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, citationsOf, subjectFromIntent, titleOf } from './check-report'
-import { codeReviewProblems, completeSpec, hasStructuredReview, reviewProblems, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
+import { codeReviewProblems, reviewProblems, SPEC_VERSION, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
 import { codeReportProblems } from './check-report'
 import { checkOf } from './adapters'
 import { codeCloseout } from './delivery'
@@ -23,7 +23,7 @@ import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderEx
 import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, failedChecks, failedText, type ManualCheck } from './manual-checklist'
 import { withRecorded } from './manual'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
-import { isStoredLevel } from './depth'
+import { isReviewLevel } from './depth'
 import { codeSpan, escapeInline, sectionBody } from './markdown'
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
@@ -63,7 +63,6 @@ export interface Prose {
   /** Questions raised by comparing the two Ultra explanations. */
   explainerDisagreements?: string[]
   usage?: string
-  confirmedBy?: string
   humanResults?: string
   models?: Record<string, string>
   provenance?: Review['provenance']
@@ -175,7 +174,6 @@ export function inlineNote(stages: { stage: string; inlineReason?: string | null
   const inline = stages.filter((row) => row.inlineReason)
   return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain(row.inlineReason!)})`).join(', ')}` : ''
 }
-const HEADLESS_NOTE = 'Headless Phase A · Advisory AI review'
 export const plain = (text: string) => escapeInline(text, { collapse: true, trim: true })
 const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im
 
@@ -291,11 +289,10 @@ export function exclusionNote(exclude: RunExclusions | undefined): string | unde
   return `${count} ${count === 1 ? 'file' : 'files'} excluded from the diffs (${plain(exclude.patterns.join(', '))}).`
 }
 
-function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }: RenderableReview): string {
+export function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }: RenderableReview): string {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') +
-      (exclusions ? ` ${exclusions}` : '') +
-      (review.mode === 'headless' ? ` ${HEADLESS_NOTE}.` : '') + '\n'
+      (exclusions ? ` ${exclusions}` : '') + '\n'
   }
   const local = localHead !== undefined || review.subject.kind === 'uncommitted'
   const { counts, blocking } = review.verdict
@@ -305,11 +302,11 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const verdict = blocking ? 'recommend requesting changes'
     : failed.length ? `**${failedText(failed.length)}**; ${asks ? `**${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'no asks'}`
     : asks ? `nothing blocks; **${asks} ${asks === 1 ? 'ask' : 'asks'}** before approving` : 'nothing blocks; no asks'
-  // Part of the v0.7/v0.8 render contract: saved report.md files are compared to this text, so its plurals stay as they are.
+  // Part of the render contract: saved report.md files are compared to this text, so its plurals stay as they are.
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined
-  const verdictNotes = review.mode === 'headless' ? [HEADLESS_NOTE] : []
+  const verdictNotes: string[] = []
   const coverage: string[] = []
   for (const note of stageNotes.filter(Boolean)) {
     const affectsVerdict = note === SCOPE_UNKNOWN || /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note)
@@ -420,22 +417,19 @@ function settledNote({ what, thread, nonFinding }: SettledNote): string {
     : `- Not a problem here, per non-findings entry “${plain(nonFinding ?? '')}”: ${plain(what)}`
 }
 
-export function renderRecord(record: ReviewRecord): string | undefined {
-  if (record.review && completeSpec(record.review.specVersion)) return renderReview(record.review)
-  return 'prose' in record
-    ? render(record)
-    : record.markdown
+export function renderRecord(record: ReviewRecord): string {
+  return renderReview(record.review)
 }
 
-/** v0.7 is a complete, database-free source for the Markdown view. The review's report profile picks the view: a QA run's is testing-report.ts's. */
+/** A review is a complete, database-free source for the Markdown view. The review's report profile picks the view: a QA run's is testing-report.ts's. */
 export function renderReview(review: Review): string {
   return reviewReportProfile(review).view.render(review)
 }
 
 /** A code review's Markdown view of a complete review.json. */
 function renderCodeReview(review: Review): string {
-  if (!completeSpec(review.specVersion) || !review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
-    throw new Error('standalone rendering needs a complete v0.7 review; older exports need their saved report')
+  if (!review.presentation || !review.summary || !review.changes || !review.readingGuide || !review.manualChecks || !review.title) {
+    throw new Error('standalone rendering needs a complete review')
   }
   const { presentation, readingGuide } = review
   const details = Object.fromEntries(review.findings.map((finding) => [finding.findingId, {
@@ -502,15 +496,6 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const ws = join(run.root, run.workspace)
     const intentFile = join(ws, 'intent.md')
     const subject = existsSync(intentFile) ? subjectFromIntent(readFileSync(intentFile, 'utf8')) : undefined
-    const reportFile = join(ws, 'report.md')
-    if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
-      if (fastApprovalInput(run)) throw new Error('an opt-in Lite verdict requires a structured report')
-      const report = readFileSync(reportFile, 'utf8')
-      const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, ...citationsOf(run) })
-      if (issues.length) throw new Error(issues.join('\n'))
-      saveReviewRecord(db, run.key, { markdown: report })
-      return 'validated legacy report.md'
-    }
     if (!subject || (isPrTarget(run.target) ? subject.number !== run.pr : subject.number !== undefined)) {
       throw new Error(`intent.md must identify the run’s ${isPrTarget(run.target) ? 'GitHub pull request' : 'GitHub repository'}`)
     }
@@ -518,12 +503,6 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const title = titleOf(heading)
     const prose = readProse(ws)
     if (prose.trivial && fastApprovalInput(run)) throw new Error('an opt-in Lite verdict requires the regular Lite report')
-    if (run.mode === 'headless' && values.final) {
-      if (process.env.REVIEWKIT_HEADLESS_RUN === id || run.headlessLeaseUntil !== undefined ||
-          !stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
-        throw new Error('finishing a headless review requires a published Phase A draft')
-      }
-    }
     return runReportProfile(run).view.renderRun(db, run, ws, { subject, title, prose, final: values.final === true, verificationInput: host })
   })
 }
@@ -596,7 +575,7 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
   // Render findings as `path:line` while GitHub lacks the head, and keep doing so once a
   // render has: pushing between the draft and --final mustn't change the report's citations.
   const saved = reviewRecordOf(db, run.key)
-  const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
+  const local = citations.refuseLinks || (saved?.localHead === run.head) ? { localHead: run.head } : {}
   const drift = scopeFinding(run.scope, repository, run.pr, origin)
   const stack = run.config?.stack
   const stackSh = stack?.length ? stackGit(run.root) : undefined
@@ -624,13 +603,11 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
   const budgetRow = budgetRowOf(db, run.key)
   const budgetTokens = tokensOf(db, run)
   const review: Review = {
-    specVersion: '0.6',
+    specVersion: SPEC_VERSION,
+    purpose: 'codeReview',
     reviewId: run.id,
     ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
     phase: values.final ? 'final' : 'draft',
-    // A headless run finished without a person's confirmation stays headless (#158).
-    mode: values.final && (run.mode === 'interactive' || prose.confirmedBy?.trim()) ? 'interactive' : run.mode,
-    confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
     subject: {
       repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
       ...(origin === GITHUB_ORIGIN ? {} : { origin }),
@@ -643,7 +620,7 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
     },
     provenance: prose.provenance ?? {},
     ...(run.scope ? { scope: run.scope } : {}),
-    ...(isStoredLevel(run.level) ? { level: run.level } : {}),
+    ...(isReviewLevel(run.level) ? { level: run.level } : {}),
     coverage: {
       complete: !unchecked.some((item) => item.required),
       unchecked,
@@ -677,11 +654,11 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
   const exclusions = exclusionNote(run.config?.exclude)
   const meta = readMeta(ws)
   const mechanical = mechanicalSection(meta?.mechanical)
-  const files = meta?.readingFiles ?? (saved && 'prose' in saved && !meta ? saved.readingGuide : undefined) ?? (() => {
+  const files = meta?.readingFiles ?? (saved && !meta ? saved.readingGuide : undefined) ?? (() => {
     try { return readingFiles(run.root, run.base, run.head, projectConfigOf(run), readIfThere(join(ws, 'project.md')) ?? '', run.config?.exclude?.files) }
     catch { return undefined } // Legacy runs can predate pinned commits or have already pruned them.
   })()
-  const readingGuide = prose.trivial || !files ? undefined : !meta && saved && 'prose' in saved && saved.readingGuide
+  const readingGuide = prose.trivial || !files ? undefined : !meta && saved && saved.readingGuide
     ? saved.readingGuide : buildReadingGuide(files, {
       mechanical: meta?.mechanical, findings: exportedFindings,
       concerns: [
@@ -754,7 +731,7 @@ export function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | und
 }
 
 const checksDefinedAgain = (checks: ManualCheck[] | undefined, previousChecklist: string | undefined, saved: ReviewRecord | undefined): boolean =>
-  Boolean(checks?.length) && previousChecklist !== undefined && Boolean(saved) && 'prose' in saved! &&
+  Boolean(checks?.length) && previousChecklist !== undefined && saved !== undefined &&
   JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks)
 
 /** The report a code review's profile selects (profiles.ts). It renders here; check-review, check-report, delivery and adapters check and deliver it. */

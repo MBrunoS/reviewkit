@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostArg, usageError, type Args } from './args'
 import { toolRoot } from './tool-root'
-import { isStoredLevel } from './depth'
+import { isReviewLevel } from './depth'
 import { openRun } from './run-context'
 import { isStage, OUTPUT, pinnedStages, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
@@ -74,7 +74,7 @@ export { EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS }
  */
 export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace' | 'config'>, stage: Stage): string | null {
   // A testing run has no audit: execute is what it is for.
-  if (stage !== 'execute' || !isStoredLevel(run.level) || !profileOf(run).executeOnDemand) return null
+  if (stage !== 'execute' || !isReviewLevel(run.level) || !profileOf(run).executeOnDemand) return null
   return emptyLeadSection(join(run.root, run.workspace, 'audit.md'), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null
 }
 
@@ -99,7 +99,7 @@ function auditRevertCheck(run: Run, settings: UserSettings, root: string): { run
  * inline at any level.
  */
 function routing(run: Run, stage: Stage, host: Host, settings: UserSettings, trivialCandidate: boolean, noNearbyLeads: boolean): { background: boolean; reason?: string } {
-  if ((stage !== 'explain' && stage !== 'nearby') || !isStoredLevel(run.level)) return { background: false }
+  if ((stage !== 'explain' && stage !== 'nearby') || !isReviewLevel(run.level)) return { background: false }
   // Plan goes first on a trivial candidate (`explainBeforePlan`), whatever the level's layout says.
   if (stage === 'explain' && trivialCandidate) return { background: false, reason: 'trivial candidate: plan runs first and may skip explain' }
   const layout = profileOf(run).layout({ subagents: settings.subagents, host, headless: launched(run) })
@@ -119,7 +119,7 @@ export const explainBeforePlan = (ctx: Pick<SpecContext, 'trivialCandidate'>): b
 export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger, planStarted = false, tests = testPatterns()) {
   if (stage === 'finish') throw new Refused(`finish has no stage spec: no session closes a run out (#158); \`reviewkit run finish ${run.id}\` finishes it`)
   const findingsKnown = run.incremental && earlierFindings && !EARLY_STAGES.includes(stage)
-  if (!isStoredLevel(run.level)) throw new Error(`invalid review level: ${run.level}`)
+  if (!isReviewLevel(run.level)) throw new Error(`invalid review level: ${run.level}`)
   const profile = profileOf(run)
   const workspace = join(run.root, run.workspace)
   const route = routing(run, stage, host, settings, trivialCandidate, noNearbyLeads)
@@ -131,7 +131,7 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
   const blind = BLIND_STAGES.includes(stage)
   const cliQuoted = JSON.stringify(join(root, 'bin', 'reviewkit'))
   return {
-    version: 1, toolRoot: root, run: run.id, ...(isPrTarget(run.target) ? { pr: run.pr } : {}), target: run.target, stage, host, workspace, base: run.base, head: run.head, mode: run.mode,
+    version: 1, toolRoot: root, run: run.id, ...(isPrTarget(run.target) ? { pr: run.pr } : {}), target: run.target, stage, host, workspace, base: run.base, head: run.head,
     ...(profile.recordedPurpose ? { purpose: profile.recordedPurpose } : {}),
     execution: {
       mode: background ? 'subagent' : 'inline',
@@ -190,11 +190,10 @@ export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSett
       ...[`Evidence ledger: ${ledger ? 'evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more' : 'run evidence.list before reading'}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? '' : 'command or probe results '}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`],
       ...(blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : []),
       'Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.',
-      ...(run.mode === 'headless' ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : []),
       // A run ReviewKit drives (#185): its launcher runs the revert check before the audit; the session runs no PR code itself.
-      ...(launched(run) && run.mode !== 'headless' && stage !== 'execute' ? ['A review ReviewKit drives: make no external writes, ask no questions, and do not execute PR code yourself: no tests, no app. ReviewKit is responsible for the revert check: the audit reads its result, or why there is none, from revertCheck.result. Record other work only running PR code could do (tests beyond the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : []),
+      ...(launched(run) && stage !== 'execute' ? ['A review ReviewKit drives: make no external writes, ask no questions, and do not execute PR code yourself: no tests, no app. ReviewKit is responsible for the revert check: the audit reads its result, or why there is none, from revertCheck.result. Record other work only running PR code could do (tests beyond the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : []),
       // Execute is the one stage of a driven run that runs PR code: the app, as the person, in the worktree the launcher prepared (#185).
-      ...(launched(run) && run.mode !== 'headless' && stage === 'execute' ? [`A review ReviewKit drives: make no external writes and ask no questions. This stage runs the PR's app, as the person, in the worktree ReviewKit already made and installed: read its path and whether the install worked from ${JSON.stringify(join(run.root, run.workspace, 'app-preparation.json'))}, and make no worktree of your own. Follow the project's Running the app notes from there, and stop everything you started before you return. Run no tests: the launcher ran the revert check where there was one, and the audit read it.`] : []),
+      ...(launched(run) && stage === 'execute' ? [`A review ReviewKit drives: make no external writes and ask no questions. This stage runs the PR's app, as the person, in the worktree ReviewKit already made and installed: read its path and whether the install worked from ${JSON.stringify(join(run.root, run.workspace, 'app-preparation.json'))}, and make no worktree of your own. Follow the project's Running the app notes from there, and stop everything you started before you return. Run no tests: the launcher ran the revert check where there was one, and the audit read it.`] : []),
       ...(stage === 'plan' && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(' ')} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : []),
       'For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.',
       ...(stage === 'report' && profile.readsSettled ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : []),
