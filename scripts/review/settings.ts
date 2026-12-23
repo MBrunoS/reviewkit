@@ -82,8 +82,6 @@ export interface Budget {
   tokens: Partial<Record<BudgetLevel, number | null>>
   /** Limits for every level, then `limits.<level>` overrides for one level. `limitsFor` resolves them. */
   limits: InvestigationLimits & Partial<ContextLimits> & Partial<Record<BudgetLevel, LevelLimits | null>>
-  /** What a headless review does once its token budget is spent. Interactive reviews ask the reviewer. */
-  headless: 'skip-optional' | 'continue'
 }
 
 export interface ContextLimits {
@@ -99,7 +97,6 @@ export const DEFAULT_CONTEXT_LIMITS: ContextLimits = {
   intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40, commentsChars: 12_000,
 }
 
-export const HEADLESS_BUDGET_POLICIES = ['skip-optional', 'continue'] as const
 
 export interface UserSettings {
   retention: Retention
@@ -144,7 +141,6 @@ export const DEFAULT_SETTINGS: UserSettings = {
   budget: {
     tokens: { lite: 200_000 },
     limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
-    headless: 'skip-optional',
   },
   subagents: true,
   liteFastApproval: false,
@@ -198,7 +194,7 @@ export const settingsPath = (env: NodeJS.ProcessEnv = process.env) => join(confi
 
 export type SettingsPatch = {
   retention?: { [Key in keyof Retention]: number | null }
-  budget?: { tokens?: Partial<Record<BudgetLevel, number | null>>; limits?: Partial<Budget['limits']>; headless?: Budget['headless'] }
+  budget?: { tokens?: Partial<Record<BudgetLevel, number | null>>; limits?: Partial<Budget['limits']> }
   subagents?: boolean; liteFastApproval?: boolean; planReviews?: number | null; rates?: string | null; stages?: Partial<UserSettings['stages']>; models?: Partial<Record<Host, Partial<Record<ModelRole, string>>>> }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -280,9 +276,7 @@ function clear(target: object, key: string, defaults: object | null | undefined)
 function mergeBudget(budget: Budget, partial: Record<string, unknown>, strict: boolean): void {
   const defaults = DEFAULT_SETTINGS.budget
   for (const [key, value] of Object.entries(partial)) {
-    if (key === 'headless' && HEADLESS_BUDGET_POLICIES.includes(value as Budget['headless'])) {
-      budget.headless = value as Budget['headless']
-    } else if (key === 'tokens' && isObject(value)) {
+    if (key === 'tokens' && isObject(value)) {
       for (const [level, tokens] of Object.entries(value)) {
         if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`)

@@ -324,7 +324,7 @@ describe('run start on a PR, across runs', () => {
       const { key, base, head } = getRun(db, repoId, id)!
       saveReviewRecord(db, key, {
         review: {
-          specVersion: '1.0', purpose: 'codeReview', reviewId: id, phase: 'final', mode: 'interactive', level: 'lite',
+          specVersion: '1.0', purpose: 'codeReview', reviewId: id, phase: 'final', level: 'lite',
           subject: { repository: 'example/tasks', kind: 'pullRequest', pullRequest: 7, base, head },
           verdict: { ...verdictOf([]), producedBy: { tool: 'reviewkit', version: '0.2.0' }, fastApproval: { outcome, reasons: outcome === 'ready' ? [] : ['unchecked-claim'] } },
           findings: [], provenance: {},

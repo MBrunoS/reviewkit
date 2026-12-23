@@ -11195,11 +11195,10 @@ function skipKind(reason) {
   if (reason === NEARBY_NO_LEADS) return "no-leads";
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
   if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === PR_CODE_NOT_IN_CI || reason === PR_CODE_NOT_ACKNOWLEDGED || reason === EXECUTE_NOT_AT_DEEP || reason.startsWith("subagents are off")) return "settings";
-  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === DRIVEN_NO_PR_CODE) return "headless";
   if (reason === TRIVIAL) return "trivial";
   return "other";
 }
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, EXECUTE_NOT_AT_DEEP, PR_CODE_NOT_IN_CI, PR_CODE_NOT_ACKNOWLEDGED, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, EXECUTE_NOT_AT_DEEP, PR_CODE_NOT_IN_CI, PR_CODE_NOT_ACKNOWLEDGED, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
@@ -11208,16 +11207,13 @@ var init_skip_reasons = __esm({
     SETTINGS_OFF = "turned off in your reviewkit settings";
     NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
     TURNED_OFF = "turned off";
-    HEADLESS_NO_PR_CODE = "headless review does not run PR code";
-    HEADLESS_PHASE_A = "headless Phase A";
-    DRIVEN_NO_PR_CODE = "a review ReviewKit runs does not run PR code yet";
     EXECUTE_NOT_AT_DEEP = "execute runs at Standard in v1, not at Deep";
     PR_CODE_NOT_IN_CI = "a review ReviewKit runs does not run PR code in CI";
     PR_CODE_NOT_ACKNOWLEDGED = "not allowed in this repository yet: answer y when the TUI, or `reviewkit run start` or `run drive` in a terminal, asks to run the PR's tests";
     BUDGET_SPENT = "review budget spent";
     BUDGET_FINISHED = "reviewer finished at the review budget";
     TRIVIAL = "trivial";
-    SKIP_KINDS = ["on-demand", "no-leads", "budget", "settings", "headless", "trivial", "other"];
+    SKIP_KINDS = ["on-demand", "no-leads", "budget", "settings", "trivial", "other"];
   }
 });
 
@@ -11372,9 +11368,8 @@ function runOutcome(run3) {
 }
 function runDetails(db, run3, stages) {
   const { state, expired, disposition } = runOutcome(run3);
-  const draft = run3.mode === "headless" && run3.headlessLeaseUntil === void 0 && !run3.coordinatorSession && reportDone(db, run3.key);
   const stopped = state === "abandoned" || state === "interrupted";
-  const activity = state !== "active" ? void 0 : draft ? "draft" : run3.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
+  const activity = state !== "active" ? void 0 : run3.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
   return {
     state,
     activity,
@@ -11416,7 +11411,6 @@ var init_run_records = __esm({
       head: r.head,
       level: r.level,
       incremental: r.incremental === 1,
-      mode: r.mode,
       ...r.headless_lease_until === null ? {} : { headlessLeaseUntil: r.headless_lease_until },
       coordinatorSession: r.coordinator_session ?? void 0,
       waitingFor: r.waiting_for ?? void 0,
@@ -11434,7 +11428,7 @@ var init_run_records = __esm({
       finishedAt: r.finished_at,
       workspace: workspaceOf(r.target ?? prKey(r.pr), r.seq)
     });
-    launched = (run3) => run3.mode === "headless" || run3.config?.driver !== void 0;
+    launched = (run3) => run3.config?.driver !== void 0;
     leaseExpired = (run3) => run3.headlessLeaseUntil !== void 0 && run3.headlessLeaseUntil <= Date.now();
     sha256 = (path) => createHash2("sha256").update(readFileSync4(path)).digest("hex");
   }
@@ -11505,11 +11499,8 @@ var init_json = __esm({
 
 // scripts/review/history.ts
 function lastFinished(db, repo, pr) {
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
   return row && toRun(row);
-}
-function confirmedSql(alias = "runs") {
-  return `NOT (${alias}.mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = ${alias}.key), '$.review.mode') IS 'headless')`;
 }
 function usageCollectionOf(db, run3) {
   const row = db.prepare("SELECT record FROM usage_collections WHERE run = ?").get(run3);
@@ -11657,13 +11648,13 @@ function runFindings(db, run3) {
 function statusRows(db, where, ...params) {
   return allRows(db.prepare(`
     SELECT s.*, r.id AS run_id, r.pr, r.repo FROM finding_status s JOIN runs r ON r.key = s.run
-    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${confirmedSql("r")} AND ${where}
+    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
   `), ...params);
 }
 function earlierRuns(db, run3) {
   return allRows(db.prepare(
-    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC`
+    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} ORDER BY seq DESC`
   ), run3.repo, run3.pr, run3.seq);
 }
 function tracksOf(rows) {
@@ -20551,7 +20542,6 @@ var init_review_schema = __esm({
         "subject",
         "reviewId",
         "phase",
-        "mode",
         "verdict",
         "findings",
         "provenance",
@@ -20693,16 +20683,6 @@ var init_review_schema = __esm({
             "draft",
             "final"
           ]
-        },
-        mode: {
-          enum: [
-            "interactive",
-            "headless"
-          ]
-        },
-        confirmedBy: {
-          type: "string",
-          minLength: 1
         },
         subject: {
           type: "object",
@@ -21973,9 +21953,6 @@ function reviewProblems(input) {
       }
     }
   }
-  if (input.confirmedBy && (input.phase !== "final" || input.mode !== "interactive")) {
-    problems.push("confirmedBy requires a final interactive review");
-  }
   if (input.scope) {
     const { expectedPaths, outsidePaths } = input.scope;
     if (!expectedPaths.length || !expectedPaths.every(pathPattern) || outsidePaths.some((path) => expectedPaths.some((pattern2) => matchesPath(path, pattern2)))) {
@@ -22043,12 +22020,6 @@ function runReviewProblems(db, run3, review, final = false) {
   }
   if (final && review.phase !== "final") problems.push("render the final review with reviewkit report --final");
   if (review.level !== void 0 && review.level !== run3.level) problems.push(`review.json level ${review.level} differs from the run's level ${run3.level}`);
-  if (run3.mode === "headless") {
-    if (review.phase === "draft" && review.mode !== "headless") problems.push("a headless draft must declare mode: headless");
-    if (review.phase === "final" && review.mode === "interactive" && !review.confirmedBy?.trim()) {
-      problems.push("a final review of a headless run marked interactive requires confirmedBy");
-    }
-  }
   const ws = join10(run3.root, run3.workspace);
   const artifacts = new Map(artifactsOf(db, run3.key).map(({ path, sha256: sha2562 }) => [path, sha2562]));
   for (const file of ["report.md", "review.json"]) {
@@ -22196,9 +22167,7 @@ function clear(target, key, defaults) {
 function mergeBudget(budget, partial, strict) {
   const defaults = DEFAULT_SETTINGS.budget;
   for (const [key, value] of Object.entries(partial)) {
-    if (key === "headless" && HEADLESS_BUDGET_POLICIES.includes(value)) {
-      budget.headless = value;
-    } else if (key === "tokens" && isObject(value)) {
+    if (key === "tokens" && isObject(value)) {
       for (const [level, tokens3] of Object.entries(value)) {
         if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`);
@@ -22326,7 +22295,7 @@ function settingsInForce(env3 = process.env, root = currentRoot()) {
 function currentRoot() {
   return tryRepoRoot() ?? null;
 }
-var DEFAULT_UNFINISHED_DAYS, DEFAULT_PLAN_REVIEWS, planReviews, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount;
+var DEFAULT_UNFINISHED_DAYS, DEFAULT_PLAN_REVIEWS, planReviews, DEFAULT_CONTEXT_LIMITS, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject, positive, isLevel, limitCount;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
@@ -22346,14 +22315,12 @@ var init_settings = __esm({
       callerCandidates: 40,
       commentsChars: 12e3
     };
-    HEADLESS_BUDGET_POLICIES = ["skip-optional", "continue"];
     LIMIT_KEYS = ["additionalFiles", "leads", "probes", "checks", "intentChars", "signalsChars", "callersChars", "callerCandidates", "commentsChars"];
     DEFAULT_SETTINGS = {
       retention: {},
       budget: {
         tokens: { lite: 2e5 },
-        limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
-        headless: "skip-optional"
+        limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } }
       },
       subagents: true,
       liteFastApproval: false,
@@ -23971,7 +23938,6 @@ function describe(db, run3) {
     mergeBase: run3.mergeBase,
     head: run3.head,
     level: run3.level,
-    mode: run3.mode,
     incremental: run3.incremental,
     previous: run3.previous,
     scope: run3.scope ?? null,
@@ -24107,7 +24073,6 @@ var init_stats_export = __esm({
         "merge_base",
         "head",
         "level",
-        "mode",
         "incremental",
         "previous",
         "version",
@@ -24255,20 +24220,16 @@ function assess(input) {
   const optionalPending = input.stages.filter(({ stage, state: state2 }) => OPTIONAL_WORK.includes(stage) && (state2 === "pending" || state2 === "failed")).map(({ stage }) => stage);
   const state = input.tokens === null ? "none" : input.used === null ? "unmeasured" : input.used >= input.tokens ? "spent" : "within";
   const undecided = state === "spent" && input.decision === null;
-  const action = !undecided || input.mode !== "headless" ? null : input.policy === "continue" ? "continue" : "skip-optional";
   return {
-    status: {
-      tokens: input.tokens,
-      used: input.used,
-      state,
-      decision: input.decision,
-      // Nothing to choose once no optional work remains: the report notes the overrun.
-      decisionRequired: undecided && input.mode === "interactive" && optionalPending.length > 0,
-      optionalPending,
-      gaps: input.gaps ?? [],
-      enforcement: ENFORCEMENT
-    },
-    action
+    tokens: input.tokens,
+    used: input.used,
+    state,
+    decision: input.decision,
+    // Nothing to choose once no optional work remains: the report notes the overrun.
+    decisionRequired: undecided && optionalPending.length > 0,
+    optionalPending,
+    gaps: input.gaps ?? [],
+    enforcement: ENFORCEMENT
   };
 }
 function budgetRowOf(db, run3) {
@@ -24312,7 +24273,6 @@ import { join as join14 } from "node:path";
 function revertOff(run3, settingOn) {
   const off = profileOf(run3).noRevertCheck;
   if (off) return off;
-  if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
   if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
   if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
@@ -24360,7 +24320,6 @@ var init_revert_job = __esm({
     init_run_records();
     init_profiles();
     init_settings();
-    init_skip_reasons();
     REVERT_LOCK = "revert-check.lock";
     runsPrCode = (db, run3) => revertOff(run3, loadSettings().stages.revertCheck) === void 0 || levelTraits(run3.level).perStageSessions && stagesOf(db, run3.key).some((row) => row.stage === "execute" && row.state === "pending");
     prCodeQuestion = (repo) => `Reviews in ${repo} will install the PR's dependencies, run its tests and, where the project says how, start its app on your machine, outside any sandbox. Allow for this repository?`;
@@ -24626,11 +24585,11 @@ function finishRefusal(db, run3) {
   return deliveryBlocker(db, run3);
 }
 function deliveryBlocker(db, run3) {
-  const resume = run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
+  const resume = launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
   if (run3.state === "finished") return `run ${run3.id} is already finished`;
   if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
-  const output = run3.mode === "headless" ? "published its draft" : "released its report";
-  if (leaseExpired(run3)) return `run ${run3.id}'s launcher stopped before it ${output}, so the run was interrupted; ${resume}`;
+  const output = "released its report";
+  if (leaseExpired(run3)) return `run ${run3.id}'s launcher stopped before it released its report, so the run was interrupted; ${resume}`;
   if (run3.headlessLeaseUntil !== void 0) return `ReviewKit's launcher still holds run ${run3.id}; wait for it to finish, or cancel the run`;
   if (run3.waitingFor === "confirmation") return `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run3.id}\` cancels it`;
   if (run3.waitingFor === "budget") return `run ${run3.id} stopped at its budget checkpoint and has no report yet: answer it with \`reviewkit budget ${run3.id} --continue <tokens>\` or \`--finish\`, then \`reviewkit run drive ${run3.id}\` (R in the TUI), or cancel it`;
@@ -24640,7 +24599,7 @@ function deliveryBlocker(db, run3) {
   return void 0;
 }
 function closeoutLeft(db, run3) {
-  if (run3.mode !== "interactive" || deliveryBlocker(db, run3)) return false;
+  if (deliveryBlocker(db, run3)) return false;
   const stages = stagesOf(db, run3.key);
   const state = (name) => stages.find(({ stage }) => stage === name)?.state;
   const handoff2 = state("handoff");
@@ -25105,7 +25064,7 @@ function exclusionNote(exclude) {
 }
 function render2({ review, title: title2, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }) {
   if (prose.trivial) {
-    return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (exclusions ? ` ${exclusions}` : "") + (review.mode === "headless" ? ` ${HEADLESS_NOTE}.` : "") + "\n";
+    return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (exclusions ? ` ${exclusions}` : "") + "\n";
   }
   const local = localHead !== void 0 || review.subject.kind === "uncommitted";
   const { counts, blocking } = review.verdict;
@@ -25116,7 +25075,7 @@ function render2({ review, title: title2, prose, stageNotes, scopeUnknown, exclu
   const heading2 = `# Review: ${subjectLabel(review.subject)}, ${plain3(title2)}
 **${countLine2}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
-  const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
+  const verdictNotes = [];
   const coverage = [];
   for (const note of stageNotes.filter(Boolean)) {
     const affectsVerdict = note === SCOPE_UNKNOWN || /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note);
@@ -25343,9 +25302,6 @@ function renderCodeReviewRun(db, run3, ws, { subject, title: title2, prose, fina
     reviewId: run3.id,
     ...run3.incremental && run3.previous ? { supersedes: run3.previous } : {},
     phase: values.final ? "final" : "draft",
-    // A headless run finished without a person's confirmation stays headless (#158).
-    mode: values.final && (run3.mode === "interactive" || prose.confirmedBy?.trim()) ? "interactive" : run3.mode,
-    confirmedBy: run3.mode === "headless" && !values.final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
       kind: SUBJECT_KINDS[kindOf(run3.target)],
@@ -25464,7 +25420,7 @@ function checklistFor(ws, prose, saved, label, recorded) {
   }
   return { checks: checks2, checklist };
 }
-var readIfThere, NEEDS_DEEP_BY, contentWords, HEADLESS_NOTE, plain3, excerpt, LOCATIONS_SHOWN, locations, renameName, checksDefinedAgain, CODE_REVIEW_REPORT;
+var readIfThere, NEEDS_DEEP_BY, contentWords, plain3, excerpt, LOCATIONS_SHOWN, locations, renameName, checksDefinedAgain, CODE_REVIEW_REPORT;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -25504,7 +25460,6 @@ var init_report = __esm({
       { stage: "audit", who: "the audit" }
     ];
     contentWords = (line) => new Set((line.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).map((word2) => word2.replace(/s$/, "")));
-    HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
     plain3 = (text3) => escapeInline(text3, { collapse: true, trim: true });
     excerpt = (text3) => text3.trim().replace(/\s+/g, " ");
     LOCATIONS_SHOWN = 10;
@@ -25731,8 +25686,6 @@ function renderTestingRun(db, run3, ws, { subject, title: title2, prose, final, 
     purpose: "testing",
     reviewId: run3.id,
     phase: final ? "final" : "draft",
-    mode: final && (run3.mode === "interactive" || prose.confirmedBy?.trim()) ? "interactive" : run3.mode,
-    confirmedBy: run3.mode === "headless" && !final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
       kind: SUBJECT_KINDS[kindOf(run3.target)],
@@ -26375,7 +26328,6 @@ CREATE TABLE runs (
   created_at TEXT NOT NULL,
   finished_at TEXT,
   scope_json TEXT,
-  mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'headless')),
   headless_lease_until INTEGER,
   UNIQUE (repo, id),
   UNIQUE (repo, pr, seq)
@@ -36981,7 +36933,6 @@ function stateLine(progress, now2) {
       if (progress.activity === "waiting" && progress.waitingFor === "confirmation") return { text: `Waiting for you: ${progress.waitingReason ?? "confirm the estimate"}; ${progress.run.drive === "confirm" ? "r confirms and runs it, " : ""}x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.waitingFor === "budget") return { text: `Waiting for you: budget spent, optional work left; ${progress.run.drive === "budget" ? "r answers it, " : ""}x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (progress.unclaimed) return { text: `Not started: nothing runs this review \xB7 ${elapsed2}`, tone: "warn" };
-      if (progress.activity === "draft") return { text: `Headless draft ready: f finishes it \xB7 ${elapsed2}`, tone: "accent" };
       if (progress.run.deliveredAt) return { text: `Delivered in ${elapsed2} \xB7 waiting for you: ${progress.waitingReason ?? "closeout"}`, tone: "warn" };
       if (progress.activity === "waiting") return { text: `Waiting for you${progress.waitingReason ? `: ${progress.waitingReason}` : ""}; x cancels it \xB7 ${elapsed2}`, tone: "warn" };
       if (running2.length) return { text: `Running ${running2.join(", ")} \xB7 ${elapsed2}`, tone: "accent" };
@@ -37266,7 +37217,6 @@ init_process_group();
 init_self();
 init_actions();
 init_manual();
-init_skip_reasons();
 
 // scripts/review/log-tail.ts
 init_safe_text();
@@ -37344,9 +37294,6 @@ function budgetWaitOf(db, run3) {
 }
 function driveOf(db, run3, state, delivered) {
   if (state === "finished" || state === "abandoned") return void 0;
-  if (run3.mode !== "interactive") {
-    return { why: `run ${run3.id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${run3.id}\`` };
-  }
   const profile = profileOf(run3);
   if (!profile.followsStageSettings && profile.stages.includes("execute") && !levelTraits(run3.level).perStageSessions) {
     return { why: `run ${run3.id} is a ${profile.label ?? "review"} run at Deep: it needs execute, which runs at Standard in v1` };
@@ -37397,9 +37344,6 @@ function revertOf(run3, stages, settingOn) {
   } catch {
   }
   const audit = stages.find((s) => s.stage === "audit")?.state;
-  if (audit === "done" && stages.some((s) => (s.stage === "execute" || s.stage === "handoff") && s.reason === DRIVEN_NO_PR_CODE)) {
-    return { state: "off", text: DRIVEN_NO_PR_CODE };
-  }
   if (run3.state !== "active" && run3.state !== "preparing") return { state: "not run", text: "no result in the workspace" };
   if (audit === "pending" || audit === "failed") return { state: "waiting", text: "starts before the audit" };
   return { state: "not run", text: audit === "skipped" ? "no audit in this run" : `the audit is ${audit ?? "absent"}` };
@@ -37418,7 +37362,7 @@ function revertSetting() {
     return DEFAULT_SETTINGS.stages.revertCheck;
   }
 }
-var unclaimed = (run3, state, stages) => state === "active" && run3.mode === "interactive" && run3.headlessLeaseUntil === void 0 && !stages.some((s) => s.startedAt);
+var unclaimed = (run3, state, stages) => state === "active" && run3.headlessLeaseUntil === void 0 && !stages.some((s) => s.startedAt);
 function progressOf(db, run3, measured, settingOn) {
   const stages = stagesOf(db, run3.key);
   const details = runDetails(db, run3, stages);
@@ -37454,18 +37398,10 @@ function progressOf(db, run3, measured, settingOn) {
   const tokens3 = tokensOf(db, run3);
   const fresh = measured ?? null;
   const used = tokens3 !== null && run3.state === "active" ? fresh : fresh ?? row?.used ?? null;
-  const { status } = assess({
-    tokens: tokens3,
-    used,
-    decision: row?.decision ?? null,
-    mode: run3.mode,
-    policy: run3.config?.budget?.headless ?? "skip-optional",
-    stages
-  });
+  const status = assess({ tokens: tokens3, used, decision: row?.decision ?? null, stages });
   return {
     run: summaryOf(run3, db),
     state: details.state,
-    mode: run3.mode,
     ...details.activity ? { activity: details.activity } : {},
     ...details.waitingFor ? { waitingFor: details.waitingFor } : {},
     ...details.waitingReason ? { waitingReason: details.waitingReason } : {},
@@ -38783,11 +38719,10 @@ init_run_context();
 
 // scripts/review/start-diff.ts
 init_paths();
-function gitDiff(sh, headless) {
+function gitDiff(sh) {
   return (args) => sh("git", [
     "--literal-pathspecs",
     "diff",
-    ...headless ? ["--no-ext-diff", "--no-textconv"] : [],
     ...args
   ], !args.includes("-z"));
 }
@@ -38815,7 +38750,7 @@ function chooseBaseline(input) {
   const { last, mergeBase, head } = input;
   const filesGone = last !== void 0 && !input.hasReport;
   const compatible = last && !filesGone && last.mergeBase === mergeBase && input.isAncestor(last.head, head) ? last : void 0;
-  const relevel = compatible !== void 0 && compatible.head === head && input.level !== void 0 && !input.headless;
+  const relevel = compatible !== void 0 && compatible.head === head && input.level !== void 0;
   return { filesGone, compatible, relevel, previous: relevel ? void 0 : compatible };
 }
 
@@ -39091,7 +39026,6 @@ function sharedPaths(paths, workspaces, rules) {
 init_depth();
 init_lite_misses();
 init_runs();
-init_skip_reasons();
 function workspacesTouched(root, candidates, units, head, base) {
   const headInventory = candidates.length ? workspaceFiles(root, head) : [];
   const headMap = discoverWorkspaces(root, headInventory, units, head);
@@ -39117,12 +39051,7 @@ function routeRun(input) {
   return { depth, automatic, routing };
 }
 function startSkips(input) {
-  const skip = plannedSkips(input.plan, input.effective);
-  if (input.headless) {
-    skip.execute = HEADLESS_NO_PR_CODE;
-    skip.handoff = HEADLESS_PHASE_A;
-  }
-  return skip;
+  return plannedSkips(input.plan, input.effective);
 }
 
 // scripts/review/start-target.ts
@@ -39407,7 +39336,7 @@ init_history();
 init_target();
 var isAncestor = (root) => (ancestor, head) => gitOk(["merge-base", "--is-ancestor", ancestor, head], { cwd: root });
 function planReview(request, sides) {
-  const { subject, headless } = request;
+  const { subject } = request;
   const { root, sh, log, warn } = sides;
   const step = sides.step ?? (() => {
   });
@@ -39462,8 +39391,7 @@ function planReview(request, sides) {
     mergeBase,
     head,
     isAncestor: ancestor,
-    level: request.level,
-    headless
+    level: request.level
   });
   if (relevel) log(`${label} was already reviewed at this head (run ${compatible.id}): --${request.level} reviews it again in full.`);
   if (sinceLast && found === void 0 && !relevel && (last !== void 0 || request.explicitSinceLast)) {
@@ -39474,8 +39402,8 @@ function planReview(request, sides) {
     if (!request.stopWhenUnchanged) unchangedSince = found;
     else {
       const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join26(found.root, found.workspace, "report.md");
-      log(`${label} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}` + (headless ? "" : `
-  Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`));
+      log(`${label} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}
+  Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`);
       return { unchanged: found };
     }
   }
@@ -39483,7 +39411,7 @@ function planReview(request, sides) {
   const incremental = previous !== void 0;
   const base = previous ? previous.head : mergeBase;
   step("diff");
-  const diff2 = gitDiff(sh, headless);
+  const diff2 = gitDiff(sh);
   const capture = captureDiff(diff2, base, head, cfg, excluded);
   step("routing");
   const newName = (name) => {
@@ -39545,7 +39473,7 @@ function planReview(request, sides) {
     }
   }
   const effective = effectiveStages(settings, projectRunsApp(root));
-  const layoutOf2 = (profile) => profile.layout({ subagents: settings.subagents, host: request.host, headless });
+  const layoutOf2 = (profile) => profile.layout({ subagents: settings.subagents, host: request.host });
   const estimateFor = (level, skip) => estimateReview({
     level,
     incremental,
@@ -39559,7 +39487,7 @@ function planReview(request, sides) {
   const atLevel = (level, purpose) => {
     const profile = resolveProfile(purpose, level);
     const layout = layoutOf2(profile);
-    const skip = startSkips({ plan: profile, effective, headless });
+    const skip = startSkips({ plan: profile, effective });
     return { profile, layout, skip, estimate: estimateFor(level, skip) };
   };
   return {
@@ -41344,7 +41272,6 @@ function fields() {
   return [
     ...stages,
     ...tokens3,
-    { path: "budget.headless", section: "Budget", label: "Headless when spent", kind: "enum", options: HEADLESS_BUDGET_POLICIES, help: "What a headless review does once its budget is spent: skip the optional stages, or go on. An interactive review asks you." },
     ...models,
     { path: "subagents", section: "General", label: "Subagents", kind: "bool", help: "Lets explain, nearby and verification run in subagents on their own models." },
     { path: "liteFastApproval", section: "General", label: "Lite fast approval", kind: "bool", help: "Shows the opt-in verdict on a PR routed to Lite automatically." },
@@ -41454,7 +41381,6 @@ function settingsRows(settings, width) {
   heading(rows, "budget", "Budget");
   const tokens3 = Object.entries(settings.budget.tokens);
   labelled(rows, "tokens", "tokens", tokens3.length ? `${pairs(tokens3)}; other levels have none` : "no token budget at any level", width);
-  labelled(rows, "headless", "headless", `${settings.budget.headless} once a headless review's budget is spent`, width);
   const { limits } = settings.budget;
   const shared = Object.entries(limits).filter(([, value]) => typeof value === "number");
   labelled(rows, "limits", "limits", pairs(shared), width);

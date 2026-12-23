@@ -151,8 +151,8 @@ describe('claim order (#86)', () => {
     else process.env.REVIEWKIT_CONFIG_DIR = oldConfig
     rmSync(dir, { recursive: true, force: true })
   })
-  const start = (level: string, meta: Record<string, unknown> = {}, mode: 'interactive' | 'headless' = 'interactive'): Run => {
-    const result = startRun(db, { repo, pr: 42, root: dir, base: 'b', mergeBase: 'b', head: 'h', level, incremental: false, previous: null, skip: {}, mode })
+  const start = (level: string, meta: Record<string, unknown> = {}, driver?: 'claude' | 'codex'): Run => {
+    const result = startRun(db, { repo, pr: 42, root: dir, base: 'b', mergeBase: 'b', head: 'h', level, incremental: false, previous: null, skip: {}, ...(driver ? { config: { driver } as never } : {}) })
     if (!('started' in result)) throw new Error('expected a new run')
     const run = result.started
     mkdirSync(join(dir, run.workspace), { recursive: true })
@@ -170,7 +170,7 @@ describe('claim order (#86)', () => {
   it('claims a Deep explainer subagent first, and headless Codex inline explain still before plan', () => {
     expect(first(start('deep'))).toMatchObject({ began: 'explain', spec: { execution: { mode: 'subagent' } } })
     db.prepare('DELETE FROM runs').run()
-    expect(first(start('deep', {}, 'headless'), 'codex')).toMatchObject({ began: 'explain', spec: { execution: { mode: 'inline', reason: expect.stringMatching(/headless codex/) }, paraphrase: { blind: true } } })
+    expect(first(start('deep', {}, 'codex'), 'codex')).toMatchObject({ began: 'explain', spec: { execution: { mode: 'inline', reason: expect.stringMatching(/headless codex/) }, paraphrase: { blind: true } } })
   })
 
   it('plans first for a trivial candidate, whose plan may skip explain', () => {

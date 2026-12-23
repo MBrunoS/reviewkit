@@ -48,8 +48,6 @@ export interface Review extends Partial<ReviewContent> {
   reviewId: string
   supersedes?: string
   phase: 'draft' | 'final'
-  mode: 'interactive' | 'headless'
-  confirmedBy?: string
   /** `pullRequest` is present exactly when the subject is a pull request. */
   subject: { repository: string; origin?: string; kind: SubjectKind; pullRequest?: number; base: string; head: string }
   verdict: ReturnType<typeof verdictOf> & {
@@ -177,9 +175,6 @@ export function reviewProblems(input: unknown): string[] {
       }
     }
   }
-  if (input.confirmedBy && (input.phase !== 'final' || input.mode !== 'interactive')) {
-    problems.push('confirmedBy requires a final interactive review')
-  }
   if (input.scope) {
     const { expectedPaths, outsidePaths } = input.scope
     if (!expectedPaths.length || !expectedPaths.every(pathPattern) ||
@@ -252,13 +247,6 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
   }
   if (final && review.phase !== 'final') problems.push('render the final review with reviewkit report --final')
   if (review.level !== undefined && review.level !== run.level) problems.push(`review.json level ${review.level} differs from the run's level ${run.level}`)
-  if (run.mode === 'headless') {
-    if (review.phase === 'draft' && review.mode !== 'headless') problems.push('a headless draft must declare mode: headless')
-    // Finished without a person (#158), a headless run's final review stays mode: headless; one a person confirmed names them.
-    if (review.phase === 'final' && review.mode === 'interactive' && !review.confirmedBy?.trim()) {
-      problems.push('a final review of a headless run marked interactive requires confirmedBy')
-    }
-  }
   const ws = join(run.root, run.workspace)
   const artifacts = new Map(artifactsOf(db, run.key).map(({ path, sha256 }) => [path, sha256]))
   for (const file of ['report.md', 'review.json']) {
@@ -317,7 +305,7 @@ export function validateReviewArtifacts(db: Db, run: Run) {
   if (!problems.length) problems.push(...runReviewProblems(db, run, exported))
   if (problems.length) throw new Error(problems.join('\n'))
   // Older exports have no coverage: completeness unknown, never assumed.
-  return { report, review, phase: exported.phase, mode: exported.mode, complete: exported.coverage?.complete ?? null }
+  return { report, review, phase: exported.phase, complete: exported.coverage?.complete ?? null }
 }
 
 export function main({ positionals }: Args): void {

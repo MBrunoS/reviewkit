@@ -60,7 +60,6 @@ export function settingsRows(settings: SettingsInForce, width: number): Row[] {
   heading(rows, 'budget', 'Budget')
   const tokens = Object.entries(settings.budget.tokens)
   labelled(rows, 'tokens', 'tokens', tokens.length ? `${pairs(tokens)}; other levels have none` : 'no token budget at any level', width)
-  labelled(rows, 'headless', 'headless', `${settings.budget.headless} once a headless review's budget is spent`, width)
   const { limits } = settings.budget
   const shared = Object.entries(limits).filter(([, value]) => typeof value === 'number')
   labelled(rows, 'limits', 'limits', pairs(shared), width)

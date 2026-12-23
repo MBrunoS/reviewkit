@@ -84,7 +84,7 @@ it('checks the exact generated line and its position without reserving legacy pr
 
 it('rejects inconsistent standalone structured verdicts', () => {
   const review: Review = {
-    specVersion: '1.0', purpose: 'codeReview', reviewId: '7-1', phase: 'draft', mode: 'interactive', level: 'lite',
+    specVersion: '1.0', purpose: 'codeReview', reviewId: '7-1', phase: 'draft', level: 'lite',
     subject: { repository: 'example/project', kind: 'pullRequest', pullRequest: 7, base: 'a'.repeat(40), head: 'b'.repeat(40) },
     verdict: { ...verdictOf([]), producedBy: { tool: 'reviewkit', version: '0.2.0' }, fastApproval: { outcome: 'ready', reasons: [] } },
     findings: [], provenance: {}, verification: { checked: 0, refuted: 0, notRun: 'Lite' },

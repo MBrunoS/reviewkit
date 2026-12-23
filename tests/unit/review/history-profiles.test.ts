@@ -170,7 +170,7 @@ function seed(db: Db): void {
   finish(start({ repo: repoA, pr: local, target: 'local-cccccccccc', head: sha('c'), level: 'standard', skip: QA_SKIPS, config: baseConfig({ purpose: 'testing' }) }))
 
   // Repository B: a headless Standard review, and a QA run that is the PR's newest.
-  const headless = start({ repo: repoB, pr: 7, head: sha('d'), level: 'standard', mode: 'headless', skip: { nearby: 'Standard: runs at Deep', execute: 'headless review does not run PR code', handoff: 'headless Phase A' }, config: baseConfig() })
+  const headless = start({ repo: repoB, pr: 7, head: sha('d'), level: 'standard', skip: { nearby: 'Standard: runs at Deep', execute: 'headless review does not run PR code', handoff: 'headless Phase A' }, config: baseConfig() })
   addFinding(db, repoB, headless.id, finding({ category: 'Blocker', risk: 'H' }))
   db.prepare('UPDATE runs SET headless_lease_until = NULL WHERE key = ?').run(headless.key)
   finish(headless)

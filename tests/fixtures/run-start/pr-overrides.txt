@@ -25,7 +25,6 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
   "head": "cd96568802ef169f86b677c2871d1e8f390e3765",
   "level": "lite",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -83,8 +82,7 @@ PR #7 → run 7-1, workspace .review/pr-7/runs/1
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],
@@ -405,7 +403,6 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   "head": "cd96568802ef169f86b677c2871d1e8f390e3765",
   "level": "lite",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -463,8 +460,7 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],
@@ -786,7 +782,6 @@ PR #7 → run 7-3, workspace .review/pr-7/runs/3
   "head": "cd96568802ef169f86b677c2871d1e8f390e3765",
   "level": "standard",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -844,8 +839,7 @@ PR #7 → run 7-3, workspace .review/pr-7/runs/3
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],

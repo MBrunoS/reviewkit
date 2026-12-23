@@ -100,7 +100,7 @@ describe('sequencing', () => {
 })
 
 describe('stage specs', () => {
-  const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null }
+  const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, state: 'active', createdAt: '', finishedAt: null }
   const testing: Run = { ...run, config: testingConfig as Run['config'] }
   const names = (spec: { inputs: string[] }) => spec.inputs.map((path) => path.split('/').pop())
 

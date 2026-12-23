@@ -275,7 +275,7 @@ describe('one headless session per stage (#91)', () => {
     ...session('plan', [claim('plan'), intent, ['Write', { file_path: `${ws}/plan.md`, content: 'Plan' }], submit('plan')]),
     ...session('audit', [claim('audit'), ['Read', { file_path: `${ws}/tests.diff` }], submit('audit')]),
     ...session('report', [claim('report'), submit('report')]),
-  ], 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created })!
+  ], 7, '/repo', { id: '7-1', config: { driver: 'claude' } as never, createdAt: created })!
 
   it('reports a headless session\'s writes outside its workspace (#105)', () => {
     const escapes: [string, object][] = [
@@ -288,7 +288,7 @@ describe('one headless session per stage (#91)', () => {
       ['Bash', { command: 'printf x > notes.md; git show a:b 2>/dev/null >"$OUT"' }],
       ['Bash', { command: `printf x >> ${ws}/explain.md` }],
     ]
-    const headless = (cwd?: string) => readTrace(session('explain', [claim('explain'), ...escapes, ...kept, submit('explain')]), 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created }, cwd)!
+    const headless = (cwd?: string) => readTrace(session('explain', [claim('explain'), ...escapes, ...kept, submit('explain')]), 7, '/repo', { id: '7-1', config: { driver: 'claude' } as never, createdAt: created }, cwd)!
     // A stage session runs in the workspace: where its log doesn't say, the caller gives it.
     const trace = headless(ws)
     const found = outsideWorkspace(trace, ws)
@@ -315,7 +315,7 @@ describe('one headless session per stage (#91)', () => {
       ['Bash', { command: 'printf x > /dev/shm/x; printf x > /dev/null 2>/dev/fd/2' }],
       ['Bash', { command: 'cd /tmp && printf x > y; cd - && printf x > z' }],
     ]
-    const trace = readTrace(session('explain', [claim('explain'), ...steps]), 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created }, ws)!
+    const trace = readTrace(session('explain', [claim('explain'), ...steps]), 7, '/repo', { id: '7-1', config: { driver: 'claude' } as never, createdAt: created }, ws)!
     expect(trace.calls.slice(1).map((c) => c.targets)).toEqual([
       ['/dev/null', '/repo/.review/pr-7/x'], ['/repo/.review/pr-7/runs/OUT'], ['~root/.profile'], ['/dev/shm/x', '/dev/null', '/dev/fd/2'],
       // After `cd -` the directory is unknown, so z stays as written.
@@ -368,7 +368,7 @@ describe('one headless session per stage (#91)', () => {
       ...session('explain', [claim('explain', ',"paraphrase":{"blind":true}'), paraphrase, chained, intent, ...plan,
         ['Write', { file_path: `${ws}/plan.md`, content: 'Plan' }], submit('plan')]),
       ...session('audit', [claim('audit'), ['Read', { file_path: `${ws}/tests.diff` }], submit('audit')]),
-    ], 7, '/repo', { id: '7-1', mode: 'headless', createdAt: created })!
+    ], 7, '/repo', { id: '7-1', config: { driver: 'claude' } as never, createdAt: created })!
     const trace = shared([])
     expect(trace.calls.filter((c) => c.log === 's-explain.jsonl').map((c) => c.stage)).toEqual(['explain', 'explain', 'plan', 'plan', 'plan', 'plan'])
     // Plan reads the intent after explain's paraphrase, in the same session, as the single-session layout did.

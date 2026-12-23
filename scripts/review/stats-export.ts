@@ -64,11 +64,11 @@ export interface StatsStage {
   /**
    * The stage's recorded attempts (timings.ts, #152), retries and failures
    * included, and their time summed; null for runs before attempts were
-   * recorded. Added after version 1 shipped, so older documents may lack them.
+   * recorded.
    */
   attempts?: number | null
   attemptsMs?: number | null
-  /** Script work recorded under the stage (submit's render and checks, closeout's usage under finish); null when none was recorded. Added after version 1 shipped (#152). */
+  /** Script work recorded under the stage (submit's render and checks, closeout's usage under finish); null when none was recorded. */
   scriptMs?: number | null
 }
 
@@ -90,20 +90,17 @@ export interface StatsFinding {
   /**
    * Why it was dismissed: contradicted, decided, not-worth-it, or unknown for
    * a dismissal recorded before kinds. Null unless the decision is dismissed.
-   * Added after version 1 shipped, so older documents may lack it.
    */
   dismissalKind?: ReadDismissalKind | null
   /**
    * The lifecycle track: the ID the finding had in the first run of the PR
    * that raised it, the same in every run that raises it again. Null when the
-   * run predates statuses. Added after version 1 shipped, so older documents
-   * may lack it.
+   * run predates statuses.
    */
   track?: string | null
   /**
    * The stages that raised the finding (FINDING_STAGES, or `setup` for the
-   * scope finding). Empty when the review did not record them. Added after
-   * version 1 shipped, so older documents may lack it.
+   * scope finding). Empty when the review did not record them.
    */
   stages?: string[]
 }
@@ -119,7 +116,6 @@ export interface StatsRun {
   mergeBase: string
   head: string
   level: string
-  mode: 'interactive' | 'headless'
   incremental: boolean
   previous: string | null
   /** Expected paths and changed paths outside them; null when not stated or not recorded. */
@@ -160,8 +156,7 @@ export interface StatsRun {
   outcomes: { new: number; stillThere: number; resolved: number; filed: number; dismissed: number } | null
   /**
    * The findings this run resolved, with their tracks. Null when the run
-   * predates statuses. Added after version 1 shipped, so older documents may
-   * lack it.
+   * predates statuses.
    */
   resolvedFindings?: { findingId: string; track: string; rule: string }[] | null
   /**
@@ -170,40 +165,34 @@ export interface StatsRun {
    * lifecycle records them as raised by this run, so `outcomes`, the finding
    * outcomes and the stage yield count them; `findings` stays the final
    * review's. Their stages went with the replaced review, so `stages` is
-   * empty. Null when the run predates statuses. Added after version 1
-   * shipped, so older documents may lack it.
+   * empty. Null when the run predates statuses.
    */
   withdrawnFindings?: WithdrawnFinding[] | null
   /**
    * How the level was chosen: automatic routing or an override, with what
    * routing would have picked. Null for runs started before it was recorded.
-   * Added after version 1 shipped, so older documents may lack it.
    */
   routing?: RouteRecord | null
   /**
    * A Lite run's report line when it suggested a deeper level, else null.
-   * Added after version 1 shipped, so older documents may lack it.
    */
   liteSuggestion?: string | null
   /** The recorded verdict for an eligible Lite run. Older exports may omit this. */
   fastApproval?: 'ready' | 'closer-look' | null
   /**
    * The Lite run this full, deeper run followed, and this run's findings on
-   * lines that Lite's diff covered. Null when it followed none. Added after
-   * version 1 shipped, so older documents may lack it.
+   * lines that Lite's diff covered. Null when it followed none.
    */
   escalates?: StatsEscalation | null
   /**
    * What plan and audit produced, counted from their outputs when each was
    * done (stage-outputs.ts, #149). Empty for runs before it was recorded.
-   * Added after version 1 shipped, so older documents may lack it.
    */
   stageOutputs?: StageOutputs
   /**
    * Where the run's time went (timings.ts, #152): setup with its steps, the
    * revert check with its passes, mutation, prepare, every stage attempt,
    * script work and headless sessions. Null for runs before it was recorded.
-   * Added after version 1 shipped, so older documents may lack it.
    */
   timings?: RunTimings | null
 }
@@ -230,7 +219,7 @@ export interface WithdrawnFinding {
   status: Lifecycle
   decision: Decision | null
   reason: string | null
-  /** As in StatsFinding. Added after version 1 shipped, so older documents may lack it. */
+  /** As in StatsFinding. */
   dismissalKind?: ReadDismissalKind | null
   models: string[]
   stages: string[]
@@ -253,20 +242,17 @@ export interface StatsExport {
   findingOutcomes: Omit<Outcomes, 'schema'>
   /**
    * Findings, outcomes and input tokens per level and stage (stage-yield.ts).
-   * Added after version 1 shipped, so older documents may lack it.
    */
   stageYield?: StageYield
   /**
    * Entries to suggest for the project's non-findings list: the same point
    * dismissed as contradicted or decided on two or more PRs (docs/the-report.md).
-   * Added after version 1 shipped, so older documents may lack it.
    */
   nonFindingSuggestions?: NonFindingSuggestion[]
   /**
    * Routing and what Lite missed (lite-misses.ts): runs by level, routed and
    * overridden apart, Lite runs followed by a deeper run, and that run's
-   * findings on lines Lite covered. Added after version 1 shipped, so older
-   * documents may lack it.
+   * findings on lines Lite covered.
    */
   lite?: LiteStats
 }
@@ -353,7 +339,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
   return {
     repository: run.repository,
     id: run.id, pr: run.pr > 0 ? run.pr : null, target: run.target, base: run.base, mergeBase: run.mergeBase, head: run.head,
-    level: run.level, mode: run.mode, incremental: run.incremental, previous: run.previous,
+    level: run.level, incremental: run.incremental, previous: run.previous,
     scope: run.scope ?? null,
     version: run.config?.version ?? review?.verdict.producedBy.version ?? null,
     settings: publicRunConfig(run.config),
@@ -445,7 +431,7 @@ const tokenCells = (usage: StageUsage | null): Cell[] => usage
 /** Column names per CSV kind. Stable: a new column is only ever appended, and a rename or removal bumps STATS_VERSION. */
 export const CSV_COLUMNS = {
   runs: [
-    'repository', 'run', 'pr', 'base', 'merge_base', 'head', 'level', 'mode', 'incremental', 'previous',
+    'repository', 'run', 'pr', 'base', 'merge_base', 'head', 'level', 'incremental', 'previous',
     'version', 'host', 'subagents', 'diff_bytes', 'budget_tokens', 'expected_paths', 'outside_paths',
     'started_at', 'finished_at', 'automated_ms', 'concurrent_ms', 'handoff_ms', 'before_finish_ms', 'finish_ms',
     'usage_collected_at', ...TOKEN_COLUMNS, 'usage_gaps',
@@ -486,7 +472,7 @@ const join = (values: string[]) => values.length ? values.join(';') : null
 function runCells(run: StatsRun): Cell[] {
   const { settings, timing, findings, outcomes } = run
   return [
-    run.repository, run.id, run.pr, run.base, run.mergeBase, run.head, run.level, run.mode, run.incremental, run.previous,
+    run.repository, run.id, run.pr, run.base, run.mergeBase, run.head, run.level, run.incremental, run.previous,
     run.version, settings?.host, settings?.subagents, settings?.diffBytes, settings?.budget?.tokens,
     run.scope ? run.scope.expectedPaths.length : null, run.scope ? run.scope.outsidePaths.length : null,
     run.startedAt, run.finishedAt, timing.automatedMs, timing.concurrentMs, timing.handoffMs, timing.beforeFinishMs, timing.finishMs,

@@ -7,7 +7,7 @@ import { codeReview } from '../tui/fixtures'
 import { addFinding, findingsOf, type FindingInput } from '../../../scripts/review/findings'
 import { ensureRepo, openDb, targetKeyOf, targetNumber, SCHEMA_VERSION, type Db } from '../../../scripts/review/db'
 import { artifactsOf, getRun, projectConfigOf, reviewRecordOf, runsOf, stagesOf, saveReviewRecord } from '../../../scripts/review/run-records'
-import { claimPrCleanup, enqueueReviews, publishHeadlessReview, Refused, renewHeadlessLease, releasePrCleanup, releaseHeadlessClaim, resumeHeadlessRun, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { claimPrCleanup, Refused, renewHeadlessLease, releasePrCleanup, releaseHeadlessClaim, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { deletePrs, lastFinished, purgeable, purgeRepo, recordUsage, runEstimateOf, saveRunEstimate, saveUsageCollection, stageHistory, usageHistory, usageOf } from '../../../scripts/review/history'
 
 let dir: string
@@ -203,72 +203,29 @@ describe('runs', () => {
     expect(lastFinished(db, repo, 42)?.id).toBe('42-1')
   })
 
-  it('remembers a reviewed head when its workspace and run are removed', () => {
-    const candidate = { pr: 42, head: 'h'.repeat(40) }
-    expect(enqueueReviews(db, repo, [candidate], [candidate])).toEqual([candidate])
-    const run = started(startRun(db, start({ mode: 'headless' })))
-    reportDone(run.key)
-    expect(enqueueReviews(db, repo, [candidate], [candidate])).toEqual([candidate])
-    publishHeadlessReview(db, run.key, () => {})
-    expect(deletePrs(db, repo, run.root, [run.pr], true)).toBe(1)
-    expect(enqueueReviews(db, repo, [candidate], [candidate])).toEqual([])
-    expect(startRun(db, start({ mode: 'headless' }))).toEqual({ skipped: 'reviewed', head: candidate.head })
-    const next = started(startRun(db, start({ mode: 'headless', head: 'new' })))
-    expect(next.id).toBe('42-2')
-  })
-
-  it('claims a queued head only once across worktrees and comparison bases', () => {
-    const other = openDb(path)
-    try {
-      const run = started(startRun(db, start({ mode: 'headless' })))
-      expect(startRun(other, start({ root: '/worktree', base: 'different', mode: 'headless' })))
-        .toEqual({ active: run })
-    } finally { other.close() }
-  })
-
-  it('renews a live headless claim and fences off its old owner after expiry', () => {
-    const first = started(startRun(db, start({ mode: 'headless' })))
+  it('renews a live launcher claim, and a new start interrupts one that expired', () => {
+    const first = started(startRun(db, start()))
     const nearExpiry = Date.now() + 10_000
-    const expires = db.prepare('UPDATE runs SET headless_lease_until = ? WHERE key = ?')
-    expires.run(nearExpiry, first.key)
-    expect(renewHeadlessLease(db, first.key)).toBe(true)
+    const expires = db.prepare('UPDATE runs SET headless_lease_until = ?, coordinator_session = ? WHERE key = ?')
+    expires.run(nearExpiry, 'first', first.key)
+    expect(renewHeadlessLease(db, first.key, 'first')).toBe(true)
     expect(getRun(db, repo, first.id)!.headlessLeaseUntil).toBeGreaterThan(nearExpiry)
-    expires.run(0, first.key)
-    expect(renewHeadlessLease(db, first.key)).toBe(false)
-    const retry = started(startRun(db, start({ mode: 'headless' })))
+    expect(renewHeadlessLease(db, first.key, 'other')).toBe(false)
+    expires.run(0, 'first', first.key)
+    expect(renewHeadlessLease(db, first.key, 'first')).toBe(false)
+    const retry = started(startRun(db, start()))
     expect(retry.id).not.toBe(first.id)
     expect(getRun(db, repo, first.id)).toMatchObject({ state: 'interrupted', disposition: 'interrupted' })
-    expect(() => publishHeadlessReview(db, first.key, () => { throw new Error('old run published') })).toThrow('lost its headless claim')
   })
 
-  it('reclaims an expired headless attempt and rejects late lifecycle commands from the previous worker', () => {
-    const run = started(startRun(db, start({ mode: 'headless', coordinatorSession: 'first' })))
-    stageStep(db, run.key, 'begin', 'plan', undefined, { session: 'first' })
-    stageStep(db, run.key, 'done', 'plan', undefined, { session: 'first' })
-    stageStep(db, run.key, 'begin', 'explain', undefined, { session: 'first' })
-    expect(() => resumeHeadlessRun(db, repo, run.id, 'second')).toThrow(/no interrupted/)
-    db.prepare('UPDATE runs SET headless_lease_until = 0 WHERE key = ?').run(run.key)
-    expect(resumeHeadlessRun(db, repo, run.id, 'second')).toMatchObject({ state: 'active', coordinatorSession: 'second' })
-    expect(stagesOf(db, run.key)).toEqual(expect.arrayContaining([
-      expect.objectContaining({ stage: 'plan', state: 'done' }),
-      expect.objectContaining({ stage: 'explain', state: 'failed', reason: 'Headless coordinator lease expired' }),
-    ]))
-    expect(renewHeadlessLease(db, run.key, 'first')).toBe(false)
-    expect(() => stageStep(db, run.key, 'begin', 'explain', undefined, { session: 'first' })).toThrow(/another coordinator/)
-    expect(renewHeadlessLease(db, run.key, 'second')).toBe(true)
-    stageStep(db, run.key, 'begin', 'explain', undefined, { session: 'second' })
-  })
-
-  it('preserves completed stages after a headless launcher stops and clears the label on resume', () => {
-    const run = started(startRun(db, start({ mode: 'headless', coordinatorSession: 'first' })))
+  it('preserves completed stages after a launcher stops', () => {
+    const run = started(startRun(db, start()))
+    db.prepare('UPDATE runs SET headless_lease_until = ?, coordinator_session = ? WHERE key = ?').run(Date.now() + 60_000, 'first', run.key)
     stageStep(db, run.key, 'begin', 'plan', undefined, { session: 'first' })
     stageStep(db, run.key, 'done', 'plan', undefined, { session: 'first' })
     stageStep(db, run.key, 'begin', 'explain', undefined, { session: 'first' })
     releaseHeadlessClaim(db, run.key, 'first', 'interrupted', 'Headless launcher stopped by a signal')
     expect(getRun(db, repo, run.id)).toMatchObject({ state: 'interrupted', disposition: 'interrupted' })
-    const resumed = resumeHeadlessRun(db, repo, run.id, 'second')
-    expect(resumed).toMatchObject({ state: 'active', coordinatorSession: 'second' })
-    expect(resumed.disposition).toBeUndefined()
     expect(stagesOf(db, run.key)).toEqual(expect.arrayContaining([
       expect.objectContaining({ stage: 'plan', state: 'done' }),
       expect.objectContaining({ stage: 'explain', state: 'failed' }),
@@ -310,14 +267,6 @@ describe('repos', () => {
     expect(ensureRepo(db, 'example.com/o/other')).not.toBe(repo)
     expect(db.prepare('SELECT COUNT(*) AS n FROM repos').get()).toEqual({ n: 2 })
   })
-
-  it("keeps another repo's queue when this repo's watcher prunes its own", () => {
-    const other = ensureRepo(db, 'example.com/o/other')
-    const head = { pr: 5, head: 'x' }
-    expect(enqueueReviews(db, other, [head], [head])).toEqual([head])
-    expect(enqueueReviews(db, repo, [], [])).toEqual([])
-    expect(enqueueReviews(db, other, [head], [head])).toEqual([head])
-  })
 })
 
 describe('purge', () => {
@@ -329,7 +278,6 @@ describe('purge', () => {
     const open = started(startRun(db, start({ pr: 7 })))
     stageStep(db, open.key, 'begin', 'plan')
     const theirs = started(startRun(db, start({ repo: other, root: '/other' })))
-    enqueueReviews(db, repo, [{ pr: 9, head: 'q' }], [{ pr: 9, head: 'q' }])
 
     expect(purgeable(db, repo, false)).toEqual({ unfinished: 1, finished: 0 })
     purgeRepo(db, repo, false)
@@ -338,7 +286,6 @@ describe('purge', () => {
     expect(getRun(db, repo, done.id)?.state).toBe('finished')
     expect(usageOf(db, done.key)).toEqual({ level: 'standard', diffBytes: 1, inputTokens: 1 })
     expect(stagesOf(db, done.key).every((s) => s.state === 'done' || s.state === 'skipped')).toBe(true)
-    expect(enqueueReviews(db, repo, [], [])).toEqual([])
     // Run numbers carry on past the history that stayed.
     expect(started(startRun(db, start({ head: 'n' }))).id).toBe('42-2')
 

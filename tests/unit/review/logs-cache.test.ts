@@ -95,7 +95,7 @@ describe('the fixture logs', () => {
         violations: trace && checkTrace(trace), workspace: trace && outsideWorkspace(trace, '/repo/.review/pr-7/runs/1'),
         modes: trace && specModes(trace), plan: trace && subagentPlan(trace), logs: trace?.logs,
         calls: trace?.calls.map(({ input: _input, hash: _hash, result: _result, ...call }) => call),
-        usage: summarize(streams, 7), usageRun: summarize(streams, 7, '2026-11-10T12:00:00.500Z', { id: '7-1', mode: 'interactive' }),
+        usage: summarize(streams, 7), usageRun: summarize(streams, 7, '2026-11-10T12:00:00.500Z', { id: '7-1' }),
       }
       expect(digest(JSON.parse(JSON.stringify(results))), name).toBe(RESULTS[name])
     }

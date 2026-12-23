@@ -29,13 +29,12 @@ export interface ChangedFile {
 export type GitDiff = (args: string[]) => string
 
 /**
- * A `git diff` runner. Paths are literal; headless runs never use the
- * project's external diff or text conversion. Output is trimmed unless it is
+ * A `git diff` runner. Paths are literal. Output is trimmed unless it is
  * NUL-separated.
  */
-export function gitDiff(sh: Sh, headless: boolean | undefined): GitDiff {
+export function gitDiff(sh: Sh): GitDiff {
   return (args) => sh('git', [
-    '--literal-pathspecs', 'diff', ...(headless ? ['--no-ext-diff', '--no-textconv'] : []), ...args,
+    '--literal-pathspecs', 'diff', ...args,
   ], !args.includes('-z'))
 }
 
@@ -129,11 +128,10 @@ export function chooseBaseline<T extends BaselineCandidate>(input: {
   isAncestor: (ancestor: string, head: string) => boolean
   /** The level the reviewer asked for, if any. */
   level: string | undefined
-  headless: boolean | undefined
 }): { filesGone: boolean; compatible: T | undefined; relevel: boolean; previous: T | undefined } {
   const { last, mergeBase, head } = input
   const filesGone = last !== undefined && !input.hasReport
   const compatible = last && !filesGone && last.mergeBase === mergeBase && input.isAncestor(last.head, head) ? last : undefined
-  const relevel = compatible !== undefined && compatible.head === head && input.level !== undefined && !input.headless
+  const relevel = compatible !== undefined && compatible.head === head && input.level !== undefined
   return { filesGone, compatible, relevel, previous: relevel ? undefined : compatible }
 }

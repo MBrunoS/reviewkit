@@ -71,12 +71,10 @@ describe('run-lifecycle.ts', () => {
       'interruptStages', // running stages fail: their workers are gone
       'markDeliveredWaiting', // a delivered run waits for the reviewer's closeout
       'parkForBudget', // `run drive` leaves a run at its spent budget, waiting for the person (#161)
-      'publishHeadlessReview', // a headless launcher's draft is published and waits for the reviewer
       'releaseDrive', // `run drive` drops its claim once the report is done (#161)
       'releaseForCloseout', // `run finish` closes a run out unowned
       'releaseHeadlessClaim', // a headless launcher gives its run up, interrupted or failed
       'renewHeadlessLease', // a headless launcher keeps its claim
-      'resumeHeadlessRun', // an interrupted headless run is claimed again
       'stageStep', // a stage begins, is done, fails or is skipped; finish finishes the run
       'startRun', // a run is reserved, installed and activated, replacing another
     ])

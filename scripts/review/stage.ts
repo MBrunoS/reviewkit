@@ -102,7 +102,7 @@ export function main({ positionals, values }: Args): void {
  * can't claim a later one and exit with it running. Skips stay open: a
  * trivial plan skips the analysis stages. Throws `Refused`.
  */
-export function guardPinned(run: Pick<Run, 'id' | 'mode'>, stage: Stage, action: StageAction): void {
+export function guardPinned(run: Pick<Run, 'id' | 'config'>, stage: Stage, action: StageAction): void {
   const pinned = pinnedStages(run)
   if (pinned && action !== 'skip' && !pinned.includes(stage)) {
     const own = pinned.join(' and ')
@@ -266,7 +266,6 @@ function runsOfPr({ positionals, values }: Args): void {
       base: run.base,
       level: run.level,
       ...(profileOf(run).recordedPurpose ? { purpose: profileOf(run).recordedPurpose } : {}),
-      mode: run.mode,
       incremental: run.incremental,
       previous: run.previous,
       workspace: workspaceFrom(run, root),
@@ -295,8 +294,7 @@ function runsOfPr({ positionals, values }: Args): void {
   }
   for (const [i, r] of rows.entries()) {
     const label = profileOf(runs[i]).label
-    const next = r.activity === 'draft' ? ' · headless draft'
-      : r.waitingFor ? ` · waiting for ${r.waitingFor}${r.waitingReason ? ` (${r.waitingReason})` : ''}`
+    const next = r.waitingFor ? ` · waiting for ${r.waitingFor}${r.waitingReason ? ` (${r.waitingReason})` : ''}`
       : r.state === 'active' ? ` · next: ${r.next.done ? 'done' : r.next.ready.join(', ') || `wait for ${r.next.running.join(', ')}`}` : ''
     console.log(`run ${r.run}  ${r.state}  ${r.level}${label ? ` ${label}` : ''}${r.incremental ? `, since run ${r.previous}` : ''}  head ${r.head.slice(0, 12)}  ${r.workspace}${next}${dispositionText(r)}`)
     console.log(`  ${r.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ''}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ''}${s.endedAt ? ` at ${s.endedAt}` : ''}`).join(' · ')}`)

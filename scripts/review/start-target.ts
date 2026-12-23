@@ -404,22 +404,19 @@ export function viewPr(pr: string, sh: Sh): PrView {
 }
 
 /**
- * Fetch a PR's head and its base branch, and find their merge base. A headless
- * launcher refuses a head that differs from GitHub's; an interactive run warns.
+ * Fetch a PR's head and its base branch, and find their merge base. A head
+ * that differs from GitHub's is warned about.
  */
-export function fetchPr(view: PrView, pr: string, sh: Sh, headless: boolean | undefined): { head: string; mergeBase: string; baseBranch: string } {
-  // Each launcher verifies its own fetch before it can claim the run.
+export function fetchPr(view: PrView, pr: string, sh: Sh): { head: string; mergeBase: string; baseBranch: string } {
   const fetchRef = `refs/review/incoming/${randomUUID()}`
   let head: string
   try {
-    sh('git', ['fetch', '--quiet', ...(headless ? ['--no-write-fetch-head', '--no-tags'] : []),
-      'origin', `+pull/${pr}/head:${fetchRef}`])
+    sh('git', ['fetch', '--quiet', 'origin', `+pull/${pr}/head:${fetchRef}`])
     head = sh('git', ['rev-parse', fetchRef])
   } finally {
     sh('git', ['update-ref', '-d', fetchRef])
   }
   if (head !== view.headRefOid) {
-    if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`)
     console.warn(`warning: fetched head ${head} differs from GitHub's ${view.headRefOid}; re-run after the push lands`)
   }
   // A stacked PR's base branch is deleted once its parent merges; diff against

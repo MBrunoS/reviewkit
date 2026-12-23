@@ -41,7 +41,7 @@ const config = { schema: 1, version: 'test', host: null, diffBytes: 10, subagent
 function finished({ checklist = CHECKLIST, state = 'finished' }: { checklist?: string | null; state?: string } = {}): Run {
   const result = startRun(db, {
     repo, pr: -1, target: `commit-${String(++heads).padStart(12, '0')}`, root: dir, base: 'b', mergeBase: 'b', head: `h${heads}`, level: 'standard',
-    incremental: false, previous: null, mode: 'interactive', config, skip: { nearby: 'off in settings' },
+    incremental: false, previous: null, config, skip: { nearby: 'off in settings' },
   })
   if (!('started' in result)) throw new Error('expected a new run')
   const started = result.started

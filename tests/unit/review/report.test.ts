@@ -13,7 +13,7 @@ const findings: Review['findings'] = [{
 function record(overrides: Partial<RenderableReview> = {}): RenderableReview {
   return {
     review: {
-      specVersion: '1.0', purpose: 'codeReview', reviewId: '42-1', phase: 'final', mode: 'interactive',
+      specVersion: '1.0', purpose: 'codeReview', reviewId: '42-1', phase: 'final',
       subject: { repository: 'example/tasks', kind: 'pullRequest', pullRequest: 42, base: 'b'.repeat(40), head: 'a'.repeat(40) },
       verdict: { ...verdictOf(findings), producedBy: { tool: 'reviewkit', version: '0.2.0' } },
       findings, provenance: {},
@@ -64,16 +64,16 @@ it('shows recommendations and removed behaviour before actionable findings', () 
   expect(renderRecord(record({ stageNotes: [removed, ...saved.stageNotes, deeper] }))).toContain(`${removed}\n\n${deeper}\n\n## Should fix`)
 })
 
-it('shows headless review caveats before actionable findings', () => {
+it('shows review caveats before actionable findings', () => {
   const saved = record()
   const incomplete = 'Incomplete: required work was not done (migration rollback)'
   const unchecked = 'Not checked: migration rollback (audit, blocked)'
   const report = renderRecord(record({
-    review: { ...saved.review, mode: 'headless', phase: 'draft' },
+    review: { ...saved.review, phase: 'draft' },
     scopeUnknown: true,
     stageNotes: [SCOPE_UNKNOWN, ...saved.stageNotes, incomplete, unchecked],
   }))
-  expect(report).toContain(`Headless Phase A · Advisory AI review\n\n${SCOPE_UNKNOWN}\n\n${incomplete}\n\n${unchecked}\n\n## Should fix`)
+  expect(report).toContain(`${SCOPE_UNKNOWN}\n\n${incomplete}\n\n${unchecked}\n\n## Should fix`)
   expect(report).toContain('## Review coverage\n\nSkipped: execute (off)\n\n## What this PR does')
 })
 

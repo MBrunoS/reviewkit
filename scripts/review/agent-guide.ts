@@ -88,7 +88,7 @@ no such run. That is not "ReviewKit can't be reached".
   plain words, and do it only if they say so (\`--decline\` on \`post\` or
   \`issue\` when they don't want one sent). Failed manual checks are listed
   with the verdict: an outcome, not a task.
-- If the run is still active (a headless draft no one has finished yet),
+- If the run is still active (a review no one has finished yet),
   don't finish it from here: tell the person, who finishes it with
   \`reviewkit run finish <run>\` or F in \`reviewkit\`, or cancels it with
   \`reviewkit run cancel <run>\` (its work is kept). Discussing it meanwhile

@@ -23,16 +23,14 @@ import type { Db } from './db'
 import { levelTraits, profileOf } from './profiles'
 import { loadSettings } from './settings'
 import type { StageRow, StageState } from './runs'
-import { HEADLESS_NO_PR_CODE } from './skip-reasons'
 
 export const REVERT_LOCK = 'revert-check.lock'
 export const REVERT_LOG = 'revert-check.log'
 
 /** Why a check doesn't run at all for this run, or undefined when it may. */
-export function revertOff(run: Pick<Run, 'level' | 'mode' | 'target' | 'config'>, settingOn: boolean): string | undefined {
+export function revertOff(run: Pick<Run, 'level' | 'target' | 'config'>, settingOn: boolean): string | undefined {
   const off = profileOf(run).noRevertCheck
   if (off) return off
-  if (run.mode === 'headless') return HEADLESS_NO_PR_CODE
   if (kindOf(run.target) === 'uncommitted') return UNCOMMITTED_REVERT
   if (!(run.config?.stages.revertCheck ?? settingOn)) return 'turned off in your reviewkit settings'
   return undefined
@@ -185,7 +183,7 @@ export function waitForExit(pid: number, pollMs = 1000): void {
 export type RevertLaunch = { start: true; command: string } | { start: false; reason: string }
 
 export interface LaunchInput {
-  run: Pick<Run, 'level' | 'mode' | 'target' | 'config' | 'state'>
+  run: Pick<Run, 'level' | 'target' | 'config' | 'state'>
   stages: StageRow[]
   /** The user's current revert check setting, for runs started before it was pinned. */
   settingOn: boolean

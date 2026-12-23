@@ -90,7 +90,7 @@ export function main({ positionals, values }: Args): void {
   const { db, run } = openRun(positionals[0])
   try {
     if (run.state !== 'active') throw new Error(`run ${run.id} is ${run.state}`)
-    if (launched(run) || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error(`${run.mode === 'headless' ? 'headless Phase A' : 'a review ReviewKit runs'} does not prepare or execute PR code`)
+    if (launched(run) || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error('a review ReviewKit runs does not prepare or execute PR code')
     if (run.waitingFor === 'confirmation') throw new Error(`run ${run.id} is awaiting confirmation`)
     const ws = join(run.root, run.workspace)
     const lock = join(ws, 'prepare.lock')

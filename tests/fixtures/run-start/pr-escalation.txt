@@ -43,7 +43,6 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   "head": "f7897821af76a87d4b55dd972e46eafd7b5c7619",
   "level": "standard",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -101,8 +100,7 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],

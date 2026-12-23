@@ -102,7 +102,6 @@ describe('budget settings', () => {
     expect(DEFAULT_SETTINGS.budget).toEqual({
       tokens: { lite: 200_000 },
       limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, intentChars: 12_000, signalsChars: 16_000, callersChars: 8_000, callerCandidates: 40, commentsChars: 12_000, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
-      headless: 'skip-optional',
     })
   })
 
@@ -133,8 +132,8 @@ describe('budget settings', () => {
   })
 
   it('merges per-level token budgets and limits, and clears a budget with null', () => {
-    const s = mergeSettings({ budget: { tokens: { deep: 2_000_000, lite: null }, limits: { leads: 0 }, headless: 'continue' } })
-    expect(s.budget).toEqual({ tokens: { lite: null, deep: 2_000_000 }, limits: { ...DEFAULT_SETTINGS.budget.limits, leads: 0, standard: { additionalFiles: 3 } }, headless: 'continue' })
+    const s = mergeSettings({ budget: { tokens: { deep: 2_000_000, lite: null }, limits: { leads: 0 } } })
+    expect(s.budget).toEqual({ tokens: { lite: null, deep: 2_000_000 }, limits: { ...DEFAULT_SETTINGS.budget.limits, leads: 0, standard: { additionalFiles: 3 } } })
     expect(mergeSettings({ budget: { tokens: { deep: null } } }).budget.tokens).toEqual({ lite: 200_000 })
   })
 

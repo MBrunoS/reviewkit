@@ -34,7 +34,7 @@ afterEach(() => {
 
 const config: RunConfig = {
   schema: 1, version: '0.2.0', host: 'claude', diffBytes: 1200, subagents: true,
-  stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models, budget: { tokens: 500_000, limits: DEFAULT_SETTINGS.budget.limits, headless: DEFAULT_SETTINGS.budget.headless },
+  stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models, budget: { tokens: 500_000, limits: DEFAULT_SETTINGS.budget.limits },
 }
 
 const start = (over: Partial<StartRun> = {}): Run => {
@@ -369,7 +369,7 @@ describe('stats export', () => {
     deep(2, 'review budget spent (~2k of 1k input tokens)')
     const standard = start({ pr: 3, level: 'standard', config, skip: { nearby: 'Standard: runs at Deep and Ultra' } })
     measured(standard)
-    walk(standard, { execute: EXECUTE_NOT_NEEDED, nearby: 'Standard: runs at Deep and Ultra', handoff: 'headless Phase A' })
+    walk(standard, { execute: EXECUTE_NOT_NEEDED, nearby: 'Standard: runs at Deep and Ultra', handoff: 'turned off' })
 
     const levels = new Map(statsExport(db, { repo }).stageYield!.levels.map(({ level, stages, total }) => [level, { total, row: (s: string) => stages.find((r) => r.stage === s) }]))
     const atDeep = levels.get('deep')!
@@ -380,10 +380,10 @@ describe('stats export', () => {
     expect(atDeep.total).toMatchObject({ uniqueFindings: 2, uniqueAccepted: 2, blockers: 2, skipped: { 'no-leads': 1, budget: 1, settings: 2 } })
     const atStandard = levels.get('standard')!
     expect(atStandard.row('execute')).toMatchObject({ skipped: { 'on-demand': 1 } })
-    expect(atStandard.row('handoff')).toMatchObject({ skipped: { headless: 1 } })
+    expect(atStandard.row('handoff')).toMatchObject({ skipped: { settings: 1 } })
     // Standard never has nearby: no row, and nothing counted.
     expect(atStandard.row('nearby')).toBeUndefined()
-    expect(atStandard.total.skipped).toEqual({ 'on-demand': 1, headless: 1 })
+    expect(atStandard.total.skipped).toEqual({ 'on-demand': 1, settings: 1 })
   })
 
   it('exports what plan and audit produced, and sums it on their yield rows', () => {

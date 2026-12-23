@@ -34,7 +34,6 @@ import { runGroup, withoutSession } from '../review/process-group'
 import { selfArgs } from '../review/self'
 import { actionsOf, actionText, originText } from '../review/actions'
 import { recordCheckResult, withRecorded, type CheckResultStatus } from '../review/manual'
-import { DRIVEN_NO_PR_CODE } from '../review/skip-reasons'
 import { agentPrompt } from '../review/agent-guide'
 import { logLines, logTail } from '../review/log-tail'
 import type { Host } from '../review/settings'
@@ -61,7 +60,7 @@ export interface RunSummary {
   head: string
   /** A run still going that waits for a person: for its estimate's confirmation, for you at closeout (#153), or for a decision on its spent budget (#161). */
   waitingFor?: WaitingFor
-  /** What it waits for, in words ("the headless draft is ready to finish"), when the CLI recorded it. */
+  /** What it waits for, in words ("the budget is spent: continue past it, or stop optional work"), when the CLI recorded it. */
   waitingReason?: string
   /**
    * When the review was delivered (its hand-off's end, else its report's), set
@@ -91,7 +90,7 @@ export interface RunSummary {
 
 export interface OpenedRun {
   run: RunSummary
-  /** Absent when the run kept only its Markdown report (it predates review.json). */
+  /** Absent while the run has no review.json yet. */
   review?: Review
   marks: Map<string, Mark>
   /** What the finished run still asks of you, in words ("1 manual check (M2) · post requested"), when anything (#158). It doesn't keep the run open. */
@@ -399,9 +398,6 @@ function budgetWaitOf(db: Db, run: Run): BudgetWait {
  */
 function driveOf(db: Db, run: Run, state: RunState, delivered: boolean): { kind: DriveKind } | { why: string } | undefined {
   if (state === 'finished' || state === 'abandoned') return undefined
-  if (run.mode !== 'interactive') {
-    return { why: `run ${run.id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${run.id}\`` }
-  }
   const profile = profileOf(run)
   if (!profile.followsStageSettings && profile.stages.includes('execute') && !levelTraits(run.level).perStageSessions) {
     return { why: `run ${run.id} is a ${profile.label ?? 'review'} run at Deep: it needs execute, which runs at Standard in v1` }
@@ -448,9 +444,7 @@ function profileNote(profile: RunProfile, stage: Stage): string | undefined {
 
 /**
  * The revert check: off and why, running, its saved result, or not started yet. Reads the workspace; never throws.
- * A driven run's launcher records why it ran none in the result (`skipped`, #185), before its audit. A driven run
- * from before the launcher ran the check, active or not, has its audit done with no result, and
- * `DRIVEN_NO_PR_CODE` on its execute or hand-off: it shows that (spec §6).
+ * A driven run's launcher records why it ran none in the result (`skipped`, #185), before its audit.
  */
 function revertOf(run: Run, stages: { stage: Stage; state: string; reason?: string | null }[], settingOn: boolean): RevertProgress {
   const off = revertOff(run, settingOn)
@@ -470,11 +464,6 @@ function revertOf(run: Run, stages: { stage: Stage; state: string; reason?: stri
     // A result being written, or a workspace already trimmed: say nothing more than the stages do.
   }
   const audit = stages.find((s) => s.stage === 'audit')?.state
-  // Finished or still waiting for the person (delivered, at its budget): a driven run's audit that is done
-  // without any result, launcher's or skip, is from before the launcher ran the check.
-  if (audit === 'done' && stages.some((s) => (s.stage === 'execute' || s.stage === 'handoff') && s.reason === DRIVEN_NO_PR_CODE)) {
-    return { state: 'off', text: DRIVEN_NO_PR_CODE }
-  }
   if (run.state !== 'active' && run.state !== 'preparing') return { state: 'not run', text: 'no result in the workspace' }
   if (audit === 'pending' || audit === 'failed') return { state: 'waiting', text: 'starts before the audit' }
   return { state: 'not run', text: audit === 'skipped' ? 'no audit in this run' : `the audit is ${audit ?? 'absent'}` }
@@ -498,9 +487,9 @@ function revertSetting(): boolean {
   }
 }
 
-/** An interactive run still going that has never begun a stage and no launcher holds (`run drive`, #161): set up, and nothing runs it. */
+/** A run still going that has never begun a stage and no launcher holds (`run drive`, #161): set up, and nothing runs it. */
 const unclaimed = (run: Run, state: string, stages: ReturnType<typeof stagesOf>): boolean =>
-  state === 'active' && run.mode === 'interactive' && run.headlessLeaseUntil === undefined && !stages.some((s) => s.startedAt)
+  state === 'active' && run.headlessLeaseUntil === undefined && !stages.some((s) => s.startedAt)
 
 /** A run's progress, read from the database: what `status <run>` shows, `assess` for the budget (never `checkpoint`, which writes), and the revert check. */
 export function progressOf(db: Db, run: Run, measured: number | null | undefined, settingOn: boolean): RunProgress {
@@ -541,13 +530,10 @@ export function progressOf(db: Db, run: Run, measured: number | null | undefined
   // otherwise the recorded count stands. A recorded count is never shown as measured.
   const fresh = measured ?? null
   const used = tokens !== null && run.state === 'active' ? fresh : fresh ?? row?.used ?? null
-  const { status } = assess({
-    tokens, used, decision: row?.decision ?? null, mode: run.mode,
-    policy: run.config?.budget?.headless ?? 'skip-optional', stages,
-  })
+  const status = assess({ tokens, used, decision: row?.decision ?? null, stages })
   return {
     run: summaryOf(run, db),
-    state: details.state, mode: run.mode,
+    state: details.state,
     ...(details.activity ? { activity: details.activity as RunProgress['activity'] } : {}),
     ...(details.waitingFor ? { waitingFor: details.waitingFor } : {}),
     ...(details.waitingReason ? { waitingReason: details.waitingReason } : {}),

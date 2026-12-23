@@ -61,7 +61,7 @@ import { DEFAULT_CONTEXT_LIMITS, limitsFor, unfinishedDays, type Host } from './
 import { targetNumber, openRepoDb, type Db } from './db'
 import { getRun, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, stagesOf, type Run } from './run-records'
 import { cancelRun, reviewOfHead, startRun, type StartResult, type StartRun } from './run-lifecycle'
-import { saveRunEstimate, unconfirmedDraft } from './history'
+import { saveRunEstimate } from './history'
 import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from './testing'
 import {
   authorsWords, fetchPr, fetchPrContext, HeadChanged, HeadUnreachable, inferTarget, TargetUnresolved, viewPr,
@@ -136,7 +136,7 @@ export function main(args: Args): void {
   try {
     const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, host, exclude, startedAt, ...(testing ? { testing } : {}), ...(post ? { post } : {}) })
     // On a terminal, ask once per repository before `run drive` runs the PR's code (#185).
-    if ('started' in result) askPrCode(root, result.started.mode === 'interactive' && runsPrCode(db, result.started))
+    if ('started' in result) askPrCode(root, runsPrCode(db, result.started))
     if (!('active' in result)) return
     const { active } = result
     const label = describeTarget(active.target)
@@ -210,12 +210,9 @@ interface StartOptions {
   /** `--since-last` was typed: say so when there's no review to build on. */
   explicitSinceLast?: boolean
   replace?: boolean
-  headless?: boolean
   host?: Host
   /** This run's `--exclude` globs, added to the project's `exclude`. Never carried into a later run. */
   exclude?: string[]
-  expectedHead?: string
-  beforeNewRun?: () => void
   /** A testing run (testing.ts): plan, execute and hand-off, with no code review. */
   testing?: boolean
   /** `--post`: the reviewer asked to post the review, a task on the run until `reviewkit post` sends it (#158). */
@@ -231,14 +228,13 @@ interface StartOptions {
  * it would only repeat.
  */
 export function startReview(db: Db, repo: number, root: string, subject: string | LocalRequest, options: StartOptions): StartResult | { unchanged: Run } {
-  const { replace, headless, expectedHead } = options
-  const log = headless ? console.error : console.log
-  const env = headless ? { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', SSH_ASKPASS_REQUIRE: 'never' } : process.env
+  const { replace } = options
+  const log = console.log
+  const env = process.env
   // From the top of the repository: git reads pathspecs, and `git grep` its
   // search, relative to the current directory, so a start from a subdirectory
   // would capture only that part of the change.
   const sh: Sh = runner(root, env)
-  if (headless && typeof subject !== 'string') throw new Error('headless reviews are for PRs')
   const testing = options.testing === true
   const purpose: Purpose = testing ? TESTING_PURPOSE : 'review'
   // Setup's steps, held until the run is activated (timings.ts). From run start's arguments,
@@ -254,13 +250,13 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   let owner: ReturnType<typeof workspaceOwner> | undefined
   let number = 0
   const planned = planReview<StartResult>({
-    subject, level: options.level, sinceLast: options.sinceLast, explicitSinceLast: options.explicitSinceLast, headless, host: options.host,
+    subject, level: options.level, sinceLast: options.sinceLast, explicitSinceLast: options.explicitSinceLast, host: options.host,
     exclude: options.exclude, pinned, stopWhenUnchanged: true,
     defaultLevel: testing ? purposeDefinition(TESTING_PURPOSE).defaultLevel : undefined,
   }, {
     root, sh, db: { db, repo }, log, warn: console.warn, step: (name) => timer.step(name),
     onTarget({ key, local, unstated, settings }) {
-      if (testing && (headless || unstated)) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`)
+      if (testing && unstated) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`)
       ensureReviewDirExcluded(root)
       // A target folder that another state database made holds that database's runs:
       // starting here would mix runs from two databases in one folder.
@@ -282,15 +278,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
     },
     pullRequest(pr) {
       const view = viewPr(pr, sh)
-      if (expectedHead && view.headRefOid !== expectedHead) {
-        throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view.headRefOid}`)
-      }
-      if (headless) {
-        const existing = reviewOfHead(db, repo, Number(pr), view.headRefOid)
-        if (existing) return { end: existing }
-        options.beforeNewRun?.()
-      }
-      return { view, ...fetchPr(view, pr, sh, headless) }
+      return { view, ...fetchPr(view, pr, sh) }
     },
   })
   if ('end' in planned) return planned.end
@@ -315,7 +303,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const coverage = depth.level === 'lite' ? coverageOf(shownDiff(diff, base, head, capture)) : undefined
   // A testing run builds on no review.
   const escalates = testing ? undefined : findEscalation({
-    finished: runsOf(db, repo, number).filter((r) => countsAsReview(r) && r.state === 'finished' && !unconfirmedDraft(db, r.key))
+    finished: runsOf(db, repo, number).filter((r) => countsAsReview(r) && r.state === 'finished')
       .map((r) => ({ id: r.id, head: r.head, level: r.level, finishedAt: r.finishedAt, coverage: r.config?.coverage })),
     run: { level: depth.level, incremental, head, override: routing.source === 'override' },
     isAncestor: isAncestor(root),
@@ -346,22 +334,20 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   const runConfig: NonNullable<StartRun['config']> = {
     schema: 1, version: versionInfo.version, host: options.host ?? null, diffBytes, project: cfg,
     subagents: settings.subagents, explainInline, stages: settings.stages, models: settings.models,
-    budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits, headless: settings.budget.headless },
+    budget: { tokens: settings.budget.tokens[depth.level] ?? null, limits },
     exclude: { patterns: excluded, files: excludedFiles.map((f) => f.path) },
     routing,
     ...(coverage ? { coverage } : {}),
     ...(escalates ? { escalates } : {}),
     ...(testing ? { purpose: TESTING_PURPOSE } : {}),
     ...(local?.stack ? { stack: local.stack.map(({ number, head, parent, commits }) => ({ number, head, parent, commits: commits.map(({ sha }) => sha) })) } : {}),
-    ...(options.post && !headless ? { post: true as const } : {}),
+    ...(options.post ? { post: true as const } : {}),
   }
   const liteEstimate = depth.level === 'lite' ? estimate
     : planned.estimateFor('lite', { ...plannedSkips(resolveProfile('review', 'lite'), effective), ...skip })
 
   const start: StartRun = {
     repo, pr: number, ...(local ? { target: key } : {}), root, base, mergeBase, head, level: depth.level, incremental,
-    mode: headless ? 'headless' : 'interactive',
-    coordinatorSession: headless ? randomUUID() : undefined,
     previous: previous?.id ?? null, scope: scope ?? null, skip,
     config: runConfig,
   }
@@ -425,7 +411,7 @@ export function startReview(db: Db, repo: number, root: string, subject: string 
   if (!('started' in started)) return started
   const run = started.started
   log(startSummary({
-    label, run, previous, headless, missingBaselineInputs, storedReport: storedReport !== undefined,
+    label, run, previous, missingBaselineInputs, storedReport: storedReport !== undefined,
     skipped: stagesOf(db, run.key).filter((st) => st.state === 'skipped'),
     depth, unstated, local, testing, testingPlan, layout, estimate, liteEstimate,
     capture, excluded,
@@ -441,7 +427,6 @@ export function startSummary(input: {
   label: string
   run: Pick<Run, 'id' | 'workspace' | 'waitingFor'>
   previous: Pick<Run, 'id' | 'head'> | undefined
-  headless: boolean | undefined
   missingBaselineInputs: string[] | undefined
   /** The previous review's report came from the database, not report.md. */
   storedReport: boolean
@@ -457,12 +442,12 @@ export function startSummary(input: {
   capture: Pick<DiffCapture, 'files' | 'visible' | 'excludedFiles'>
   excluded: string[]
 }): string {
-  const { label, run, previous, headless, depth, local, testingPlan, estimate, excluded } = input
+  const { label, run, previous, depth, local, testingPlan, estimate, excluded } = input
   const { files, visible, excludedFiles } = input.capture
   const lines = (k: PathKind) => changedLines(ofKind(files, k))
   return `${label} → run ${run.id}, workspace ${run.workspace}\n` +
     (previous ? `  Previous review: run ${previous.id}, baseline files in ${join(run.workspace, 'baseline')}\n` +
-      `  Incremental: reviews the commits since ${short(previous.head)} and rechecks that review's open findings.${headless ? '' : ' Pass --full to review the whole PR again.'}\n` : '') +
+      `  Incremental: reviews the commits since ${short(previous.head)} and rechecks that review's open findings. Pass --full to review the whole PR again.\n` : '') +
     (input.missingBaselineInputs?.length ? `  Previous ${input.missingBaselineInputs.join(' and ')} unavailable; using the ${input.storedReport ? 'stored ' : ''}report as baseline.\n` : '') +
     (input.skipped.length ? `  Skipped from the start: ${input.skipped.map((st) => `${st.stage} (${st.reason})`).join(', ')}\n` : '') +
     `  Review level: ${depth.level} (${input.unstated ? 'uncommitted work without --intent: Lite only' : depth.reason})\n` +
@@ -475,11 +460,10 @@ export function startSummary(input: {
     describeEstimate(estimate).map((line) => `  ${line}\n`).join('') +
     (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.\n` : '') +
     `  ${TOKEN_NOTE}\n` +
-    (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}.${input.testing ? '' : ` ${levelName('lite')} estimate: ~${input.liteEstimate.inputTokens.toLocaleString('en-US')} tokens.`}\n` : '') +
+    (estimate.confirm ? `  Confirmation required: ${estimate.why}.${input.testing ? '' : ` ${levelName('lite')} estimate: ~${input.liteEstimate.inputTokens.toLocaleString('en-US')} tokens.`}\n` : '') +
     `  source/config/docs: ${visible.length} files, ${lines('source') + lines('config') + lines('docs')} lines changed\n` +
     `  tests: ${ofKind(files, 'test').length} files, ${lines('test')} lines\n` +
     `  generated (hidden): ${ofKind(files, 'generated').length} files, ${lines('generated')} lines` +
     (excluded.length ? `\n  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(', ')})` : '') +
-    // What runs it (#161): the launcher runs a headless start itself.
-    (headless ? '' : `\n  To run it: reviewkit run drive ${run.id}`)
+    `\n  To run it: reviewkit run drive ${run.id}`
 }

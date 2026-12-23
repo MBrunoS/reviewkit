@@ -225,7 +225,7 @@ export function headlessLaunch(text: string): { run: string; stage?: Stage; crea
  * prompt. Older interactive runs use the latest start marker at or before
  * their creation time.
  */
-export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>,
+export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'config'>,
   marked = markedCalls(streams)): { start: string; slices: ReviewSlice[] } | null {
   const mayMark = (e: LogEvent) => marked.has(e)
   const contextOf = contextCall(pr)
@@ -374,12 +374,12 @@ export function reviewSlices(streams: LogStream[], pr: Stem, startedBy?: string,
 }
 
 /** Add up the logs that joined this review (`reviewSlices`), per stage and model. */
-export function summarize(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): UsageSummary | null {
+export function summarize(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'config'>): UsageSummary | null {
   return attribute(streams, pr, startedBy, run)?.summary ?? null
 }
 
 /** `summarize`, and the streams it took the review's usage from: the review's own, and the guardian sessions that served it. */
-export function attribute(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'mode' | 'config'>): { summary: UsageSummary; streams: Set<LogStream> } | null {
+export function attribute(streams: LogStream[], pr: Stem, startedBy?: string, run?: Pick<Run, 'id' | 'config'>): { summary: UsageSummary; streams: Set<LogStream> } | null {
   const guardians = streams.filter((s) => s.guardian)
   const own = streams.filter((s) => !s.guardian)
   const marked = markedCalls(own)

@@ -13,7 +13,7 @@ import type { Run } from '../../../scripts/review/run-records'
 const root = resolve(__dirname, '../../..')
 const settings = mergeSettings({})
 const config = { schema: 1 as const, version: '0', host: null, diffBytes: 1000, subagents: true, stages: settings.stages, models: settings.models }
-const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, mode: 'interactive', previous: null, state: 'active', createdAt: '', finishedAt: null, config }
+const run: Run = { key: 1, repo: 1, id: '42-1', pr: 42, target: 'pr-42', seq: 1, root: '/repo', workspace: '.review/pr-42/runs/1', base: 'b', mergeBase: 'b', head: 'h', level: 'standard', incremental: false, previous: null, state: 'active', createdAt: '', finishedAt: null, config }
 /** An automatically routed Lite PR review records fast-approval input; at other levels the same config gets none. */
 const fastApproval = {
   routing: { source: 'automatic' as const, automatic: 'lite' as const, reason: '1 separate diff locations' },

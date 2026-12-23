@@ -7,7 +7,8 @@ import { HOUSEKEEPING_INTERVAL_MS, housekeepingDue, markHousekeeping, pruneRever
 import { ancestorsOf, processGroupOf } from '../../../scripts/review/process-group'
 import { markWorkspaceOwner, workspaceOwner, WORKSPACE_OWNER_FILE } from '../../../scripts/review/repo'
 import { openRepoDb } from '../../../scripts/review/db'
-import { runsOf } from '../../../scripts/review/run-records'
+import { getRun, runsOf } from '../../../scripts/review/run-records'
+import { holdRun } from './record'
 import { startRun } from '../../../scripts/review/run-lifecycle'
 
 // Every git and gh call goes through proc.ts (#148): the cleanup's, and repo.ts's when the database opens.
@@ -309,9 +310,10 @@ describe('settling runs at start (#153)', () => {
     try {
       const { db, repo } = openRepoDb(root)
       const start = (pr: number) => {
-        const result = startRun(db, { repo, pr, root, base: 'b', mergeBase: 'b', head: 'a'.repeat(40), level: 'standard', incremental: false, previous: null, skip: {}, coordinatorSession: '11111111-2222-3333-4444-555555555555', waitingFor: 'confirmation' })
+        const result = startRun(db, { repo, pr, root, base: 'b', mergeBase: 'b', head: 'a'.repeat(40), level: 'standard', incremental: false, previous: null, skip: {}, waitingFor: 'confirmation' })
         if (!('started' in result)) throw new Error('expected a new run')
-        return result.started
+        holdRun(db, result.started.key, '11111111-2222-3333-4444-555555555555')
+        return getRun(db, repo, result.started.id)!
       }
       const closed = start(999997)
       const open = start(999998)

@@ -63,7 +63,6 @@ export interface Prose {
   /** Questions raised by comparing the two Ultra explanations. */
   explainerDisagreements?: string[]
   usage?: string
-  confirmedBy?: string
   humanResults?: string
   models?: Record<string, string>
   provenance?: Review['provenance']
@@ -175,7 +174,6 @@ export function inlineNote(stages: { stage: string; inlineReason?: string | null
   const inline = stages.filter((row) => row.inlineReason)
   return inline.length ? `Ran inline instead of in a subagent: ${inline.map((row) => `${row.stage} (${plain(row.inlineReason!)})`).join(', ')}` : ''
 }
-const HEADLESS_NOTE = 'Headless Phase A · Advisory AI review'
 export const plain = (text: string) => escapeInline(text, { collapse: true, trim: true })
 const generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im
 
@@ -294,8 +292,7 @@ export function exclusionNote(exclude: RunExclusions | undefined): string | unde
 export function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }: RenderableReview): string {
   if (prose.trivial) {
     return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : '') +
-      (exclusions ? ` ${exclusions}` : '') +
-      (review.mode === 'headless' ? ` ${HEADLESS_NOTE}.` : '') + '\n'
+      (exclusions ? ` ${exclusions}` : '') + '\n'
   }
   const local = localHead !== undefined || review.subject.kind === 'uncommitted'
   const { counts, blocking } = review.verdict
@@ -309,7 +306,7 @@ export function render({ review, title, prose, stageNotes, scopeUnknown, exclusi
   const countLine = `${counts.Blocker} blockers · ${asks} should fix · ${counts['Test improvement']} test improvements · ${counts['Follow-up']} follow-ups`
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain(title)}\n**${countLine}**: ${verdict}`
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : undefined
-  const verdictNotes = review.mode === 'headless' ? [HEADLESS_NOTE] : []
+  const verdictNotes: string[] = []
   const coverage: string[] = []
   for (const note of stageNotes.filter(Boolean)) {
     const affectsVerdict = note === SCOPE_UNKNOWN || /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note)
@@ -506,12 +503,6 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const title = titleOf(heading)
     const prose = readProse(ws)
     if (prose.trivial && fastApprovalInput(run)) throw new Error('an opt-in Lite verdict requires the regular Lite report')
-    if (run.mode === 'headless' && values.final) {
-      if (process.env.REVIEWKIT_HEADLESS_RUN === id || run.headlessLeaseUntil !== undefined ||
-          !stagesOf(db, run.key).some((stage) => stage.stage === 'report' && stage.state === 'done')) {
-        throw new Error('finishing a headless review requires a published Phase A draft')
-      }
-    }
     return runReportProfile(run).view.renderRun(db, run, ws, { subject, title, prose, final: values.final === true, verificationInput: host })
   })
 }
@@ -617,9 +608,6 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
     reviewId: run.id,
     ...(run.incremental && run.previous ? { supersedes: run.previous } : {}),
     phase: values.final ? 'final' : 'draft',
-    // A headless run finished without a person's confirmation stays headless (#158).
-    mode: values.final && (run.mode === 'interactive' || prose.confirmedBy?.trim()) ? 'interactive' : run.mode,
-    confirmedBy: run.mode === 'headless' && !values.final ? undefined : prose.confirmedBy,
     subject: {
       repository, kind: SUBJECT_KINDS[kindOf(run.target)], ...(isPrTarget(run.target) ? { pullRequest: run.pr } : {}), base: run.base, head: run.head,
       ...(origin === GITHUB_ORIGIN ? {} : { origin }),

@@ -13,8 +13,7 @@
  * injected (PlanSides):
  *
  *   sh           the git and gh runner, from the top of the repository: both
- *                are proc.ts's runner; run start's carries the headless
- *                environment, the preview's runs in a child process whose git
+ *                are proc.ts's runner; the preview's runs in a child process whose git
  *                objects go to a private directory
  *   snapshot     how uncommitted work becomes a commit (start-target.ts's
  *                snapshotCommit): in the repository (run start) or from a
@@ -65,7 +64,6 @@ export interface PlanRequest {
   sinceLast?: boolean
   /** `--since-last` was typed: say so when there's no review to build on. */
   explicitSinceLast?: boolean
-  headless?: boolean
   host?: Host
   /** This run's `--exclude` globs, added to the project's `exclude`. */
   exclude?: string[]
@@ -166,7 +164,7 @@ export interface ReviewPlan {
  * when run start would only point at the last review, or what a side ended it with.
  */
 export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): ReviewPlan | { unchanged: Run } | { end: E } {
-  const { subject, headless } = request
+  const { subject } = request
   const { root, sh, log, warn } = sides
   const step = sides.step ?? (() => {})
   step('target')
@@ -222,7 +220,7 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
   const baselineReport = storedReport ?? readPrevious('report.md')
   const ancestor = isAncestor(root)
   const { filesGone, compatible, relevel, previous: found } = chooseBaseline({
-    last, hasReport: baselineReport !== undefined, mergeBase, head, isAncestor: ancestor, level: request.level, headless,
+    last, hasReport: baselineReport !== undefined, mergeBase, head, isAncestor: ancestor, level: request.level,
   })
   if (relevel) log(`${label} was already reviewed at this head (run ${compatible!.id}): --${request.level} reviews it again in full.`)
   if (sinceLast && found === undefined && !relevel && (last !== undefined || request.explicitSinceLast)) {
@@ -237,7 +235,7 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
       const report = storedReport !== undefined
         ? `reviewkit report ${found.id} --show` : join(found.root, found.workspace, 'report.md')
       log(`${label} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}` +
-        (headless ? '' : `\n  Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`))
+        `\n  Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`)
       return { unchanged: found }
     }
   }
@@ -247,7 +245,7 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
 
   // ── diff ───────────────────────────────────────────────────────────────────
   step('diff')
-  const diff = gitDiff(sh, headless)
+  const diff = gitDiff(sh)
   const capture = captureDiff(diff, base, head, cfg, excluded)
 
   // ── routing ────────────────────────────────────────────────────────────────
@@ -309,7 +307,7 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
     }
   }
   const effective = effectiveStages(settings, projectRunsApp(root))
-  const layoutOf = (profile: RunProfile) => profile.layout({ subagents: settings.subagents, host: request.host, headless })
+  const layoutOf = (profile: RunProfile) => profile.layout({ subagents: settings.subagents, host: request.host })
   const estimateFor: ReviewPlan['estimateFor'] = (level, skip) => estimateReview({
     level, incremental, diffBytes, skip, history, stageHistory: stageSamples, rates,
     explainInline: layoutOf(resolveProfile(DEFAULT_PURPOSE, level)).inline,
@@ -318,7 +316,7 @@ export function planReview<E>(request: PlanRequest, sides: PlanSides<E>): Review
     // The stages the run has are its profile's (profiles.ts); a QA run's execute and hand-off run whatever the settings say.
     const profile = resolveProfile(purpose, level)
     const layout = layoutOf(profile)
-    const skip = startSkips({ plan: profile, effective, headless })
+    const skip = startSkips({ plan: profile, effective })
     return { profile, layout, skip, estimate: estimateFor(level, skip) }
   }
 

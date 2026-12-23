@@ -22,7 +22,7 @@ import type { StageRow } from '../../../scripts/review/runs'
 const stages = (audit: StageRow['state'], plan: StageRow['state'] = 'pending'): StageRow[] => [{ stage: 'plan', state: plan }, { stage: 'audit', state: audit }]
 
 const input = (over: Partial<LaunchInput> = {}): LaunchInput => ({
-  run: { level: 'standard', mode: 'interactive', target: 'pr-42', state: 'active', config: undefined },
+  run: { level: 'standard', target: 'pr-42', state: 'active', config: undefined },
   stages: stages('pending'),
   settingOn: true,
   trivialCandidate: false,
@@ -46,7 +46,6 @@ describe('revertLaunch', () => {
     }
     const run = input().run
     expect(reason({ run: { ...run, level: 'lite' } })).toBe('Lite runs no revert check')
-    expect(reason({ run: { ...run, mode: 'headless' } })).toBe('headless review does not run PR code')
     expect(reason({ run: { ...run, target: 'uncommitted-0123456789ab' } })).toBe('uncommitted work has no commit of its own to revert')
     expect(reason({ settingOn: false })).toBe('turned off in your reviewkit settings')
     expect(reason({ run: { ...run, state: 'finished' } })).toBe('the run is finished')
@@ -61,8 +60,6 @@ describe('revertLaunch', () => {
     const driven = { ...input().run, config: { driver: 'claude', stages: { revertCheck: true } } as LaunchInput['run']['config'] }
     expect(revertOff(driven, true)).toBeUndefined()
     expect(revertLaunch(input({ run: driven }))).toMatchObject({ start: true })
-    // A headless draft from before still runs none.
-    expect(revertOff({ ...driven, mode: 'headless' }, true)).toBe('headless review does not run PR code')
   })
 
   it('follows the run\'s pinned choice over today\'s settings', () => {

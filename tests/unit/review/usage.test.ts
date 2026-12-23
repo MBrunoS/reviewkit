@@ -135,12 +135,12 @@ describe('parseCodexLog', () => {
     ]), 'rollout-async.jsonl')
     const config = { schema: 1 as const, version: 'test', host: 'codex' as const, diffBytes: 1,
       subagents: true, stages: DEFAULT_SETTINGS.stages, models: DEFAULT_SETTINGS.models }
-    const summary = summarize([stream], 7, launch.timestamp, { id: '7-2', mode: 'interactive', config })
+    const summary = summarize([stream], 7, launch.timestamp, { id: '7-2', config })
     expect(summary?.rows.map(({ stage, tokens }) => [stage, tokens])).toEqual([
       ['setup', { input: 80, cacheWrite: 0, cacheRead: 20, output: 10 }],
       ['plan', { input: 120, cacheWrite: 0, cacheRead: 30, output: 20 }],
     ])
-    expect(summarize([stream], 7, launch.timestamp, { id: '7-1', mode: 'interactive', config })).toBeNull()
+    expect(summarize([stream], 7, launch.timestamp, { id: '7-1', config })).toBeNull()
   })
   describe('a launch whose result arrives in a call that batches other commands with the poll', () => {
     const call = (call_id: string, input: string) => ({ timestamp: ts(), type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id, input } })
@@ -165,7 +165,7 @@ describe('parseCodexLog', () => {
         call('stage', 'text(await tools.exec_command({cmd:"reviewkit stage begin 7-2 plan"}));'),
         tc(250, 50, 30),
       ]), 'rollout-batched.jsonl')
-      return summarize([stream], 7, launch.timestamp, { id: '7-2', mode: 'interactive', config })?.rows.map(({ stage }) => stage)
+      return summarize([stream], 7, launch.timestamp, { id: '7-2', config })?.rows.map(({ stage }) => stage)
     }
 
     it('finds the poll\'s output by the order the script calls the tools', () => {
@@ -306,7 +306,7 @@ describe('summarize', () => {
       prompt('/review-pr 7 --finish'),
       reply('reviewkit check-report 7-2 --final', { in: 90 }),
     ]), 'other.jsonl')
-    const summary = summarize([...main, ...finish, ...other], 7, start.timestamp, { id: '7-1', mode: 'interactive' })
+    const summary = summarize([...main, ...finish, ...other], 7, start.timestamp, { id: '7-1' })
     expect(inputByStage(summary!.rows)).toEqual({ setup: 10, finish: 20 })
   })
   it('identifies the exact headless run from its launcher prompt', () => {
@@ -314,7 +314,7 @@ describe('summarize', () => {
       prompt(`Run ReviewKit headless Phase A for existing run ${id} of PR #7.\nRead only the trusted skill.`),
       reply(`reviewkit stage begin ${id} plan`, { in: input }),
     ]), `${id}.jsonl`)
-    const summary = summarize([...launched('7-1', 10), ...launched('7-2', 80)], 7, undefined, { id: '7-1', mode: 'headless' })
+    const summary = summarize([...launched('7-1', 10), ...launched('7-2', 80)], 7, undefined, { id: '7-1', config: { driver: 'claude' } as never })
     expect(summary?.rows).toEqual([expect.objectContaining({ stage: 'plan', agent: 'claude', tokens: expect.objectContaining({ input: 10 }) })])
   })
 
@@ -327,7 +327,7 @@ describe('summarize', () => {
       reply(`reviewkit submit 7-1 ${stage} --attempt a --host claude`, { in: input, read: 0, out: 0 }, { sessionId: `s-${stage}` }),
     ]), `s-${stage}.jsonl`)
     const logs = ['explain', 'plan', 'audit', 'report'].flatMap((stage, i) => session(stage, i + 1))
-    const summary = summarize(logs, 7, created, { id: '7-1', mode: 'headless' })!
+    const summary = summarize(logs, 7, created, { id: '7-1', config: { driver: 'claude' } as never })!
     // Even the call before the stage's own claim belongs to it.
     expect(inputByStage(summary.rows)).toEqual({ explain: 3, plan: 6, audit: 9, report: 12 })
     expect(summary.sessions.claude).toBe(4)
@@ -342,11 +342,11 @@ describe('summarize', () => {
       reply(`reviewkit submit ${id} ${stage} --attempt a --host claude`, { in: input, read: 0, out: 0 }, { sessionId: `d-${stage}` }),
     ]), `d-${stage}.jsonl`)
     const logs = ['audit', 'report'].flatMap((stage, i) => session(stage, i + 1))
-    const driven = { id, mode: 'interactive' as const, config: { driver: 'claude' } as never }
+    const driven = { id, config: { driver: 'claude' } as never }
     const summary = summarize(logs, 'commit-0123456789ab', created, driven)!
     expect(inputByStage(summary.rows)).toEqual({ audit: 2, report: 4 })
     // Without a driver, an interactive run starts at `run start`, which these logs don't have.
-    expect(summarize(logs, 'commit-0123456789ab', created, { id, mode: 'interactive', config: undefined } as never)).toBeNull()
+    expect(summarize(logs, 'commit-0123456789ab', created, { id, config: undefined } as never)).toBeNull()
   })
 
   it('splits Standard\'s shared explain and plan session at the claim its explain submit made', () => {
@@ -364,7 +364,7 @@ describe('summarize', () => {
       ...call('t4', 'cat intent.md', 8, 'intent'),
       ...call('t5', 'reviewkit submit 7-1 plan --attempt b --host claude', 16, '{"run":"7-1","submitted":"plan","status":"available"}'),
     ]), 's-ep.jsonl')
-    const summary = summarize(logs, 7, created, { id: '7-1', mode: 'headless' })!
+    const summary = summarize(logs, 7, created, { id: '7-1', config: { driver: 'claude' } as never })!
     expect(inputByStage(summary.rows)).toEqual({ explain: 3, plan: 28 })
     expect(summary.sessions.claude).toBe(1)
   })
@@ -378,7 +378,7 @@ describe('summarize', () => {
       ...launched('first.jsonl', '7-1', 10),
       ...launched('retry.jsonl', '7-1', 20),
       ...launched('unrelated.jsonl', '7-2', 80),
-    ], 7, undefined, { id: '7-1', mode: 'headless' })
+    ], 7, undefined, { id: '7-1', config: { driver: 'claude' } as never })
     expect(inputByStage(summary!.rows)).toEqual({ plan: 30 })
   })
 
@@ -390,7 +390,7 @@ describe('summarize', () => {
     const earlier = launched('earlier.jsonl', 70)
     const createdAt = ts()
     const current = launched('current.jsonl', 10)
-    const summary = summarize([...earlier, ...current], 7, createdAt, { id: '7-1', mode: 'headless' })
+    const summary = summarize([...earlier, ...current], 7, createdAt, { id: '7-1', config: { driver: 'claude' } as never })
     expect(inputByStage(summary!.rows)).toEqual({ setup: 10 })
   })
 
@@ -405,7 +405,7 @@ describe('summarize', () => {
       prompt('/review-pr 7 --finish'),
       reply('reviewkit check-report 7 --final', { in: 90 }),
     ]), 'other.jsonl')
-    const summary = summarize([...current, ...other], 7, undefined, { id: '7-1', mode: 'headless' })
+    const summary = summarize([...current, ...other], 7, undefined, { id: '7-1', config: { driver: 'claude' } as never })
     expect(inputByStage(summary!.rows)).toEqual({ plan: 10 })
   })
 
@@ -427,7 +427,7 @@ describe('summarize', () => {
       ...resume('7-1', 'run 7-1: resumed', 20),
       ...resume('7-1', 'reviewkit run: another coordinator owns this run', 40),
       ...resume('7-2', 'run 7-2: resumed', 80),
-    ], 7, start.timestamp, { id: '7-1', mode: 'interactive' })
+    ], 7, start.timestamp, { id: '7-1' })
     expect(inputByStage(summary!.rows)).toEqual({ setup: 10, explain: 21 })
   })
 
@@ -448,7 +448,7 @@ describe('summarize', () => {
     ]
     const calls = logs[0].events.filter((event) => event.kind === 'call' && /reviewkit (?:work|submit)/.test(event.text))
     calls.forEach((call, i) => { if (call.kind === 'call') call.result = results[i] })
-    const summary = summarize(logs, 7, start.timestamp, { id: '7-1', mode: 'interactive' })
+    const summary = summarize(logs, 7, start.timestamp, { id: '7-1' })
     expect(inputByStage(summary!.rows)).toEqual({ setup: 10, plan: 20, audit: 120 })
     expect(claimedStage('"$cli" submit 7-1 plan --attempt a', 7, results[1])).toEqual({ run: '7-1', stage: 'audit' })
     expect(claimedStage('reviewkit work 70-1 --host claude', 7, results[0])).toBeUndefined()
@@ -471,7 +471,7 @@ describe('summarize', () => {
     const results = [`${key.split('-')[0]} → run ${key}-1, workspace .review/${key}/runs/1`, `{"run":"${key}-1","began":"plan","status":"claimed"}`,
       'commit fedcba987654 → run commit-fedcba987654-1, workspace .review/commit-fedcba987654/runs/1']
     calls.forEach((call, i) => { if (call.kind === 'call') call.result = results[i] })
-    const run = { id: `${key}-1`, mode: 'interactive' as const, config: {} as RunConfig }
+    const run = { id: `${key}-1`, config: {} as RunConfig }
     const summary = summarize(logs, key, start.timestamp, run)
     expect(summary?.pr).toBe(key)
     // The later start of another commit ends this review: its 40 tokens aren't counted.
@@ -490,7 +490,7 @@ describe('summarize', () => {
       '{"run":"7-1","began":"plan","status":"claimed"}',
       'No target given: no open PR for this branch, so reviewing uncommitted work.\nuncommitted work → run uncommitted-0123456789ab-1, workspace .review/uncommitted-0123456789ab/runs/1']
     logs[0].events.filter((event) => event.kind === 'call').forEach((call, i) => { if (call.kind === 'call') call.result = results[i] })
-    const summary = summarize(logs, 7, start.timestamp, { id: '7-1', mode: 'interactive', config: {} as RunConfig })
+    const summary = summarize(logs, 7, start.timestamp, { id: '7-1', config: {} as RunConfig })
     expect(inputByStage(summary!.rows)).toEqual({ setup: 10, plan: 20 })
   })
 
@@ -1156,14 +1156,14 @@ describe('Codex stage attribution and the guardian', () => {
       { ...user('Approve: reviewkit submit 7-1 plan'), timestamp: approval },
       { ...tc({ n: 0 }, 7), timestamp: approval },
     ]), 'rollout-g1.jsonl')
-    const s = summarize([stale, ...stages, guardian], 7, created, { id: '7-1', mode: 'headless' })!
+    const s = summarize([stale, ...stages, guardian], 7, created, { id: '7-1', config: { driver: 'claude' } as never })!
     // Each session counts from its prompt under its own stage: no setup, nothing from the stale attempt.
     expect(byStage(s)).toEqual({ explain: 101, plan: 201, audit: 301, report: 401 })
     expect(byStage(s, 'guardian')).toEqual({ plan: 7 })
     expect(s.sessions).toEqual({ claude: 0, codex: 4, guardian: 1 })
     expect(s.start).toBe(stages[0].events[0].ts)
     // The other database's run sees only its own attempt.
-    expect(byStage(summarize([stale, ...stages], 7, '2026-11-09T08:00:00.000Z', { id: '7-1', mode: 'headless' })!)).toEqual({ explain: 5001 })
+    expect(byStage(summarize([stale, ...stages], 7, '2026-11-09T08:00:00.000Z', { id: '7-1', config: { driver: 'claude' } as never })!)).toEqual({ explain: 5001 })
   })
 
   it('splits a Codex shared explain and plan session at the claim its submit printed after other output', () => {
@@ -1184,7 +1184,7 @@ describe('Codex stage attribution and the guardian', () => {
       ...exec(`${cli} submit 7-1 plan --attempt a-plan --host codex`, native(JSON.stringify({ run: '7-1', submitted: 'plan', status: 'available', ready: [], running: [] }))),
       tc(total, 1),
     ]), 'rollout-t1.jsonl')
-    const s = summarize([rollout], 7, created, { id: '7-1', mode: 'headless' })!
+    const s = summarize([rollout], 7, created, { id: '7-1', config: { driver: 'claude' } as never })!
     expect(byStage(s)).toEqual({ explain: 100, plan: 211 })
     expect(s.sessions).toEqual({ claude: 0, codex: 1 })
   })

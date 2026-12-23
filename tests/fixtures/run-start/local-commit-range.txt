@@ -25,7 +25,6 @@ commit bd86dcd75a74 → run commit-bd86dcd75a74-1, workspace .review/commit-bd86
   "head": "bd86dcd75a7461ce54ad4efb33cd2b92b180b3ef",
   "level": "lite",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -83,8 +82,7 @@ commit bd86dcd75a74 → run commit-bd86dcd75a74-1, workspace .review/commit-bd86
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],
@@ -401,7 +399,6 @@ range 79ed5031b4a1..43382bf3cc4b → run range-79ed5031b4a1-43382bf3cc4b-1, work
   "head": "43382bf3cc4bec2c776776ee7f09a7b6d04749af",
   "level": "standard",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -459,8 +456,7 @@ range 79ed5031b4a1..43382bf3cc4b → run range-79ed5031b4a1-43382bf3cc4b-1, work
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],
@@ -895,7 +891,6 @@ commit 43382bf3cc4b → run commit-43382bf3cc4b-1, workspace .review/commit-4338
   "head": "43382bf3cc4bec2c776776ee7f09a7b6d04749af",
   "level": "deep",
   "incremental": false,
-  "mode": "interactive",
   "previous": null,
   "scope": null,
   "config": {
@@ -953,8 +948,7 @@ commit 43382bf3cc4b → run commit-43382bf3cc4b-1, workspace .review/commit-4338
         "callersChars": 8000,
         "callerCandidates": 40,
         "commentsChars": 12000
-      },
-      "headless": "skip-optional"
+      }
     },
     "exclude": {
       "patterns": [],

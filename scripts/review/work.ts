@@ -86,7 +86,7 @@ export interface WorkResult {
   /** Ready stages that could not be claimed, and why. */
   unavailable?: { stage: Stage; reason: string }[]
   waitingFor?: string
-  /** What the run waits for, in words, when the CLI recorded it ("the headless draft is ready to finish"). */
+  /** What the run waits for, in words, when the CLI recorded it ("the budget is spent: continue past it, or stop optional work"). */
   waitingReason?: string
   /** The submission finished the run: delivered, and nothing needed the reviewer (#153). */
   finishedOnDelivery?: true
@@ -127,7 +127,7 @@ export { HANDOFF_HELD }
  * pending stages a plain claim takes; finish, a driven run's hand-off and
  * failed stages are `held`.
  */
-export function standing(run: Pick<Run, 'state'> & Partial<Pick<Run, 'mode' | 'config'>>, stages: StageRow[]): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
+export function standing(run: Pick<Run, 'state'> & Partial<Pick<Run, 'config'>>, stages: StageRow[]): { status: WorkStatus; ready: Stage[]; running: Stage[]; claimable: Stage[]; held: Held[] } {
   const next = nextStages(run.state, stages)
   const row = (stage: Stage) => stages.find((s) => s.stage === stage)!
   const held: Held[] = next.ready.flatMap((stage): Held[] =>
@@ -588,12 +588,11 @@ export function submit({ positionals, values }: Args): void {
       }
       // Delivered, with only closeout left: finish it when nobody is needed, else wait for the reviewer (#153).
       // A launched session never settles: its launcher does, once it has dropped its claim (#161).
-      const settled = (stage === 'report' || stage === 'handoff') && run.mode === 'interactive' && !launched(run) ? settleDelivery(db, repo, id) : undefined
+      const settled = (stage === 'report' || stage === 'handoff') && !launched(run) ? settleDelivery(db, repo, id) : undefined
       if (settled) {
         print({ run: run.id, ...done, ...delivery(settled, host) })
         return
       }
-      // Headless Phase A ends at the report; the launcher validates the draft.
       const after = pinned ? getRun(db, repo, id) : undefined
       const following = pinned && after ? pinnedNext(db, after, pinned) : undefined
       const ready = following && standing(after!, stagesOf(db, after!.key)).ready.includes(following)

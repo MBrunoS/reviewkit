@@ -51,7 +51,6 @@ CREATE TABLE runs (
   created_at TEXT NOT NULL,
   finished_at TEXT,
   scope_json TEXT,
-  mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'headless')),
   headless_lease_until INTEGER,
   UNIQUE (repo, id),
   UNIQUE (repo, pr, seq)

@@ -427,7 +427,7 @@ describe('work and submit: what a plain claim leaves alone', () => {
     JSON.parse(run('status', id, '--json').stdout).runs[0].stages.find((s: { stage: string }) => s.stage === stage).state
 
   it('keeps a headless stage session to its own stage: work claims it, submit claims nothing after it (#91)', () => {
-    const r = seed({ mode: 'headless', skip: { nearby: 'off' } })
+    const r = seed({ config: { driver: 'claude' } as never, skip: { nearby: 'off' } })
     meta(r)
     write(r.id, 'intent.md', '# PR #7\n')
     env.REVIEWKIT_HEADLESS_RUN = r.id
@@ -454,7 +454,7 @@ describe('work and submit: what a plain claim leaves alone', () => {
   })
 
   it('runs Standard\'s explain and plan in one session: submit for explain claims plan, and nothing after it', () => {
-    const r = seed({ mode: 'headless', skip: { nearby: 'off' } })
+    const r = seed({ config: { driver: 'claude' } as never, skip: { nearby: 'off' } })
     meta(r)
     write(r.id, 'intent.md', '# PR #7\n')
     env.REVIEWKIT_HEADLESS_RUN = r.id

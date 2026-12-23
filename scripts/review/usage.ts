@@ -74,9 +74,7 @@ export function collectUsage(db: Db, run: Run, stages = stagesOf(db, run.key)): 
     if (summary.sessions.codex && !summary.sessions.guardian) {
       gaps.push('No Codex guardian auto-review log was matched; if commands were approved through it, that usage is absent.')
     }
-    if (run.mode === 'interactive' || finish?.startedAt) {
-      gaps.push('Collection may omit calls after the closeout snapshot.')
-    }
+    gaps.push('Collection may omit calls after the closeout snapshot.')
   }
   // A host that changed its log format shows here, not as silent zeros (logs.ts):
   // counted in the review's own logs, or in all of them when none held it.

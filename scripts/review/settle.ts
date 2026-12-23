@@ -14,8 +14,7 @@
  *   doesn't render leaves the run waiting, with that reason. A person's
  *   later tasks (manual check results, issue drafts, a requested post) don't
  *   make a run wait (#158): `closeout` and the TUI list them, and `reviewkit
- *   manual`, `issue` and `post` do them on the finished run. A headless draft
- *   waits for a person to read and finish it (`run finish`, the TUI's f).
+ *   manual`, `issue` and `post` do them on the finished run.
  * - **In a sweep** (`sweepRuns`), at `run start`, `reviewkit cleanup` and in
  *   `doctor`'s listing: a delivered run left over is settled the same way,
  *   and a run that waited or sat idle past the cutoff, or whose PR closed or
@@ -128,7 +127,7 @@ export function staleReason(db: Db, run: Run, { open, days = DEFAULT_UNFINISHED_
  * Settle the repository's runs that would otherwise stay active for good, in
  * age order. For each active run (a headless launcher's claim excepted):
  *
- * - stale (staleReason): a delivered review or a published headless draft is
+ * - stale (staleReason): a delivered review is
  *   finished, with what it left undone; one whose final report won't render,
  *   and anything not delivered (an estimate never confirmed, a review that
  *   never reached its report), is abandoned as `stale`.

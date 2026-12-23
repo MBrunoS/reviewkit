@@ -1358,11 +1358,10 @@ function skipKind(reason) {
   if (reason === NEARBY_NO_LEADS) return "no-leads";
   if (reason.startsWith(BUDGET_SPENT) || reason.startsWith(BUDGET_FINISHED)) return "budget";
   if (reason === SETTINGS_OFF || reason === TURNED_OFF || reason === NO_RUNNING_THE_APP || reason === PR_CODE_NOT_IN_CI || reason === PR_CODE_NOT_ACKNOWLEDGED || reason === EXECUTE_NOT_AT_DEEP || reason.startsWith("subagents are off")) return "settings";
-  if (reason === HEADLESS_NO_PR_CODE || reason === HEADLESS_PHASE_A || reason === DRIVEN_NO_PR_CODE) return "headless";
   if (reason === TRIVIAL) return "trivial";
   return "other";
 }
-var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, HEADLESS_NO_PR_CODE, HEADLESS_PHASE_A, DRIVEN_NO_PR_CODE, EXECUTE_NOT_AT_DEEP, PR_CODE_NOT_IN_CI, PR_CODE_NOT_ACKNOWLEDGED, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
+var EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS, SETTINGS_OFF, NO_RUNNING_THE_APP, TURNED_OFF, EXECUTE_NOT_AT_DEEP, PR_CODE_NOT_IN_CI, PR_CODE_NOT_ACKNOWLEDGED, BUDGET_SPENT, BUDGET_FINISHED, TRIVIAL, SKIP_KINDS;
 var init_skip_reasons = __esm({
   "scripts/review/skip-reasons.ts"() {
     "use strict";
@@ -1371,16 +1370,13 @@ var init_skip_reasons = __esm({
     SETTINGS_OFF = "turned off in your reviewkit settings";
     NO_RUNNING_THE_APP = 'no "Running the app" section in .reviewkit/project.md';
     TURNED_OFF = "turned off";
-    HEADLESS_NO_PR_CODE = "headless review does not run PR code";
-    HEADLESS_PHASE_A = "headless Phase A";
-    DRIVEN_NO_PR_CODE = "a review ReviewKit runs does not run PR code yet";
     EXECUTE_NOT_AT_DEEP = "execute runs at Standard in v1, not at Deep";
     PR_CODE_NOT_IN_CI = "a review ReviewKit runs does not run PR code in CI";
     PR_CODE_NOT_ACKNOWLEDGED = "not allowed in this repository yet: answer y when the TUI, or `reviewkit run start` or `run drive` in a terminal, asks to run the PR's tests";
     BUDGET_SPENT = "review budget spent";
     BUDGET_FINISHED = "reviewer finished at the review budget";
     TRIVIAL = "trivial";
-    SKIP_KINDS = ["on-demand", "no-leads", "budget", "settings", "headless", "trivial", "other"];
+    SKIP_KINDS = ["on-demand", "no-leads", "budget", "settings", "trivial", "other"];
   }
 });
 
@@ -1451,7 +1447,7 @@ function overriddenSettings(plan, settings2) {
 }
 function pinnedStages(run3) {
   const list2 = process.env.REVIEWKIT_HEADLESS_STAGE;
-  if (run3.mode !== "headless" && run3.config?.driver === void 0 || process.env.REVIEWKIT_HEADLESS_RUN !== run3.id || !list2) return void 0;
+  if (run3.config?.driver === void 0 || process.env.REVIEWKIT_HEADLESS_RUN !== run3.id || !list2) return void 0;
   const stages = list2.split(",").map((s) => s.trim());
   return stages.every(isStage) ? stages : void 0;
 }
@@ -1633,9 +1629,8 @@ function runOutcome(run3) {
 }
 function runDetails(db, run3, stages) {
   const { state, expired, disposition } = runOutcome(run3);
-  const draft = run3.mode === "headless" && run3.headlessLeaseUntil === void 0 && !run3.coordinatorSession && reportDone(db, run3.key);
   const stopped = state === "abandoned" || state === "interrupted";
-  const activity = state !== "active" ? void 0 : draft ? "draft" : run3.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
+  const activity = state !== "active" ? void 0 : run3.waitingFor ? "waiting" : stages.some((row) => row.state === "running") ? "analyzing" : "ready";
   return {
     state,
     activity,
@@ -1674,7 +1669,6 @@ var init_run_records = __esm({
       head: r2.head,
       level: r2.level,
       incremental: r2.incremental === 1,
-      mode: r2.mode,
       ...r2.headless_lease_until === null ? {} : { headlessLeaseUntil: r2.headless_lease_until },
       coordinatorSession: r2.coordinator_session ?? void 0,
       waitingFor: r2.waiting_for ?? void 0,
@@ -1692,8 +1686,8 @@ var init_run_records = __esm({
       finishedAt: r2.finished_at,
       workspace: workspaceOf(r2.target ?? prKey(r2.pr), r2.seq)
     });
-    launched = (run3) => run3.mode === "headless" || run3.config?.driver !== void 0;
-    launcherHandoff = (run3) => run3.mode === "interactive" && run3.config?.driver !== void 0;
+    launched = (run3) => run3.config?.driver !== void 0;
+    launcherHandoff = (run3) => run3.config?.driver !== void 0;
     HANDOFF_HELD = "a review ReviewKit runs has no hand-off session: its launcher records the hand-off once the report is done";
     leaseExpired = (run3) => run3.headlessLeaseUntil !== void 0 && run3.headlessLeaseUntil <= Date.now();
     sha256 = (path2) => createHash3("sha256").update(readFileSync3(path2)).digest("hex");
@@ -1817,14 +1811,8 @@ var init_actions = __esm({
 
 // scripts/review/history.ts
 function lastFinished(db, repo, pr) {
-  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
+  const row = db.prepare(`SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND ${reviewHistorySql()} ORDER BY seq DESC LIMIT 1`).get(repo, pr);
   return row && toRun(row);
-}
-function confirmedSql(alias = "runs") {
-  return `NOT (${alias}.mode = 'headless' AND json_extract((SELECT record FROM review_records WHERE run = ${alias}.key), '$.review.mode') IS 'headless')`;
-}
-function unconfirmedDraft(db, key) {
-  return !db.prepare(`SELECT 1 FROM runs WHERE key = ? AND ${confirmedSql()}`).get(key);
 }
 function usageCollectionOf(db, run3) {
   const row = db.prepare("SELECT record FROM usage_collections WHERE run = ?").get(run3);
@@ -1961,7 +1949,6 @@ function purgeRepo(db, repo, history) {
       db.prepare("DELETE FROM review_queue WHERE repo = ?").run(repo);
     } else {
       db.prepare("DELETE FROM runs WHERE repo = ? AND state <> 'finished'").run(repo);
-      db.prepare("DELETE FROM review_queue WHERE repo = ? AND completed = 0").run(repo);
     }
   });
 }
@@ -2032,13 +2019,13 @@ function runFindings(db, run3) {
 function statusRows(db, where, ...params) {
   return allRows(db.prepare(`
     SELECT s.*, r.id AS run_id, r.pr, r.repo FROM finding_status s JOIN runs r ON r.key = s.run
-    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${confirmedSql("r")} AND ${where}
+    WHERE r.state = 'finished' AND s.track IS NOT NULL AND ${where}
     ORDER BY r.seq, CASE s.kind WHEN 'lifecycle' THEN 0 ELSE 1 END, s.id
   `), ...params);
 }
 function earlierRuns(db, run3) {
   return allRows(db.prepare(
-    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} AND ${confirmedSql()} ORDER BY seq DESC`
+    `SELECT key, id, head, findings_tracked_at IS NOT NULL AS tracked FROM runs WHERE repo = ? AND pr = ? AND state = 'finished' AND seq < ? AND ${reviewHistorySql()} ORDER BY seq DESC`
   ), run3.repo, run3.pr, run3.seq);
 }
 function tracksOf(rows) {
@@ -11540,7 +11527,6 @@ var init_review_schema = __esm({
         "subject",
         "reviewId",
         "phase",
-        "mode",
         "verdict",
         "findings",
         "provenance",
@@ -11682,16 +11668,6 @@ var init_review_schema = __esm({
             "draft",
             "final"
           ]
-        },
-        mode: {
-          enum: [
-            "interactive",
-            "headless"
-          ]
-        },
-        confirmedBy: {
-          type: "string",
-          minLength: 1
         },
         subject: {
           type: "object",
@@ -12974,9 +12950,6 @@ function reviewProblems(input) {
       }
     }
   }
-  if (input.confirmedBy && (input.phase !== "final" || input.mode !== "interactive")) {
-    problems.push("confirmedBy requires a final interactive review");
-  }
   if (input.scope) {
     const { expectedPaths: expectedPaths2, outsidePaths } = input.scope;
     if (!expectedPaths2.length || !expectedPaths2.every(pathPattern) || outsidePaths.some((path2) => expectedPaths2.some((pattern) => matchesPath(path2, pattern)))) {
@@ -13044,12 +13017,6 @@ function runReviewProblems(db, run3, review, final = false) {
   }
   if (final && review.phase !== "final") problems.push("render the final review with reviewkit report --final");
   if (review.level !== void 0 && review.level !== run3.level) problems.push(`review.json level ${review.level} differs from the run's level ${run3.level}`);
-  if (run3.mode === "headless") {
-    if (review.phase === "draft" && review.mode !== "headless") problems.push("a headless draft must declare mode: headless");
-    if (review.phase === "final" && review.mode === "interactive" && !review.confirmedBy?.trim()) {
-      problems.push("a final review of a headless run marked interactive requires confirmedBy");
-    }
-  }
   const ws = join12(run3.root, run3.workspace);
   const artifacts = new Map(artifactsOf(db, run3.key).map(({ path: path2, sha256: sha2562 }) => [path2, sha2562]));
   for (const file of ["report.md", "review.json"]) {
@@ -13104,7 +13071,7 @@ function validateReviewArtifacts(db, run3) {
   const problems = reviewProblems(exported);
   if (!problems.length) problems.push(...runReviewProblems(db, run3, exported));
   if (problems.length) throw new Error(problems.join("\n"));
-  return { report, review, phase: exported.phase, mode: exported.mode, complete: exported.coverage?.complete ?? null };
+  return { report, review, phase: exported.phase, complete: exported.coverage?.complete ?? null };
 }
 function main4({ positionals }) {
   if (positionals.length !== 1) usageError("usage: reviewkit check review <run|file>");
@@ -13314,7 +13281,7 @@ import { existsSync as existsSync12, readdirSync, readFileSync as readFileSync13
 import { join as join14 } from "node:path";
 function guardFinish(run3, _action) {
   if (launched(run3) && process.env.REVIEWKIT_HEADLESS_RUN === run3.id) {
-    throw new Refused(`a launched session stops after the report; \`reviewkit run finish ${run3.id}\` finishes the ${run3.mode === "headless" ? "draft" : "review"}`);
+    throw new Refused(`a launched session stops after the report; \`reviewkit run finish ${run3.id}\` finishes the review`);
   }
 }
 function guardHandoff(db, run3, action) {
@@ -13326,11 +13293,11 @@ function finishRefusal(db, run3) {
   return deliveryBlocker(db, run3);
 }
 function deliveryBlocker(db, run3) {
-  const resume = run3.mode === "interactive" && launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
+  const resume = launched(run3) ? `resume it with \`reviewkit run drive ${run3.id}\`, or cancel it` : `cancel it with \`reviewkit run cancel ${run3.id}\``;
   if (run3.state === "finished") return `run ${run3.id} is already finished`;
   if (run3.state !== "active") return `run ${run3.id} is ${run3.disposition ? `${run3.state} (${run3.disposition})` : run3.state}; only an active run can be finished`;
-  const output = run3.mode === "headless" ? "published its draft" : "released its report";
-  if (leaseExpired(run3)) return `run ${run3.id}'s launcher stopped before it ${output}, so the run was interrupted; ${resume}`;
+  const output = "released its report";
+  if (leaseExpired(run3)) return `run ${run3.id}'s launcher stopped before it released its report, so the run was interrupted; ${resume}`;
   if (run3.headlessLeaseUntil !== void 0) return `ReviewKit's launcher still holds run ${run3.id}; wait for it to finish, or cancel the run`;
   if (run3.waitingFor === "confirmation") return `run ${run3.id} is waiting for its estimate to be confirmed; it has no report to finish. \`reviewkit run cancel ${run3.id}\` cancels it`;
   if (run3.waitingFor === "budget") return `run ${run3.id} stopped at its budget checkpoint and has no report yet: answer it with \`reviewkit budget ${run3.id} --continue <tokens>\` or \`--finish\`, then \`reviewkit run drive ${run3.id}\` (R in the TUI), or cancel it`;
@@ -13351,7 +13318,7 @@ function leftUndone(db, run3) {
   return open.length ? open.join(", ") : void 0;
 }
 function closeoutLeft(db, run3) {
-  if (run3.mode !== "interactive" || deliveryBlocker(db, run3)) return false;
+  if (deliveryBlocker(db, run3)) return false;
   const stages = stagesOf(db, run3.key);
   const state = (name) => stages.find(({ stage }) => stage === name)?.state;
   const handoff2 = state("handoff");
@@ -13849,7 +13816,6 @@ __export(settings_exports, {
   DEFAULT_PLAN_REVIEWS: () => DEFAULT_PLAN_REVIEWS,
   DEFAULT_SETTINGS: () => DEFAULT_SETTINGS,
   DEFAULT_UNFINISHED_DAYS: () => DEFAULT_UNFINISHED_DAYS,
-  HEADLESS_BUDGET_POLICIES: () => HEADLESS_BUDGET_POLICIES,
   applySettingsPatch: () => applySettingsPatch,
   configDir: () => configDir,
   effectiveStages: () => effectiveStages,
@@ -13950,9 +13916,7 @@ function clear(target, key, defaults) {
 function mergeBudget(budget, partial, strict) {
   const defaults = DEFAULT_SETTINGS.budget;
   for (const [key, value2] of Object.entries(partial)) {
-    if (key === "headless" && HEADLESS_BUDGET_POLICIES.includes(value2)) {
-      budget.headless = value2;
-    } else if (key === "tokens" && isObject2(value2)) {
+    if (key === "tokens" && isObject2(value2)) {
       for (const [level, tokens2] of Object.entries(value2)) {
         if (!isLevel(level)) {
           if (strict) throw new Error(`invalid budget level: ${level}`);
@@ -14097,7 +14061,7 @@ function settingsInForce(env = process.env, root = currentRoot()) {
 function currentRoot() {
   return tryRepoRoot() ?? null;
 }
-var DEFAULT_UNFINISHED_DAYS, DEFAULT_PLAN_REVIEWS, planReviews, unfinishedDays, DEFAULT_CONTEXT_LIMITS, HEADLESS_BUDGET_POLICIES, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject2, positive, isLevel, limitCount;
+var DEFAULT_UNFINISHED_DAYS, DEFAULT_PLAN_REVIEWS, planReviews, unfinishedDays, DEFAULT_CONTEXT_LIMITS, LIMIT_KEYS, DEFAULT_SETTINGS, settingsPath, isObject2, positive, isLevel, limitCount;
 var init_settings = __esm({
   "scripts/review/settings.ts"() {
     "use strict";
@@ -14118,14 +14082,12 @@ var init_settings = __esm({
       callerCandidates: 40,
       commentsChars: 12e3
     };
-    HEADLESS_BUDGET_POLICIES = ["skip-optional", "continue"];
     LIMIT_KEYS = ["additionalFiles", "leads", "probes", "checks", "intentChars", "signalsChars", "callersChars", "callerCandidates", "commentsChars"];
     DEFAULT_SETTINGS = {
       retention: {},
       budget: {
         tokens: { lite: 2e5 },
-        limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } },
-        headless: "skip-optional"
+        limits: { additionalFiles: 5, leads: 2, probes: 6, checks: 8, ...DEFAULT_CONTEXT_LIMITS, lite: { additionalFiles: 2 }, standard: { additionalFiles: 3, leads: 1 } }
       },
       subagents: true,
       liteFastApproval: false,
@@ -16113,9 +16075,7 @@ function collectUsage(db, run3, stages = stagesOf(db, run3.key)) {
     if (summary.sessions.codex && !summary.sessions.guardian) {
       gaps.push("No Codex guardian auto-review log was matched; if commands were approved through it, that usage is absent.");
     }
-    if (run3.mode === "interactive" || finish?.startedAt) {
-      gaps.push("Collection may omit calls after the closeout snapshot.");
-    }
+    gaps.push("Collection may omit calls after the closeout snapshot.");
   }
   const found = !!summary?.rows.length;
   if (found && unrecognised.review) gaps.push(UNRECOGNISED_IN_REVIEW);
@@ -16424,20 +16384,16 @@ function assess(input) {
   const optionalPending = input.stages.filter(({ stage, state: state2 }) => OPTIONAL_WORK.includes(stage) && (state2 === "pending" || state2 === "failed")).map(({ stage }) => stage);
   const state = input.tokens === null ? "none" : input.used === null ? "unmeasured" : input.used >= input.tokens ? "spent" : "within";
   const undecided = state === "spent" && input.decision === null;
-  const action = !undecided || input.mode !== "headless" ? null : input.policy === "continue" ? "continue" : "skip-optional";
   return {
-    status: {
-      tokens: input.tokens,
-      used: input.used,
-      state,
-      decision: input.decision,
-      // Nothing to choose once no optional work remains: the report notes the overrun.
-      decisionRequired: undecided && input.mode === "interactive" && optionalPending.length > 0,
-      optionalPending,
-      gaps: input.gaps ?? [],
-      enforcement: ENFORCEMENT
-    },
-    action
+    tokens: input.tokens,
+    used: input.used,
+    state,
+    decision: input.decision,
+    // Nothing to choose once no optional work remains: the report notes the overrun.
+    decisionRequired: undecided && optionalPending.length > 0,
+    optionalPending,
+    gaps: input.gaps ?? [],
+    enforcement: ENFORCEMENT
   };
 }
 function budgetRowOf(db, run3) {
@@ -16464,7 +16420,7 @@ function checkpoint(db, run3, measure = measureFromLogs) {
   const stages = () => stagesOf(db, run3.key);
   if (tokensOf(db, run3) === null || run3.state !== "active") {
     const row = budgetRowOf(db, run3.key);
-    return assess({ tokens: tokensOf(db, run3), used: row?.used ?? null, decision: row?.decision ?? null, mode: budgetMode(run3), policy: policyOf(run3), stages: stages() }).status;
+    return assess({ tokens: tokensOf(db, run3), used: row?.used ?? null, decision: row?.decision ?? null, stages: stages() });
   }
   const { used: measured, gaps } = measure(db, run3);
   return transaction(db, () => {
@@ -16473,20 +16429,15 @@ function checkpoint(db, run3, measure = measureFromLogs) {
     const row = budgetRowOf(db, run3.key);
     const decision = row?.decision ?? null;
     const used = measured ?? row?.used ?? null;
-    if (tokens2 === null) return assess({ tokens: tokens2, used, decision, mode: budgetMode(run3), policy: policyOf(run3), stages: stages(), gaps }).status;
-    const { status: status2, action } = assess({ tokens: tokens2, used: measured, decision, mode: budgetMode(run3), policy: policyOf(run3), stages: stages(), gaps });
-    let next2 = decision;
-    if (action === "skip-optional") {
-      stopOptional(db, run3, status2.optionalPending, skipReason(status2, false));
-      next2 = "finish";
-    } else if (action === "continue") next2 = "continue";
-    saveBudget(db, run3.key, { tokens: tokens2, decision: next2, used });
-    return next2 === decision ? status2 : assess({ tokens: tokens2, used: measured, decision: next2, mode: budgetMode(run3), policy: policyOf(run3), stages: stages(), gaps }).status;
+    if (tokens2 === null) return assess({ tokens: tokens2, used, decision, stages: stages(), gaps });
+    const status2 = assess({ tokens: tokens2, used: measured, decision, stages: stages(), gaps });
+    saveBudget(db, run3.key, { tokens: tokens2, decision, used });
+    return status2;
   });
 }
 function decisionPending(db, run3) {
   const row = budgetRowOf(db, run3.key);
-  return assess({ tokens: tokensOf(db, run3), used: row?.used ?? null, decision: row?.decision ?? null, mode: budgetMode(run3), policy: policyOf(run3), stages: stagesOf(db, run3.key) }).status.decisionRequired;
+  return assess({ tokens: tokensOf(db, run3), used: row?.used ?? null, decision: row?.decision ?? null, stages: stagesOf(db, run3.key) }).decisionRequired;
 }
 function continueBudget(db, run3, tokens2, used) {
   if (used !== null && tokens2 <= used) throw new Refused(`the run has already used ~${formatTokens(used)} input tokens; choose a budget above that`);
@@ -16494,18 +16445,18 @@ function continueBudget(db, run3, tokens2, used) {
     checkBudgetOwner(db, run3);
     saveBudget(db, run3.key, { tokens: tokens2, decision: null, used: used ?? budgetRowOf(db, run3.key)?.used ?? null });
     clearBudgetWait(db, run3.key);
-    return assess({ tokens: tokens2, used, decision: null, mode: budgetMode(run3), policy: policyOf(run3), stages: stagesOf(db, run3.key) }).status;
+    return assess({ tokens: tokens2, used, decision: null, stages: stagesOf(db, run3.key) });
   });
 }
 function finishBudget(db, run3, used) {
   return transaction(db, () => {
     checkBudgetOwner(db, run3);
     const tokens2 = tokensOf(db, run3);
-    const pending = assess({ tokens: tokens2, used, decision: null, mode: budgetMode(run3), policy: "skip-optional", stages: stagesOf(db, run3.key) }).status;
+    const pending = assess({ tokens: tokens2, used, decision: null, stages: stagesOf(db, run3.key) });
     stopOptional(db, run3, pending.optionalPending, skipReason({ used, tokens: tokens2 }, true));
     saveBudget(db, run3.key, { tokens: tokens2, decision: "finish", used: used ?? budgetRowOf(db, run3.key)?.used ?? null });
     clearBudgetWait(db, run3.key);
-    return assess({ tokens: tokens2, used, decision: "finish", mode: budgetMode(run3), policy: "skip-optional", stages: stagesOf(db, run3.key) }).status;
+    return assess({ tokens: tokens2, used, decision: "finish", stages: stagesOf(db, run3.key) });
   });
 }
 function budgetNote(db, run3) {
@@ -16551,7 +16502,7 @@ function main9({ positionals, values: values2 }) {
     db.close();
   }
 }
-var OPTIONAL_WORK, ENFORCEMENT, tokensOf, measureFromLogs, skipReason, STAGE_WORK, budgetMode, policyOf;
+var OPTIONAL_WORK, ENFORCEMENT, tokensOf, measureFromLogs, skipReason, STAGE_WORK;
 var init_budget = __esm({
   "scripts/review/budget.ts"() {
     "use strict";
@@ -16581,8 +16532,6 @@ var init_budget = __esm({
       nearby: "nearby leads were not investigated",
       execute: "no high-risk case was probed on the running app"
     };
-    budgetMode = (run3) => run3.mode;
-    policyOf = (run3) => run3.config?.budget?.headless ?? "skip-optional";
   }
 });
 
@@ -16807,7 +16756,7 @@ function exclusionNote(exclude) {
 }
 function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, localHead, mechanical, readingGuide }) {
   if (prose.trivial) {
-    return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (exclusions ? ` ${exclusions}` : "") + (review.mode === "headless" ? ` ${HEADLESS_NOTE}.` : "") + "\n";
+    return prose.trivial.trim() + (scopeUnknown ? ` ${SCOPE_UNKNOWN}` : "") + (exclusions ? ` ${exclusions}` : "") + "\n";
   }
   const local = localHead !== void 0 || review.subject.kind === "uncommitted";
   const { counts, blocking } = review.verdict;
@@ -16818,7 +16767,7 @@ function render({ review, title, prose, stageNotes, scopeUnknown, exclusions, lo
   const heading = `# Review: ${subjectLabel(review.subject)}, ${plain4(title)}
 **${countLine2}**: ${verdict}`;
   const fastApproval = review.verdict.fastApproval ? fastApprovalLine(review.verdict.fastApproval) : void 0;
-  const verdictNotes = review.mode === "headless" ? [HEADLESS_NOTE] : [];
+  const verdictNotes = [];
   const coverage = [];
   for (const note2 of stageNotes.filter(Boolean)) {
     const affectsVerdict = note2 === SCOPE_UNKNOWN || /^(?:Removed behaviour|Deep suggested|Incomplete|Not checked):/.test(note2);
@@ -16994,11 +16943,6 @@ function renderReport(db, repo, id, { final = false, verificationInput } = {}) {
     const title = titleOf(heading);
     const prose = readProse(ws);
     if (prose.trivial && fastApprovalInput(run3)) throw new Error("an opt-in Lite verdict requires the regular Lite report");
-    if (run3.mode === "headless" && values2.final) {
-      if (process.env.REVIEWKIT_HEADLESS_RUN === id || run3.headlessLeaseUntil !== void 0 || !stagesOf(db, run3.key).some((stage) => stage.stage === "report" && stage.state === "done")) {
-        throw new Error("finishing a headless review requires a published Phase A draft");
-      }
-    }
     return runReportProfile(run3).view.renderRun(db, run3, ws, { subject, title, prose, final: values2.final === true, verificationInput: host });
   });
 }
@@ -17094,9 +17038,6 @@ function renderCodeReviewRun(db, run3, ws, { subject, title, prose, final, verif
     reviewId: run3.id,
     ...run3.incremental && run3.previous ? { supersedes: run3.previous } : {},
     phase: values2.final ? "final" : "draft",
-    // A headless run finished without a person's confirmation stays headless (#158).
-    mode: values2.final && (run3.mode === "interactive" || prose.confirmedBy?.trim()) ? "interactive" : run3.mode,
-    confirmedBy: run3.mode === "headless" && !values2.final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
       kind: SUBJECT_KINDS[kindOf(run3.target)],
@@ -17215,7 +17156,7 @@ function checklistFor(ws, prose, saved, label2, recorded) {
   }
   return { checks: checks2, checklist };
 }
-var PROSE_FIELDS, FINDING_PROSE_FIELDS, readIfThere, NEEDS_DEEP_BY, contentWords, HEADLESS_NOTE, plain4, generatedHeading, excerpt, LOCATIONS_SHOWN, locations, renameName, checksDefinedAgain, CODE_REVIEW_REPORT;
+var PROSE_FIELDS, FINDING_PROSE_FIELDS, readIfThere, NEEDS_DEEP_BY, contentWords, plain4, generatedHeading, excerpt, LOCATIONS_SHOWN, locations, renameName, checksDefinedAgain, CODE_REVIEW_REPORT;
 var init_report = __esm({
   "scripts/review/report.ts"() {
     "use strict";
@@ -17257,7 +17198,6 @@ var init_report = __esm({
       { stage: "audit", who: "the audit" }
     ];
     contentWords = (line) => new Set((line.toLowerCase().match(/[a-z0-9]{3,}/g) ?? []).map((word2) => word2.replace(/s$/, "")));
-    HEADLESS_NOTE = "Headless Phase A \xB7 Advisory AI review";
     plain4 = (text4) => escapeInline(text4, { collapse: true, trim: true });
     generatedHeading = /^(?:#{1,6}\s+(?:Blockers|Should fix|Test improvements|Follow-ups|Also noted|What this PR does|Review coverage|Mechanical changes|Explainer disagreements)\s*$|\*\*\d+ blockers? ·)/im;
     excerpt = (text4) => text4.trim().replace(/\s+/g, " ");
@@ -17460,8 +17400,6 @@ function renderTestingRun(db, run3, ws, { subject, title, prose, final, verifica
     purpose: "testing",
     reviewId: run3.id,
     phase: final ? "final" : "draft",
-    mode: final && (run3.mode === "interactive" || prose.confirmedBy?.trim()) ? "interactive" : run3.mode,
-    confirmedBy: run3.mode === "headless" && !final ? void 0 : prose.confirmedBy,
     subject: {
       repository,
       kind: SUBJECT_KINDS[kindOf(run3.target)],
@@ -17948,20 +17886,6 @@ var init_stage_outputs = __esm({
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 import { readFileSync as readFileSync20, readlinkSync } from "node:fs";
-function reviewOfHead(db, repo, pr, head) {
-  const row = db.prepare(
-    `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
-     LEFT JOIN stages s ON s.run = r.key AND s.stage = 'report'
-     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state IN ('active', 'finished') AND ${reviewHistorySql("r")}
-       AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
-     ORDER BY reviewed DESC, r.seq DESC LIMIT 1`
-  ).get(repo, pr, head, Date.now());
-  if (row?.reviewed) return { reviewed: toRun(row) };
-  if (db.prepare("SELECT 1 FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 1").get(repo, pr, head)) {
-    return { skipped: "reviewed", head };
-  }
-  if (row?.state === "active") return { active: toRun(row) };
-}
 function completeReview2(db, { repo, pr, head }) {
   db.prepare(
     "INSERT INTO review_queue (repo, pr, head, completed) VALUES (?, ?, ?, 1) ON CONFLICT (repo, pr, head) DO UPDATE SET completed = 1"
@@ -17988,9 +17912,6 @@ function claimDrive(db, repo, id, host, session, { confirm: confirm2 = false, ta
   return transaction(db, () => {
     const run3 = getRun(db, repo, id);
     if (!run3) throw new Refused(`no run ${id}`);
-    if (run3.mode !== "interactive") {
-      throw new Refused(`run ${id} is a headless draft from an older ReviewKit: cancel it with \`reviewkit run cancel ${id}\``);
-    }
     const profile = profileOf(run3);
     const deep = !levelTraits(run3.level).perStageSessions;
     if (!profile.followsStageSettings && profile.stages.includes("execute") && deep) {
@@ -18090,7 +18011,7 @@ function preparingRun(db, repo, pr, scope) {
   const rows = allRows(db.prepare("SELECT * FROM runs WHERE repo = ? AND pr = ? AND state = 'preparing' ORDER BY seq"), repo, pr);
   const local = rows.length ? localPidScope() : null;
   for (const row of rows) {
-    if (scope && (row.head !== scope.head || row.base !== scope.base && row.mode !== "headless" && scope.mode !== "headless")) continue;
+    if (scope && (row.head !== scope.head || row.base !== scope.base)) continue;
     const pending = toRun(row);
     const dead = local !== null && row.setup_scope === local && row.setup_pid !== null && !processAlive(row.setup_pid);
     if (!setupExpired(pending) && !dead) return pending;
@@ -18108,10 +18029,6 @@ function startRun(db, start, opts = {}) {
       "SELECT key FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until <= ?"
     ), repo, start.pr, start.head, Date.now());
     for (const { key: key2 } of expired) interruptRun(db, key2, "interrupted", "Headless coordinator lease expired");
-    if (start.mode === "headless") {
-      const existing = reviewOfHead(db, repo, start.pr, start.head);
-      if (existing) return existing;
-    }
     const owner = db.prepare(
       "SELECT * FROM runs WHERE repo = ? AND pr = ? AND head = ? AND state = 'active' AND headless_lease_until IS NOT NULL ORDER BY seq DESC LIMIT 1"
     ).get(repo, start.pr, start.head);
@@ -18123,7 +18040,7 @@ function startRun(db, start, opts = {}) {
     }
     if (active2 && (selected ? active2.key !== selected.key : !opts.replace)) return { active: toRun(active2) };
     const replacement2 = selected ?? (active2 && toRun(active2));
-    if (replacement2?.state === "active" && (replacement2.headlessLeaseUntil !== void 0 || replacement2.coordinatorSession !== void 0 && replacement2.coordinatorSession !== start.coordinatorSession)) {
+    if (replacement2?.state === "active" && (replacement2.headlessLeaseUntil !== void 0 || replacement2.coordinatorSession !== void 0)) {
       return { active: replacement2 };
     }
     if (start.incremental && start.previous && !db.prepare("SELECT 1 FROM runs WHERE repo = ? AND id = ?").get(repo, start.previous)) {
@@ -18135,7 +18052,7 @@ function startRun(db, start, opts = {}) {
     const id = runId(target, seq);
     const createdAt = new Date(Date.now()).toISOString();
     const { key } = db.prepare(
-      "INSERT INTO runs (repo, id, pr, target, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, mode, config_json, coordinator_session, waiting_for, waiting_reason, waiting_since, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key"
+      "INSERT INTO runs (repo, id, pr, target, seq, root, base, merge_base, head, level, incremental, previous, state, created_at, scope_json, config_json, waiting_for, waiting_reason, waiting_since, setup_pid, setup_scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING key"
     ).get(
       repo,
       id,
@@ -18151,9 +18068,7 @@ function startRun(db, start, opts = {}) {
       start.previous,
       createdAt,
       start.scope === void 0 ? null : JSON.stringify(start.scope),
-      start.mode ?? "interactive",
       start.config ? JSON.stringify(start.config) : null,
-      start.coordinatorSession ?? null,
       start.waitingFor ?? null,
       start.waitingFor ? WAIT_REASONS[start.waitingFor] ?? null : null,
       start.waitingFor ? createdAt : null,
@@ -18165,7 +18080,7 @@ function startRun(db, start, opts = {}) {
     }
     return { reserved: runByKey(db, key), replacement: replacement2, replacementStages: replacement2 && stagesOf(db, replacement2.key) };
   });
-  if (!("reserved" in reservation)) return reservation;
+  if ("active" in reservation) return reservation;
   const { reserved, replacement, replacementStages } = reservation;
   try {
     opts.install?.(reserved);
@@ -18183,7 +18098,7 @@ function startRun(db, start, opts = {}) {
         if (current.state === "active") abandonRun(db, current.key, "replaced");
         db.prepare("UPDATE runs SET replaced_by = ? WHERE key = ?").run(reserved.id, current.key);
       }
-      db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, setup_scope = NULL, headless_lease_until = ? WHERE key = ?").run(start.mode === "headless" ? Date.now() + HEADLESS_LEASE_MS : null, reserved.key);
+      db.prepare("UPDATE runs SET state = 'active', setup_pid = NULL, setup_scope = NULL WHERE key = ?").run(reserved.key);
       if (opts.spans) recordSpans(db, reserved.key, opts.spans());
       return { started: runByKey(db, reserved.key) };
     });
@@ -18240,7 +18155,7 @@ function releaseForCloseout(db, key) {
 function markDeliveredWaiting(db, key, reason) {
   return transaction(db, () => {
     const run3 = runByKey(db, key);
-    if (run3?.state !== "active" || run3.mode !== "interactive" || run3.headlessLeaseUntil !== void 0 || hasRunningStage(db, key)) return void 0;
+    if (run3?.state !== "active" || run3.headlessLeaseUntil !== void 0 || hasRunningStage(db, key)) return void 0;
     if (run3.waitingFor === "confirmation") return void 0;
     db.prepare("UPDATE runs SET waiting_for = 'reviewer', waiting_reason = ?, waiting_since = COALESCE(CASE WHEN waiting_for = 'reviewer' THEN waiting_since END, ?) WHERE key = ?").run(reason, now(), key);
     return runByKey(db, key);
@@ -18307,7 +18222,7 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
     if (action === "done" && stage === "finish") {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?").run(at3, key);
     }
-    if (action === "done" && stage === "report" && run3.mode === "interactive" && countsAsReview(run3)) completeReview2(db, run3);
+    if (action === "done" && stage === "report" && countsAsReview(run3)) completeReview2(db, run3);
     return runByKey(db, key);
   });
 }
@@ -18635,7 +18550,6 @@ CREATE TABLE runs (
   created_at TEXT NOT NULL,
   finished_at TEXT,
   scope_json TEXT,
-  mode TEXT NOT NULL DEFAULT 'interactive' CHECK (mode IN ('interactive', 'headless')),
   headless_lease_until INTEGER,
   UNIQUE (repo, id),
   UNIQUE (repo, pr, seq)
@@ -19230,7 +19144,6 @@ function describeRun({ run: run3, review, stages, spans, usage: stored, estimate
     scope: run3.scope ?? null,
     incremental: run3.incremental,
     previous: run3.previous,
-    mode: run3.mode,
     phase: review?.phase ?? (run3.state === "finished" ? "final" : "draft"),
     version: run3.config?.version ?? review?.verdict.producedBy.version ?? null,
     config: run3.config ?? null,
@@ -19244,7 +19157,7 @@ function describeRun({ run: run3, review, stages, spans, usage: stored, estimate
   };
 }
 function differences(before, after) {
-  const fields = ["pr", "base", "mergeBase", "head", "scope", "incremental", "previous", "level", "mode", "phase", "version"];
+  const fields = ["pr", "base", "mergeBase", "head", "scope", "incremental", "previous", "level", "phase", "version"];
   const warnings = fields.filter((key) => !isDeepStrictEqual4(before[key], after[key])).map((key) => `Different ${key}.`);
   if (!before.config || !after.config) warnings.push("Run settings or version may be unavailable.");
   else {
@@ -19331,7 +19244,7 @@ function main11({ positionals, values: values2 }) {
       lines.push(`Rates per million tokens: ${JSON.stringify(rates.models)}`);
     }
     for (const run3 of [before, after]) {
-      lines.push("", `${run3.id} \xB7 ${run3.pr === null ? describeTarget(run3.target) : `PR #${run3.pr}`} \xB7 ${run3.level} ${run3.incremental ? `incremental from ${run3.previous ?? "unknown"}` : "full"} \xB7 ${run3.mode} ${run3.phase} \xB7 ReviewKit ${run3.version ?? "unknown"}`);
+      lines.push("", `${run3.id} \xB7 ${run3.pr === null ? describeTarget(run3.target) : `PR #${run3.pr}`} \xB7 ${run3.level} ${run3.incremental ? `incremental from ${run3.previous ?? "unknown"}` : "full"} \xB7 ${run3.phase} \xB7 ReviewKit ${run3.version ?? "unknown"}`);
       lines.push(`  base ${run3.base} \xB7 merge base ${run3.mergeBase} \xB7 head ${run3.head}`);
       lines.push(`  Run settings: ${run3.config ? JSON.stringify(run3.config) : "unavailable"}`);
       lines.push(`  Expected scope: ${run3.scope ? JSON.stringify(run3.scope.expectedPaths) : "unavailable"}`);
@@ -19478,7 +19391,6 @@ function describe2(db, run3) {
     mergeBase: run3.mergeBase,
     head: run3.head,
     level: run3.level,
-    mode: run3.mode,
     incremental: run3.incremental,
     previous: run3.previous,
     scope: run3.scope ?? null,
@@ -19563,7 +19475,6 @@ function runCells(run3) {
     run3.mergeBase,
     run3.head,
     run3.level,
-    run3.mode,
     run3.incremental,
     run3.previous,
     run3.version,
@@ -19842,7 +19753,6 @@ var init_stats_export = __esm({
         "merge_base",
         "head",
         "level",
-        "mode",
         "incremental",
         "previous",
         "version",
@@ -20030,7 +19940,6 @@ import { join as join23 } from "node:path";
 function revertOff(run3, settingOn) {
   const off = profileOf(run3).noRevertCheck;
   if (off) return off;
-  if (run3.mode === "headless") return HEADLESS_NO_PR_CODE;
   if (kindOf(run3.target) === "uncommitted") return UNCOMMITTED_REVERT;
   if (!(run3.config?.stages.revertCheck ?? settingOn)) return "turned off in your reviewkit settings";
   return void 0;
@@ -20148,7 +20057,6 @@ var init_revert_job = __esm({
     init_run_records();
     init_profiles();
     init_settings();
-    init_skip_reasons();
     REVERT_LOCK = "revert-check.lock";
     REVERT_LOG = "revert-check.log";
     runsPrCode = (db, run3) => revertOff(run3, loadSettings().stages.revertCheck) === void 0 || levelTraits(run3.level).perStageSessions && stagesOf(db, run3.key).some((row) => row.stage === "execute" && row.state === "pending");
@@ -20227,7 +20135,6 @@ function stageSpec(run3, stage, host, settings2, root, trivialCandidate = false,
     workspace,
     base: run3.base,
     head: run3.head,
-    mode: run3.mode,
     ...profile.recordedPurpose ? { purpose: profile.recordedPurpose } : {},
     execution: {
       mode: background ? "subagent" : "inline",
@@ -20286,11 +20193,10 @@ function stageSpec(run3, stage, host, settings2, root, trivialCandidate = false,
       ...[`Evidence ledger: ${ledger2 ? "evidence.current is the ledger as this stage was claimed, in the same form evidence.list returns; use it instead of running evidence.list, and list again only after another stage may have recorded more" : "run evidence.list before reading"}. Cite "valid" items instead of reading or running them again; "stale" and "unconfirmed" items need fresh evidence before you rely on them. Record the source excerpts and ${blind ? "" : "command or probe results "}your conclusions rest on, and required or optional work you could not do as kind "unchecked", with evidence.add. Record them together in one call: pipe a JSON array of evidence objects, each with "stage": "${stage}", as printf '%s' '[{...},{...}]' | evidence.add. A refused item rejects the whole batch and names its position; fix it and send the batch again. The report copies an unchecked item's "what" as written, so describe the work itself: no plan case IDs like P3 and no workspace file names like plan.md. When you do work an open unchecked item describes, record the new evidence and close the item with evidence.resolve; only valid evidence closes it, so pass --environment for an execution result. Evidence supports your own reasoning; it never replaces checking a claim.`],
       ...blind ? [`${stage} works before anyone reads the PR's tests: the ledger withholds test files and execution results from it, and refuses to record them. Do not look for them elsewhere. A path matching any regular expression in closed.tests is a test, at the base or the head, in the diff or not: test helpers and fixtures, and test runner configuration such as vitest.config.ts, vitest.sandbox.config.ts or jest.config.js. Do not open, show or grep them, and leave tests.diff closed.`] : [],
       "Inputs are available paths, not permission to read everything: obey the skill reading restrictions and handle optional missing files. The planner never reads tests or revert results.",
-      ...run3.mode === "headless" ? ['Headless Phase A: make no external writes, ask no questions, and do not execute PR code, including tests and the revert check. Record work only running PR code could do (tests, the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : [],
       // A run ReviewKit drives (#185): its launcher runs the revert check before the audit; the session runs no PR code itself.
-      ...launched(run3) && run3.mode !== "headless" && stage !== "execute" ? ['A review ReviewKit drives: make no external writes, ask no questions, and do not execute PR code yourself: no tests, no app. ReviewKit is responsible for the revert check: the audit reads its result, or why there is none, from revertCheck.result. Record other work only running PR code could do (tests beyond the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : [],
+      ...launched(run3) && stage !== "execute" ? ['A review ReviewKit drives: make no external writes, ask no questions, and do not execute PR code yourself: no tests, no app. ReviewKit is responsible for the revert check: the audit reads its result, or why there is none, from revertCheck.result. Record other work only running PR code could do (tests beyond the revert check, the app, a sandbox) as unchecked with reason "headless" and "required": false: the reviewer runs it after reading the draft.'] : [],
       // Execute is the one stage of a driven run that runs PR code: the app, as the person, in the worktree the launcher prepared (#185).
-      ...launched(run3) && run3.mode !== "headless" && stage === "execute" ? [`A review ReviewKit drives: make no external writes and ask no questions. This stage runs the PR's app, as the person, in the worktree ReviewKit already made and installed: read its path and whether the install worked from ${JSON.stringify(join24(run3.root, run3.workspace, "app-preparation.json"))}, and make no worktree of your own. Follow the project's Running the app notes from there, and stop everything you started before you return. Run no tests: the launcher ran the revert check where there was one, and the audit read it.`] : [],
+      ...launched(run3) && stage === "execute" ? [`A review ReviewKit drives: make no external writes and ask no questions. This stage runs the PR's app, as the person, in the worktree ReviewKit already made and installed: read its path and whether the install worked from ${JSON.stringify(join24(run3.root, run3.workspace, "app-preparation.json"))}, and make no worktree of your own. Follow the project's Running the app notes from there, and stop everything you started before you return. Run no tests: the launcher ran the revert check where there was one, and the audit read it.`] : [],
       ...stage === "plan" && trivialCandidate ? [`If the plan confirms the trivial claim and writes a single Trivial: line, skip the other analysis and handoff stages with: stage skip ${run3.id} ${STAGES.filter((s) => !REQUIRED.includes(s)).join(" ")} --reason trivial. This is the only lifecycle exception: the coordinator still completes plan. If the claim is false, skip nothing.`] : [],
       "For an incremental run, reuse relevant cases from previousWorkspace/plan.md during planning if present. Never read its other outputs before audit; report consolidates the previous report and any available explanation and structured findings afterward. Previous workspaces are read-only.",
       ...stage === "report" && profile.readsSettled ? [`Already settled: ${COMMENTS_FILE} (a PR's review threads) and ${NON_FINDINGS_FILE} (what the project says is not a problem here), when the workspace has them. Read them after your own findings are drafted, and apply the rule in ${JSON.stringify(join24(root, ...SETTLED_RULE))} before recording each finding: a match is not raised again without new evidence.`] : [],
@@ -20636,7 +20542,6 @@ function runsOfPr({ positionals, values: values2 }) {
       base: run3.base,
       level: run3.level,
       ...profileOf(run3).recordedPurpose ? { purpose: profileOf(run3).recordedPurpose } : {},
-      mode: run3.mode,
       incremental: run3.incremental,
       previous: run3.previous,
       workspace: workspaceFrom(run3, root),
@@ -20673,7 +20578,7 @@ function runsOfPr({ positionals, values: values2 }) {
   }
   for (const [i2, r2] of rows.entries()) {
     const label2 = profileOf(runs[i2]).label;
-    const next2 = r2.activity === "draft" ? " \xB7 headless draft" : r2.waitingFor ? ` \xB7 waiting for ${r2.waitingFor}${r2.waitingReason ? ` (${r2.waitingReason})` : ""}` : r2.state === "active" ? ` \xB7 next: ${r2.next.done ? "done" : r2.next.ready.join(", ") || `wait for ${r2.next.running.join(", ")}`}` : "";
+    const next2 = r2.waitingFor ? ` \xB7 waiting for ${r2.waitingFor}${r2.waitingReason ? ` (${r2.waitingReason})` : ""}` : r2.state === "active" ? ` \xB7 next: ${r2.next.done ? "done" : r2.next.ready.join(", ") || `wait for ${r2.next.running.join(", ")}`}` : "";
     console.log(`run ${r2.run}  ${r2.state}  ${r2.level}${label2 ? ` ${label2}` : ""}${r2.incremental ? `, since run ${r2.previous}` : ""}  head ${r2.head.slice(0, 12)}  ${r2.workspace}${next2}${dispositionText(r2)}`);
     console.log(`  ${r2.stages.map((s) => `${s.stage} ${s.state}${s.reason ? ` (${s.reason})` : ""}${s.inlineReason ? ` (ran inline: ${s.inlineReason})` : ""}${s.endedAt ? ` at ${s.endedAt}` : ""}`).join(" \xB7 ")}`);
     const time = timingLine(r2.timings);
@@ -22362,7 +22267,7 @@ function submit({ positionals, values: values2 }) {
         print(withRevertCheck(db, repo, id, { run: run3.id, ...done, ...result2 }));
         return;
       }
-      const settled = (stage === "report" || stage === "handoff") && run3.mode === "interactive" && !launched(run3) ? settleDelivery(db, repo, id) : void 0;
+      const settled = (stage === "report" || stage === "handoff") && !launched(run3) ? settleDelivery(db, repo, id) : void 0;
       if (settled) {
         print({ run: run3.id, ...done, ...delivery(settled, host) });
         return;
@@ -22549,10 +22454,6 @@ function main18({ positionals, values: values2 }) {
     db.close();
     runIdentity = { key: run3.key, id: run3.id, createdAt: run3.createdAt };
     cfg = projectConfigOf(run3);
-    if (run3.mode === "headless") {
-      console.error("reviewkit revert-check: headless Phase A does not execute PR code");
-      process.exit(1);
-    }
     if (kindOf(run3.target) === "uncommitted") {
       console.error(`reviewkit revert-check: off: ${UNCOMMITTED_REVERT}`);
       process.exit(1);
@@ -23681,7 +23582,7 @@ async function drive({ positionals, values: values2 }) {
     const unattended = unattendedProblem(host, process.env, "run drive");
     if (unattended) throw new Error(unattended);
     const run3 = getRun(db, repo, id);
-    askPrCode(root, run3 !== void 0 && run3.mode === "interactive" && (run3.state === "active" || run3.state === "interrupted") && runsPrCode(db, run3));
+    askPrCode(root, run3 !== void 0 && (run3.state === "active" || run3.state === "interrupted") && runsPrCode(db, run3));
     try {
       const result = await driveRun(db, repo, database, id, host, signal, { confirm: values2.confirm === true, takeOver: values2["take-over"] === true });
       const said = result.status === "waiting" ? "delivered, waiting for you" : result.status === "budget" ? "budget spent, waiting for your decision" : result.status;
@@ -24041,23 +23942,16 @@ function snapshotCommit(parent, staged, { privateIndex = false } = {}) {
 function viewPr(pr, sh) {
   return JSON.parse(sh("gh", ["pr", "view", pr, "--json", PR_VIEW_FIELDS]));
 }
-function fetchPr(view, pr, sh, headless) {
+function fetchPr(view, pr, sh) {
   const fetchRef = `refs/review/incoming/${randomUUID8()}`;
   let head;
   try {
-    sh("git", [
-      "fetch",
-      "--quiet",
-      ...headless ? ["--no-write-fetch-head", "--no-tags"] : [],
-      "origin",
-      `+pull/${pr}/head:${fetchRef}`
-    ]);
+    sh("git", ["fetch", "--quiet", "origin", `+pull/${pr}/head:${fetchRef}`]);
     head = sh("git", ["rev-parse", fetchRef]);
   } finally {
     sh("git", ["update-ref", "-d", fetchRef]);
   }
   if (head !== view.headRefOid) {
-    if (headless) throw new HeadChanged(`PR #${pr}: fetched head ${head} differs from GitHub's ${view.headRefOid}`);
     console.warn(`warning: fetched head ${head} differs from GitHub's ${view.headRefOid}; re-run after the push lands`);
   }
   let baseBranch = view.baseRefName;
@@ -24158,11 +24052,10 @@ var init_start_target = __esm({
 });
 
 // scripts/review/start-diff.ts
-function gitDiff(sh, headless) {
+function gitDiff(sh) {
   return (args) => sh("git", [
     "--literal-pathspecs",
     "diff",
-    ...headless ? ["--no-ext-diff", "--no-textconv"] : [],
     ...args
   ], !args.includes("-z"));
 }
@@ -24207,7 +24100,7 @@ function chooseBaseline(input) {
   const { last, mergeBase, head } = input;
   const filesGone = last !== void 0 && !input.hasReport;
   const compatible = last && !filesGone && last.mergeBase === mergeBase && input.isAncestor(last.head, head) ? last : void 0;
-  const relevel = compatible !== void 0 && compatible.head === head && input.level !== void 0 && !input.headless;
+  const relevel = compatible !== void 0 && compatible.head === head && input.level !== void 0;
   return { filesGone, compatible, relevel, previous: relevel ? void 0 : compatible };
 }
 var ofKind, changedLines, visibleFiles, routedFiles;
@@ -24419,12 +24312,7 @@ function routeRun(input) {
   return { depth, automatic, routing: routing2 };
 }
 function startSkips(input) {
-  const skip = plannedSkips(input.plan, input.effective);
-  if (input.headless) {
-    skip.execute = HEADLESS_NO_PR_CODE;
-    skip.handoff = HEADLESS_PHASE_A;
-  }
-  return skip;
+  return plannedSkips(input.plan, input.effective);
 }
 function findEscalation(input) {
   const lites = liteRunsToEscalate(input.finished, input.run, input.isAncestor);
@@ -24452,7 +24340,6 @@ var init_start_routing = __esm({
     init_runs();
     init_shared_paths();
     init_workspaces();
-    init_skip_reasons();
     UNSTATED_LEVEL = "lite";
     coverageAt = (lite, head, diffFrom) => lite.head === head ? lite.coverage : moveCoverage(lite.coverage, diffFrom(lite.head));
   }
@@ -24462,7 +24349,7 @@ var init_start_routing = __esm({
 import { existsSync as existsSync28, readFileSync as readFileSync35 } from "node:fs";
 import { join as join37 } from "node:path";
 function planReview(request, sides) {
-  const { subject, headless } = request;
+  const { subject } = request;
   const { root, sh, log: log2, warn } = sides;
   const step = sides.step ?? (() => {
   });
@@ -24517,8 +24404,7 @@ function planReview(request, sides) {
     mergeBase,
     head,
     isAncestor: ancestor,
-    level: request.level,
-    headless
+    level: request.level
   });
   if (relevel) log2(`${label2} was already reviewed at this head (run ${compatible.id}): --${request.level} reviews it again in full.`);
   if (sinceLast && found === void 0 && !relevel && (last !== void 0 || request.explicitSinceLast)) {
@@ -24529,8 +24415,8 @@ function planReview(request, sides) {
     if (!request.stopWhenUnchanged) unchangedSince = found;
     else {
       const report = storedReport !== void 0 ? `reviewkit report ${found.id} --show` : join37(found.root, found.workspace, "report.md");
-      log2(`${label2} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}` + (headless ? "" : `
-  Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`));
+      log2(`${label2} has no commits since the last completed review (run ${found.id}, ${head}). Its report: ${report}
+  Next: ${nothingNew(head, sh, ancestor)} To review the whole PR again, pass --full or a level.`);
       return { unchanged: found };
     }
   }
@@ -24538,7 +24424,7 @@ function planReview(request, sides) {
   const incremental = previous !== void 0;
   const base = previous ? previous.head : mergeBase;
   step("diff");
-  const diff = gitDiff(sh, headless);
+  const diff = gitDiff(sh);
   const capture = captureDiff(diff, base, head, cfg, excluded);
   step("routing");
   const newName = (name) => {
@@ -24600,7 +24486,7 @@ function planReview(request, sides) {
     }
   }
   const effective = effectiveStages(settings2, projectRunsApp(root));
-  const layoutOf = (profile) => profile.layout({ subagents: settings2.subagents, host: request.host, headless });
+  const layoutOf = (profile) => profile.layout({ subagents: settings2.subagents, host: request.host });
   const estimateFor = (level, skip) => estimateReview({
     level,
     incremental,
@@ -24614,7 +24500,7 @@ function planReview(request, sides) {
   const atLevel = (level, purpose) => {
     const profile = resolveProfile(purpose, level);
     const layout = layoutOf(profile);
-    const skip = startSkips({ plan: profile, effective, headless });
+    const skip = startSkips({ plan: profile, effective });
     return { profile, layout, skip, estimate: estimateFor(level, skip) };
   };
   return {
@@ -25401,7 +25287,7 @@ function main19(args) {
   const { db, repo } = openRepoDb(root);
   try {
     const result = startReview(db, repo, root, local ?? pr, { level: override.level, sinceLast, explicitSinceLast, replace, replaceRun, host, exclude, startedAt, ...testing ? { testing } : {}, ...post ? { post } : {} });
-    if ("started" in result) askPrCode(root, result.started.mode === "interactive" && runsPrCode(db, result.started));
+    if ("started" in result) askPrCode(root, runsPrCode(db, result.started));
     if (!("active" in result)) return;
     const { active: active2 } = result;
     const label2 = describeTarget(active2.target);
@@ -25466,11 +25352,10 @@ function cancel({ positionals }) {
   });
 }
 function startReview(db, repo, root, subject, options) {
-  const { replace, headless, expectedHead } = options;
-  const log2 = headless ? console.error : console.log;
-  const env = headless ? { ...process.env, GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS_REQUIRE: "never" } : process.env;
+  const { replace } = options;
+  const log2 = console.log;
+  const env = process.env;
   const sh = runner(root, env);
-  if (headless && typeof subject !== "string") throw new Error("headless reviews are for PRs");
   const testing = options.testing === true;
   const purpose = testing ? TESTING_PURPOSE : "review";
   const timer = new SpanBuffer(options.startedAt, options.startedAt === void 0 ? void 0 : "args");
@@ -25484,7 +25369,6 @@ function startReview(db, repo, root, subject, options) {
     level: options.level,
     sinceLast: options.sinceLast,
     explicitSinceLast: options.explicitSinceLast,
-    headless,
     host: options.host,
     exclude: options.exclude,
     pinned,
@@ -25498,7 +25382,7 @@ function startReview(db, repo, root, subject, options) {
     warn: console.warn,
     step: (name) => timer.step(name),
     onTarget({ key: key2, local: local2, unstated: unstated2, settings: settings3 }) {
-      if (testing && (headless || unstated2)) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`);
+      if (testing && unstated2) throw new Error(`a ${TESTING_NAME} run needs an interactive session and a stated intent`);
       ensureReviewDirExcluded(root);
       prDir = join39(root, ".review", key2);
       const found = workspaceOwner(prDir);
@@ -25514,15 +25398,7 @@ function startReview(db, repo, root, subject, options) {
     },
     pullRequest(pr) {
       const view2 = viewPr(pr, sh);
-      if (expectedHead && view2.headRefOid !== expectedHead) {
-        throw new HeadChanged(`PR #${pr} changed from ${expectedHead} to ${view2.headRefOid}`);
-      }
-      if (headless) {
-        const existing = reviewOfHead(db, repo, Number(pr), view2.headRefOid);
-        if (existing) return { end: existing };
-        options.beforeNewRun?.();
-      }
-      return { view: view2, ...fetchPr(view2, pr, sh, headless) };
+      return { view: view2, ...fetchPr(view2, pr, sh) };
     }
   });
   if ("end" in planned) return planned.end;
@@ -25571,7 +25447,7 @@ function startReview(db, repo, root, subject, options) {
   timer.step("context");
   const coverage = depth.level === "lite" ? coverageOf(shownDiff(diff, base, head, capture)) : void 0;
   const escalates = testing ? void 0 : findEscalation({
-    finished: runsOf(db, repo, number).filter((r2) => countsAsReview(r2) && r2.state === "finished" && !unconfirmedDraft(db, r2.key)).map((r2) => ({ id: r2.id, head: r2.head, level: r2.level, finishedAt: r2.finishedAt, coverage: r2.config?.coverage })),
+    finished: runsOf(db, repo, number).filter((r2) => countsAsReview(r2) && r2.state === "finished").map((r2) => ({ id: r2.id, head: r2.head, level: r2.level, finishedAt: r2.finishedAt, coverage: r2.config?.coverage })),
     run: { level: depth.level, incremental, head, override: routing2.source === "override" },
     isAncestor: isAncestor(root),
     moved: (lite) => coverageAt(lite, head, (from) => diff(["--find-renames", "--unified=0", from, head])),
@@ -25602,14 +25478,14 @@ function startReview(db, repo, root, subject, options) {
     explainInline,
     stages: settings2.stages,
     models: settings2.models,
-    budget: { tokens: settings2.budget.tokens[depth.level] ?? null, limits, headless: settings2.budget.headless },
+    budget: { tokens: settings2.budget.tokens[depth.level] ?? null, limits },
     exclude: { patterns: excluded, files: excludedFiles.map((f2) => f2.path) },
     routing: routing2,
     ...coverage ? { coverage } : {},
     ...escalates ? { escalates } : {},
     ...testing ? { purpose: TESTING_PURPOSE } : {},
     ...local?.stack ? { stack: local.stack.map(({ number: number2, head: head2, parent, commits }) => ({ number: number2, head: head2, parent, commits: commits.map(({ sha }) => sha) })) } : {},
-    ...options.post && !headless ? { post: true } : {}
+    ...options.post ? { post: true } : {}
   };
   const liteEstimate = depth.level === "lite" ? estimate : planned.estimateFor("lite", { ...plannedSkips(resolveProfile("review", "lite"), effective), ...skip });
   const start = {
@@ -25622,8 +25498,6 @@ function startReview(db, repo, root, subject, options) {
     head,
     level: depth.level,
     incremental,
-    mode: headless ? "headless" : "interactive",
-    coordinatorSession: headless ? randomUUID9() : void 0,
     previous: previous?.id ?? null,
     scope: scope ?? null,
     skip,
@@ -25732,7 +25606,6 @@ function startReview(db, repo, root, subject, options) {
     label: label2,
     run: run3,
     previous,
-    headless,
     missingBaselineInputs,
     storedReport: storedReport !== void 0,
     skipped: stagesOf(db, run3.key).filter((st) => st.state === "skipped"),
@@ -25750,12 +25623,12 @@ function startReview(db, repo, root, subject, options) {
   return started;
 }
 function startSummary(input) {
-  const { label: label2, run: run3, previous, headless, depth, local, testingPlan, estimate, excluded } = input;
+  const { label: label2, run: run3, previous, depth, local, testingPlan, estimate, excluded } = input;
   const { files, visible, excludedFiles } = input.capture;
   const lines = (k) => changedLines(ofKind(files, k));
   return `${label2} \u2192 run ${run3.id}, workspace ${run3.workspace}
 ` + (previous ? `  Previous review: run ${previous.id}, baseline files in ${join39(run3.workspace, "baseline")}
-  Incremental: reviews the commits since ${short(previous.head)} and rechecks that review's open findings.${headless ? "" : " Pass --full to review the whole PR again."}
+  Incremental: reviews the commits since ${short(previous.head)} and rechecks that review's open findings. Pass --full to review the whole PR again.
 ` : "") + (input.missingBaselineInputs?.length ? `  Previous ${input.missingBaselineInputs.join(" and ")} unavailable; using the ${input.storedReport ? "stored " : ""}report as baseline.
 ` : "") + (input.skipped.length ? `  Skipped from the start: ${input.skipped.map((st) => `${st.stage} (${st.reason})`).join(", ")}
 ` : "") + `  Review level: ${depth.level} (${input.unstated ? "uncommitted work without --intent: Lite only" : depth.reason})
@@ -25764,13 +25637,12 @@ function startSummary(input) {
 ` + (depth.level === "standard" ? "  Standard: explanation targets removed behaviour, claims, signals and shared-code impact; no nearby; execute only for an untested high-risk case; verification only for demoted Blockers. Use --deep for the full workflow.\n" : "")) + describeEstimate(estimate).map((line) => `  ${line}
 `).join("") + (estimate.size ? `  This is ${estimate.size}, so it will take more tokens.
 ` : "") + `  ${TOKEN_NOTE}
-` + (estimate.confirm && !headless ? `  Confirmation required: ${estimate.why}.${input.testing ? "" : ` ${levelName("lite")} estimate: ~${input.liteEstimate.inputTokens.toLocaleString("en-US")} tokens.`}
+` + (estimate.confirm ? `  Confirmation required: ${estimate.why}.${input.testing ? "" : ` ${levelName("lite")} estimate: ~${input.liteEstimate.inputTokens.toLocaleString("en-US")} tokens.`}
 ` : "") + `  source/config/docs: ${visible.length} files, ${lines("source") + lines("config") + lines("docs")} lines changed
   tests: ${ofKind(files, "test").length} files, ${lines("test")} lines
   generated (hidden): ${ofKind(files, "generated").length} files, ${lines("generated")} lines` + (excluded.length ? `
-  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(", ")})` : "") + // What runs it (#161): the launcher runs a headless start itself.
-  (headless ? "" : `
-  To run it: reviewkit run drive ${run3.id}`);
+  excluded: ${excludedFiles.length} files, ${changedLines(excludedFiles)} lines (${excluded.join(", ")})` : "") + `
+  To run it: reviewkit run drive ${run3.id}`;
 }
 var init_run_start = __esm({
   "scripts/review/run-start.ts"() {
@@ -25852,7 +25724,6 @@ function environmentOf(run3) {
   }
 }
 function handoffRefusal(db, run3) {
-  if (run3.mode !== "interactive") return `run ${run3.id} is a headless draft from an older ReviewKit: nothing prepares an app for it`;
   const delivered = run3.state === "finished" || run3.state === "active" && closeoutLeft(db, run3);
   if (!delivered) return `run ${run3.id} is ${run3.state === "active" ? "still being reviewed" : run3.state}: the app is prepared for a review whose report is delivered`;
   if (run3.headlessLeaseUntil !== void 0) return `ReviewKit's launcher still holds run ${run3.id}`;
@@ -27262,7 +27133,7 @@ no such run. That is not "ReviewKit can't be reached".
   plain words, and do it only if they say so (\`--decline\` on \`post\` or
   \`issue\` when they don't want one sent). Failed manual checks are listed
   with the verdict: an outcome, not a task.
-- If the run is still active (a headless draft no one has finished yet),
+- If the run is still active (a review no one has finished yet),
   don't finish it from here: tell the person, who finishes it with
   \`reviewkit run finish <run>\` or F in \`reviewkit\`, or cancels it with
   \`reviewkit run cancel <run>\` (its work is kept). Discussing it meanwhile
@@ -30978,7 +30849,7 @@ function main25({ positionals, values: values2 }) {
   const { db, run: run3 } = openRun(positionals[0]);
   try {
     if (run3.state !== "active") throw new Error(`run ${run3.id} is ${run3.state}`);
-    if (launched(run3) || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error(`${run3.mode === "headless" ? "headless Phase A" : "a review ReviewKit runs"} does not prepare or execute PR code`);
+    if (launched(run3) || process.env.REVIEWKIT_HEADLESS_RUN) throw new Error("a review ReviewKit runs does not prepare or execute PR code");
     if (run3.waitingFor === "confirmation") throw new Error(`run ${run3.id} is awaiting confirmation`);
     const ws = join52(run3.root, run3.workspace);
     const lock = join52(ws, "prepare.lock");

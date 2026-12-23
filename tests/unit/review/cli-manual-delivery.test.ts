@@ -99,15 +99,6 @@ describe('reviewer focus and manual testing (#114)', () => {
     expect(git('worktree', 'list')).not.toContain(result.path)
   })
 
-  it('refuses preparation for headless runs before creating a worktree', () => {
-    const head = taskCommit(12)
-    const r = seed({ base: head, mergeBase: head, head, mode: 'headless' })
-    const result = run('prepare', r.id, '--install')
-    expect(result.status).not.toBe(0)
-    expect(result.stderr).toContain('headless Phase A')
-    expect(existsSync(join(tmp, `reviewkit-app-${r.id}`))).toBe(false)
-  })
-
   it('requires structured checks instead of a flat manual list', () => {
     const head = taskCommit(12)
     const r = seed({ base: head, mergeBase: head, head })
