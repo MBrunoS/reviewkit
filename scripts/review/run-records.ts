@@ -105,11 +105,7 @@ export interface RenderableReview {
   readingGuide?: import('./reading-guide').ReadingEntry[]
 }
 
-export type ReviewRecord = RenderableReview | {
-  // Older versions only kept the rendered Markdown and structured review on disk.
-  review?: Review
-  markdown?: string
-}
+export type ReviewRecord = RenderableReview
 
 export function reviewRecordOf(db: Db, key: number): ReviewRecord | undefined {
   const row = db.prepare('SELECT record FROM review_records WHERE run = ?').get(key) as { record: string } | undefined

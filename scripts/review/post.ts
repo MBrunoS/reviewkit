@@ -141,34 +141,27 @@ function assertActionable(db: Db, run: Run, what: string): Run['state'] {
 }
 
 /**
- * The run's report as Markdown, and its complete review when it has one: a
- * finished run's stored review (what `report --show` prints), else the
- * workspace's review.json, else a draft's report.md.
+ * The run's report as Markdown with its complete review: a finished run's
+ * stored review (what `report --show` prints), else the workspace's review.json.
  */
-function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review?: Review; recordedIn?: boolean } {
+function reportOf(db: Db, run: Run, state: Run['state']): { text: string; review: Review; recordedIn: true } {
   if (state === 'finished') {
-    const record = reviewRecordOf(db, run.key)
-    const stored = record?.review
+    const stored = reviewRecordOf(db, run.key)?.review
+    if (!stored) throw new Refused(`no finished report stored for run ${run.id}`)
     // A result recorded since the report is rendered into it: its verdict never says "nothing blocks" over a check that failed since.
-    const review = stored && recordedInto(db, run, stored)
-    const text = review ? renderReview(review) : record && renderRecord(record)
-    if (text === undefined) throw new Refused(`no finished report stored for run ${run.id}`)
-    return { text, ...(review ? { review, recordedIn: true } : {}) }
+    const review = recordedInto(db, run, stored)
+    return { text: renderReview(review), review, recordedIn: true }
   }
   const ws = join(run.root, run.workspace)
-  const legacy = join(ws, 'report.md')
-  if (existsSync(join(ws, 'review.json'))) {
-    let review: Review
-    try {
-      review = reviewOfRun(db, { ...run, state })
-    } catch (error) {
-      throw new Refused(`run ${run.id}'s review.json can't be sent: ${(error as Error).message.split('\n')[0]}`)
-    }
-    const merged = recordedInto(db, { ...run, state }, review)
-    return { text: renderReview(merged), review: merged, recordedIn: true }
+  if (!existsSync(join(ws, 'review.json'))) throw new Refused(`run ${run.id} has no report to send`)
+  let review: Review
+  try {
+    review = reviewOfRun(db, { ...run, state })
+  } catch (error) {
+    throw new Refused(`run ${run.id}'s review.json can't be sent: ${(error as Error).message.split('\n')[0]}`)
   }
-  if (existsSync(legacy)) return { text: readFileSync(legacy, 'utf8') }
-  throw new Refused(`run ${run.id} has no report to send`)
+  const merged = recordedInto(db, { ...run, state }, review)
+  return { text: renderReview(merged), review: merged, recordedIn: true }
 }
 
 /**

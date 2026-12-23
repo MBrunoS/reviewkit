@@ -225,11 +225,11 @@ describe('run start on a PR, by level', () => {
     await pinned('pr-auto-deep')
   })
 
-  it('takes level overrides, and --quick as Lite', async () => {
+  it('takes level overrides', async () => {
     setPr(commit('Change the session', { 'src/auth/session.ts': edit(BASE_FILES['src/auth/session.ts'], [1]) }))
     start('7', '--lite', '--host', 'claude')
     record('7-1')
-    start('7', '--quick', '--replace')
+    start('7', '--lite', '--replace')
     record('7-2')
     start('7', '--standard', '--replace')
     record('7-3')

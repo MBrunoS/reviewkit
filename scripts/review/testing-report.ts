@@ -12,7 +12,7 @@ import type { Review } from './check-review'
 import { reviewProblems, SPEC_VERSION, SUBJECT_KINDS, subjectLabel, verdictOf } from './check-review'
 import { citationsOf, copiedTextProblem, GITHUB_ORIGIN } from './check-report'
 import { budgetNote, budgetRowOf, tokensOf } from './budget'
-import { isStoredLevel } from './depth'
+import { isReviewLevel } from './depth'
 import { uncheckedOf } from './evidence'
 import { uncheckedNote } from './unchecked-note'
 import { findingsOf } from './findings'
@@ -237,7 +237,7 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
   const { origin, repository } = subject
   const saved = reviewRecordOf(db, run.key)
   const citations = citationsOf(run)
-  const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
+  const local = citations.refuseLinks || (saved?.localHead === run.head) ? { localHead: run.head } : {}
   const unchecked = uncheckedOf(db, run.key)
   const stages = stagesOf(db, run.key)
   const budgetRow = budgetRowOf(db, run.key)
@@ -257,7 +257,7 @@ export function renderTestingRun(db: Db, run: Run, ws: string, { subject, title,
     findings: [],
     verification: { checked: 0, refuted: 0 },
     provenance: prose.provenance ?? {},
-    ...(isStoredLevel(run.level) ? { level: run.level } : {}),
+    ...(isReviewLevel(run.level) ? { level: run.level } : {}),
     coverage: {
       complete: !unchecked.some((item) => item.required),
       unchecked,

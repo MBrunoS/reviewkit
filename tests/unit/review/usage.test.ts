@@ -757,7 +757,7 @@ describe('formatting', () => {
     const history = [
       { level: 'deep' as const, diffBytes: 70_000, inputTokens: all / 2 },
       { level: 'deep' as const, diffBytes: 80_000, inputTokens: all / 2 },
-      { level: 'quick' as const, diffBytes: 5_000, inputTokens: 10 },
+      { level: 'lite' as const, diffBytes: 5_000, inputTokens: 10 },
     ]
     const line = formatLine(s, { level: 'deep', diffBytes: 300_000, history })
     expect(line).toMatch(/^Usage: 2\.0× your usual Deep review here \(~[\d.]+[kM]? tokens read\) · a big PR \(300 KB of diff, 4× the usual size here\), so it took more tokens · heaviest: /)

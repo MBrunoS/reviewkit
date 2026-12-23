@@ -11,7 +11,7 @@
  * history, is its run profile (profiles.ts). This module holds only its names
  * and texts, and what `run start --qa` accepts.
  */
-import { levelName, type StoredLevel } from './depth'
+import { levelName, type ReviewLevel } from './depth'
 
 /** What people call a testing run. */
 export const TESTING_NAME = 'QA'
@@ -30,7 +30,7 @@ export const NOT_A_CODE_REVIEW = 'Not a code review: the code and its tests were
  * Why `run start --qa` can't go ahead with these options, or undefined. `startsAt` is the levels a
  * testing run's profile starts at (`startLevels`), the first without a level flag.
  */
-export function testingOptionProblem(values: { level?: string; startsAt: readonly StoredLevel[]; sinceLast?: boolean; uncommitted?: boolean; intent?: string }): string | undefined {
+export function testingOptionProblem(values: { level?: string; startsAt: readonly ReviewLevel[]; sinceLast?: boolean; uncommitted?: boolean; intent?: string }): string | undefined {
   const flag = `--${TESTING_FLAG}`
   const [first, ...others] = values.startsAt
   if (values.level !== undefined && !(values.startsAt as readonly string[]).includes(values.level)) {

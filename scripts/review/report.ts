@@ -5,7 +5,7 @@ import versionInfo from '../../package.json'
 import { usageError, type Args } from './args'
 import { git } from './proc'
 import { copiedTextProblem, gapLinks, GITHUB_ORIGIN, isGap, isTrivialReport, markdownProblems, removedBehaviourVerdicts, citationsOf, subjectFromIntent, titleOf } from './check-report'
-import { codeReviewProblems, hasStructuredReview, reviewProblems, SPEC_VERSION, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
+import { codeReviewProblems, reviewProblems, SPEC_VERSION, SUBJECT_KINDS, subjectLabel, verdictOf, type CodeFinding, type Review } from './check-review'
 import { codeReportProblems } from './check-report'
 import { checkOf } from './adapters'
 import { codeCloseout } from './delivery'
@@ -23,7 +23,7 @@ import { buildReadingGuide, guideConcerns, guideLocation, guideMarkdown, orderEx
 import { carryChecklist, checklistMarkdown, updateChecklistResults, checklistProblems, checklistResults, manualCheckProblems, pendingChecks, failedChecks, failedText, type ManualCheck } from './manual-checklist'
 import { withRecorded } from './manual'
 import { completeReview, SCOPE_TEXT, summaryMarkdown } from './review-content'
-import { isStoredLevel } from './depth'
+import { isReviewLevel } from './depth'
 import { codeSpan, escapeInline, sectionBody } from './markdown'
 import { FAST_APPROVAL_HEADING, fastApprovalForRun, fastApprovalInput, fastApprovalLine } from './fast-approval'
 import type { MechanicalSummary, RenameGroup } from './mechanical'
@@ -420,8 +420,8 @@ function settledNote({ what, thread, nonFinding }: SettledNote): string {
     : `- Not a problem here, per non-findings entry “${plain(nonFinding ?? '')}”: ${plain(what)}`
 }
 
-export function renderRecord(record: ReviewRecord): string | undefined {
-  return 'markdown' in record ? record.markdown : record.review ? renderReview(record.review) : undefined
+export function renderRecord(record: ReviewRecord): string {
+  return renderReview(record.review)
 }
 
 /** A review is a complete, database-free source for the Markdown view. The review's report profile picks the view: a QA run's is testing-report.ts's. */
@@ -499,15 +499,6 @@ export function renderReport(db: Db, repo: number, id: string, { final = false, 
     const ws = join(run.root, run.workspace)
     const intentFile = join(ws, 'intent.md')
     const subject = existsSync(intentFile) ? subjectFromIntent(readFileSync(intentFile, 'utf8')) : undefined
-    const reportFile = join(ws, 'report.md')
-    if (values.final && existsSync(reportFile) && !hasStructuredReview(db, run)) {
-      if (fastApprovalInput(run)) throw new Error('an opt-in Lite verdict requires a structured report')
-      const report = readFileSync(reportFile, 'utf8')
-      const issues = markdownProblems(ws, report, { final: true, origin: subject?.origin, ...citationsOf(run) })
-      if (issues.length) throw new Error(issues.join('\n'))
-      saveReviewRecord(db, run.key, { markdown: report })
-      return 'validated legacy report.md'
-    }
     if (!subject || (isPrTarget(run.target) ? subject.number !== run.pr : subject.number !== undefined)) {
       throw new Error(`intent.md must identify the run’s ${isPrTarget(run.target) ? 'GitHub pull request' : 'GitHub repository'}`)
     }
@@ -593,7 +584,7 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
   // Render findings as `path:line` while GitHub lacks the head, and keep doing so once a
   // render has: pushing between the draft and --final mustn't change the report's citations.
   const saved = reviewRecordOf(db, run.key)
-  const local = citations.refuseLinks || (saved && 'prose' in saved && saved.localHead === run.head) ? { localHead: run.head } : {}
+  const local = citations.refuseLinks || (saved?.localHead === run.head) ? { localHead: run.head } : {}
   const drift = scopeFinding(run.scope, repository, run.pr, origin)
   const stack = run.config?.stack
   const stackSh = stack?.length ? stackGit(run.root) : undefined
@@ -641,7 +632,7 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
     },
     provenance: prose.provenance ?? {},
     ...(run.scope ? { scope: run.scope } : {}),
-    ...(isStoredLevel(run.level) ? { level: run.level } : {}),
+    ...(isReviewLevel(run.level) ? { level: run.level } : {}),
     coverage: {
       complete: !unchecked.some((item) => item.required),
       unchecked,
@@ -675,11 +666,11 @@ function renderCodeReviewRun(db: Db, run: Run, ws: string, { subject, title, pro
   const exclusions = exclusionNote(run.config?.exclude)
   const meta = readMeta(ws)
   const mechanical = mechanicalSection(meta?.mechanical)
-  const files = meta?.readingFiles ?? (saved && 'prose' in saved && !meta ? saved.readingGuide : undefined) ?? (() => {
+  const files = meta?.readingFiles ?? (saved && !meta ? saved.readingGuide : undefined) ?? (() => {
     try { return readingFiles(run.root, run.base, run.head, projectConfigOf(run), readIfThere(join(ws, 'project.md')) ?? '', run.config?.exclude?.files) }
     catch { return undefined } // Legacy runs can predate pinned commits or have already pruned them.
   })()
-  const readingGuide = prose.trivial || !files ? undefined : !meta && saved && 'prose' in saved && saved.readingGuide
+  const readingGuide = prose.trivial || !files ? undefined : !meta && saved && saved.readingGuide
     ? saved.readingGuide : buildReadingGuide(files, {
       mechanical: meta?.mechanical, findings: exportedFindings,
       concerns: [
@@ -752,7 +743,7 @@ export function checklistFor(ws: string, prose: Prose, saved: ReviewRecord | und
 }
 
 const checksDefinedAgain = (checks: ManualCheck[] | undefined, previousChecklist: string | undefined, saved: ReviewRecord | undefined): boolean =>
-  Boolean(checks?.length) && previousChecklist !== undefined && Boolean(saved) && 'prose' in saved! &&
+  Boolean(checks?.length) && previousChecklist !== undefined && saved !== undefined &&
   JSON.stringify(saved.prose.manualChecks) === JSON.stringify(checks)
 
 /** The report a code review's profile selects (profiles.ts). It renders here; check-review, check-report, delivery and adapters check and deliver it. */

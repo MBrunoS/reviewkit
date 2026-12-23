@@ -117,8 +117,6 @@ describe('budget settings', () => {
     expect(limitsFor(mergeSettings({}).budget, 'standard')).toMatchObject({ additionalFiles: 3, leads: 1 })
     expect(limitsFor(mergeSettings({ budget: { limits: { standard: null } } }).budget, 'standard')).toMatchObject({ leads: 2, additionalFiles: 5 })
     expect(limitsFor(s.budget, 'lite')).toMatchObject({ additionalFiles: 2 })
-    // A run from before Lite has no level of its own here: the shared limits apply.
-    expect(limitsFor(s.budget, 'quick')).toMatchObject({ additionalFiles: 5 })
     expect(limitsFor(s.budget, 'deep')).not.toHaveProperty('deep')
     expect(() => mergeSettings({ budget: { limits: { deep: { files: 1 } } } })).toThrow(/deep\.files/)
     expect(() => mergeSettings({ budget: { limits: { deep: { leads: -1 } } } })).toThrow()
@@ -129,12 +127,9 @@ describe('budget settings', () => {
     expect(mergeSettings({ budget: { limits: { deep: null } } }).budget.limits).not.toHaveProperty('deep')
   })
 
-  it('loads a settings file written before Lite: quick budgets become Lite budgets', () => {
-    const s = mergeSettings({ budget: { tokens: { quick: 300_000, standard: 900_000 }, limits: { quick: { leads: 1 } } } }, false)
-    expect(s.budget.tokens).toEqual({ lite: 300_000, standard: 900_000 })
-    expect(s.budget.limits.lite).toEqual({ additionalFiles: 2, leads: 1 })
-    expect(mergeSettings({ budget: { tokens: { quick: 300_000, lite: 100_000 } } }).budget.tokens).toEqual({ lite: 100_000 })
+  it('takes a token budget per level', () => {
     expect(mergeSettings({ budget: { tokens: { deep: 5_000_000 } } }).budget.tokens).toEqual({ lite: 200_000, deep: 5_000_000 })
+    expect(() => mergeSettings({ budget: { tokens: { quick: 300_000 } } })).toThrow(/invalid budget level: quick/)
   })
 
   it('merges per-level token budgets and limits, and clears a budget with null', () => {

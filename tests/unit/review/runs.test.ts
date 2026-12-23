@@ -112,17 +112,6 @@ describe('stages skipped up front', () => {
     expect(plannedSkips('standard', { ...all, nearby: { run: false, reason: 'off' } })).toEqual({ nearby: 'off' })
     expect(plannedSkips('standard', { ...all, execute: { run: false, reason: 'no app' } })).toEqual({ nearby: STANDARD_NEARBY, execute: 'no app' })
   })
-  it('keeps the old skips for a Quick run: nearby and execute, but not the hand-off', () => {
-    expect(plannedSkips('quick', all)).toEqual({ nearby: 'Quick', execute: 'Quick' })
-  })
-  it("gives the settings' reason before Quick's", () => {
-    const noApp = { run: false, reason: 'no "Running the app" section' }
-    expect(plannedSkips('quick', { nearby: on, execute: noApp, handoff: noApp })).toEqual({
-      nearby: 'Quick',
-      execute: 'no "Running the app" section',
-      handoff: 'no "Running the app" section',
-    })
-  })
 })
 
 

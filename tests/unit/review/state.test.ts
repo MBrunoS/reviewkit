@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_CONFIG } from '../../../scripts/review/config'
+import { codeReview } from '../tui/fixtures'
 import { addFinding, findingsOf, type FindingInput } from '../../../scripts/review/findings'
 import { ensureRepo, openDb, targetKeyOf, targetNumber, SCHEMA_VERSION, type Db } from '../../../scripts/review/db'
 import { artifactsOf, getRun, projectConfigOf, reviewRecordOf, runsOf, stagesOf, saveReviewRecord } from '../../../scripts/review/run-records'
@@ -85,12 +86,13 @@ describe('runs', () => {
 
   it('keeps stored reviews when upgrading a schema 10 database for cleanup claims', () => {
     const run = finish(started(startRun(db, start())).key)
-    saveReviewRecord(db, run.key, { markdown: 'Trivial: typo.\n' })
+    const record = { review: codeReview(), title: 'Save tasks', prose: {}, stageNotes: [], scopeUnknown: false }
+    saveReviewRecord(db, run.key, record)
     dropOwnershipColumns(db)
     db.exec('DROP TABLE run_estimates; DROP TABLE finding_status; ALTER TABLE runs DROP COLUMN findings_tracked_at; DROP TABLE evidence; DROP TABLE run_budgets; DROP TABLE usage_collections; ALTER TABLE runs DROP COLUMN config_json; DROP TABLE pr_cleanup; PRAGMA user_version = 10;')
     const upgraded = openDb(path)
     try {
-      expect(reviewRecordOf(upgraded, run.key)).toEqual({ markdown: 'Trivial: typo.\n' })
+      expect(reviewRecordOf(upgraded, run.key)).toEqual(record)
       expect(claimPrCleanup(upgraded, repo, 42, true)).toBe(true)
       releasePrCleanup(upgraded, repo, 42)
     } finally {
@@ -546,7 +548,7 @@ describe('usage and deletion', () => {
     const unfinished = started(startRun(db, start({ pr: 2 })))
     recordUsage(db, unfinished.key, { level: 'deep', diffBytes: 5, inputTokens: 5 })
     const own = started(startRun(db, start({ pr: 3 })))
-    recordUsage(db, own.key, { level: 'quick', diffBytes: 5, inputTokens: 5 })
+    recordUsage(db, own.key, { level: 'lite', diffBytes: 5, inputTokens: 5 })
     finish(own.key)
     const other = ensureRepo(db, 'example.com/o/other')
     const elsewhere = started(startRun(db, start({ repo: other, pr: 4 })))

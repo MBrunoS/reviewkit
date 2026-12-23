@@ -3,7 +3,7 @@
  * prints, and the estimate `run start` made against what the run used.
  */
 import { describeTarget } from './target'
-import { compareToUsual, levelName, sizeNote, TOKEN_NOTE, type InputEstimate, type StoredLevel, type UsageSample } from './depth'
+import { compareToUsual, levelName, sizeNote, TOKEN_NOTE, type InputEstimate, type ReviewLevel, type UsageSample } from './depth'
 import type { ReviewEstimate } from './estimate'
 import { formatAmount } from './rates'
 import { addTokens, inputOf, noTokens, type Tokens } from './logs'
@@ -26,7 +26,7 @@ function byStage(s: UsageSummary): [Stage, number][] {
 
 /** What a review is compared with: its own level and diff size, and past reviews in this checkout. */
 export interface Comparison {
-  level: StoredLevel
+  level: ReviewLevel
   diffBytes: number
   history: UsageSample[]
   /** What `run start` estimated: the stored record, or the older total-only estimate from meta.json. */

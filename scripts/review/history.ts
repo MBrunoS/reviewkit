@@ -5,7 +5,7 @@
  * retention, deletion and purge.
  */
 import { levelTraits, reviewHistorySql } from './profiles'
-import { isStoredLevel, type UsageSample } from './depth'
+import { isReviewLevel, type UsageSample } from './depth'
 import type { ReviewEstimate, StageSample } from './estimate'
 import type { UsageCollection } from './usage'
 import { allRows, transaction, type Db } from './db'
@@ -92,7 +92,7 @@ export function stageHistory(db: Db, repo: number): StageSample[] {
     const config = JSON.parse(row.config_json) as RunConfig
     const kind = `${row.pr}:${row.incremental}`
     if (seen.has(kind) || record.schema !== 1 || !record.summary?.rows.length || record.phase === 'draft' ||
-        !isStoredLevel(row.level) || !Number.isFinite(config.diffBytes)) continue
+        !isReviewLevel(row.level) || !Number.isFinite(config.diffBytes)) continue
     seen.add(kind)
     const level = row.level
     samples.push({

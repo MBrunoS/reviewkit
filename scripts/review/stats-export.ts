@@ -151,7 +151,6 @@ export interface StatsRun {
     /** By token category; null unless every stage had history. */
     tokens: Tokens | null
   } | null
-  /** Null for older reviews kept only as Markdown. */
   findings: {
     total: number
     byCategory: Record<(typeof CATEGORIES)[number], number>
@@ -276,9 +275,6 @@ type ReviewFinding = Review['findings'][number]
 
 function findingItems(db: Db, run: Parameters<typeof runStatus>[1], review: Review | undefined, tracks: Map<string, string>): StatsRun['findings'] {
   const recorded: (ReviewFinding | Finding)[] = review?.findings ?? findingsOf(db, run.key)
-  // Older reviews kept only as Markdown have no structured findings.
-  const record = reviewRecordOf(db, run.key)
-  if (!review && !recorded.length && record && 'markdown' in record && record.markdown !== undefined) return null
   const status = new Map(runStatus(db, run).findings.map((f) => [f.findingId, f]))
   const items = recorded.map((finding): StatsFinding => {
     const known = status.get(finding.findingId)
@@ -336,7 +332,7 @@ function describe(db: Db, run: ReturnType<typeof finishedRunsWhere>[number]): St
     const stored = reviewRecordOf(db, saved.key)
     const fastApproval = fastApprovalInput(saved) ? stored?.review?.verdict.fastApproval : undefined
     if (fastApproval) return liteSuggestion(fastApprovalLine(fastApproval))
-    return liteSuggestion(stored && 'prose' in stored ? stored.prose.header : undefined)
+    return liteSuggestion(stored?.prose.header)
   }
   const fastApproval = fastApprovalInput(run)
     ? review?.verdict.fastApproval?.outcome ?? null

@@ -14,7 +14,7 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import ts from 'typescript'
-import { STORED_LEVELS } from '../../../scripts/review/depth'
+import { LEVELS as LEVEL_NAMES } from '../../../scripts/review/depth'
 import { PURPOSES as PURPOSE_NAMES } from '../../../scripts/review/profiles'
 
 const root = resolve(__dirname, '../../..')
@@ -27,10 +27,10 @@ const root = resolve(__dirname, '../../..')
  */
 const OWNERS = ['scripts/review/profiles.ts', 'scripts/review/run-start.ts', /^scripts\/review\/start-[a-z]+\.ts$/, /^scripts\/tui\/start(?:-[a-z]+)?\.ts$/]
 
-const LEVELS: ReadonlySet<string> = new Set(STORED_LEVELS)
+const LEVELS: ReadonlySet<string> = new Set(LEVEL_NAMES)
 const PURPOSES: ReadonlySet<string> = new Set(PURPOSE_NAMES)
 /** Lists of every level or purpose, imported by name. */
-const LEVEL_LISTS = new Set(['LEVELS', 'STORED_LEVELS', 'LEVEL_FLAGS', 'PURPOSES'])
+const LEVEL_LISTS = new Set(['LEVELS', 'LEVELS', 'LEVEL_FLAGS', 'PURPOSES'])
 /** Helpers that decided from the purpose or level before profiles did. Calling or naming one again brings the branch back. */
 const RETIRED = new Set([
   'deepWorkflow', 'explanationLayout', 'inlineExplanationBefore86', 'isTestingRun', 'isTestingReview', 'notTestingSql', 'codeReviewRuns',
@@ -245,18 +245,13 @@ export function branches(file: string, source: string): Hit[] {
  */
 const ALLOWED: { file: string; rule: Rule; code: string; why: string }[] = [
   // The level definitions themselves: which names are levels, and how one is written.
-  { file: 'scripts/review/depth.ts', rule: 'list of levels or purposes', code: '(STORED_LEVELS as readonly string[]).includes(level)', why: 'isStoredLevel: whether a stored string is a level' },
+  { file: 'scripts/review/depth.ts', rule: 'list of levels or purposes', code: '(LEVELS as readonly string[]).includes(level)', why: 'isReviewLevel: whether a stored string is a level' },
   { file: 'scripts/review/depth.ts', rule: 'level taken apart', code: 'level[0]', why: 'levelName: a level written for people' },
   { file: 'scripts/review/depth.ts', rule: 'level taken apart', code: 'level.slice', why: 'levelName: a level written for people' },
-  // Parsing the CLI's level flags: `--quick` is a deprecated alias for `--lite`.
-  { file: 'scripts/review/depth.ts', rule: 'level literal', code: "f !== 'quick'", why: 'the level flags: --quick is a hidden alias' },
-  { file: 'scripts/review/depth.ts', rule: 'level literal', code: "set[0] === 'quick'", why: 'the level flags: --quick warns, and maps to Lite' },
+  // Parsing the CLI's level flags.
   { file: 'scripts/review/depth.ts', rule: 'list of levels or purposes', code: 'LEVEL_FLAGS.filter((flag) => values[flag] === true)', why: 'the level flags given' },
-  { file: 'scripts/review/depth.ts', rule: 'list of levels or purposes', code: "LEVEL_FLAGS.filter((f) => f !== 'quick')", why: 'the level flags --help names' },
-  { file: 'scripts/review/cli.ts', rule: 'map keyed by level or purpose', code: '{ lite: flag, standard: flag, deep: flag, quick: flag }', why: 'the level flags parseArgs accepts' },
-  // Decoding stored settings: `quick` keys from before Lite load as `lite`, and a settings file names only levels.
-  { file: 'scripts/review/settings.ts', rule: 'level literal', code: "key !== 'quick'", why: 'settings files from before Lite' },
-  { file: 'scripts/review/settings.ts', rule: 'level literal', code: "key === 'quick'", why: 'settings files from before Lite' },
+  { file: 'scripts/review/cli.ts', rule: 'map keyed by level or purpose', code: '{ lite: flag, standard: flag, deep: flag }', why: 'the level flags parseArgs accepts' },
+  // Decoding stored settings: a settings file names only levels.
   { file: 'scripts/review/settings.ts', rule: 'list of levels or purposes', code: '(LEVELS as readonly string[]).includes(key)', why: 'a settings file\'s level keys must name levels' },
   // The reviewer's settings keyed by level: a value the user sets per level, read for the run's level, not a branch.
   { file: 'scripts/review/settings.ts', rule: 'list of levels or purposes', code: '(LEVELS as readonly string[]).includes(level)', why: 'only a level the user can configure has limits of its own' },
@@ -335,7 +330,7 @@ describe('mutations: a branch brought back outside the profiles fails the check'
     ['a purpose compared to its value', 'scripts/review/run-lifecycle.ts', "run.config?.purpose !== 'testing') completeReview", 'countsAsReview(run)) completeReview'],
     ['a purpose compared to the constant', 'scripts/review/findings.ts', 'if (run.config?.purpose === TESTING_PURPOSE) throw', 'if (!profile.codeFindings) throw'],
     ['a stored level compared in history', 'scripts/review/lite-misses.ts', "newest.level !== 'lite'", '!levelTraits(newest.level).recordsCoverage'],
-    ['a list of levels', 'scripts/review/headless.ts', "['standard', 'lite', 'quick'].includes(run.level)", 'levelTraits(run.level).perStageSessions'],
+    ['a list of levels', 'scripts/review/headless.ts', "['standard', 'lite', 'deep'].includes(run.level)", 'levelTraits(run.level).perStageSessions'],
     ['a set of levels', 'scripts/review/headless.ts', "new Set(['standard', 'lite']).has(run.level)", 'levelTraits(run.level).perStageSessions'],
     ['a map keyed by level, indexed by the run\'s', 'scripts/review/headless.ts', "const EFFORT: Record<string, string> = { standard: 'medium' }\nexport const effortOf = (run: Run) => EFFORT[run.level]"],
     ['a rank of levels', 'scripts/review/lite-misses.ts', 'const RANK = { lite: 0, standard: 1, deep: 2, ultra: 3 }'],
@@ -366,8 +361,8 @@ describe('mutations: a branch brought back outside the profiles fails the check'
     ['a helper handed a made-up level', 'scripts/review/revert-job.ts', 'export const off = (run: Run, x: string) => same(run.level, `${x}e`)'],
     ['a display helper used to compare', 'scripts/tui/next/inbox.tsx', "export const shown = (run: { level: string }) => matches(run.level, 'deep')"],
     ['a level found by a callback', 'scripts/review/revert-job.ts', 'export const off = (run: Run) => LEVELS.some((l) => l === run.level && l.length > 4)'],
-    ['a constant list of levels', 'scripts/review/headless.ts', "const ONE_PASS = ['lite', 'quick']\nexport const onePass = (run: Run) => ONE_PASS.includes(run.level)"],
-    ['an excepted line edited', 'scripts/review/settings.ts', "key !== 'deep'", "key !== 'quick'"],
+    ['a constant list of levels', 'scripts/review/headless.ts', "const ONE_PASS = ['lite', 'deep']\nexport const onePass = (run: Run) => ONE_PASS.includes(run.level)"],
+    ['an excepted line edited', 'scripts/review/settings.ts', "(['lite', 'deep'] as readonly string[]).includes(key)", '(LEVELS as readonly string[]).includes(key)'],
     ['a wizard purpose compared', 'scripts/tui/next/start.tsx', "const input: PreviewInput | undefined = target && purpose === 'testing' && { target, purpose, full, exclude: [] }", 'const input: PreviewInput | undefined = target && { target, purpose, full, exclude: [] }'],
     ['a wizard purpose compared by name', 'scripts/tui/next/start.tsx', "if (purpose === TESTING_PURPOSE) setPurpose(DEFAULT_PURPOSE)\n    setPurpose((now) => purposeFor(now, runsApp, chosen))", 'setPurpose((now) => purposeFor(now, runsApp, chosen))'],
     ['a wizard purpose tested for truth', 'scripts/tui/next/start.tsx', "if (purpose && purposeFor(purpose, runsApp, chosen)) setPhase('how')\n    setPurpose((now) => purposeFor(now, runsApp, chosen))", 'setPurpose((now) => purposeFor(now, runsApp, chosen))'],

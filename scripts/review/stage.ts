@@ -25,8 +25,7 @@ import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { NEEDS_DEEP_FILES, spec } from './stage-spec'
 import { checkpoint, describeBudget } from './budget'
-import { fastApprovalInput } from './fast-approval'
-import { checkRunReview, hasStructuredReview } from './check-review'
+import { checkRunReview } from './check-review'
 import { sessionArg, usageError, type Args } from './args'
 import { recordLifecycle } from './lifecycle'
 import { openRun, repoRoot } from './run-context'
@@ -39,7 +38,7 @@ export { guardFinish }
 import { copiedTextProblem } from './check-report'
 import { hasParaphrase, isStage, nextStages, OUTPUT, parseRunId, pinnedStages, STAGES, type Stage, type StageAction } from './runs'
 import { openRepoDb, targetNumber, type Db } from './db'
-import { runDetails, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, saveReviewRecord, stagesOf, workspaceFrom, type Run } from './run-records'
+import { runDetails, hashArtifacts, recordArtifactHashes, reviewRecordOf, runsOf, stagesOf, workspaceFrom, type Run } from './run-records'
 import { checkStep, coordinatorWait, Refused, stageStep } from './run-lifecycle'
 import { finishedRuns } from './history'
 import { knownModel } from './verification'
@@ -156,23 +155,13 @@ export function completeStage(db: Db, run: Run, root: string, stage: Stage, { mo
     beforeDone(current) {
       recordArtifactHashes(db, current, hashes)
       if (stage !== 'report' && stage !== 'finish') return
-      // Runs begun before structured rendering can still finish their Markdown report.
-      if (!hasStructuredReview(db, current)) {
-        if (fastApprovalInput(current)) throw new Refused('an opt-in Lite verdict requires a structured report')
-        recordArtifacts(db, current, ['report.md'])
-        if (stage === 'finish') {
-          saveReviewRecord(db, current.key, { markdown: readFileSync(join(ws, 'report.md'), 'utf8') })
-          recordLifecycle(db, current)
-        }
-        return
-      }
       try {
         const problems = checkRunReview(db, current, stage === 'finish')
         if (problems.length) throw new Refused(problems.join('\n'))
         if (stage === 'finish') {
           const saved = reviewRecordOf(db, current.key)
           const review = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8'))
-          if (!saved || !('prose' in saved) || !isDeepStrictEqual(saved.review, review) ||
+          if (!saved || !isDeepStrictEqual(saved.review, review) ||
               renderRecord(saved) !== readFileSync(join(ws, 'report.md'), 'utf8')) {
             throw new Refused('stored render inputs differ from the final artifacts; render the final review again with reviewkit report --final')
           }

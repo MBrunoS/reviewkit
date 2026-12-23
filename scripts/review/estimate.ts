@@ -12,7 +12,7 @@
  * Pure: history in, estimate out. run-start.ts prints and stores it; `usage`
  * and `compare` show it against what the run actually used.
  */
-import { BIG_DIFF_BYTES, compareToUsual, levelName, sizeNote, type StoredLevel, type UsageSample } from './depth'
+import { BIG_DIFF_BYTES, compareToUsual, levelName, sizeNote, type ReviewLevel, type UsageSample } from './depth'
 import { levelTraits } from './profiles'
 import { estimateCost, formatAmount, tokenKinds, type Rates } from './rates'
 import { STAGES as RUN_STAGES } from './runs'
@@ -25,7 +25,7 @@ import { STAGES, type Stage, type UsageRow } from './attribution'
  * diff. A ratio, so stage and token category breakdowns scale the same way as
  * the total.
  */
-export function scaleFactor(level: StoredLevel, sampleInput: number, sampleDiffBytes: number, diffBytes: number): number {
+export function scaleFactor(level: ReviewLevel, sampleInput: number, sampleDiffBytes: number, diffBytes: number): number {
   if (sampleInput <= 0) return 1
   // Planning, setup and validation have a cost even when the patch is small.
   const fixed = Math.min(levelTraits(level).typicalInput, sampleInput)
@@ -35,7 +35,7 @@ export function scaleFactor(level: StoredLevel, sampleInput: number, sampleDiffB
 /**
  * Ask for a review twice the usual cost or, with nothing to compare, a big diff.
  */
-export function confirmation(inputTokens: number, level: StoredLevel, diffBytes: number, history: UsageSample[]) {
+export function confirmation(inputTokens: number, level: ReviewLevel, diffBytes: number, history: UsageSample[]) {
   const usual = compareToUsual(inputTokens, level, history)
   const size = sizeNote(diffBytes, history)
   const confirm = usual ? usual.times >= 2 : diffBytes >= BIG_DIFF_BYTES
@@ -44,7 +44,7 @@ export function confirmation(inputTokens: number, level: StoredLevel, diffBytes:
 }
 
 /** The whole-review model: past total input at this level, scaled by diff size. */
-export function estimateInput(level: StoredLevel, diffBytes: number, history: UsageSample[]) {
+export function estimateInput(level: ReviewLevel, diffBytes: number, history: UsageSample[]) {
   const comparable = history.filter((sample) => sample.level === level)
     .map((sample) => sample.inputTokens * scaleFactor(level, sample.inputTokens, sample.diffBytes, diffBytes))
     .sort((a, b) => a - b)
@@ -56,7 +56,7 @@ export function estimateInput(level: StoredLevel, diffBytes: number, history: Us
 /** A finished run's recorded usage, as a source of per-stage history. */
 export interface StageSample {
   pr: number
-  level: StoredLevel
+  level: ReviewLevel
   incremental: boolean
   diffBytes: number
   /** Whether explain and nearby ran in the main session rather than a background subagent. */
@@ -91,7 +91,7 @@ export interface CostEstimate {
 export interface ReviewEstimate {
   schema: 1
   madeAt: string
-  level: StoredLevel
+  level: ReviewLevel
   incremental: boolean
   diffBytes: number
   explainInline: boolean
@@ -119,7 +119,7 @@ export interface ReviewEstimate {
 }
 
 export interface EstimateInput {
-  level: StoredLevel
+  level: ReviewLevel
   incremental: boolean
   diffBytes: number
   explainInline: boolean

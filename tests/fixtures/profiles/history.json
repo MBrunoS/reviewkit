@@ -1538,101 +1538,6 @@
      "size": "a big PR (5 KB of diff, 3× the usual size here)",
      "confirm": false,
      "why": null
-    },
-    "quick": {
-     "schema": 1,
-     "madeAt": "2026-06-01T12:00:00.000Z",
-     "level": "quick",
-     "incremental": false,
-     "diffBytes": 5000,
-     "explainInline": false,
-     "skipped": [],
-     "basis": "total",
-     "inputTokens": 210000,
-     "samples": 0,
-     "tokens": null,
-     "stages": [
-      {
-       "stage": "setup",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "plan",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "explain",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "nearby",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "audit",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "execute",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "report",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "handoff",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "finish",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "other",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      }
-     ],
-     "missingStages": [
-      "setup",
-      "plan",
-      "explain",
-      "nearby",
-      "audit",
-      "execute",
-      "report",
-      "handoff",
-      "finish",
-      "other"
-     ],
-     "wholeReview": {
-      "inputTokens": 210000,
-      "samples": 0
-     },
-     "usual": null,
-     "size": "a big PR (5 KB of diff, 3× the usual size here)",
-     "confirm": false,
-     "why": null
     }
    }
   },
@@ -2178,101 +2083,6 @@
      ],
      "wholeReview": {
       "inputTokens": 1560000,
-      "samples": 0
-     },
-     "usual": null,
-     "size": "a big PR (5 KB of diff, 3× the usual size here)",
-     "confirm": false,
-     "why": null
-    },
-    "quick": {
-     "schema": 1,
-     "madeAt": "2026-06-01T12:00:00.000Z",
-     "level": "quick",
-     "incremental": false,
-     "diffBytes": 5000,
-     "explainInline": false,
-     "skipped": [],
-     "basis": "total",
-     "inputTokens": 210000,
-     "samples": 0,
-     "tokens": null,
-     "stages": [
-      {
-       "stage": "setup",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "plan",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "explain",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "nearby",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "audit",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "execute",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "report",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "handoff",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "finish",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      },
-      {
-       "stage": "other",
-       "samples": 0,
-       "tokens": null,
-       "rows": []
-      }
-     ],
-     "missingStages": [
-      "setup",
-      "plan",
-      "explain",
-      "nearby",
-      "audit",
-      "execute",
-      "report",
-      "handoff",
-      "finish",
-      "other"
-     ],
-     "wholeReview": {
-      "inputTokens": 210000,
       "samples": 0
      },
      "usual": null,
@@ -6719,7 +6529,9 @@
        "timeMs": 360000,
        "setupMs": null,
        "scriptMs": null,
-       "skipped": {}
+       "skipped": {
+        "other": 2
+       }
       },
       "stages": [
        {
@@ -6769,6 +6581,31 @@
         "skipped": {}
        },
        {
+        "stage": "nearby",
+        "runs": 0,
+        "findings": 0,
+        "filed": 0,
+        "resolved": 0,
+        "accepted": 0,
+        "dismissed": 0,
+        "open": 0,
+        "confirmed": 0,
+        "disputed": 0,
+        "uniqueFindings": 0,
+        "uniqueAccepted": 0,
+        "blockers": 0,
+        "shouldFix": 0,
+        "inputTokens": null,
+        "acceptedPer1kInputTokens": null,
+        "elapsedMs": null,
+        "timeMs": null,
+        "setupMs": null,
+        "scriptMs": null,
+        "skipped": {
+         "other": 1
+        }
+       },
+       {
         "stage": "audit",
         "runs": 1,
         "findings": 0,
@@ -6812,7 +6649,9 @@
         "timeMs": null,
         "setupMs": null,
         "scriptMs": null,
-        "skipped": {}
+        "skipped": {
+         "other": 1
+        }
        },
        {
         "stage": "report",
@@ -7483,13 +7322,14 @@
    "LEVEL quick\tINPUT\tFINDINGS\tUNIQUE\tBLOCKER\tACCEPTED\tUNIQUE ACC\tDISMISSED\tOPEN\tPER 1K\tTIME\tSKIPPED",
    "plan\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
    "explain\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
+   "nearby\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\tn/a\tother 1",
    "audit\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
-   "execute\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\tn/a\t-",
+   "execute\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\tn/a\tother 1",
    "report\t30.1k\t0\t0\t0\t0\t0\t0\t0\t0.000\t1m\t-",
    "handoff\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
    "finish\tn/a\t0\t0\t0\t0\t0\t0\t0\tn/a\t1m\t-",
    "unattributed\tn/a\t1\t0\t0\t1\t0\t0\t0\tn/a\tn/a\t-",
-   "all stages\t150.6k\t1\t0\t0\t1\t0\t0\t0\t0.007\t6m\t-",
+   "all stages\t150.6k\t1\t0\t0\t1\t0\t0\t0\t0.007\t6m\tother 2",
    "",
    "LEVEL standard\tINPUT\tFINDINGS\tUNIQUE\tBLOCKER\tACCEPTED\tUNIQUE ACC\tDISMISSED\tOPEN\tPER 1K\tTIME\tSKIPPED",
    "plan\t220.2k\t0\t0\t0\t0\t0\t0\t0\t0.000\t2m\t-",
@@ -11191,7 +11031,9 @@
         "timeMs": 360000,
         "setupMs": null,
         "scriptMs": null,
-        "skipped": {}
+        "skipped": {
+         "other": 2
+        }
        },
        "stages": [
         {
@@ -11241,6 +11083,31 @@
          "skipped": {}
         },
         {
+         "stage": "nearby",
+         "runs": 0,
+         "findings": 0,
+         "filed": 0,
+         "resolved": 0,
+         "accepted": 0,
+         "dismissed": 0,
+         "open": 0,
+         "confirmed": 0,
+         "disputed": 0,
+         "uniqueFindings": 0,
+         "uniqueAccepted": 0,
+         "blockers": 0,
+         "shouldFix": 0,
+         "inputTokens": null,
+         "acceptedPer1kInputTokens": null,
+         "elapsedMs": null,
+         "timeMs": null,
+         "setupMs": null,
+         "scriptMs": null,
+         "skipped": {
+          "other": 1
+         }
+        },
+        {
          "stage": "audit",
          "runs": 1,
          "findings": 0,
@@ -11284,7 +11151,9 @@
          "timeMs": null,
          "setupMs": null,
          "scriptMs": null,
-         "skipped": {}
+         "skipped": {
+          "other": 1
+         }
         },
         {
          "stage": "report",

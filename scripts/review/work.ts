@@ -35,7 +35,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { hasStructuredReview } from './check-review'
 import { needsDeep, renderReport } from './report'
 import { copiedTextProblem } from './check-report'
 import { hostArg, sessionArg, usageError, type Args } from './args'
@@ -384,7 +383,6 @@ function resend(db: Db, repo: number, run: Run, attempt: string, host: Host, ses
  */
 function renderForSubmit(db: Db, repo: number, run: Run, host: Host, session: string | undefined, attempt: string): string | undefined {
   checkStep(db, run.key, 'done', 'report', { session, attempt })
-  if (!hasStructuredReview(db, run)) return undefined
   try {
     renderReport(db, repo, run.id)
   } catch (error) {

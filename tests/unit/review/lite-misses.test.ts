@@ -110,7 +110,7 @@ describe('Lite stats', () => {
         escalates: { run: '1-1', sameHead: true, liteSuggestion: 'rerun with --standard', onCovered, misses: 1 } },
       { repository: 'r', id: '2-1', level: 'deep', routing: { source: 'automatic', automatic: 'deep', reason: 'risk path src/auth.ts' } },
       { repository: 'r', id: '3-1', level: 'standard', routing: null },
-      { repository: 'r', id: '4-1', level: 'quick' },
+      { repository: 'r', id: '4-1', level: 'lite' },
     ])
     expect(stats).toEqual({
       runs: { recorded: 3, unrecorded: 2 },

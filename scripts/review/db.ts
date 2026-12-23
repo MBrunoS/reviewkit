@@ -15,13 +15,11 @@
  * `node:sqlite` is loaded when a database opens, not at import, so commands
  * that never touch it don't load it.
  */
-import { mkdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
-import { reviewProblems, type Review } from './check-review'
 import { dbPath, repoKey } from './repo'
 import { prKey, prOf } from './target'
-import { saveReviewRecord, toRun, type Run, type RunRow } from './run-records'
 import { Refused } from './run-lifecycle'
 
 export type Db = DatabaseSync
@@ -138,35 +136,6 @@ function reviewRecords(db: Db): void {
     );
     CREATE INDEX run_baselines ON runs (repo, previous) WHERE previous IS NOT NULL;
   `)
-  for (const row of db.prepare("SELECT * FROM runs WHERE state = 'finished'").iterate() as Iterable<unknown>) {
-    const run = toRun(row as RunRow)
-    const record = readLegacyReview(run)
-    if (record.review || record.markdown !== undefined) saveReviewRecord(db, run.key, record)
-  }
-}
-
-/** Recover reviews written before render inputs were saved in the database. */
-function readLegacyReview(run: Run): { review?: Review; markdown?: string } {
-  const ws = join(run.root, run.workspace)
-  let review: Review | undefined
-  let markdown: string | undefined
-  try {
-    const parsed = JSON.parse(readFileSync(join(ws, 'review.json'), 'utf8')) as Review
-    if (!reviewProblems(parsed).length && (parsed.subject.kind ?? 'pullRequest') === 'pullRequest' && parsed.subject.pullRequest === run.pr &&
-        parsed.subject.head === run.head && parsed.subject.base === run.base) review = parsed
-  } catch (error) {
-    if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`reviewkit: could not import review.json for run ${run.id}: ${(error as Error).message}`)
-    }
-  }
-  try {
-    markdown = readFileSync(join(ws, 'report.md'), 'utf8')
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn(`reviewkit: could not import report.md for run ${run.id}: ${(error as Error).message}`)
-    }
-  }
-  return { review, markdown }
 }
 
 /** Open the database at `path`, creating its tables if it's new. */

@@ -5,7 +5,7 @@ import Ajv, { type ValidateFunction } from 'ajv'
 import schema from '../../spec/review.schema.json'
 import { usageError, type Args } from './args'
 import { CATEGORIES, RISKS, findingsOf, type Finding, type FindingStage } from './findings'
-import type { StoredLevel } from './depth'
+import type { ReviewLevel } from './depth'
 import { parseRunId } from './runs'
 import { kindOf, short, type TargetKind } from './target'
 import { openRun } from './run-context'
@@ -70,7 +70,7 @@ export interface Review extends Partial<ReviewContent> {
   }
   scope?: Scope
   /** The level the run used. */
-  level?: StoredLevel
+  level?: ReviewLevel
   /** What the review did not check, and whether its required work completed. */
   coverage?: Coverage
 }
@@ -281,7 +281,7 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
   }
   if (fastApprovalInput(run) || review.verdict.fastApproval) {
     const record = reviewRecordOf(db, run.key)
-    const prose = record && 'prose' in record ? record.prose : undefined
+    const prose = record?.prose
     const expectedApproval = fastApprovalForRun(run, prose, review.findings, uncheckedOf(db, run.key).length > 0)
     if (!isDeepStrictEqual(expectedApproval, review.verdict.fastApproval)) {
       problems.push('verdict.fastApproval differs from the recorded Lite checks, findings or signals')
@@ -299,12 +299,6 @@ function runReviewProblems(db: Db, run: Run, review: Review, final = false): str
     return Object.entries(row).some(([key, value]) => (key === 'evidence' ? saved.evidence.text : saved[key as keyof typeof saved]) !== value)
   })) problems.push('findings changed after rendering; render the review again')
   return problems
-}
-
-export function hasStructuredReview(db: Db, run: Run): boolean {
-  const ws = join(run.root, run.workspace)
-  return ['report-prose.json', 'review.json'].some((file) => existsSync(join(ws, file))) ||
-    artifactsOf(db, run.key).some(({ path }) => path === 'review.json' || path === 'report-prose.json')
 }
 
 export function checkRunReview(db: Db, run: Run, final = false): string[] {

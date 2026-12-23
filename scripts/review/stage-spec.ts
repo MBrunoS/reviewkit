@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostArg, usageError, type Args } from './args'
 import { toolRoot } from './tool-root'
-import { isStoredLevel } from './depth'
+import { isReviewLevel } from './depth'
 import { openRun } from './run-context'
 import { isStage, OUTPUT, pinnedStages, refusal, REQUIRED, STAGES, type Stage } from './runs'
 import { ENFORCEMENT } from './budget'
@@ -74,7 +74,7 @@ export { EXECUTE_NOT_NEEDED, NEARBY_NO_LEADS }
  */
 export function executeOnDemand(run: Pick<Run, 'level' | 'root' | 'workspace' | 'config'>, stage: Stage): string | null {
   // A testing run has no audit: execute is what it is for.
-  if (stage !== 'execute' || !isStoredLevel(run.level) || !profileOf(run).executeOnDemand) return null
+  if (stage !== 'execute' || !isReviewLevel(run.level) || !profileOf(run).executeOnDemand) return null
   return emptyLeadSection(join(run.root, run.workspace, 'audit.md'), UNTESTED_HEADING, false, true) ? EXECUTE_NOT_NEEDED : null
 }
 
@@ -99,7 +99,7 @@ function auditRevertCheck(run: Run, settings: UserSettings, root: string): { run
  * inline at any level.
  */
 function routing(run: Run, stage: Stage, host: Host, settings: UserSettings, trivialCandidate: boolean, noNearbyLeads: boolean): { background: boolean; reason?: string } {
-  if ((stage !== 'explain' && stage !== 'nearby') || !isStoredLevel(run.level)) return { background: false }
+  if ((stage !== 'explain' && stage !== 'nearby') || !isReviewLevel(run.level)) return { background: false }
   // Plan goes first on a trivial candidate (`explainBeforePlan`), whatever the level's layout says.
   if (stage === 'explain' && trivialCandidate) return { background: false, reason: 'trivial candidate: plan runs first and may skip explain' }
   const layout = profileOf(run).layout({ subagents: settings.subagents, host, headless: launched(run) })
@@ -119,7 +119,7 @@ export const explainBeforePlan = (ctx: Pick<SpecContext, 'trivialCandidate'>): b
 export function stageSpec(run: Run, stage: Stage, host: Host, settings: UserSettings, root: string, trivialCandidate = false, previous?: Run, noNearbyLeads = false, baseline?: string, earlierFindings?: BaselineFindings, ledger?: Ledger, planStarted = false, tests = testPatterns()) {
   if (stage === 'finish') throw new Refused(`finish has no stage spec: no session closes a run out (#158); \`reviewkit run finish ${run.id}\` finishes it`)
   const findingsKnown = run.incremental && earlierFindings && !EARLY_STAGES.includes(stage)
-  if (!isStoredLevel(run.level)) throw new Error(`invalid review level: ${run.level}`)
+  if (!isReviewLevel(run.level)) throw new Error(`invalid review level: ${run.level}`)
   const profile = profileOf(run)
   const workspace = join(run.root, run.workspace)
   const route = routing(run, stage, host, settings, trivialCandidate, noNearbyLeads)

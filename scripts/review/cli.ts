@@ -65,8 +65,8 @@ function withForms(forms: Record<string, Form>, rest: Omit<CommandBase, 'usage' 
 const flag = { type: 'boolean' } as const
 const value = { type: 'string' } as const
 const values = { type: 'string', multiple: true } as const
-/** Level overrides. `--quick` stays one release as a deprecated alias for `--lite`, and no help mentions it. */
-const levelFlags = { lite: flag, standard: flag, deep: flag, quick: flag } as const
+/** Level overrides. */
+const levelFlags = { lite: flag, standard: flag, deep: flag } as const
 
 /** `reviewkit help`'s one row for ending a run: cancel it, or finish a delivered one. */
 const END_ROW: HelpRow = { name: 'run cancel|finish', summary: 'cancel a run and keep its work, or finish a delivered one that needs nothing' }

@@ -65,7 +65,6 @@ it('routes by level: Standard inline, Deep in subagents, with the reason for eac
   for (const stage of ['explain', 'nearby'] as const) {
     for (const host of ['claude', 'codex'] as const) {
       const spec = (over: Partial<Run>, settings = mergeSettings({})) => stageSpec({ ...run, ...over }, stage, host, settings, root)
-      expect(spec({ level: 'quick' }).execution.mode).toBe('inline')
       expect(spec({}).execution).toEqual({ mode: 'inline', model: 'inherit', reason: 'Standard runs explain inline, before plan' })
       for (const level of ['deep']) {
         expect(spec({ level }).execution.mode).toBe('subagent')

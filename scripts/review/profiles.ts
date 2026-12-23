@@ -16,7 +16,7 @@
 import type { Args } from './args'
 import type { Review } from './check-review'
 import type { GuideCheck } from './check-report'
-import { HEADLESS_CODEX_INLINE, isStoredLevel, LEVELS, levelName, STANDARD_OUTPUT, STANDARD_PLAN_CASES, type LayoutContext, type ReviewLevel, type StoredLevel } from './depth'
+import { HEADLESS_CODEX_INLINE, isReviewLevel, LEVELS, levelName, STANDARD_OUTPUT, STANDARD_PLAN_CASES, type LayoutContext, type ReviewLevel } from './depth'
 import type { FastApproval } from './fast-approval'
 import type { Finding } from './findings'
 import { MECHANICAL_FILE } from './mechanical'
@@ -70,7 +70,7 @@ export interface LevelTraits {
 export interface RunProfile extends LevelTraits {
   purpose: Purpose
   /** The run's level, or undefined for a level no run can have. */
-  level: StoredLevel | undefined
+  level: ReviewLevel | undefined
   /** What the run records as `RunConfig.purpose` and a stage spec's `purpose`: its purpose's name. A code review records none. */
   recordedPurpose?: string
   /** What a run list shows after the level (`standard QA`); a code review shows the level alone. */
@@ -323,7 +323,7 @@ const NO_LEVEL: LevelTraits = {
 }
 
 /** A one-pass level: Lite, and Quick from before Lite. Explain and nearby, if they run, stay inline. */
-const onePass = (level: StoredLevel): Partial<LevelTraits> => ({
+const onePass = (level: ReviewLevel): Partial<LevelTraits> => ({
   layout: () => ({ inline: true, reason: `${levelName(level)} is one pass` }),
   inlineExplainBefore86: () => true,
   perStageSessions: true,
@@ -344,9 +344,8 @@ const DEEP: Partial<LevelTraits> = {
  * Deep gives explain and nearby subagents and stays one headless session: a `--print`
  * session per stage would serialize its background subagents.
  */
-const LEVEL_TRAITS: Readonly<Record<StoredLevel, LevelTraits>> = {
+const LEVEL_TRAITS: Readonly<Record<ReviewLevel, LevelTraits>> = {
   lite: { ...NO_LEVEL, ...onePass('lite'), typicalInput: 50_000, noRevertCheck: 'Lite runs no revert check', recordsCoverage: true },
-  quick: { ...NO_LEVEL, ...onePass('quick'), typicalInput: 150_000 },
   standard: {
     ...NO_LEVEL, typicalInput: 650_000, escalates: true,
     layout: () => ({ inline: true, reason: 'Standard runs explain inline, before plan' }),
@@ -365,21 +364,19 @@ export function inLevelOrder<T extends { level: string }>(rows: readonly T[]): (
   const rank = (level: string) => { const i = (LEVELS as readonly string[]).indexOf(level); return i < 0 ? LEVELS.length : i }
   return [...rows]
     .sort((a, b) => rank(a.level) - rank(b.level) || a.level.localeCompare(b.level))
-    .map((row) => ({ ...row, levelLabel: isStoredLevel(row.level) ? levelName(row.level) : row.level }))
+    .map((row) => ({ ...row, levelLabel: isReviewLevel(row.level) ? levelName(row.level) : row.level }))
 }
 
-export const levelTraits = (level: string): LevelTraits => isStoredLevel(level) ? LEVEL_TRAITS[level] : NO_LEVEL
+export const levelTraits = (level: string): LevelTraits => isReviewLevel(level) ? LEVEL_TRAITS[level] : NO_LEVEL
 
 // The stages a run has.
 
 const without = (stages: readonly Stage[], left: readonly Stage[]) => stages.filter((stage) => !left.includes(stage))
 
 /** The stages a code review has at a level. Lite's one pass runs as its report stage. */
-function reviewStages(level: StoredLevel): { stages: readonly Stage[]; absentReason: string } {
+function reviewStages(level: ReviewLevel): { stages: readonly Stage[]; absentReason: string } {
   switch (level) {
     case 'lite': return { stages: ['report', 'finish'], absentReason: 'Lite' }
-    // Quick runs started before Lite existed keep their old skips.
-    case 'quick': return { stages: without(STAGES, ['nearby', 'execute']), absentReason: 'Quick' }
     case 'standard': return { stages: without(STAGES, ['nearby']), absentReason: STANDARD_NEARBY }
     case 'deep': return { stages: STAGES, absentReason: 'none' }
   }
@@ -474,14 +471,14 @@ export const startLevels = (purpose: Purpose): readonly ReviewLevel[] => definit
  * yield leaves those skips out. True at an unknown level.
  */
 export function levelHasStage(level: string, stage: string): boolean {
-  return !isStoredLevel(level) || (reviewStages(level).stages as readonly string[]).includes(stage)
+  return !isReviewLevel(level) || (reviewStages(level).stages as readonly string[]).includes(stage)
 }
 
 /** What a purpose is, for `run start` and its front ends: its label, flag, levels and the level it starts at. */
 export const purposeDefinition = (purpose: Purpose): Readonly<PurposeDefinition> => definition(purpose)
 
 /** The stages a code review has at a level, or at no known level (all of them). Lite's pass replaces the settings' stages. */
-const levelPlan = (level: StoredLevel | undefined): StagePlan =>
+const levelPlan = (level: ReviewLevel | undefined): StagePlan =>
   level ? { ...reviewStages(level), followsStageSettings: level !== 'lite' } : { stages: STAGES, absentReason: 'none', followsStageSettings: true }
 
 /**
@@ -489,7 +486,7 @@ const levelPlan = (level: StoredLevel | undefined): StagePlan =>
  * level no run can have), which gets none of a level's notes or allowances. A QA report has no length
  * target: it has no findings to shorten.
  */
-function buildReport(purpose: Purpose, level: StoredLevel | undefined): ReportProfile {
+function buildReport(purpose: Purpose, level: ReviewLevel | undefined): ReportProfile {
   const { codeFindings, label, view } = definition(purpose)
   const standard = level === 'standard'
   return {
@@ -519,7 +516,7 @@ function perStage<T>(of: (stage: Stage) => readonly T[]): Partial<PerStage<reado
  * One purpose at one level. A purpose starts only at its `startsAt` levels, but every pair has a
  * profile, so a stored run at any level still gets the specs it got before.
  */
-function build(purpose: Purpose, level: StoredLevel | undefined): RunProfile {
+function build(purpose: Purpose, level: ReviewLevel | undefined): RunProfile {
   const own = definition(purpose)
   const findings = own.codeFindings
   const plan = own.plan ?? levelPlan(level)
@@ -556,7 +553,7 @@ function build(purpose: Purpose, level: StoredLevel | undefined): RunProfile {
 
 /** Every profile built so far, by purpose and level (`-` for none). Built on first use: modules this one imports may still be loading while it loads. */
 const profileCache = new Map<string, RunProfile>()
-const cached = (purpose: Purpose, level: StoredLevel | undefined): RunProfile => {
+const cached = (purpose: Purpose, level: ReviewLevel | undefined): RunProfile => {
   const key = `${purpose} ${level ?? '-'}`
   let profile = profileCache.get(key)
   if (!profile) profileCache.set(key, profile = build(purpose, level))
@@ -565,7 +562,7 @@ const cached = (purpose: Purpose, level: StoredLevel | undefined): RunProfile =>
 
 /** The profile for a purpose and level. Throws on a level no run can have, or a purpose there is none of. */
 export function resolveProfile(purpose: Purpose, level: string): RunProfile {
-  if (!isStoredLevel(level)) throw new Error(`invalid review level: ${level}`)
+  if (!isReviewLevel(level)) throw new Error(`invalid review level: ${level}`)
   definition(purpose)
   return cached(purpose, level)
 }
@@ -581,7 +578,7 @@ export const purposeOf = (run: { config?: { purpose?: string | null } | null }):
  * have gets its purpose's unlevelled profile, which does nothing a level does.
  */
 export const profileOf = (run: { level: string; config?: { purpose?: string | null } | null }): RunProfile =>
-  cached(purposeOf(run), isStoredLevel(run.level) ? run.level : undefined)
+  cached(purposeOf(run), isReviewLevel(run.level) ? run.level : undefined)
 
 /** Whether a run is code-review history (`history.countsAsReview`). Its purpose decides, at every level. */
 export const countsAsReview = (run: { config?: { purpose?: string | null } | null }): boolean => definition(purposeOf(run)).history.countsAsReview
@@ -601,7 +598,7 @@ export function reviewHistorySql(alias = ''): string {
 
 /** The report profile of a purpose at a level, or at no known level. Never throws, so old runs and reviews still render and check. */
 const reportProfile = (purpose: Purpose, level: string | undefined): ReportProfile =>
-  cached(purpose, level !== undefined && isStoredLevel(level) ? level : undefined).report
+  cached(purpose, level !== undefined && isReviewLevel(level) ? level : undefined).report
 
 /** A run's report profile, from its recorded purpose and level. */
 export const runReportProfile = (run: { level: string; config?: { purpose?: string | null } | null }): ReportProfile => reportProfile(purposeOf(run), run.level)

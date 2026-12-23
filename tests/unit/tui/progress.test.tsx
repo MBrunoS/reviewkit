@@ -89,9 +89,9 @@ async function finishSeeded(run: Run, review: Review, stages: readonly ('plan' |
   step(dbFile, run, 'begin', 'finish')
   const db = openDb(dbFile)
   try {
-    const { saveReviewRecord } = await import('../../../scripts/review/run-records')
+    const { saveReview } = await import('../review/record')
     const { stageStep } = await import('../../../scripts/review/run-lifecycle')
-    saveReviewRecord(db, run.key, { review: { ...review, reviewId: run.id } })
+    saveReview(db, run.key, { review: { ...review, reviewId: run.id } })
     stageStep(db, run.key, 'done', 'finish')
   } finally {
     db.close()

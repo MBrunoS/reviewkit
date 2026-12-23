@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { BIG_DIFF_BYTES, chooseDepth, levelOverride, compareToUsual, HEADLESS_CODEX_INLINE, riskPath, riskPathRules, riskPatterns, sizeNote, type StoredLevel } from '../../../scripts/review/depth'
+import { BIG_DIFF_BYTES, chooseDepth, levelOverride, compareToUsual, HEADLESS_CODEX_INLINE, riskPath, riskPathRules, riskPatterns, sizeNote, type ReviewLevel } from '../../../scripts/review/depth'
 import { estimateInput } from '../../../scripts/review/estimate'
 import { levelTraits } from '../../../scripts/review/profiles'
 
 /** A level's explain layout (#86), which its profile holds. */
-const explanationLayout = (level: StoredLevel, ctx: Parameters<ReturnType<typeof levelTraits>['layout']>[0]) => levelTraits(level).layout(ctx)
-const inlineExplanationBefore86 = (level: StoredLevel, diffBytes: number) => levelTraits(level).inlineExplainBefore86(diffBytes)
+const explanationLayout = (level: ReviewLevel, ctx: Parameters<ReturnType<typeof levelTraits>['layout']>[0]) => levelTraits(level).layout(ctx)
+const inlineExplanationBefore86 = (level: ReviewLevel, diffBytes: number) => levelTraits(level).inlineExplainBefore86(diffBytes)
 import type { ChangeSignals } from '../../../scripts/review/routing-signals'
 
 /** Signals for `regions` change regions over `files` files, two non-trivial lines a region unless `more` says otherwise. */
@@ -60,15 +60,11 @@ describe('review depth', () => {
     expect(chooseDepth(at(1, 1, { renames: 1 }), ['src/auth/a.ts'], [], undefined, [group('fooBar', 'fooBaz', 9)]).reason).toMatch(/^risk path src\/auth\/a\.ts; mechanical rename/)
   })
 
-  it('takes one level flag, and maps the deprecated --quick to Lite with a warning', () => {
-    const warnings: string[] = []
-    const warn = (message: string) => warnings.push(message)
-    expect(levelOverride({}, warn)).toEqual({})
-    expect(levelOverride({ deep: true }, warn)).toEqual({ level: 'deep' })
-    expect(levelOverride({ quick: true }, warn)).toEqual({ level: 'lite' })
-    expect(warnings).toEqual([expect.stringContaining('--quick is deprecated')])
-    expect(levelOverride({ lite: true, deep: true }, warn).error).toMatch(/choose one of --lite, --standard, --deep$/)
-    expect(levelOverride({ quick: true, lite: true }, warn).error).toBeDefined()
+  it('takes one level flag', () => {
+    expect(levelOverride({})).toEqual({})
+    expect(levelOverride({ deep: true })).toEqual({ level: 'deep' })
+    expect(levelOverride({ lite: true, deep: true }).error).toMatch(/choose one of --lite, --standard, --deep$/)
+    expect(levelOverride({ quick: true })).toEqual({})
   })
 
   it('has one layout per level: Lite one pass, Standard inline, Deep in subagents at any size', () => {
@@ -148,16 +144,10 @@ describe('review input estimate', () => {
   it('uses comparable history and falls back when no sample matches', () => {
     const samples = [
       { level: 'standard' as const, diffBytes: 1000, inputTokens: 2_000_000 },
-      { level: 'quick' as const, diffBytes: 1000, inputTokens: 50_000 },
+      { level: 'lite' as const, diffBytes: 1000, inputTokens: 50_000 },
     ]
     expect(estimateInput('standard', 1000, samples)).toMatchObject({ inputTokens: 2_000_000, samples: 1, usual: 'about your usual Standard review here' })
     expect(estimateInput('deep', 1000, samples)).toMatchObject({ samples: 0, usual: null })
-  })
-
-  it('keeps Quick history out of Lite estimates', () => {
-    const quick = [{ level: 'quick' as const, diffBytes: 1000, inputTokens: 400_000 }]
-    expect(estimateInput('lite', 1000, quick)).toMatchObject({ samples: 0, usual: null, inputTokens: 62_000 })
-    expect(estimateInput('quick', 1000, quick)).toMatchObject({ samples: 1 })
   })
 
   it('asks for confirmation only when a review looks unusual', () => {
@@ -179,8 +169,8 @@ describe('review input estimate', () => {
   it('describes size and comparison in plain words', () => {
     expect(sizeNote(50_000, [])).toBeNull()
     expect(sizeNote(1_500_000, [])).toBe('a big PR (1.5 MB of diff)')
-    expect(sizeNote(150_000, [{ level: 'quick', diffBytes: 100_000, inputTokens: 1 }])).toBeNull()
-    expect(compareToUsual(500, 'quick', [{ level: 'deep', diffBytes: 1, inputTokens: 100 }])).toBeNull()
+    expect(sizeNote(150_000, [{ level: 'lite', diffBytes: 100_000, inputTokens: 1 }])).toBeNull()
+    expect(compareToUsual(500, 'lite', [{ level: 'deep', diffBytes: 1, inputTokens: 100 }])).toBeNull()
     expect(compareToUsual(50, 'deep', [{ level: 'deep', diffBytes: 1, inputTokens: 100 }])?.text).toBe('0.5× your usual Deep review here')
   })
 })
@@ -188,7 +178,7 @@ describe('review input estimate', () => {
 it('classifies runs from before the per-level layouts as they ran: small Deep inline, Standard in a subagent', () => {
   expect(inlineExplanationBefore86('deep', 48_303)).toBe(true)
   expect(inlineExplanationBefore86('deep', 65_537)).toBe(false)
-  expect(inlineExplanationBefore86('quick', 100_000)).toBe(true)
+  expect(inlineExplanationBefore86('lite', 100_000)).toBe(true)
   expect(inlineExplanationBefore86('standard', 48_303)).toBe(false)
 })
 

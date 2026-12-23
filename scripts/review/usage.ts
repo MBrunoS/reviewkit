@@ -25,7 +25,7 @@ import { parseRunId } from './runs'
 import { openRepoDb, targetNumber, transaction, type Db } from './db'
 import { getRun, runsOf, stagesOf, type Run } from './run-records'
 import { recordUsage, runEstimateOf, saveUsageCollection, usageCollectionOf, usageHistory, usageOf } from './history'
-import { isStoredLevel, type InputEstimate, type StoredLevel } from './depth'
+import { isReviewLevel, type InputEstimate, type ReviewLevel } from './depth'
 import { knownModel } from './verification'
 import { addTokens, inputOf, noTokens, readLogs, type Tokens } from './logs'
 import { attribute, stemOf, type Stem, type UsageRow, type UsageSummary } from './attribution'
@@ -99,7 +99,7 @@ export function recordCollection(
     saveUsageCollection(db, run.key, candidate)
     const next = candidate.summary
     const bytes = run.config?.diffBytes ?? diffBytes
-    if (trainEstimate && next && !run.incremental && bytes !== undefined && isStoredLevel(run.level)) {
+    if (trainEstimate && next && !run.incremental && bytes !== undefined && isReviewLevel(run.level)) {
       recordUsage(db, run.key, { level: run.level, diffBytes: bytes, inputTokens: inputOf(next.total.tokens) })
     }
     return candidate
@@ -163,7 +163,7 @@ export function main({ positionals, values }: Args): void {
   }
   // meta.json is gone after the trim; the recorded sample still has the run's level and size.
   const workspace = run
-    ? readJson<{ depth?: { level: StoredLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(join(run.root, run.workspace, 'meta.json'))
+    ? readJson<{ depth?: { level: ReviewLevel }; diffBytes?: number; incremental?: boolean; estimate?: InputEstimate }>(join(run.root, run.workspace, 'meta.json'))
     : undefined
   const live = run ? collectUsage(db, run) : undefined
   const stored = run ? usageCollectionOf(db, run.key) : undefined

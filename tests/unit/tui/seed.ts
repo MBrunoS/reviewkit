@@ -5,7 +5,8 @@ import { repoKey } from '../../../scripts/review/repo'
 import type { Stage, StageAction } from '../../../scripts/review/runs'
 import { DEFAULT_SETTINGS } from '../../../scripts/review/settings'
 import { ensureRepo, openDb } from '../../../scripts/review/db'
-import { saveReviewRecord, type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { type Run, type RunConfig } from '../../../scripts/review/run-records'
+import { saveReview } from '../review/record'
 import { stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 import type { Review } from '../../../scripts/tui/model'
 
@@ -43,7 +44,7 @@ export function seedRun(dbFile: string, root: string, review: Review, { finish =
     stageStep(db, run.key, 'done', 'report')
     stageStep(db, run.key, 'skip', 'handoff', 'off')
     stageStep(db, run.key, 'begin', 'finish')
-    saveReviewRecord(db, run.key, { review: { ...review, reviewId: run.id } })
+    saveReview(db, run.key, { review: { ...review, reviewId: run.id } })
     stageStep(db, run.key, 'done', 'finish')
     return run
   } finally {
