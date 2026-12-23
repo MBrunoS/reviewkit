@@ -11308,7 +11308,8 @@ function publicRunConfig(config) {
 }
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
-  return row && JSON.parse(row.record);
+  const record3 = row && JSON.parse(row.record);
+  return record3?.review ? record3 : void 0;
 }
 function saveReviewRecord(db, key, record3) {
   db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
@@ -41443,7 +41444,7 @@ var READ_ONLY = ["In force", "Doctor"];
 var FIELDS = fields();
 var DESCRIPTION = {
   Stages: "Optional stages on top of the level. space switches one.",
-  Budget: "Token budgets per level, and what a headless review does once one is spent.",
+  Budget: "Token budgets per level, and how much optional work a stage may do.",
   Models: "The model each part of a review runs on, per agent.",
   General: "Subagents, the Lite verdict, and how long finished runs are kept.",
   "In force": "Your settings, and what they mean in this repository.",

@@ -106,9 +106,11 @@ export interface RenderableReview {
 
 export type ReviewRecord = RenderableReview
 
+/** A run's stored review. A record with no review in it (a Markdown-only one from before spec 1.0) reads as none: it can't be rendered. */
 export function reviewRecordOf(db: Db, key: number): ReviewRecord | undefined {
   const row = db.prepare('SELECT record FROM review_records WHERE run = ?').get(key) as { record: string } | undefined
-  return row && JSON.parse(row.record) as ReviewRecord
+  const record = row && JSON.parse(row.record) as Partial<ReviewRecord>
+  return record?.review ? record as ReviewRecord : undefined
 }
 
 export function saveReviewRecord(db: Db, key: number, record: ReviewRecord): void {

@@ -231,7 +231,7 @@ export function claim(db: Db, repo: number, _root: string, id: string, options: 
   if (!first) throw new Refused(`run ${id} was removed`)
   const stop = closed(db, first, session)
   if (stop) return stop
-  // The stage boundary: a headless run applies its budget policy here, an interactive one asks.
+  // The stage boundary: a spent budget asks the reviewer.
   const { budget, withBudget } = budgetOf(db, first, measure)
   if (budget.decisionRequired) {
     const { running } = standing(first, stagesOf(db, first.key))

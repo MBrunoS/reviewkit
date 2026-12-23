@@ -182,7 +182,7 @@ export function next({ positionals, values }: Args): void {
   if (positionals.length !== 1) usageError('usage: reviewkit next <run> [--json]')
   const { db, run } = openRun(positionals[0])
   try {
-    // The stage boundary: a headless run applies its budget policy here, an interactive one asks.
+    // The stage boundary: a spent budget asks the reviewer.
     const stages = stagesOf(db, run.key)
     const details = runDetails(db, run, stages)
     const { state } = details

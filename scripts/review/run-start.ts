@@ -60,7 +60,7 @@ import { recordUnchecked } from './evidence'
 import { DEFAULT_CONTEXT_LIMITS, limitsFor, unfinishedDays, type Host } from './settings'
 import { targetNumber, openRepoDb, type Db } from './db'
 import { getRun, hashArtifacts, recordArtifactHashes, recordArtifacts, reviewRecordOf, runsOf, stagesOf, type Run } from './run-records'
-import { cancelRun, reviewOfHead, startRun, type StartResult, type StartRun } from './run-lifecycle'
+import { cancelRun, startRun, type StartResult, type StartRun } from './run-lifecycle'
 import { saveRunEstimate } from './history'
 import { NEEDS_RUNNING_THE_APP, TESTING_FLAG, TESTING_NAME, TESTING_PURPOSE, testingOptionProblem } from './testing'
 import {

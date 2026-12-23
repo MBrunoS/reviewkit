@@ -9,7 +9,7 @@ A review describes one pull request, commit, range, stack of pull requests or un
 | `specVersion`, `reviewId`, `phase` | The format version; the run ID (`42-2`, `commit-<sha12>-1`); `draft` or `final` |
 | `purpose` | `codeReview`, or `testing` for QA |
 | `subject` | Repository, base and head SHA, `kind` (`pullRequest`, `commit`, `range`, `stack`, `uncommitted`) and the PR number |
-| `level`, `mode`, `supersedes` | `lite`, `standard` or `deep`; the run mode; the review an incremental one builds on |
+| `level`, `supersedes` | `lite`, `standard` or `deep`; the review an incremental one builds on |
 | `verdict` | Whether a Blocker exists, counts by category, highest risk, tool, version, models. Disputed findings aren't counted |
 | `findings` | Structured findings, including those under **Also noted**: ID, category, risk, path, inclusive 1-based lines at `subject.head`, a short quote, rule, evidence; optionally `sourceModels`, `sourceStages`, `removedBehaviour`, `pullRequest` (a stack review: the PR of the stack the finding is on), `verification`. IDs carry over between incremental runs when path, rule and quote match |
 | `verification` | `checked` and `refuted` counts, the verifier `model`, `notRun`, and `excluded` claims |

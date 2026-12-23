@@ -1561,7 +1561,8 @@ function publicRunConfig(config) {
 }
 function reviewRecordOf(db, key) {
   const row = db.prepare("SELECT record FROM review_records WHERE run = ?").get(key);
-  return row && JSON.parse(row.record);
+  const record3 = row && JSON.parse(row.record);
+  return record3?.review ? record3 : void 0;
 }
 function saveReviewRecord(db, key, record3) {
   db.prepare("INSERT INTO review_records (run, record) VALUES (?, ?) ON CONFLICT (run) DO UPDATE SET record = excluded.record").run(key, JSON.stringify(record3));
