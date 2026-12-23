@@ -41043,6 +41043,7 @@ function memoryQueue(seed = {}, drawerOpen = false) {
     clear(target) {
       entries.delete(target);
       composed.delete(target);
+      closed.delete(target);
       return true;
     },
     compose: (target) => composed.get(target) ?? NO_COMPOSE,
@@ -41168,31 +41169,41 @@ function fileQueue(root, env3 = process.env) {
   };
   const memory = memoryQueue();
   let unwritable = false;
+  const fallBack = () => {
+    if (unwritable) return;
+    unwritable = true;
+    const { saved } = read(env3);
+    const targets = /* @__PURE__ */ new Set([...Object.keys(own(saved.compose, repo()) ?? {}), ...Object.keys(own(saved.closed, repo()) ?? {})]);
+    for (const target of targets) {
+      const compose = composeOf(saved, target);
+      if (compose !== NO_COMPOSE) memory.setCompose(target, compose);
+      const run3 = closedOf(saved, target);
+      if (run3) memory.setClosed(target, run3);
+    }
+  };
   return {
     list: list2,
     compose: (target) => unwritable ? memory.compose(target) : composeOf(read(env3).saved, target),
     setCompose(target, compose) {
       if (!unwritable && setMeta("compose", target, compose)) return true;
-      unwritable = true;
+      fallBack();
       memory.setCompose(target, compose);
       return false;
     },
     closed: (target) => unwritable ? memory.closed(target) : closedOf(read(env3).saved, target),
     setClosed(target, run3) {
       if (!unwritable && setMeta("closed", target, run3)) return true;
-      unwritable = true;
+      fallBack();
       memory.setClosed(target, run3);
       return false;
     },
     add: (target, entry) => change(target, (entries) => [...entries.filter((e) => !(e.kind === entry.kind && e.key === entry.key)), entry]),
     remove: (target, kind, entryKey) => change(target, (entries) => entries.filter((e) => !(e.kind === kind && e.key === entryKey))),
     clear: (target) => {
+      if (!unwritable && !(setMeta("compose", target, void 0) && setMeta("closed", target, void 0))) fallBack();
       if (unwritable) {
         memory.setCompose(target);
         memory.setClosed(target);
-      } else {
-        setMeta("compose", target, void 0);
-        setMeta("closed", target, void 0);
       }
       return change(target, () => []);
     },
@@ -44322,8 +44333,10 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     say("The whole review is queued as a PR comment.", kept2 ? "good" : "warn");
   };
   const togglePick = (finding) => {
+    if (!opened) return;
+    const before = selectionKeys(queue.list(opened.target)).join();
     actions.queue(finding, "post");
-    picksChanged();
+    if (selectionKeys(queue.list(opened.target)).join() !== before) picksChanged();
   };
   const removeQueued = (entry) => {
     if (!opened) return;
@@ -44334,19 +44347,29 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const nextVerdict = () => {
     if (!opened) return;
     if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to approve.`, "warn");
-    const next = VERDICTS[(VERDICTS.indexOf(compose.event) + 1) % VERDICTS.length];
-    const kept2 = queue.setCompose(opened.target, { ...compose, event: next });
+    const now3 = queue.compose(opened.target);
+    const next = VERDICTS[(VERDICTS.indexOf(now3.event) + 1) % VERDICTS.length];
+    const kept2 = queue.setCompose(opened.target, { ...now3, event: next });
     setQueued((n) => n + 1);
     say(next === "comment" ? "Verdict: comment only." : next === "approve" ? "Verdict: approve. It is asked once more before anything is sent." : "Verdict: request changes. It needs some text.", kept2 ? void 0 : "warn");
   };
   const editComment = (after) => {
-    if (!opened || !source.preview) return say("Nothing can be edited here.", "warn");
-    if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to comment on.`, "warn");
+    if (!opened || !source.preview) {
+      after?.();
+      return say("Nothing can be edited here.", "warn");
+    }
+    if (opened.pr <= 0) {
+      after?.();
+      return say(`${opened.subject} isn't a PR: there is nothing to comment on.`, "warn");
+    }
     const primary = units.find((unit) => unit.primary);
     const written = textOf(compose, entries);
     const target = opened.target;
     const run3 = primary?.request.kind === "post" ? primary.request.run : opened.latest?.run.id;
-    if (!run3) return say("No finished run to comment on yet.", "warn");
+    if (!run3) {
+      after?.();
+      return say("No finished run to comment on yet.", "warn");
+    }
     const open2 = (text3) => {
       const dir = mkdtempSync6(join32(tmpdir5(), "reviewkit-edit-"));
       const file = join32(dir, "comment.md");
@@ -44371,15 +44394,20 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
         const kept2 = queue.setCompose(target, { event: now3.event, text: edited, keys: selectionKeys(queue.list(target)) });
         setQueued((n) => n + 1);
         say(`Your text is kept (${edited.trim() ? `${edited.trim().split(/\s+/).length} words` : "empty"}). It is shown again before anything is sent.`, kept2 ? "good" : "warn");
+      }).catch((error) => say(`Could not open the editor: ${error.message}`, "bad")).finally(() => {
+        rmSync8(dir, { recursive: true, force: true });
         after?.();
-      }).catch((error) => say(`Could not open the editor: ${error.message}`, "bad")).finally(() => rmSync8(dir, { recursive: true, force: true }));
+      });
     };
     if (written !== void 0) return open2(written);
     const picked = primary?.request.kind === "post" ? primary.request.findingIds : [];
     if (!picked.length && !primary?.entries.some((entry) => entry.kind === "whole")) return open2("");
     if (primary?.request.kind !== "post") return open2("");
     setBusy(true);
-    source.preview({ kind: "post", run: run3, findingIds: picked }).then((preview) => open2(preview.body)).catch((error) => say(`refused: ${error.message}`, "bad")).finally(() => setBusy(false));
+    source.preview({ kind: "post", run: run3, findingIds: picked }).then((preview) => open2(preview.body)).catch((error) => {
+      say(`refused: ${error.message}`, "bad");
+      after?.();
+    }).finally(() => setBusy(false));
   };
   const askFinish = () => {
     if (!opened) return;
@@ -44494,6 +44522,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1));
     if (picked) void startAgent(picked.host, ask.run, ask.pr);
   }, { isActive: agentAsk !== void 0 && !help });
+  (0, import_react46.useEffect)(() => {
+    if (finishAsk && (screen.name !== "walk" || screen.pr !== finishAsk.pr || opened?.latest?.run.id !== finishAsk.run)) setFinishAsk(void 0);
+  }, [finishAsk, screen, opened]);
   use_input_default((input, key) => {
     const ask = finishAsk;
     if (!ask) return;

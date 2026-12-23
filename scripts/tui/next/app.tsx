@@ -619,8 +619,10 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
 
   /** Space on a finding in the Send step: in or out of the comment. */
   const togglePick = (finding: MergedLike) => {
+    if (!opened) return
+    const before = selectionKeys(queue.list(opened.target)).join()
     actions.queue(finding, 'post')
-    picksChanged()
+    if (selectionKeys(queue.list(opened.target)).join() !== before) picksChanged()
   }
   /** `x` on a queued thing in the Send step. */
   const removeQueued = (entry: QueueEntry) => {
@@ -633,8 +635,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   const nextVerdict = () => {
     if (!opened) return
     if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to approve.`, 'warn')
-    const next = VERDICTS[(VERDICTS.indexOf(compose.event) + 1) % VERDICTS.length]
-    const kept = queue.setCompose(opened.target, { ...compose, event: next })
+    const now = queue.compose(opened.target)
+    const next = VERDICTS[(VERDICTS.indexOf(now.event) + 1) % VERDICTS.length]
+    const kept = queue.setCompose(opened.target, { ...now, event: next })
     setQueued((n) => n + 1)
     say(next === 'comment' ? 'Verdict: comment only.' : next === 'approve' ? 'Verdict: approve. It is asked once more before anything is sent.' : 'Verdict: request changes. It needs some text.', kept ? undefined : 'warn')
   }
@@ -643,13 +646,13 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
    * else what would be posted), and what you save is what is previewed and sent.
    */
   const editComment = (after?: () => void) => {
-    if (!opened || !source.preview) return say('Nothing can be edited here.', 'warn')
-    if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to comment on.`, 'warn')
+    if (!opened || !source.preview) { after?.(); return say('Nothing can be edited here.', 'warn') }
+    if (opened.pr <= 0) { after?.(); return say(`${opened.subject} isn't a PR: there is nothing to comment on.`, 'warn') }
     const primary = units.find((unit) => unit.primary)
     const written = textOf(compose, entries)
     const target = opened.target
     const run = primary?.request.kind === 'post' ? primary.request.run : opened.latest?.run.id
-    if (!run) return say('No finished run to comment on yet.', 'warn')
+    if (!run) { after?.(); return say('No finished run to comment on yet.', 'warn') }
     const open = (text: string) => {
       const dir = mkdtempSync(join(tmpdir(), 'reviewkit-edit-'))
       const file = join(dir, 'comment.md')
@@ -665,10 +668,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
           const kept = queue.setCompose(target, { event: now.event, text: edited, keys: selectionKeys(queue.list(target)) })
           setQueued((n) => n + 1)
           say(`Your text is kept (${edited.trim() ? `${edited.trim().split(/\s+/).length} words` : 'empty'}). It is shown again before anything is sent.`, kept ? 'good' : 'warn')
-          after?.()
         })
         .catch((error: unknown) => say(`Could not open the editor: ${(error as Error).message}`, 'bad'))
-        .finally(() => rmSync(dir, { recursive: true, force: true }))
+        .finally(() => { rmSync(dir, { recursive: true, force: true }); after?.() })
     }
     if (written !== undefined) return open(written)
     const picked = primary?.request.kind === 'post' ? primary.request.findingIds : []
@@ -678,7 +680,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     setBusy(true)
     source.preview({ kind: 'post', run, findingIds: picked })
       .then((preview) => open(preview.body))
-      .catch((error: unknown) => say(`refused: ${(error as Error).message}`, 'bad'))
+      .catch((error: unknown) => { say(`refused: ${(error as Error).message}`, 'bad'); after?.() })
       .finally(() => setBusy(false))
   }
 
@@ -795,6 +797,8 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     const picked = AGENT_KEYS.filter(({ host }) => ask.hosts.includes(host)).find(({ key: k }, i) => input === k || input === String(i + 1))
     if (picked) void startAgent(picked.host, ask.run, ask.pr)
   }, { isActive: agentAsk !== undefined && !help })
+  // A question about a review that is no longer on screen, or has a newer run since, is withdrawn: `y` must close what was asked about.
+  useEffect(() => { if (finishAsk && (screen.name !== 'walk' || screen.pr !== finishAsk.pr || opened?.latest?.run.id !== finishAsk.run)) setFinishAsk(undefined) }, [finishAsk, screen, opened])
   // `d` on the Send step: y finishes the review without posting, any other key keeps it open.
   useInput((input, key) => {
     const ask = finishAsk

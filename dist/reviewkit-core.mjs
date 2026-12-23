@@ -27057,7 +27057,7 @@ ${resolvedSection(db, { ...run3, state })}${recordedIn ? "" : recordedChecks(db,
   const where = whereOf(db, run3, review, lookup);
   const done = decided(db, run3);
   const files = shown2.filter((id) => !done.has(id));
-  const token = confirmToken("post", [where.host, where.repository, String(run3.pr), body, files.join(","), ...event === "comment" ? [] : [event]]);
+  const token = confirmToken("post", [where.host, where.repository, String(run3.pr), body, files.join(","), ...event === "comment" && !own ? [] : [event, run3.id]]);
   return {
     kind: "post",
     run: run3.id,
@@ -27079,9 +27079,18 @@ ${error.stderr}` : error instanceof Error ? error.message : String(error);
 }
 function findSent(api, sending, since) {
   const from = new Date(Date.parse(since) - 5 * 6e4).toISOString();
-  const items = JSON.parse(api(sending.host, [sending.listSince(from)]));
+  let me;
+  let items;
+  if (sending.needsAuthor) {
+    me = JSON.parse(api(sending.host, ["user"])).login;
+    if (typeof me !== "string") throw new Error("GitHub did not say who you are");
+    const pages = JSON.parse(api(sending.host, ["--paginate", "--slurp", sending.listSince(from)]));
+    items = Array.isArray(pages) ? pages.flatMap((page) => Array.isArray(page) ? page : [page]) : pages;
+  } else {
+    items = JSON.parse(api(sending.host, [sending.listSince(from)]));
+  }
   if (!Array.isArray(items)) throw new Error("GitHub answered with something other than a list");
-  const found = items.find((item) => item && typeof item === "object" && sending.isIt(item, from));
+  const found = items.find((item) => item && typeof item === "object" && sending.isIt(item, from, me));
   return found ? sending.urlOf(found) ?? sending.place : null;
 }
 function refuseSent(db, kind, token, place) {
@@ -27174,7 +27183,8 @@ function confirmPost(db, run3, findingIds, token, who2, api = ghApi, lookup = gh
     endpoint: `${repo}/pulls/${run3.pr}/reviews`,
     payload: { event: preview.event === "approve" ? "APPROVE" : "REQUEST_CHANGES", ...preview.body ? { body: preview.body } : {} },
     listSince: () => `${repo}/pulls/${run3.pr}/reviews?per_page=100`,
-    isIt: (item, since) => item.state === REVIEW_STATE[preview.event] && sameText(item.body ?? "", preview.body) && typeof item.submitted_at === "string" && Date.parse(item.submitted_at) >= Date.parse(since),
+    needsAuthor: true,
+    isIt: (item, since, me) => item.state === REVIEW_STATE[preview.event] && sameText(item.body ?? "", preview.body) && item.user?.login === me && typeof item.submitted_at === "string" && Date.parse(item.submitted_at) >= Date.parse(since),
     urlOf: (item) => httpUrl(item.html_url)
   };
   const detail = { token, findingIds: preview.findingIds, ...preview.event === "comment" ? {} : { event: preview.event } };

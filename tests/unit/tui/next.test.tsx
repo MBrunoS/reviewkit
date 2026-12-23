@@ -864,6 +864,24 @@ describe('the Send step: one comment you can edit, a verdict, and finishing with
     }
   })
 
+  it('e in a preview that is saved unchanged comes back to the same preview', async () => {
+    const before = process.env.EDITOR
+    process.env.EDITOR = 'true'
+    delete process.env.VISUAL
+    try {
+      const opened = await openSend()
+      await opened.press(' ', KEY.enter)
+      await settle()
+      expect(opened.frame()).toContain('Post exactly this?')
+      await opened.press('e')
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(opened.frame()).toContain('Post exactly this?')
+      expect(opened.frame()).toContain('The text is as it was')
+      expect(opened.sent).toEqual([])
+      opened.app.unmount()
+    } finally { if (before === undefined) delete process.env.EDITOR; else process.env.EDITOR = before }
+  })
+
   it('d finishes the review without posting, after y: it moves to Done, with its findings still open, and d again reopens it', async () => {
     const opened = await openSend({ runs: [{ id: '7-1', review: codeReview() }] })
     await opened.press('d')

@@ -442,7 +442,15 @@ describe('reviewkit post: a verdict, and your own text', () => {
     expect(() => postPreview(db, run, [], undefined, { event: 'merge' as never })).toThrow(/not a verdict/)
   })
 
-  it('finds a review whose answer was lost, and only one submitted after the claim', () => {
+  it('treats the same empty approval on a later run as a new send, not a repeat', () => {
+    const run = finished()
+    const first = postPreview(db, run, [], undefined, { event: 'approve', text: '' })
+    const next = finished(codeReview(), { pr: 7 })
+    const later = postPreview(db, next, [], undefined, { event: 'approve', text: '' })
+    expect(later.token).not.toBe(first.token)
+  })
+
+  it('finds a review whose answer was lost, only one of yours submitted after the claim, on any page', () => {
     const run = finished()
     const options = { event: 'approve' as const, text: 'Fine by me.' }
     const preview = postPreview(db, run, [], undefined, options)
@@ -451,10 +459,11 @@ describe('reviewkit post: a verdict, and your own text', () => {
     const api: GhApi = (_host, args, input) => {
       calls.push(args)
       if (args.includes('--method')) {
-        items.push({ ...JSON.parse(input!) as object, state: 'APPROVED', body: 'Fine by me.', submitted_at: new Date().toISOString(), html_url: 'https://github.com/example/tasks/pull/7#pullrequestreview-5' })
+        items.push({ ...JSON.parse(input!) as object, state: 'APPROVED', body: 'Fine by me.', user: { login: 'me' }, submitted_at: new Date().toISOString(), html_url: 'https://github.com/example/tasks/pull/7#pullrequestreview-5' })
         throw new Error(`gh api ${args.join(' ')} failed: timed out after 1m`)
       }
-      if (/pulls\/7\/reviews/.test(args[0])) return JSON.stringify([{ state: 'APPROVED', body: 'Fine by me.', submitted_at: '2020-01-01T00:00:00Z' }, ...items])
+      if (args[0] === 'user') return JSON.stringify({ login: 'me' })
+      if (args.includes('--paginate') && args.some((a) => /pulls\/7\/reviews/.test(a))) return JSON.stringify([[{ state: 'APPROVED', body: 'Fine by me.', user: { login: 'someone-else' }, submitted_at: new Date().toISOString() }], items])
       throw new Error('HTTP 404')
     }
     expect(() => confirmPost(db, run, [], preview.token, who, api, undefined, options)).toThrow(/GitHub may have received it/)

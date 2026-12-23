@@ -95,7 +95,7 @@ export function memoryQueue(seed: Record<string, QueueEntry[]> = {}, drawerOpen 
       return true
     },
     remove(target, kind, key) { entries.set(target, (entries.get(target) ?? []).filter((e) => !(e.kind === kind && e.key === key))); return true },
-    clear(target) { entries.delete(target); composed.delete(target); return true },
+    clear(target) { entries.delete(target); composed.delete(target); closed.delete(target); return true },
     compose: (target) => composed.get(target) ?? NO_COMPOSE,
     setCompose(target, compose) { if (compose) composed.set(target, compose); else composed.delete(target); return true },
     closed: (target) => closed.get(target),
@@ -210,27 +210,43 @@ export function fileQueue(root: string, env: NodeJS.ProcessEnv = process.env): Q
     try { write({ ...saved, [section]: all }, damaged, env); return true } catch { return false }
   }
   const memory = memoryQueue()
-  /** Whether a compose/closed write failed once: from then on they are kept in memory. */
+  /** Whether a compose/closed write failed once: from then on they are kept in memory, starting from what the file held. */
   let unwritable = false
+  const fallBack = () => {
+    if (unwritable) return
+    unwritable = true
+    const { saved } = read(env)
+    const targets = new Set([...Object.keys(own(saved.compose, repo()) ?? {}), ...Object.keys(own(saved.closed, repo()) ?? {})])
+    for (const target of targets) {
+      const compose = composeOf(saved, target)
+      if (compose !== NO_COMPOSE) memory.setCompose(target, compose)
+      const run = closedOf(saved, target)
+      if (run) memory.setClosed(target, run)
+    }
+  }
   return {
     list,
     compose: (target) => (unwritable ? memory.compose(target) : composeOf(read(env).saved, target)),
     setCompose(target, compose) {
       if (!unwritable && setMeta('compose', target, compose)) return true
-      unwritable = true
+      fallBack()
       memory.setCompose(target, compose)
       return false
     },
     closed: (target) => (unwritable ? memory.closed(target) : closedOf(read(env).saved, target)),
     setClosed(target, run) {
       if (!unwritable && setMeta('closed', target, run)) return true
-      unwritable = true
+      fallBack()
       memory.setClosed(target, run)
       return false
     },
     add: (target, entry) => change(target, (entries) => [...entries.filter((e) => !(e.kind === entry.kind && e.key === entry.key)), entry]),
     remove: (target, kind, entryKey) => change(target, (entries) => entries.filter((e) => !(e.kind === kind && e.key === entryKey))),
-    clear: (target) => { if (unwritable) { memory.setCompose(target); memory.setClosed(target) } else { setMeta('compose', target, undefined); setMeta('closed', target, undefined) } return change(target, () => []) },
+    clear: (target) => {
+      if (!unwritable && !(setMeta('compose', target, undefined) && setMeta('closed', target, undefined))) fallBack()
+      if (unwritable) { memory.setCompose(target); memory.setClosed(target) }
+      return change(target, () => [])
+    },
     drawer: () => fallback ? fallback.drawer() : read(env).saved.drawer === true,
     setDrawer(open) {
       if (fallback) return fallback.setDrawer(open)

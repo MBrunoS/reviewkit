@@ -298,8 +298,8 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
   const where = whereOf(db, run, review, lookup)
   const done = decided(db, run)
   const files = shown.filter((id) => !done.has(id))
-  // What it records is part of what was approved: a decision undone since the preview changes the token. A verdict other than a comment is part of it too.
-  const token = confirmToken('post', [where.host, where.repository, String(run.pr), body, files.join(','), ...(event === 'comment' ? [] : [event])])
+  // What it records is part of what was approved: a decision undone since the preview changes the token. A verdict, or your own text, is part of it too, with the run: the same few words (or an empty approval) on a later run are another send.
+  const token = confirmToken('post', [where.host, where.repository, String(run.pr), body, files.join(','), ...(event === 'comment' && !own ? [] : [event, run.id])])
   return {
     kind: 'post', run: run.id, pr: run.pr, ...where, findingIds: chosen, body,
     files, event, token,
@@ -321,8 +321,10 @@ interface Sending {
   payload: Record<string, unknown>
   /** The endpoint that lists what was created since an ISO time, newest last or first. */
   listSince: (since: string) => string
-  /** Whether an item GitHub lists is this send; `since` is the ISO time its search starts from. */
-  isIt: (item: Record<string, unknown>, since: string) => boolean
+  /** Whether an item GitHub lists is this send; `since` is the ISO time its search starts from, `me` your login when `needsAuthor`. */
+  isIt: (item: Record<string, unknown>, since: string, me?: string) => boolean
+  /** The list has no `since` and many pages: read all of them, and only items you wrote count. */
+  needsAuthor?: true
   /** The URL of what was created, from GitHub's answer for it. */
   urlOf: (item: Record<string, unknown>) => string | null
 }
@@ -347,9 +349,19 @@ export function surelyRefused(error: unknown): boolean {
 function findSent(api: GhApi, sending: Sending, since: string): string | null {
   // A few minutes early, for a clock that differs from GitHub's.
   const from = new Date(Date.parse(since) - 5 * 60_000).toISOString()
-  const items = JSON.parse(api(sending.host, [sending.listSince(from)])) as unknown
+  let me: string | undefined
+  let items: unknown
+  if (sending.needsAuthor) {
+    me = (JSON.parse(api(sending.host, ['user'])) as { login?: unknown }).login as string | undefined
+    if (typeof me !== 'string') throw new Error('GitHub did not say who you are')
+    // `--slurp` wraps each page in one list.
+    const pages = JSON.parse(api(sending.host, ['--paginate', '--slurp', sending.listSince(from)])) as unknown
+    items = Array.isArray(pages) ? pages.flatMap((page) => (Array.isArray(page) ? page : [page])) : pages
+  } else {
+    items = JSON.parse(api(sending.host, [sending.listSince(from)]))
+  }
   if (!Array.isArray(items)) throw new Error('GitHub answered with something other than a list')
-  const found = items.find((item) => item && typeof item === 'object' && sending.isIt(item as Record<string, unknown>, from)) as Record<string, unknown> | undefined
+  const found = items.find((item) => item && typeof item === 'object' && sending.isIt(item as Record<string, unknown>, from, me)) as Record<string, unknown> | undefined
   return found ? sending.urlOf(found) ?? sending.place : null
 }
 
@@ -475,7 +487,9 @@ export function confirmPost(db: Db, run: Run, findingIds: readonly string[], tok
     endpoint: `${repo}/pulls/${run.pr}/reviews`,
     payload: { event: preview.event === 'approve' ? 'APPROVE' : 'REQUEST_CHANGES', ...(preview.body ? { body: preview.body } : {}) },
     listSince: () => `${repo}/pulls/${run.pr}/reviews?per_page=100`,
-    isIt: (item, since) => item.state === REVIEW_STATE[preview.event as keyof typeof REVIEW_STATE] && sameText(item.body ?? '', preview.body)
+    needsAuthor: true,
+    isIt: (item, since, me) => item.state === REVIEW_STATE[preview.event as keyof typeof REVIEW_STATE] && sameText(item.body ?? '', preview.body)
+      && (item.user as { login?: unknown } | undefined)?.login === me
       && typeof item.submitted_at === 'string' && Date.parse(item.submitted_at) >= Date.parse(since),
     urlOf: (item) => httpUrl(item.html_url),
   }
