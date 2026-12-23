@@ -378,7 +378,7 @@ index 8bd6b42..34f668f 100644
 --- file tests.diff
 
 
-$ reviewkit run start 7 --quick --replace
+$ reviewkit run start 7 --lite --replace
 exit 0
 --- stdout
 PR #7 → run 7-2, workspace .review/pr-7/runs/2
@@ -392,7 +392,7 @@ PR #7 → run 7-2, workspace .review/pr-7/runs/2
   generated (hidden): 0 files, 0 lines
   To run it: reviewkit run drive 7-2
 --- stderr
-warning: --quick is deprecated and now runs a Lite review; use --lite. --quick will be removed in a later release.
+
 
 === run 7-2
 {
