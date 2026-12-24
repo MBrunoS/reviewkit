@@ -30,13 +30,12 @@ import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { usageError, type Args } from './args'
-import { actionOrigin, beginMarker, endMarker, actionsOf, actionWithToken, deleteAction, recordAction, updateActionDetail, type ActionOrigin, type RunAction } from './actions'
+import { actionOrigin, beginMarker, endMarker, actionsOf, actionWithToken, deleteAction, recordAction, sentUrls, updateActionDetail, type ActionOrigin, type RunAction } from './actions'
 import { subjectLabel, type Review } from './check-review'
 import { transaction, type Db } from './db'
 import { reviewOfRun } from './delivery'
 import { findingText } from './finding-text'
-import { findingsOf } from './findings'
-import { recordDecision, resolvedSection, resolveFindingIds, runFindings } from './lifecycle'
+import { recordDecision, resolvedSection, resolveFindingIds } from './lifecycle'
 import { checkResults, withRecorded } from './manual'
 import { escapeInline } from './markdown'
 import { git, gh, ProcError } from './proc'
@@ -234,8 +233,9 @@ export interface PostPreview {
  * whole report as `report --show` prints it, without its `Usage:` line, then
  * the findings it resolves (`finding resolved`) and the manual check results
  * recorded since. With ids, those findings, as the TUI copies them. With
- * `options.text`, that text instead of either; the findings named then are
- * recorded as filed only when the text still carries their title.
+ * `options.text`, that text instead of either; the findings named then (all
+ * of them, for the whole report) are recorded as filed only when the text
+ * still carries their title.
  */
 export function postPreview(db: Db, run: Run, findingIds: readonly string[], lookup: PrLookup = ghPrUrl, options: PostOptions = {}): PostPreview {
   const event = options.event ?? 'comment'
@@ -248,8 +248,9 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
   let body: string
   let shown: string[]
   let own = false
+  /** What the whole report records as filed: the findings it shows. */
+  const wholeShown = () => !codeFindings ? [] : review.findings.map((finding) => finding.findingId)
   if (chosen.length) {
-    if (!review) throw new Refused(`run ${run.id}'s review predates complete reviews: post the whole report (reviewkit post ${run.id})`)
     if (!review.findings.length) throw new Refused(`run ${run.id} has no findings to post on their own: post the whole report (reviewkit post ${run.id})`)
     const byId = new Map(review.findings.map((finding) => [finding.findingId, finding]))
     chosen = [...new Set(resolveFindingIds(byId.keys(), chosen, run.id))]
@@ -259,13 +260,12 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
     shown = chosen
   } else if (options.text !== undefined) {
     body = ''
-    shown = []
+    shown = wholeShown()
   } else {
     // The Usage line is for the reviewer: it isn't posted.
     const report = text.split('\n').filter((line) => !line.startsWith('Usage: ')).join('\n').trimEnd()
     body = `${report}\n${resolvedSection(db, { ...run, state })}${recordedIn ? '' : recordedChecks(db, run, state)}`
-    shown = !codeFindings ? [] : review ? review.findings.map((finding) => finding.findingId)
-      : [...new Set([...findingsOf(db, run.key), ...runFindings(db, run.key)].map((finding) => finding.findingId))]
+    shown = wholeShown()
   }
   if (options.text !== undefined) {
     own = true
@@ -329,7 +329,7 @@ export function surelyRefused(error: unknown): boolean {
  * Look on GitHub for an earlier send under this token whose answer was lost:
  * its URL when found, null when it isn't there. Throws when GitHub can't be asked.
  */
-function findSent(api: GhApi, sending: Sending, since: string): string | null {
+function findSent(api: GhApi, sending: Sending, since: string, known: ReadonlySet<string>): string | null {
   // A few minutes early, for a clock that differs from GitHub's.
   const from = new Date(Date.parse(since) - 5 * 60_000).toISOString()
   let me: string | undefined
@@ -344,7 +344,8 @@ function findSent(api: GhApi, sending: Sending, since: string): string | null {
     items = JSON.parse(api(sending.host, [sending.listSince(from)]))
   }
   if (!Array.isArray(items)) throw new Error('GitHub answered with something other than a list')
-  const found = items.find((item) => item && typeof item === 'object' && sending.isIt(item as Record<string, unknown>, from, me)) as Record<string, unknown> | undefined
+  // The few minutes of slack would otherwise let an earlier send of the same words, already recorded, pass for this one.
+  const found = items.find((item) => item && typeof item === 'object' && sending.isIt(item as Record<string, unknown>, from, me) && !known.has(sending.urlOf(item as Record<string, unknown>) ?? '')) as Record<string, unknown> | undefined
   return found ? sending.urlOf(found) ?? sending.place : null
 }
 
@@ -380,7 +381,7 @@ function claim(db: Db, run: Run, sending: Sending, subject: string | null, detai
     refuseSent(db, sending.kind, token, sending.place)
     let found: string | null
     try {
-      found = findSent(api, sending, earlier.at)
+      found = findSent(api, sending, earlier.at, sentUrls(db, sending.kind))
     } catch (error) {
       throw new Refused(`a send with this token began at ${earlier.at} and never recorded GitHub's answer, and GitHub couldn't be asked whether it arrived (${(error as Error).message.split('\n')[0]}): check ${sending.place}, then confirm again`)
     }

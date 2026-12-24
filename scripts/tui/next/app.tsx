@@ -365,9 +365,11 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     source.decide(on.run, [on.findingId], decision, reason, kind)
       .then((lines) => {
         // A dismissed finding is not sent: whatever was queued for it goes.
+        const wasPicked = decision === 'dismiss' && opened && finding && queue.list(opened.target).some((entry) => entry.kind === 'post' && entry.key === keyOf(finding))
         if (decision === 'dismiss' && opened && finding) for (const kind of ['post', 'issue'] as const) queue.remove(opened.target, kind, keyOf(finding))
         setQueued((n) => n + 1)
         say(lines.join(' · ') || (decision === 'dismiss' ? 'Dismissed.' : 'Reopened.'), 'good')
+        if (wasPicked) picksChanged()
         reload(pr)
       })
       .catch((error: unknown) => say(`refused: ${(error as Error).message}`, 'bad'))
@@ -387,7 +389,9 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       if (queue.list(opened.target).some((entry) => entry.kind === kind && entry.key === key)) {
         const kept = queue.remove(opened.target, kind, key)
         setQueued((n) => n + 1)
-        return say(kind === 'post' ? 'Comment taken out of the queue.' : 'Issue taken out of the queue.', kept ? undefined : 'warn')
+        say(kind === 'post' ? 'Comment taken out of the queue.' : 'Issue taken out of the queue.', kept ? undefined : 'warn')
+        if (kind === 'post') picksChanged()
+        return
       }
       let kept = true
       const entry = { kind, key, title: mergedTitle(finding), at: new Date().toISOString() }
@@ -402,13 +406,16 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
       }
       setQueued((n) => n + 1)
       say(kept ? `Queued ${kind === 'post' ? 'as a PR comment' : 'as an issue'}. Nothing is sent until the Send step.` : `Queued, but the config folder can't be written: it is lost when you quit.`, kept ? 'good' : 'warn')
+      if (kind === 'post') picksChanged()
     },
     unqueue: (finding: MergedLike) => {
       if (!opened) return
       let kept = true
+      const wasPicked = queue.list(opened.target).some((entry) => entry.kind === 'post' && entry.key === keyOf(finding))
       for (const kind of ['post', 'issue'] as const) kept = queue.remove(opened.target, kind, keyOf(finding)) && kept
       setQueued((n) => n + 1)
       say('Taken out of the queue.', kept ? undefined : 'warn')
+      if (wasPicked) picksChanged()
     },
     copy: (finding: MergedLike) => {
       const name = `reviewkit-${opened?.target ?? 'finding'}-${finding.findingId}.md`
@@ -620,9 +627,7 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
   /** Space on a finding in the Send step: in or out of the comment. */
   const togglePick = (finding: MergedLike) => {
     if (!opened) return
-    const before = selectionKeys(queue.list(opened.target)).join()
     actions.queue(finding, 'post')
-    if (selectionKeys(queue.list(opened.target)).join() !== before) picksChanged()
   }
   /** `x` on a queued thing in the Send step. */
   const removeQueued = (entry: QueueEntry) => {

@@ -95,6 +95,12 @@ export function actionWithToken(db: Db, kind: 'post' | 'issue', token: string): 
   return row && toAction(row)
 }
 
+/** The URLs of the posts and issues of `kind` that went through, in any run: what a lost answer's search must not mistake for the send it looks for. */
+export function sentUrls(db: Db, kind: 'post' | 'issue'): Set<string> {
+  const rows = db.prepare("SELECT json_extract(detail, '$.url') AS url FROM run_actions WHERE kind = ? AND json_extract(detail, '$.status') = 'sent'").all(kind) as { url: string | null }[]
+  return new Set(rows.flatMap((row) => (typeof row.url === 'string' ? [row.url] : [])))
+}
+
 interface ActionRow {
   id: number
   run_id: string

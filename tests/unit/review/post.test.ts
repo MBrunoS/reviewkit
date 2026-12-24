@@ -388,6 +388,18 @@ describe('reviewkit post: a verdict, and your own text', () => {
     expect(() => confirmPost(db, run, [F1, F2], own.token, who, api, undefined, { text: `${text}More.` })).toThrow(/token is wrong|already posted/)
   })
 
+  it('records as filed the findings of the whole report that your own text still carries', () => {
+    const run = finished()
+    const title = (id: string) => (codeReview().findings.find((finding) => finding.findingId === id) as { title: string }).title
+    const own = postPreview(db, run, [], undefined, { text: `Only this: ${title(F2)}.` })
+    expect(own.findingIds).toEqual([])
+    expect(own.files).toEqual([F2])
+    const { api } = stub()
+    expect(confirmPost(db, run, [], own.token, who, api, undefined, { text: `Only this: ${title(F2)}.` }).filed).toEqual([F2])
+    // Text that names none of them files none.
+    expect(postPreview(db, run, [], undefined, { text: 'Looks fine.' }).files).toEqual([])
+  })
+
   it('approves or asks for changes as a review on the PR, and the verdict is part of the token', () => {
     const run = finished()
     const plain = postPreview(db, run, [F1])
@@ -423,6 +435,43 @@ describe('reviewkit post: a verdict, and your own text', () => {
     const next = finished(codeReview(), { pr: 7 })
     const later = postPreview(db, next, [], undefined, { event: 'approve', text: '' })
     expect(later.token).not.toBe(first.token)
+  })
+
+  it("does not take an earlier send of the same words, already recorded, for the one whose answer was lost", () => {
+    const options = { event: 'approve' as const, text: 'Fine by me.' }
+    const first = finished()
+    const firstPreview = postPreview(db, first, [], undefined, options)
+    const items: Record<string, unknown>[] = []
+    let posts = 0
+    let lose = false
+    const api: GhApi = (_host, args, input) => {
+      if (args.includes('--method')) {
+        posts += 1
+        items.push({ ...JSON.parse(input!) as object, state: 'APPROVED', body: 'Fine by me.', user: { login: 'me' }, submitted_at: new Date().toISOString(), html_url: `https://github.com/example/tasks/pull/7#pullrequestreview-${posts}` })
+        if (lose) throw new Error(`gh api ${args.join(' ')} failed: timed out after 1m`)
+        return JSON.stringify(items.at(-1))
+      }
+      if (args[0] === 'user') return JSON.stringify({ login: 'me' })
+      if (args.includes('--paginate')) return JSON.stringify([items])
+      throw new Error('HTTP 404')
+    }
+    confirmPost(db, first, [], firstPreview.token, who, api, undefined, options)
+    // Another run's approval, a minute later; its answer is lost, and the GitHub list holds only the first one's review so far.
+    const second = finished(codeReview(), { pr: 7 })
+    const secondPreview = postPreview(db, second, [], undefined, options)
+    lose = true
+    items.length = 0
+    items.push({ state: 'APPROVED', body: 'Fine by me.', user: { login: 'me' }, submitted_at: new Date().toISOString(), html_url: 'https://github.com/example/tasks/pull/7#pullrequestreview-1' })
+    expect(() => confirmPost(db, second, [], secondPreview.token, who, api, undefined, options)).toThrow(/GitHub may have received it/)
+    expect(posts).toBe(2)
+    db.prepare("UPDATE run_actions SET at = ? WHERE json_extract(detail, '$.token') = ?").run(new Date(Date.now() - 3 * 60_000).toISOString(), secondPreview.token)
+    lose = false
+    items.length = 0
+    items.push({ state: 'APPROVED', body: 'Fine by me.', user: { login: 'me' }, submitted_at: new Date().toISOString(), html_url: 'https://github.com/example/tasks/pull/7#pullrequestreview-1' })
+    const again = confirmPost(db, second, [], secondPreview.token, who, api, undefined, options)
+    // It was not found, so it was sent again, instead of recording the first review as this one.
+    expect(posts).toBe(3)
+    expect(again.url).toBe('https://github.com/example/tasks/pull/7#pullrequestreview-3')
   })
 
   it('finds a review whose answer was lost, only one of yours submitted after the claim, on any page', () => {

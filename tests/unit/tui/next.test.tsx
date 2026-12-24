@@ -7,7 +7,7 @@ import { cardOf, inboxTitle, matching, sortCards, stepsOf, walkOrder } from '../
 import type { RunSummary } from '../../../scripts/tui/source'
 import { hostileReview, INJECTED, codeReview, fixtureSource, qaReview } from './fixtures'
 import { LOGO_LINES } from '../../../scripts/tui/next/logo'
-import { fileQueue, memoryQueue, type Queue } from '../../../scripts/tui/next/queue'
+import { fileQueue, memoryQueue, selectionKeys, type Queue } from '../../../scripts/tui/next/queue'
 import type { Copied } from '../../../scripts/tui/clipboard'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { repoKey } from '../../../scripts/review/repo'
@@ -861,6 +861,23 @@ describe('the Send step: one comment you can edit, a verdict, and finishing with
       if (before === undefined) delete process.env.EDITOR; else process.env.EDITOR = before
       if (beforeVisual !== undefined) process.env.VISUAL = beforeVisual
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('drops your edited text, and says so, when p or u on the Findings step changes what the comment holds', async () => {
+    for (const key of ['u', 'p'] as const) {
+      const opened = await openSend()
+      await opened.press(' ')
+      expect(opened.queue.list('pr-7').length).toBeGreaterThan(0)
+      opened.queue.setCompose('pr-7', { event: 'comment', text: 'Mine.\n', keys: selectionKeys(opened.queue.list('pr-7')) })
+      for (let i = 0; i < 6 && !/● Findings/.test(opened.frame()); i++) await opened.press(KEY.shiftTab)
+      expect(opened.frame()).toMatch(/● Findings/)
+      // u takes the picked finding out; p on the next one puts another in.
+      if (key === 'p') await opened.press(KEY.right)
+      await opened.press(key)
+      expect(opened.queue.compose('pr-7').text).toBeUndefined()
+      expect(opened.frame()).toContain('Your edited text was dropped')
+      opened.app.unmount()
     }
   })
 
