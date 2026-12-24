@@ -14,7 +14,7 @@ import { mergeSettings } from '../../../scripts/review/settings'
 import { stageSpec } from '../../../scripts/review/stage-spec'
 import { ensureRepo, openDb } from '../../../scripts/review/db'
 import { getRun, stagesOf, type Run } from '../../../scripts/review/run-records'
-import { reviewOfHead, stageStep, startRun } from '../../../scripts/review/run-lifecycle'
+import { stageStep, startRun } from '../../../scripts/review/run-lifecycle'
 import { lastFinished } from '../../../scripts/review/history'
 
 const root = resolve(__dirname, '../../..')
@@ -83,8 +83,6 @@ it('runs a purpose no module knows through the unchanged stage engine, from its 
   // It is no code-review history, as its profile says: in SQL and for runs already read.
   expect(countsAsReview(run)).toBe(false)
   expect(reviewHistorySql()).toBe("COALESCE(json_extract(config_json, '$.purpose'), '') NOT IN ('testing', 'docs')")
-  expect(db.prepare('SELECT COUNT(*) AS n FROM review_queue').get()).toEqual({ n: 0 })
-  expect(reviewOfHead(db, repo, 7, 'h'.repeat(40))).toBeUndefined()
   expect(lastFinished(db, repo, 7)).toBeUndefined()
   db.close()
 })

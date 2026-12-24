@@ -1754,6 +1754,10 @@ function actionWithToken(db, kind, token) {
   `).get(kind, token);
   return row && toAction(row);
 }
+function sentUrls(db, kind) {
+  const rows = db.prepare("SELECT json_extract(detail, '$.url') AS url FROM run_actions WHERE kind = ? AND json_extract(detail, '$.status') = 'sent'").all(kind);
+  return new Set(rows.flatMap((row) => typeof row.url === "string" ? [row.url] : []));
+}
 function actionsOf(db, run3, kinds = ACTION_KINDS) {
   return allRows(db.prepare(`
     SELECT a.*, r.id AS run_id FROM run_actions a JOIN runs r ON r.key = a.run
@@ -1947,7 +1951,6 @@ function purgeRepo(db, repo, history) {
   transaction(db, () => {
     if (history) {
       db.prepare("DELETE FROM runs WHERE repo = ?").run(repo);
-      db.prepare("DELETE FROM review_queue WHERE repo = ?").run(repo);
     } else {
       db.prepare("DELETE FROM runs WHERE repo = ? AND state <> 'finished'").run(repo);
     }
@@ -17887,11 +17890,6 @@ var init_stage_outputs = __esm({
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { isDeepStrictEqual as isDeepStrictEqual3 } from "node:util";
 import { readFileSync as readFileSync20, readlinkSync } from "node:fs";
-function completeReview2(db, { repo, pr, head }) {
-  db.prepare(
-    "INSERT INTO review_queue (repo, pr, head, completed) VALUES (?, ?, ?, 1) ON CONFLICT (repo, pr, head) DO UPDATE SET completed = 1"
-  ).run(repo, pr, head);
-}
 function renewHeadlessLease(db, run3, session) {
   const at3 = Date.now();
   return db.prepare(
@@ -18223,7 +18221,6 @@ function stageStep(db, key, action, stage, reason, { beforeDone, model, session,
     if (action === "done" && stage === "finish") {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?").run(at3, key);
     }
-    if (action === "done" && stage === "report" && countsAsReview(run3)) completeReview2(db, run3);
     return runByKey(db, key);
   });
 }
@@ -18591,13 +18588,6 @@ CREATE TABLE findings (
   rule TEXT NOT NULL,
   evidence TEXT NOT NULL,
   PRIMARY KEY (run, finding_id)
-);
-CREATE TABLE review_queue (
-  repo INTEGER NOT NULL REFERENCES repos (id),
-  pr INTEGER NOT NULL,
-  head TEXT NOT NULL,
-  completed INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (repo, pr, head)
 );
 CREATE TABLE run_sequences (
   repo INTEGER NOT NULL REFERENCES repos (id),
@@ -26593,8 +26583,8 @@ function postPreview(db, run3, findingIds, lookup = ghPrUrl, options = {}) {
   let body;
   let shown2;
   let own = false;
+  const wholeShown = () => !codeFindings ? [] : review.findings.map((finding) => finding.findingId);
   if (chosen.length) {
-    if (!review) throw new Refused(`run ${run3.id}'s review predates complete reviews: post the whole report (reviewkit post ${run3.id})`);
     if (!review.findings.length) throw new Refused(`run ${run3.id} has no findings to post on their own: post the whole report (reviewkit post ${run3.id})`);
     const byId = new Map(review.findings.map((finding) => [finding.findingId, finding]));
     chosen = [...new Set(resolveFindingIds(byId.keys(), chosen, run3.id))];
@@ -26604,12 +26594,12 @@ function postPreview(db, run3, findingIds, lookup = ghPrUrl, options = {}) {
     shown2 = chosen;
   } else if (options.text !== void 0) {
     body = "";
-    shown2 = [];
+    shown2 = wholeShown();
   } else {
     const report = text4.split("\n").filter((line) => !line.startsWith("Usage: ")).join("\n").trimEnd();
     body = `${report}
 ${resolvedSection(db, { ...run3, state })}${recordedIn ? "" : recordedChecks(db, run3, state)}`;
-    shown2 = !codeFindings ? [] : review ? review.findings.map((finding) => finding.findingId) : [...new Set([...findingsOf(db, run3.key), ...runFindings(db, run3.key)].map((finding) => finding.findingId))];
+    shown2 = wholeShown();
   }
   if (options.text !== void 0) {
     own = true;
@@ -26647,7 +26637,7 @@ function surelyRefused(error) {
 ${error.stderr}` : error instanceof Error ? error.message : String(error);
   return /\bHTTP 4\d\d\b/.test(text4) || /gh auth login/.test(text4);
 }
-function findSent(api, sending, since) {
+function findSent(api, sending, since, known) {
   const from = new Date(Date.parse(since) - 5 * 6e4).toISOString();
   let me;
   let items;
@@ -26660,7 +26650,7 @@ function findSent(api, sending, since) {
     items = JSON.parse(api(sending.host, [sending.listSince(from)]));
   }
   if (!Array.isArray(items)) throw new Error("GitHub answered with something other than a list");
-  const found = items.find((item) => item && typeof item === "object" && sending.isIt(item, from, me));
+  const found = items.find((item) => item && typeof item === "object" && sending.isIt(item, from, me) && !known.has(sending.urlOf(item) ?? ""));
   return found ? sending.urlOf(found) ?? sending.place : null;
 }
 function refuseSent(db, kind, token, place) {
@@ -26678,7 +26668,7 @@ function claim2(db, run3, sending, subject, detail, who2, api, now2 = Date.now()
     refuseSent(db, sending.kind, token, sending.place);
     let found;
     try {
-      found = findSent(api, sending, earlier.at);
+      found = findSent(api, sending, earlier.at, sentUrls(db, sending.kind));
     } catch (error) {
       throw new Refused(`a send with this token began at ${earlier.at} and never recorded GitHub's answer, and GitHub couldn't be asked whether it arrived (${error.message.split("\n")[0]}): check ${sending.place}, then confirm again`);
     }
@@ -27017,7 +27007,6 @@ var init_post = __esm({
     init_db();
     init_delivery();
     init_finding_text();
-    init_findings();
     init_lifecycle();
     init_manual();
     init_markdown();

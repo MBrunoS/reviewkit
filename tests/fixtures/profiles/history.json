@@ -8,82 +8,6 @@
     "4": "4-2",
     "-1": "local-cccccccccc-1"
    },
-   "reviewOfHead": [
-    {
-     "pr": -1,
-     "head": "cccc",
-     "result": {
-      "reviewed": "local-cccccccccc-1"
-     }
-    },
-    {
-     "pr": 1,
-     "head": "1111",
-     "result": {
-      "reviewed": "1-2"
-     }
-    },
-    {
-     "pr": 1,
-     "head": "2222",
-     "result": null
-    },
-    {
-     "pr": 2,
-     "head": "3333",
-     "result": {
-      "reviewed": "2-1"
-     }
-    },
-    {
-     "pr": 2,
-     "head": "4444",
-     "result": null
-    },
-    {
-     "pr": 2,
-     "head": "5555",
-     "result": {
-      "reviewed": "2-3"
-     }
-    },
-    {
-     "pr": 3,
-     "head": "6666",
-     "result": null
-    },
-    {
-     "pr": 3,
-     "head": "7777",
-     "result": null
-    },
-    {
-     "pr": 3,
-     "head": "8888",
-     "result": {
-      "active": "3-3"
-     }
-    },
-    {
-     "pr": 3,
-     "head": "9999",
-     "result": null
-    },
-    {
-     "pr": 4,
-     "head": "aaaa",
-     "result": {
-      "reviewed": "4-1"
-     }
-    },
-    {
-     "pr": 4,
-     "head": "cccc",
-     "result": {
-      "reviewed": "4-2"
-     }
-    }
-   ],
    "usageHistory": [
     {
      "level": "standard",
@@ -1545,20 +1469,6 @@
    "lastFinished": {
     "7": "7-1"
    },
-   "reviewOfHead": [
-    {
-     "pr": 7,
-     "head": "dddd",
-     "result": {
-      "reviewed": "7-1"
-     }
-    },
-    {
-     "pr": 7,
-     "head": "eeee",
-     "result": null
-    }
-   ],
    "usageHistory": [
     {
      "level": "standard",
@@ -12603,50 +12513,6 @@
    ],
    "finding": "refused: run 3-4 is a QA run: it records case results and manual checks, never code findings"
   },
-  "reviewQueue": [
-   {
-    "repo": 1,
-    "pr": -1,
-    "head": "cccc",
-    "completed": 1
-   },
-   {
-    "repo": 1,
-    "pr": 1,
-    "head": "1111",
-    "completed": 1
-   },
-   {
-    "repo": 1,
-    "pr": 2,
-    "head": "3333",
-    "completed": 1
-   },
-   {
-    "repo": 1,
-    "pr": 2,
-    "head": "5555",
-    "completed": 1
-   },
-   {
-    "repo": 1,
-    "pr": 3,
-    "head": "8888",
-    "completed": 1
-   },
-   {
-    "repo": 1,
-    "pr": 4,
-    "head": "aaaa",
-    "completed": 1
-   },
-   {
-    "repo": 1,
-    "pr": 4,
-    "head": "cccc",
-    "completed": 1
-   }
-  ],
   "findingStatus": [
    {
     "run": 2,

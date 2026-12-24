@@ -17,7 +17,7 @@ import { executeOnDemand, EXECUTE_NOT_NEEDED, stageSpec } from '../../../scripts
 import { stageYield } from '../../../scripts/review/stage-yield'
 import { ensureRepo, openDb, type Db } from '../../../scripts/review/db'
 import { getRun, stagesOf, type Run } from '../../../scripts/review/run-records'
-import { reviewOfHead, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { lastFinished, recordUsage, retentionCandidates, saveUsageCollection, stageHistory, usageHistory } from '../../../scripts/review/history'
 import type { StatsRun } from '../../../scripts/review/stats-export'
 import {
@@ -175,20 +175,6 @@ describe('history stays code-review only', () => {
     const code = finish(start())
     finish(start({ config: testingConfig }))
     expect(lastFinished(db, repo, 42)?.id).toBe(code.id)
-  })
-
-  it('never treats a head as reviewed because a testing run covered it (reviewOfHead)', () => {
-    // Through the real stage steps: an interactive report's done step is what leaves a reviewed-head receipt.
-    const testing = start({ config: testingConfig, skip: testingSkips({ execute: { run: true }, handoff: { run: true } }).skip })
-    for (const stage of ['plan', 'execute', 'report', 'handoff', 'finish'] as const) {
-      stageStep(db, testing.key, 'begin', stage)
-      stageStep(db, testing.key, 'done', stage)
-    }
-    expect(getRun(db, repo, testing.id)?.state).toBe('finished')
-    expect(db.prepare('SELECT COUNT(*) AS n FROM review_queue').get()).toEqual({ n: 0 })
-    expect(reviewOfHead(db, repo, 42, 'h'.repeat(40))).toBeUndefined()
-    const code = finish(start())
-    expect(reviewOfHead(db, repo, 42, 'h'.repeat(40))).toEqual({ reviewed: expect.objectContaining({ id: code.id }) })
   })
 
   it('trains no estimate on a testing run (usageHistory, stageHistory)', () => {

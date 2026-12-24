@@ -1,6 +1,6 @@
 /**
  * Every transition of a run and of its stages, in one place: starting a run
- * (reserve, install, activate), the headless lease, the review queue,
+ * (reserve, install, activate), the headless lease,
  * abandoning and interrupting, ownership, waits and cancel, stage steps,
  * and the PR cleanup claim that holds new runs off. Each
  * refuses with `Refused`, saying why, when the step isn't allowed (runs.ts
@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { readFileSync, readlinkSync } from 'node:fs'
-import { countsAsReview, levelTraits, profileOf, reviewHistorySql } from './profiles'
+import { levelTraits, profileOf } from './profiles'
 import type { Scope } from './scope'
 import { describeTarget, prKey } from './target'
 import { AFTER, refusal, runId, type Stage, type StageAction } from './runs'
@@ -51,35 +51,10 @@ export interface StartRun {
   skip: Partial<Record<Stage, string>>
 }
 
-type ExistingHead = { active: Run } | { reviewed: Run } | { skipped: 'reviewed'; head: string }
-export type StartResult = { started: Run } | ExistingHead
+export type StartResult = { started: Run } | { active: Run }
 
 const HEADLESS_LEASE_MS = 120_000
 export const HEADLESS_HEARTBEAT_MS = 20_000
-
-/** Find completed reviews across comparison bases, including receipts left by cleanup. */
-export function reviewOfHead(db: Db, repo: number, pr: number, head: string): ExistingHead | undefined {
-  const row = db.prepare(
-    `SELECT r.*, COALESCE(s.state = 'done', 0) AND r.headless_lease_until IS NULL AS reviewed FROM runs r
-     LEFT JOIN stages s ON s.run = r.key AND s.stage = 'report'
-     WHERE r.repo = ? AND r.pr = ? AND r.head = ? AND r.state IN ('active', 'finished') AND ${reviewHistorySql('r')}
-       AND (r.headless_lease_until IS NULL OR r.headless_lease_until > ?)
-     ORDER BY reviewed DESC, r.seq DESC LIMIT 1`,
-  ).get(repo, pr, head, Date.now()) as (RunRow & { reviewed: number }) | undefined
-  if (row?.reviewed) return { reviewed: toRun(row) }
-  if (db.prepare('SELECT 1 FROM review_queue WHERE repo = ? AND pr = ? AND head = ? AND completed = 1').get(repo, pr, head)) {
-    return { skipped: 'reviewed', head }
-  }
-  if (row?.state === 'active') return { active: toRun(row) }
-}
-
-
-/** Keep completion receipts after closed PR workspaces are cleaned up. */
-function completeReview(db: Db, { repo, pr, head }: Run): void {
-  db.prepare(
-    'INSERT INTO review_queue (repo, pr, head, completed) VALUES (?, ?, ?, 1) ON CONFLICT (repo, pr, head) DO UPDATE SET completed = 1',
-  ).run(repo, pr, head)
-}
 
 export function renewHeadlessLease(db: Db, run: number, session?: string): boolean {
   const at = Date.now()
@@ -531,8 +506,6 @@ export function stageStep(
     if (action === 'done' && stage === 'finish') {
       db.prepare("UPDATE runs SET state = 'finished', finished_at = ?, coordinator_session = NULL, waiting_for = NULL, waiting_reason = NULL, waiting_since = NULL WHERE key = ?").run(at, key)
     }
-    // Only code-review history leaves a receipt of a reviewed head: a QA run's report is no code review of its head.
-    if (action === 'done' && stage === 'report' && countsAsReview(run)) completeReview(db, run)
     return runByKey(db, key)!
   })
 }

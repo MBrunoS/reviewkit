@@ -1,5 +1,5 @@
 // History by run profile (#122, step 4): which runs count as code-review history. Every query
-// that keeps QA runs out of incremental bases, reviewed heads, finding lifecycle, estimates,
+// that keeps QA runs out of incremental bases, finding lifecycle, estimates,
 // retention, stats and stage yield is run against one database, and its output pinned.
 //
 // The database is tests/fixtures/profiles/history.sql. It was seeded by `seed()` below on main's
@@ -22,7 +22,7 @@ import { baselineFindings, findingStats, ledger, recordDecision, recordLifecycle
 import { STAGES, type Stage } from '../../../scripts/review/runs'
 import { ensureRepo, openDb, targetNumber, type Db } from '../../../scripts/review/db'
 import { runsOf, saveReviewRecord, stagesOf, type Run, type RunConfig } from '../../../scripts/review/run-records'
-import { reviewOfHead, stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
+import { stageStep, startRun, type StartRun } from '../../../scripts/review/run-lifecycle'
 import { finishedRuns, lastFinished, recordUsage, retentionCandidates, saveRunEstimate, saveUsageCollection, stageHistory, usageHistory } from '../../../scripts/review/history'
 import { statsCsv, statsExport, statsSummary } from '../../../scripts/review/stats-export'
 
@@ -219,8 +219,6 @@ function fixtureDb(): { db: Db; path: string } {
 }
 
 const ids = (runs: { id: string }[] | undefined) => runs?.map((run) => run.id)
-const headResult = (result: ReturnType<typeof reviewOfHead>) =>
-  !result ? null : 'reviewed' in result ? { reviewed: result.reviewed.id } : 'active' in result ? { active: result.active.id } : result
 
 function rows(db: Db, sql: string): unknown[] {
   return db.prepare(sql).all().map((row) => ({ ...row }))
@@ -231,12 +229,10 @@ function queries(db: Db): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const { id: repo, key } of repos) {
     const prs = (db.prepare('SELECT DISTINCT pr FROM runs WHERE repo = ? ORDER BY pr').all(repo) as { pr: number }[]).map(({ pr }) => pr)
-    const heads = db.prepare('SELECT DISTINCT pr, head FROM runs WHERE repo = ? ORDER BY pr, head').all(repo) as { pr: number; head: string }[]
     const all = prs.flatMap((pr) => runsOf(db, repo, pr))
     const finished = all.filter((run) => run.state === 'finished')
     out[key] = {
       lastFinished: Object.fromEntries(prs.map((pr) => [pr, lastFinished(db, repo, pr)?.id ?? null])),
-      reviewOfHead: heads.map(({ pr, head }) => ({ pr, head: head.slice(0, 4), result: headResult(reviewOfHead(db, repo, pr, head)) })),
       usageHistory: usageHistory(db, repo),
       usageHistoryExcept: Object.fromEntries(prs.map((pr) => [pr, usageHistory(db, repo, pr)])),
       stageHistory: stageHistory(db, repo),
@@ -304,7 +300,6 @@ function writes(db: Db): Record<string, unknown> {
       for (const run of runsOf(db, repo, pr).filter((r) => r.state === 'finished').sort((a, b) => a.key - b.key)) recordLifecycle(db, run)
     }
   }
-  out.reviewQueue = rows(db, 'SELECT repo, pr, substr(head, 1, 4) AS head, completed FROM review_queue ORDER BY repo, pr, head')
   out.findingStatus = rows(db, 'SELECT run, kind, finding_id, track, status, dismissal_kind FROM finding_status ORDER BY run, kind, finding_id')
   out.tracked = rows(db, 'SELECT id, findings_tracked_at IS NOT NULL AS tracked FROM runs ORDER BY key')
   return out

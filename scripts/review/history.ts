@@ -193,9 +193,8 @@ export function purgeable(db: Db, repo: number, history: boolean): { unfinished:
 }
 
 /**
- * Remove this repo's unfinished runs and its pending review queue. With
- * `history`, also its finished runs and completion receipts. Finished runs
- * keep their stages, findings and usage otherwise. Run numbering is kept
+ * Remove this repo's unfinished runs. With `history`, also its finished
+ * runs. Finished runs keep their stages, findings and usage otherwise. Run numbering is kept
  * either way, so a worker still unwinding can't reach a new run by its old id.
  * Other repos' rows are never touched.
  */
@@ -203,7 +202,6 @@ export function purgeRepo(db: Db, repo: number, history: boolean): void {
   transaction(db, () => {
     if (history) {
       db.prepare('DELETE FROM runs WHERE repo = ?').run(repo)
-      db.prepare('DELETE FROM review_queue WHERE repo = ?').run(repo)
     } else {
       db.prepare("DELETE FROM runs WHERE repo = ? AND state <> 'finished'").run(repo)
     }

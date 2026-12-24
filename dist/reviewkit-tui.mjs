@@ -26370,13 +26370,6 @@ CREATE TABLE findings (
   evidence TEXT NOT NULL,
   PRIMARY KEY (run, finding_id)
 );
-CREATE TABLE review_queue (
-  repo INTEGER NOT NULL REFERENCES repos (id),
-  pr INTEGER NOT NULL,
-  head TEXT NOT NULL,
-  completed INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (repo, pr, head)
-);
 CREATE TABLE run_sequences (
   repo INTEGER NOT NULL REFERENCES repos (id),
   pr INTEGER NOT NULL,
@@ -36563,7 +36556,6 @@ init_check_review();
 init_db();
 init_delivery();
 init_finding_text();
-init_findings();
 init_lifecycle();
 init_manual();
 init_markdown();
@@ -43711,9 +43703,11 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   const decide = (pr, on, decision, finding, reason, kind) => {
     setBusy(true);
     source.decide(on.run, [on.findingId], decision, reason, kind).then((lines) => {
+      const wasPicked = decision === "dismiss" && opened && finding && queue.list(opened.target).some((entry) => entry.kind === "post" && entry.key === keyOf(finding));
       if (decision === "dismiss" && opened && finding) for (const kind2 of ["post", "issue"]) queue.remove(opened.target, kind2, keyOf(finding));
       setQueued((n) => n + 1);
       say(lines.join(" \xB7 ") || (decision === "dismiss" ? "Dismissed." : "Reopened."), "good");
+      if (wasPicked) picksChanged();
       reload(pr);
     }).catch((error) => say(`refused: ${error.message}`, "bad")).finally(() => setBusy(false));
   };
@@ -43731,7 +43725,9 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       if (queue.list(opened.target).some((entry2) => entry2.kind === kind && entry2.key === key)) {
         const kept3 = queue.remove(opened.target, kind, key);
         setQueued((n) => n + 1);
-        return say(kind === "post" ? "Comment taken out of the queue." : "Issue taken out of the queue.", kept3 ? void 0 : "warn");
+        say(kind === "post" ? "Comment taken out of the queue." : "Issue taken out of the queue.", kept3 ? void 0 : "warn");
+        if (kind === "post") picksChanged();
+        return;
       }
       let kept2 = true;
       const entry = { kind, key, title: mergedTitle(finding), at: (/* @__PURE__ */ new Date()).toISOString() };
@@ -43746,13 +43742,16 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
       }
       setQueued((n) => n + 1);
       say(kept2 ? `Queued ${kind === "post" ? "as a PR comment" : "as an issue"}. Nothing is sent until the Send step.` : `Queued, but the config folder can't be written: it is lost when you quit.`, kept2 ? "good" : "warn");
+      if (kind === "post") picksChanged();
     },
     unqueue: (finding) => {
       if (!opened) return;
       let kept2 = true;
+      const wasPicked = queue.list(opened.target).some((entry) => entry.kind === "post" && entry.key === keyOf(finding));
       for (const kind of ["post", "issue"]) kept2 = queue.remove(opened.target, kind, keyOf(finding)) && kept2;
       setQueued((n) => n + 1);
       say("Taken out of the queue.", kept2 ? void 0 : "warn");
+      if (wasPicked) picksChanged();
     },
     copy: (finding) => {
       const name = `reviewkit-${opened?.target ?? "finding"}-${finding.findingId}.md`;
@@ -43987,9 +43986,7 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
   };
   const togglePick = (finding) => {
     if (!opened) return;
-    const before = selectionKeys(queue.list(opened.target)).join();
     actions.queue(finding, "post");
-    if (selectionKeys(queue.list(opened.target)).join() !== before) picksChanged();
   };
   const removeQueued = (entry) => {
     if (!opened) return;

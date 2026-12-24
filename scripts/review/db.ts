@@ -92,13 +92,6 @@ CREATE TABLE findings (
   evidence TEXT NOT NULL,
   PRIMARY KEY (run, finding_id)
 );
-CREATE TABLE review_queue (
-  repo INTEGER NOT NULL REFERENCES repos (id),
-  pr INTEGER NOT NULL,
-  head TEXT NOT NULL,
-  completed INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (repo, pr, head)
-);
 CREATE TABLE run_sequences (
   repo INTEGER NOT NULL REFERENCES repos (id),
   pr INTEGER NOT NULL,
