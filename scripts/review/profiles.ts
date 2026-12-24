@@ -77,7 +77,7 @@ export interface RunProfile extends LevelTraits {
   label?: string
   /** Whether the run records code findings. A QA run records case results and manual checks instead. */
   codeFindings: boolean
-  /** Whether the run is code-review history: incremental bases, reviewed heads, finding lifecycle, escalation, estimates, retention and stage yield. */
+  /** Whether the run is code-review history: incremental bases, finding lifecycle, escalation, estimates, retention and stage yield. */
   history: { countsAsReview: boolean }
   /**
    * The stages this run has. The stage engine (`plannedSkips` in runs.ts) skips every other stage
@@ -416,7 +416,7 @@ export const DEFAULT_PURPOSE = 'review' as const
 const BUILT_IN_PURPOSES = {
   [DEFAULT_PURPOSE]: { codeFindings: true, history: { countsAsReview: true }, startsAt: LEVELS, view: () => CODE_REVIEW_REPORT },
   // A QA run (testing.ts) has no explanation, audit or nearby at any level: execute works from the plan, and it always
-  // has execute and hand-off, whatever the settings say. It looks for no findings, leaves no reviewed head, and is
+  // has execute and hand-off, whatever the settings say. It looks for no findings and is
   // nobody's baseline or estimate sample.
   [TESTING_PURPOSE]: {
     label: TESTING_NAME, codeFindings: false, history: { countsAsReview: false }, startsAt: ['standard', 'deep'], defaultLevel: 'standard', flag: TESTING_FLAG,

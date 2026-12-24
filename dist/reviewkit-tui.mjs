@@ -26012,7 +26012,7 @@ var init_profiles = __esm({
     BUILT_IN_PURPOSES = {
       [DEFAULT_PURPOSE]: { codeFindings: true, history: { countsAsReview: true }, startsAt: LEVELS, view: () => CODE_REVIEW_REPORT },
       // A QA run (testing.ts) has no explanation, audit or nearby at any level: execute works from the plan, and it always
-      // has execute and hand-off, whatever the settings say. It looks for no findings, leaves no reviewed head, and is
+      // has execute and hand-off, whatever the settings say. It looks for no findings and is
       // nobody's baseline or estimate sample.
       [TESTING_PURPOSE]: {
         label: TESTING_NAME,
@@ -43973,16 +43973,16 @@ function NextApp({ source: given, initial, repo, size, pollMs, queue: givenQueue
     if (!opened) return;
     if (entries.some((entry) => entry.kind === "whole")) {
       queue.remove(opened.target, "whole", "whole");
-      picksChanged();
       setQueued((n) => n + 1);
-      return say("The whole review is out of the queue.");
+      say("The whole review is out of the queue.");
+      return picksChanged();
     }
     if (!opened.latest) return say("No finished run to post yet.", "warn");
     if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to post on.`, "warn");
     const kept2 = queue.add(opened.target, { kind: "whole", key: "whole", run: opened.latest.run.id, title: "the whole review", at: (/* @__PURE__ */ new Date()).toISOString() });
-    picksChanged();
     setQueued((n) => n + 1);
     say("The whole review is queued as a PR comment.", kept2 ? "good" : "warn");
+    picksChanged();
   };
   const togglePick = (finding) => {
     if (!opened) return;

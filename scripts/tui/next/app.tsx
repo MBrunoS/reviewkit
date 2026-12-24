@@ -612,16 +612,16 @@ export function NextApp({ source: given, initial, repo, size, pollMs, queue: giv
     if (!opened) return
     if (entries.some((entry) => entry.kind === 'whole')) {
       queue.remove(opened.target, 'whole', 'whole')
-      picksChanged()
       setQueued((n) => n + 1)
-      return say('The whole review is out of the queue.')
+      say('The whole review is out of the queue.')
+      return picksChanged()
     }
     if (!opened.latest) return say('No finished run to post yet.', 'warn')
     if (opened.pr <= 0) return say(`${opened.subject} isn't a PR: there is nothing to post on.`, 'warn')
     const kept = queue.add(opened.target, { kind: 'whole', key: 'whole', run: opened.latest.run.id, title: 'the whole review', at: new Date().toISOString() })
-    picksChanged()
     setQueued((n) => n + 1)
     say('The whole review is queued as a PR comment.', kept ? 'good' : 'warn')
+    picksChanged()
   }
 
   /** Space on a finding in the Send step: in or out of the comment. */

@@ -270,7 +270,7 @@ export function postPreview(db: Db, run: Run, findingIds: readonly string[], loo
   if (options.text !== undefined) {
     own = true
     body = options.text
-    const byTitle = new Map((review?.findings ?? []).map((finding) => [finding.findingId, finding.title]))
+    const byTitle = new Map(review.findings.map((finding) => [finding.findingId, finding.title]))
     // A finding whose title the person cut out of the text isn't said to be filed.
     shown = shown.filter((id) => { const title = byTitle.get(id); return !title || safeText(body).includes(safeText(title)) })
   }

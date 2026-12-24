@@ -17725,7 +17725,7 @@ var init_profiles = __esm({
     BUILT_IN_PURPOSES = {
       [DEFAULT_PURPOSE]: { codeFindings: true, history: { countsAsReview: true }, startsAt: LEVELS, view: () => CODE_REVIEW_REPORT },
       // A QA run (testing.ts) has no explanation, audit or nearby at any level: execute works from the plan, and it always
-      // has execute and hand-off, whatever the settings say. It looks for no findings, leaves no reviewed head, and is
+      // has execute and hand-off, whatever the settings say. It looks for no findings and is
       // nobody's baseline or estimate sample.
       [TESTING_PURPOSE]: {
         label: TESTING_NAME,
@@ -26604,7 +26604,7 @@ ${resolvedSection(db, { ...run3, state })}${recordedIn ? "" : recordedChecks(db,
   if (options.text !== void 0) {
     own = true;
     body = options.text;
-    const byTitle = new Map((review?.findings ?? []).map((finding) => [finding.findingId, finding.title]));
+    const byTitle = new Map(review.findings.map((finding) => [finding.findingId, finding.title]));
     shown2 = shown2.filter((id) => {
       const title = byTitle.get(id);
       return !title || safeText(body).includes(safeText(title));
